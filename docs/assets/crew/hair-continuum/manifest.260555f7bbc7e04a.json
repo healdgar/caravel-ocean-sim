@@ -3,14 +3,14 @@
  "version": 3,
  "generator": "scripts/prepare-hair-continuum.mjs",
  "atlas": {
-  "words": 10554000,
+  "words": 11227213,
   "headerWords": 32,
-  "bytes": 42216000,
-  "sha256": "f5a8b74a2a10cf4e26b69284ce9ebb807e275dabb61dac1721555c0142743905",
+  "bytes": 44908852,
+  "sha256": "0376d6a2f60846eaa0b6a54fc05cac31e0bc32228b613020934d5876a0e006ff",
   "gzip": {
    "file": "atlas.bin.gz",
-   "bytes": 20842454,
-   "sha256": "1e713bde3ca39d1b1557bedb0ef9e8b59a102ec628c2fd01df9eff618c38d684"
+   "bytes": 22248393,
+   "sha256": "4ad824b59693512edb70629e03b539eb3634c5f48845dcc33580ec215b5d1815"
   }
  },
  "types": [
@@ -19,53 +19,53 @@
    "id": "cropped-curls",
    "sex": "male",
    "slot": "scalp",
-   "vertices": 69034,
-   "triangles": 76724,
+   "vertices": 71839,
+   "triangles": 79843,
    "clusters": {
-    "count": 1539,
+    "count": 1595,
     "levels": 10,
     "roots": 1,
-    "finestTriangles": 76724,
-    "rootError": 0.006
+    "finestTriangles": 79843,
+    "rootError": 0.0061
    },
    "chain": {
     "cell": 0.0042,
     "cells": [
-     63,
-     70,
-     75
+     60,
+     64,
+     67
     ],
     "wellComposedCells": 0,
-    "wrapTriangles": 165624,
+    "wrapTriangles": 134812,
     "baseTriangles": 1100,
-    "baseVertices": 550,
-    "baseError": 0.0272,
-    "outward": 0.0119,
-    "inward": 0.0272,
+    "baseVertices": 542,
+    "baseError": 0.0148,
+    "outward": 0.0123,
+    "inward": 0.0148,
     "simplifyError": 0,
-    "steps": 545,
+    "steps": 536,
     "coreTriangles": 6,
     "depth": 7,
     "errorRange": [
-     0.0272,
-     0.1606
+     0.0148,
+     0.1382
     ],
     "inflateMax": 0,
     "parts": 1,
-    "genus": 1,
-    "rootTriangles": 74,
+    "genus": 5,
+    "rootTriangles": 77,
     "farFirst": 0,
     "farFirstTriangles": 1100,
     "handoffError": 0.011
    },
    "splat": {
     "centre": [
-     0.0003,
-     1.671,
-     -0.0215
+     0.0009,
+     1.6602,
+     -0.0263
     ],
-    "rx": 0.1209,
-    "ry": 0.1322
+    "rx": 0.1027,
+    "ry": 0.123
    }
   },
   {
@@ -73,53 +73,53 @@
    "id": "parted-locks",
    "sex": "male",
    "slot": "scalp",
-   "vertices": 82425,
-   "triangles": 93967,
+   "vertices": 87519,
+   "triangles": 99829,
    "clusters": {
-    "count": 1863,
+    "count": 1969,
     "levels": 10,
     "roots": 1,
-    "finestTriangles": 93967,
-    "rootError": 0.0061
+    "finestTriangles": 99829,
+    "rootError": 0.0057
    },
    "chain": {
     "cell": 0.0042,
     "cells": [
-     68,
-     85,
-     74
+     59,
+     80,
+     69
     ],
     "wellComposedCells": 0,
-    "wrapTriangles": 207108,
+    "wrapTriangles": 179252,
     "baseTriangles": 1100,
-    "baseVertices": 540,
-    "baseError": 0.0286,
-    "outward": 0.0113,
-    "inward": 0.0286,
+    "baseVertices": 542,
+    "baseError": 0.0254,
+    "outward": 0.0122,
+    "inward": 0.0254,
     "simplifyError": 0,
     "steps": 535,
     "coreTriangles": 6,
-    "depth": 8,
+    "depth": 7,
     "errorRange": [
-     0.0286,
-     0.1456
+     0.0254,
+     0.2517
     ],
     "inflateMax": 0,
     "parts": 1,
-    "genus": 6,
-    "rootTriangles": 90,
+    "genus": 5,
+    "rootTriangles": 96,
     "farFirst": 0,
     "farFirstTriangles": 1100,
     "handoffError": 0.011
    },
    "splat": {
     "centre": [
-     -0.0028,
-     1.6197,
-     -0.0313
+     -0.0021,
+     1.6235,
+     -0.0183
     ],
-    "rx": 0.1225,
-    "ry": 0.1633
+    "rx": 0.1077,
+    "ry": 0.1535
    }
   },
   {
@@ -127,41 +127,41 @@
    "id": "mariner-queue",
    "sex": "male",
    "slot": "scalp",
-   "vertices": 74268,
-   "triangles": 83833,
+   "vertices": 82128,
+   "triangles": 92735,
    "clusters": {
-    "count": 1656,
+    "count": 1834,
     "levels": 10,
     "roots": 1,
-    "finestTriangles": 83833,
-    "rootError": 0.007
+    "finestTriangles": 92735,
+    "rootError": 0.0063
    },
    "chain": {
     "cell": 0.0042,
     "cells": [
-     64,
-     92,
-     83
+     57,
+     89,
+     78
     ],
     "wellComposedCells": 0,
-    "wrapTriangles": 169872,
+    "wrapTriangles": 118860,
     "baseTriangles": 1100,
-    "baseVertices": 532,
-    "baseError": 0.0297,
-    "outward": 0.0118,
-    "inward": 0.0297,
+    "baseVertices": 546,
+    "baseError": 0.0285,
+    "outward": 0.0113,
+    "inward": 0.0285,
     "simplifyError": 0,
-    "steps": 527,
-    "coreTriangles": 6,
+    "steps": 540,
+    "coreTriangles": 4,
     "depth": 8,
     "errorRange": [
-     0.0297,
-     0.1891
+     0.0285,
+     0.2435
     ],
     "inflateMax": 0,
     "parts": 1,
-    "genus": 10,
-    "rootTriangles": 81,
+    "genus": 3,
+    "rootTriangles": 89,
     "farFirst": 0,
     "farFirstTriangles": 1100,
     "handoffError": 0.011
@@ -169,11 +169,11 @@
    "splat": {
     "centre": [
      0.0008,
-     1.61,
-     -0.0706
+     1.6078,
+     -0.0601
     ],
-    "rx": 0.0838,
-    "ry": 0.1753
+    "rx": 0.0672,
+    "ry": 0.1751
    }
   },
   {
@@ -181,148 +181,40 @@
    "id": "indigenous-long",
    "sex": "male",
    "slot": "scalp",
-   "vertices": 89571,
-   "triangles": 103035,
+   "vertices": 93749,
+   "triangles": 107919,
    "clusters": {
-    "count": 2004,
+    "count": 2078,
     "levels": 10,
     "roots": 1,
-    "finestTriangles": 103035,
-    "rootError": 0.0083
+    "finestTriangles": 107919,
+    "rootError": 0.0108
    },
    "chain": {
     "cell": 0.0042,
     "cells": [
-     80,
-     112,
-     80
+     68,
+     100,
+     76
     ],
     "wellComposedCells": 0,
-    "wrapTriangles": 256696,
+    "wrapTriangles": 212320,
     "baseTriangles": 1100,
     "baseVertices": 546,
-    "baseError": 0.0322,
-    "outward": 0.0114,
-    "inward": 0.0322,
+    "baseError": 0.0255,
+    "outward": 0.0106,
+    "inward": 0.0255,
     "simplifyError": 0,
-    "steps": 540,
+    "steps": 541,
     "coreTriangles": 6,
-    "depth": 6,
+    "depth": 7,
     "errorRange": [
-     0.0322,
-     0.2544
+     0.0255,
+     0.1743
     ],
     "inflateMax": 0,
     "parts": 1,
     "genus": 3,
-    "rootTriangles": 99,
-    "farFirst": 0,
-    "farFirstTriangles": 1100,
-    "handoffError": 0.011
-   },
-   "splat": {
-    "centre": [
-     0.0021,
-     1.566,
-     -0.0406
-    ],
-    "rx": 0.1212,
-    "ry": 0.2206
-   }
-  },
-  {
-   "index": 4,
-   "id": "tonsure-fringe",
-   "sex": "male",
-   "slot": "scalp",
-   "vertices": 48073,
-   "triangles": 52084,
-   "clusters": {
-    "count": 1071,
-    "levels": 11,
-    "roots": 1,
-    "finestTriangles": 52084,
-    "rootError": 0.0055
-   },
-   "chain": {
-    "cell": 0.0042,
-    "cells": [
-     59,
-     67,
-     67
-    ],
-    "wellComposedCells": 0,
-    "wrapTriangles": 150740,
-    "baseTriangles": 1100,
-    "baseVertices": 522,
-    "baseError": 0.0212,
-    "outward": 0.0127,
-    "inward": 0.0212,
-    "simplifyError": 0,
-    "steps": 515,
-    "coreTriangles": 6,
-    "depth": 7,
-    "errorRange": [
-     0.0212,
-     0.2076
-    ],
-    "inflateMax": 0,
-    "parts": 1,
-    "genus": 15,
-    "rootTriangles": 25,
-    "farFirst": 0,
-    "farFirstTriangles": 1100,
-    "handoffError": 0.011
-   },
-   "splat": {
-    "centre": [
-     0.0044,
-     1.6561,
-     -0.0239
-    ],
-    "rx": 0.1115,
-    "ry": 0.1268
-   }
-  },
-  {
-   "index": 5,
-   "id": "parted-waves",
-   "sex": "female",
-   "slot": "scalp",
-   "vertices": 93131,
-   "triangles": 107142,
-   "clusters": {
-    "count": 2063,
-    "levels": 10,
-    "roots": 1,
-    "finestTriangles": 107142,
-    "rootError": 0.0094
-   },
-   "chain": {
-    "cell": 0.0042,
-    "cells": [
-     81,
-     122,
-     71
-    ],
-    "wellComposedCells": 0,
-    "wrapTriangles": 299072,
-    "baseTriangles": 1100,
-    "baseVertices": 538,
-    "baseError": 0.0401,
-    "outward": 0.0126,
-    "inward": 0.0401,
-    "simplifyError": 0,
-    "steps": 532,
-    "coreTriangles": 6,
-    "depth": 8,
-    "errorRange": [
-     0.0401,
-     0.3158
-    ],
-    "inflateMax": 0,
-    "parts": 1,
-    "genus": 7,
     "rootTriangles": 103,
     "farFirst": 0,
     "farFirstTriangles": 1100,
@@ -330,12 +222,120 @@
    },
    "splat": {
     "centre": [
-     -0.0001,
-     1.4622,
-     -0.0545
+     -0.0093,
+     1.5787,
+     -0.0368
     ],
-    "rx": 0.1264,
-    "ry": 0.2421
+    "rx": 0.1055,
+    "ry": 0.1952
+   }
+  },
+  {
+   "index": 4,
+   "id": "tonsure-fringe",
+   "sex": "male",
+   "slot": "scalp",
+   "vertices": 50980,
+   "triangles": 55220,
+   "clusters": {
+    "count": 1135,
+    "levels": 11,
+    "roots": 1,
+    "finestTriangles": 55220,
+    "rootError": 0.005
+   },
+   "chain": {
+    "cell": 0.0042,
+    "cells": [
+     56,
+     64,
+     67
+    ],
+    "wellComposedCells": 0,
+    "wrapTriangles": 139964,
+    "baseTriangles": 1100,
+    "baseVertices": 530,
+    "baseError": 0.0201,
+    "outward": 0.01,
+    "inward": 0.0201,
+    "simplifyError": 0,
+    "steps": 522,
+    "coreTriangles": 6,
+    "depth": 7,
+    "errorRange": [
+     0.0201,
+     0.1459
+    ],
+    "inflateMax": 0,
+    "parts": 1,
+    "genus": 11,
+    "rootTriangles": 26,
+    "farFirst": 0,
+    "farFirstTriangles": 1100,
+    "handoffError": 0.011
+   },
+   "splat": {
+    "centre": [
+     -0.001,
+     1.6589,
+     -0.016
+    ],
+    "rx": 0.1055,
+    "ry": 0.1197
+   }
+  },
+  {
+   "index": 5,
+   "id": "parted-waves",
+   "sex": "female",
+   "slot": "scalp",
+   "vertices": 98419,
+   "triangles": 113299,
+   "clusters": {
+    "count": 2168,
+    "levels": 10,
+    "roots": 1,
+    "finestTriangles": 113299,
+    "rootError": 0.0083
+   },
+   "chain": {
+    "cell": 0.0042,
+    "cells": [
+     69,
+     112,
+     72
+    ],
+    "wellComposedCells": 0,
+    "wrapTriangles": 255864,
+    "baseTriangles": 1100,
+    "baseVertices": 544,
+    "baseError": 0.0292,
+    "outward": 0.0113,
+    "inward": 0.0292,
+    "simplifyError": 0,
+    "steps": 538,
+    "coreTriangles": 6,
+    "depth": 7,
+    "errorRange": [
+     0.0292,
+     0.2759
+    ],
+    "inflateMax": 0,
+    "parts": 1,
+    "genus": 4,
+    "rootTriangles": 109,
+    "farFirst": 0,
+    "farFirstTriangles": 1100,
+    "handoffError": 0.011
+   },
+   "splat": {
+    "centre": [
+     -0.0021,
+     1.4725,
+     -0.04
+    ],
+    "rx": 0.1076,
+    "ry": 0.2204
    }
   },
   {
@@ -343,53 +343,53 @@
    "id": "nape-chignon",
    "sex": "female",
    "slot": "scalp",
-   "vertices": 73406,
-   "triangles": 82135,
+   "vertices": 78927,
+   "triangles": 88403,
    "clusters": {
-    "count": 1616,
+    "count": 1752,
     "levels": 10,
     "roots": 1,
-    "finestTriangles": 82135,
-    "rootError": 0.0095
+    "finestTriangles": 88403,
+    "rootError": 0.0085
    },
    "chain": {
     "cell": 0.0042,
     "cells": [
-     56,
-     57,
-     71
+     54,
+     50,
+     67
     ],
     "wellComposedCells": 0,
-    "wrapTriangles": 116440,
+    "wrapTriangles": 96652,
     "baseTriangles": 1100,
     "baseVertices": 552,
-    "baseError": 0.0372,
-    "outward": 0.0132,
-    "inward": 0.0372,
+    "baseError": 0.0296,
+    "outward": 0.0116,
+    "inward": 0.0296,
     "simplifyError": 0,
     "steps": 547,
     "coreTriangles": 6,
-    "depth": 6,
+    "depth": 7,
     "errorRange": [
-     0.0372,
-     0.1546
+     0.0296,
+     0.1059
     ],
     "inflateMax": 0,
     "parts": 1,
     "genus": 0,
-    "rootTriangles": 78,
+    "rootTriangles": 85,
     "farFirst": 0,
     "farFirstTriangles": 1100,
     "handoffError": 0.011
    },
    "splat": {
     "centre": [
-     -0.0023,
-     1.5996,
-     -0.0521
+     0.0017,
+     1.6039,
+     -0.0423
     ],
-    "rx": 0.1055,
-    "ry": 0.1053
+    "rx": 0.1018,
+    "ry": 0.0901
    }
   },
   {
@@ -397,53 +397,53 @@
    "id": "crown-braids",
    "sex": "female",
    "slot": "scalp",
-   "vertices": 75762,
-   "triangles": 85722,
+   "vertices": 80606,
+   "triangles": 91210,
    "clusters": {
-    "count": 1678,
+    "count": 1789,
     "levels": 10,
     "roots": 1,
-    "finestTriangles": 85722,
-    "rootError": 0.0074
+    "finestTriangles": 91210,
+    "rootError": 0.0077
    },
    "chain": {
     "cell": 0.0042,
     "cells": [
-     58,
-     57,
-     71
+     55,
+     50,
+     65
     ],
     "wellComposedCells": 0,
-    "wrapTriangles": 133500,
+    "wrapTriangles": 101104,
     "baseTriangles": 1100,
-    "baseVertices": 548,
-    "baseError": 0.032,
-    "outward": 0.0114,
-    "inward": 0.032,
+    "baseVertices": 552,
+    "baseError": 0.0236,
+    "outward": 0.0121,
+    "inward": 0.0236,
     "simplifyError": 0,
-    "steps": 543,
+    "steps": 547,
     "coreTriangles": 6,
     "depth": 8,
     "errorRange": [
-     0.032,
-     0.1955
+     0.0236,
+     0.1139
     ],
     "inflateMax": 0,
     "parts": 1,
-    "genus": 2,
-    "rootTriangles": 81,
+    "genus": 0,
+    "rootTriangles": 88,
     "farFirst": 0,
     "farFirstTriangles": 1100,
     "handoffError": 0.011
    },
    "splat": {
     "centre": [
-     0.0007,
-     1.5996,
-     -0.053
+     0.002,
+     1.6044,
+     -0.0375
     ],
-    "rx": 0.1059,
-    "ry": 0.1056
+    "rx": 0.1009,
+    "ry": 0.0905
    }
   },
   {
@@ -451,53 +451,53 @@
    "id": "indigenous-long-f",
    "sex": "female",
    "slot": "scalp",
-   "vertices": 102110,
-   "triangles": 118344,
+   "vertices": 107584,
+   "triangles": 124798,
    "clusters": {
-    "count": 2258,
+    "count": 2376,
     "levels": 11,
     "roots": 1,
-    "finestTriangles": 118344,
-    "rootError": 0.0126
+    "finestTriangles": 124798,
+    "rootError": 0.0112
    },
    "chain": {
     "cell": 0.0042,
     "cells": [
-     83,
-     129,
-     71
+     65,
+     116,
+     70
     ],
     "wellComposedCells": 0,
-    "wrapTriangles": 322844,
+    "wrapTriangles": 248932,
     "baseTriangles": 1100,
-    "baseVertices": 534,
-    "baseError": 0.0384,
-    "outward": 0.0121,
-    "inward": 0.0384,
+    "baseVertices": 542,
+    "baseError": 0.0262,
+    "outward": 0.0107,
+    "inward": 0.0262,
     "simplifyError": 0,
-    "steps": 519,
+    "steps": 536,
     "coreTriangles": 6,
-    "depth": 6,
+    "depth": 8,
     "errorRange": [
-     0.0384,
-     0.2505
+     0.0262,
+     0.2835
     ],
     "inflateMax": 0,
     "parts": 1,
-    "genus": 9,
-    "rootTriangles": 57,
+    "genus": 5,
+    "rootTriangles": 59,
     "farFirst": 0,
     "farFirstTriangles": 1100,
     "handoffError": 0.011
    },
    "splat": {
     "centre": [
-     -0.0078,
-     1.448,
-     -0.0509
+     -0.0056,
+     1.4635,
+     -0.0432
     ],
-    "rx": 0.127,
-    "ry": 0.2587
+    "rx": 0.1069,
+    "ry": 0.2289
    }
   },
   {
@@ -505,50 +505,50 @@
    "id": "moustache",
    "sex": "male",
    "slot": "beard",
-   "vertices": 2990,
-   "triangles": 2530,
+   "vertices": 3190,
+   "triangles": 2610,
    "clusters": {
-    "count": 61,
+    "count": 67,
     "levels": 6,
     "roots": 1,
-    "finestTriangles": 2530,
-    "rootError": 0.002
+    "finestTriangles": 2610,
+    "rootError": 0.0013
    },
    "chain": {
     "cell": 0.002,
     "cells": [
-     54,
-     21,
-     21
+     47,
+     20,
+     24
     ],
     "wellComposedCells": 0,
-    "wrapTriangles": 13172,
+    "wrapTriangles": 12008,
     "baseTriangles": 300,
     "baseVertices": 152,
-    "baseError": 0.0056,
-    "outward": 0.0056,
-    "inward": 0.0043,
+    "baseError": 0.0054,
+    "outward": 0.0054,
+    "inward": 0.0048,
     "simplifyError": 0,
     "steps": 147,
     "coreTriangles": 6,
     "depth": 5,
     "errorRange": [
-     0.0056,
-     0.0598
+     0.0054,
+     0.0354
     ],
     "inflateMax": 0,
     "parts": 1,
     "genus": 0,
-    "rootTriangles": 39,
+    "rootTriangles": 40,
     "farFirst": 0,
     "farFirstTriangles": 300,
     "handoffError": 0.0145
    },
    "splat": {
     "centre": [
-     -0.0002,
-     1.5756,
-     0.0921
+     0.0012,
+     1.5744,
+     0.0881
     ],
     "rx": 0.03,
     "ry": 0.03
@@ -559,36 +559,36 @@
    "id": "iberian-barba",
    "sex": "male",
    "slot": "beard",
-   "vertices": 8132,
-   "triangles": 8079,
+   "vertices": 9883,
+   "triangles": 9137,
    "clusters": {
-    "count": 187,
+    "count": 225,
     "levels": 12,
     "roots": 1,
-    "finestTriangles": 8079,
-    "rootError": 0.0039
+    "finestTriangles": 9137,
+    "rootError": 0.002
    },
    "chain": {
     "cell": 0.0026,
     "cells": [
-     56,
      52,
-     38
+     46,
+     35
     ],
     "wellComposedCells": 0,
-    "wrapTriangles": 60912,
+    "wrapTriangles": 42296,
     "baseTriangles": 480,
     "baseVertices": 238,
-    "baseError": 0.0094,
-    "outward": 0.0065,
-    "inward": 0.0094,
+    "baseError": 0.0075,
+    "outward": 0.0067,
+    "inward": 0.0075,
     "simplifyError": 0,
-    "steps": 229,
+    "steps": 232,
     "coreTriangles": 4,
     "depth": 5,
     "errorRange": [
-     0.0094,
-     0.0594
+     0.0075,
+     0.0856
     ],
     "inflateMax": 0,
     "parts": 1,
@@ -600,12 +600,12 @@
    },
    "splat": {
     "centre": [
-     -0.0004,
-     1.5321,
-     0.0713
+     0.0017,
+     1.5365,
+     0.0693
     ],
-    "rx": 0.0446,
-    "ry": 0.0585
+    "rx": 0.0368,
+    "ry": 0.0519
    }
   },
   {
@@ -613,53 +613,53 @@
    "id": "sea-beard",
    "sex": "male",
    "slot": "beard",
-   "vertices": 13443,
-   "triangles": 14045,
+   "vertices": 16079,
+   "triangles": 15389,
    "clusters": {
-    "count": 305,
+    "count": 353,
     "levels": 12,
     "roots": 1,
-    "finestTriangles": 14045,
-    "rootError": 0.0053
+    "finestTriangles": 15389,
+    "rootError": 0.003
    },
    "chain": {
     "cell": 0.003,
     "cells": [
-     64,
-     68,
-     42
+     59,
+     59,
+     39
     ],
     "wellComposedCells": 0,
-    "wrapTriangles": 90392,
+    "wrapTriangles": 63512,
     "baseTriangles": 560,
-    "baseVertices": 270,
-    "baseError": 0.015,
-    "outward": 0.0084,
-    "inward": 0.015,
+    "baseVertices": 274,
+    "baseError": 0.014,
+    "outward": 0.0086,
+    "inward": 0.014,
     "simplifyError": 0,
     "steps": 265,
-    "coreTriangles": 4,
-    "depth": 6,
+    "coreTriangles": 6,
+    "depth": 5,
     "errorRange": [
-     0.015,
-     0.1195
+     0.014,
+     0.0721
     ],
     "inflateMax": 0,
     "parts": 1,
-    "genus": 6,
-    "rootTriangles": 2,
+    "genus": 4,
+    "rootTriangles": 3,
     "farFirst": 0,
     "farFirstTriangles": 560,
     "handoffError": 0.0145
    },
    "splat": {
     "centre": [
-     0.0024,
-     1.5431,
-     0.0619
+     0.0025,
+     1.5476,
+     0.0571
     ],
-    "rx": 0.057,
-    "ry": 0.0909
+    "rx": 0.0462,
+    "ry": 0.0789
    }
   },
   {
@@ -709,8 +709,8 @@
    "splat": {
     "centre": [
      0,
-     1.648,
-     0.084
+     1.6502,
+     0.0775
     ],
     "rx": 0.044,
     "ry": 0.03
@@ -763,8 +763,8 @@
    "splat": {
     "centre": [
      0,
-     1.5738,
-     0.0808
+     1.5695,
+     0.0766
     ],
     "rx": 0.044,
     "ry": 0.03
