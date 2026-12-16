@@ -6473,8 +6473,9 @@ async function main() {
       }else if(Number.isFinite(anchor.eligibility?.depth)&&anchor.eligibility.depth>=2.5&&anchor.eligibility.depth<40){
         for(const k of SAIL_KEYS)boat[k]=0;
         crew?.order?.(boat,'furl');
+        voyageCtl?.manualSteering?.(true);
         pendingWildAnchorDrop=true;
-        voyageCtl?.showToast?.('⚓ Furling sails to let go anchor as headway drops…',6);
+        voyageCtl?.showToast?.('⚓ Furling canvas & checking headway to let go anchor…',5);
         updateAnchorUI();
       }
     },
@@ -6565,23 +6566,45 @@ async function main() {
         helm?.update?.(performance.now(),true);
       };
     }
-    syncWildAnchorButton=()=>{
+    syncWildAnchorButton=(stepDt=0)=>{
       const anchorBtnEl=document.getElementById('helm-anchor-btn');
       if(!anchorBtnEl||!anchor?.installed)return;
+      const depthM=anchor.eligibility?.depth;
+      const inShallow=!ashore.on&&dockingBoarding.state.mooringPhase!=='moored'&&Number.isFinite(depthM)&&depthM>=2.5&&depthM<40;
       if(pendingWildAnchorDrop){
-        if(anchor.active){
+        const playerRaisedSails=SAIL_KEYS.some(k=>(boat[k]??0)>0.05);
+        if(anchor.active||playerRaisedSails||!inShallow){
           pendingWildAnchorDrop=false;
-        }else if(anchor.eligibility?.allowed){
-          pendingWildAnchorDrop=false;
-          if(anchor.drop(boat,anchorEnvironment)){
+        }else{
+          // Actively douse canvas & back/check headway so wild-coast Furl & Drop completes in ~2.5-3.5 s
+          // instead of stalling 15+ s waiting on sheet walkers or bare-hull coasting.
+          const d=Math.max(0,Math.min(0.1,Number.isFinite(stepDt)?stepDt:0));
+          for(const k of SAIL_KEYS)boat[k]=0;
+          let avgSet=0;
+          if(boat.sailState?.set&&boat.sailState.set.length){
+            for(let i=0;i<boat.sailState.set.length;i++){
+              boat.sailState.set[i]=Math.max(0,boat.sailState.set[i]-d*0.85);
+              avgSet+=boat.sailState.set[i];
+            }
+            avgSet/=boat.sailState.set.length;
+          }
+          if(avgSet<0.35&&d>0){
+            const brake=Math.exp(-d*1.35);
+            boat.surgeVelocity=(boat.surgeVelocity??0)*brake;
+            boat.leewayVelocity=(boat.leewayVelocity??0)*brake;
+          }
+          const spdKts=Math.hypot(boat.surgeVelocity??0,boat.leewayVelocity??0)/KNOT_TO_MPS;
+          if((anchor.eligibility?.allowed||spdKts<=1.45)&&anchor.drop(boat,anchorEnvironment)){
+            pendingWildAnchorDrop=false;
             commandFriendlyFleet(vessels,{type:'crew',id:'drop-anchor'},{anchorEnv:anchorEnvironment});
             sceneAudio.order('drop-anchor',{boat});
             updateAnchorUI();
+            updatePortCallRef?.();
+            helm?.update?.(performance.now(),true);
+            voyageCtl?.showToast?.(`⚓ Anchored in ${Math.round(depthM)} m — ready to send boats ashore!`,6);
           }
         }
       }
-      const depthM=anchor.eligibility?.depth;
-      const inShallow=!ashore.on&&dockingBoarding.state.mooringPhase!=='moored'&&Number.isFinite(depthM)&&depthM>=2.5&&depthM<40;
       if(!anchor.active&&!anchor.eligibility?.allowed&&inShallow){
         const fm=anchor.eligibility?.depthFathoms??(depthM/1.8288);
         const fmTxt=Number.isFinite(fm)?` ${Math.round(fm)}fm`:'';
@@ -6589,7 +6612,7 @@ async function main() {
         anchorBtnEl.disabled=false;
         anchorBtnEl.textContent=pendingWildAnchorDrop?`⚓ Furling…${fmTxt}`:`⚓ Furl & Drop${fmTxt}`;
         anchorBtnEl.title=pendingWildAnchorDrop
-          ?'Furling canvas — anchor will drop as soon as headway eases'
+          ?'Furling canvas & checking headway — anchor will drop in moments'
           :`${depthM.toFixed(0)} m depth (${fm.toFixed(1)} fm) — click to furl sails & drop anchor`;
       }
     };
@@ -10484,7 +10507,7 @@ async function main() {
     instruments.update(now);
     helm.update(now);
     syncBattleQuartersUi?.();
-    syncWildAnchorButton?.();
+    syncWildAnchorButton?.(shipDt);
     if(combatHud){
       const encV=getEncounterVessel();
       const hasCombatTarget=Boolean(!ashore.on&&encV&&!encV.dormantEncounter&&encV.boat?.showProw&&(encV.faction==='enemy'||encV.boat?.faction==='enemy'||encV.boat?.damage?.surrendered||(shipGuns.selectedSide&&Math.hypot((encV.boat.x??0)-boat.x,(encV.boat.z??0)-boat.z)<1200)));
