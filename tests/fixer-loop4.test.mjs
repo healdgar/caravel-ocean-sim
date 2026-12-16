@@ -33,9 +33,12 @@ import {
   HISTORICAL_1550_PORTS,
   OLD_WORLD_SEA_BEARINGS,
   computeColonyGrowthProfile,
+  createCoastalViews,
   estimateLocalClimateProfile,
+  generateProceduralCoastalPack,
   resolveGlobalCoastalRegion,
 } from '../js/coastal-world.js';
+import { terrainSample } from '../js/terrain-model.js';
 import {
   resolveWarpQuery,
   searchLocalPlaces,
@@ -104,6 +107,13 @@ test('D1: crew-continuum WGSL implements #359 compMask contract, age-58 tonsure 
   // Natural auburn pigment applied in both body and strand hair materials
   assert.match(crewMat, /fn crewNaturalHairPigment/);
   assert.match(hairMat, /fn crewNaturalHairPigment/);
+
+  // Bidirectional cross-sex skull height delta (sailor-male 1.7721 m <-> villager-female 1.6898 m = 8.23 cm):
+  // lowers male Short Cropped (type 0) onto female captain crown AND lifts female deckhand hair (types 5..8) onto sailor-male crown.
+  assert.match(hairStand, /let hairMeshIsFemale=scalpType>=5u&&scalpType<=8u/);
+  assert.match(hairStand, /vec3f\(0\.0,-0\.0823,0\.0015\)/);
+  assert.match(hairStand, /vec3f\(0\.0,0\.0823,-0\.0044\)/);
+  assert.match(hairStand, /let scalpFit=select\(crewHairInfo\.counts\.y,0u,bodyFemale&&!hairMeshIsFemale\)/);
 });
 
 // -----------------------------------------------------------------------------
@@ -276,15 +286,28 @@ test('D3: featured Venice preset resolves to a 1550 Mediterranean Tier-4 port in
   const climate = estimateLocalClimateProfile(region.latitude, region.longitude, region);
   assert.equal(climate.forestPackKind, 'temperate', 'Venice must use temperate broadleaf wood, never boreal northern marsh');
   assert.ok(climate.coldestMonthTempC > 2.0, `Venice mild Adriatic winter must stay > 2°C, got ${climate.coldestMonthTempC}`);
+
+  // Venice harbor proximity & authentic shallow Venetian Lagoon bathymetry (never 92 m abyss specks on the horizon!)
+  const pack = generateProceduralCoastalPack('venice', { size: 129, biomeSize: 128, albedoSize: 128, vegetationCandidates: 4000 });
+  const views = createCoastalViews(pack.region, pack.heights, pack.port);
+  const distToPort = Math.hypot(views.coast.x - pack.port.center.x, views.coast.z - pack.port.center.z);
+  const coastDepth = -terrainSample(pack.heights, views.coast.x, views.coast.z, pack.region);
+  assert.ok(distToPort >= 200 && distToPort <= 550, `Venice coast view must sit near the waterfront (200..550 m), got ${distToPort.toFixed(0)} m`);
+  assert.ok(coastDepth >= 5.0 && coastDepth <= 22.0, `Venice coast view must sit in shallow anchorable lagoon water (5..22 m), got ${coastDepth.toFixed(1)} m`);
 });
 
 test('D3: hasForestFullUpgradeHeadroom guards multi-GiB full forest upgrades against JS heap exhaustion', () => {
+  const portugalBytes = 1034.2 * 1024 * 1024;
   const northernBytes = 1486.6 * 1024 * 1024;
-  const tightChrome = { usedJSHeapSize: 480 * 1024 * 1024, jsHeapSizeLimit: 4294 * 1024 * 1024 };
-  assert.equal(hasForestFullUpgradeHeadroom(northernBytes, tightChrome), false, '1.49 GB northern decompression must stay on compact when heap headroom is tight');
-  const spacious = { usedJSHeapSize: 200 * 1024 * 1024, jsHeapSizeLimit: 8192 * 1024 * 1024 };
-  assert.equal(hasForestFullUpgradeHeadroom(northernBytes, spacious), true, 'abundant heap headroom allows full upgrade');
-  assert.equal(hasForestFullUpgradeHeadroom(10 * 1024 * 1024, tightChrome), true, 'small subtropical packs always upgrade');
+  const sabaBytes = 245.4 * 1024 * 1024;
+  const chromeTab = { usedJSHeapSize: 480 * 1024 * 1024, jsHeapSizeLimit: 4294 * 1024 * 1024 };
+  const chromeWarped = { usedJSHeapSize: 1500 * 1024 * 1024, jsHeapSizeLimit: 4294 * 1024 * 1024 };
+  assert.equal(hasForestFullUpgradeHeadroom(portugalBytes, chromeTab), false, '1.03 GB portugal stays compact on 4.3 GB browser tab');
+  assert.equal(hasForestFullUpgradeHeadroom(northernBytes, chromeTab), false, '1.49 GB northern stays compact on 4.3 GB browser tab');
+  assert.equal(hasForestFullUpgradeHeadroom(sabaBytes, chromeTab), true, '245 MB saba fits cleanly on fresh tab');
+  assert.equal(hasForestFullUpgradeHeadroom(sabaBytes, chromeWarped), false, '245 MB saba drops to compact when cumulative heap is elevated');
+  assert.equal(hasForestFullUpgradeHeadroom(northernBytes, null), true, 'absent performance.memory preserves full eligibility');
+  assert.equal(hasForestFullUpgradeHeadroom(10 * 1024 * 1024, chromeWarped), true, 'small subtropical packs always fit');
 });
 
 // -----------------------------------------------------------------------------

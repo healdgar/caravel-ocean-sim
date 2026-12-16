@@ -564,14 +564,19 @@ const MOBILE_FOREST_ROOT_CAPACITY=600000;
 const DESKTOP_FOREST_ROOT_BYTES=256*1024*1024;
 const FOREST_MAX_STOOD_MOBILE=131072;
 const FOREST_MAX_STOOD_DESKTOP=262144;
-// Keeps progressive multi-hundred-MiB/GiB full-atlas decompression from pushing browser JS heap into a 2.5+ GB GC wall
-// across multi-region warps: stays smoothly on the physical 12-species compact continuum tier when headroom is tight.
+// Keeps multi-hundred-MiB/GiB full-atlas decompression from pushing browser JS heap past ~1.8 GB across
+// multi-region warps or saturating GPU cluster traversal: stays smoothly on the physical compact One Continuum
+// tier (same species, wind bones, far-body morphs & octahedral cards) unless headroom is abundant or `?fullContinuum=1`.
 export function hasForestFullUpgradeHeadroom(fullAtlasBytes, memory = typeof performance !== 'undefined' ? performance.memory : null) {
   if (!(fullAtlasBytes > 0)) return true;
+  if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('fullContinuum') === '1') return true;
   const limit = Number(memory?.jsHeapSizeLimit);
   const used = Number(memory?.usedJSHeapSize);
   if (!(limit > 0) || !Number.isFinite(used)) return true;
-  return (used + fullAtlasBytes * 1.45) <= limit * 0.58;
+  if (globalThis.__WATERWORLD_DESKTOP__ === true) {
+    return fullAtlasBytes <= limit * 0.36 && (used + fullAtlasBytes * 1.45) <= limit * 0.65;
+  }
+  return fullAtlasBytes <= limit * 0.18 && (used + fullAtlasBytes * 1.65) <= limit * 0.42;
 }
 // CPU trunk collision grids stay resident only for slabs within reach of the player/camera focus
 // (covering full cannonball ballistics <= 2.5 km + ashore canopy pullback while GPU draws all distant sections).
@@ -651,6 +656,14 @@ export async function selectForestContinuumPlan(device, packManifest, { isMobile
     return {
       initialAssets: compactAssets, fullAssets, compactAssets, hasCompact, progressive: false, fullFits: false,
       fallbackReason: preflight.reason,
+      preflight,
+    };
+  }
+  const fullBytes = preflight.manifest?.atlas?.bytes ?? 0;
+  if (!hasForestFullUpgradeHeadroom(fullBytes)) {
+    return {
+      initialAssets: compactAssets, fullAssets, compactAssets, hasCompact, progressive: false, fullFits: true,
+      fallbackReason: 'js-heap-headroom',
       preflight,
     };
   }

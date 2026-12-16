@@ -1894,7 +1894,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   // reveals the harbor, ships, terrain and city immediately while trees stream in cleanly behind it.
   let forestPack=null,grovePack=null,forest=null;
   const streamMaxRoots=isMobile?22000:112000;
-  const rootCapacity=forestRootCapacity(device);
+  const rootCapacity=Math.min(forestRootCapacity(device),isMobile?220000:650000);
   const forestStrikeKey=activeRegion.id??`${activeRegion.latitude},${activeRegion.longitude}`;
   const forestHeld=pack=>({roots:pack?.manifest?.rootCount??0,groveRoots:pack?.groveRoots??0,sections:pack?.sectionsResident??0,released:pack?.sectionsReleased??0});
   const forestStats={loaded:false,mode:canopyMode,error:forestFailure,groves:{loaded:false,error:groveFailure},coverage:null};
@@ -3406,7 +3406,8 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     return true;
   }
   refreshBoardFabricFn=refreshBoardFabric;
-  return {
+  let onTerrainPageHide=null;
+  const terrainApi={
     waterGroup:(pipe,groupIndex=2)=>coastalField.waterGroup(pipe,groupIndex),
     get turbidityScale(){return Math.min(2.0,coastalTurbidityScale(activeRegion.latitude??0,activeRegion.coastalArchetype)+(activeGeology().coastalTurbidityBoost??0));},
     get cdom(){return Math.max(0,Math.min(1.45,coastalCdom(activeRegion.latitude??0,activeRegion.coastalArchetype)+(activeGeology().coastalCdomBoost??0)));},
@@ -3811,7 +3812,9 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     },
     dispose(){
       // Real-terrain upgrades and streamed sections can still arrive after this.
+      if(terrainDisposed)return;
       terrainDisposed=true;
+      if(typeof window!=='undefined'&&onTerrainPageHide)window.removeEventListener('pagehide',onTerrainPageHide);
       disposeAbort.abort();
       continuumHiZReset?.(device);
       if(treeRebuildTimer!==null){clearTimeout(treeRebuildTimer);treeRebuildTimer=null;}
@@ -3841,11 +3844,19 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       forest?.destroy?.();forest=null;
       forestPack?.releaseSurfaces?.();forestPack=null;
       grovePack=null;meadowTrees=null;
-      if(proceduralPack){proceduralPack._cachedForestPlanted=null;proceduralPack._cachedForestGrove=null;}
+      if(proceduralPack){
+        proceduralPack._cachedForestPlanted=null;
+        proceduralPack._cachedForestGrove=null;
+        proceduralPack.heights=null;
+        proceduralPack.rawHeights=null;
+        proceduralPack.biome=null;
+        proceduralPack.beaches=null;
+        proceduralPack.vegetation=null;
+      }
       if(upgradedPack){upgradedPack._cachedForestPlanted=null;upgradedPack._cachedForestGrove=null;upgradedPack=null;}
       groundPatches=[];groundResident.clear();
       boulderBlockCacheCity=null;boulderBlockCacheFn=null;
-      trimTerrariumTileCache(16);
+      trimTerrariumTileCache(0);
       if(ownsLandShadows)activeLandShadows.destroy();
     },
     updatePortDamage(now=0){
@@ -4063,4 +4074,9 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     },
     setSSRResources,
   };
+  if(typeof window!=='undefined'&&typeof window.addEventListener==='function'){
+    onTerrainPageHide=()=>{terrainApi.dispose();};
+    window.addEventListener('pagehide',onTerrainPageHide,{once:true});
+  }
+  return terrainApi;
 }

@@ -2174,12 +2174,15 @@ export function synthesizeCoastalTerrain(regionSpec = 'cartagena') {
       let h;
       if (signedShore <= 0) {
         const offshoreDist = -signedShore;
+        const isShallowLagoon = region.id === 'venice';
         const nearShoreSlope = isIsland
           ? 0.085 * bayShelter + 0.145 * (1 - bayShelter)
           : 0.052 * bayShelter + 0.075 * (1 - bayShelter);
         const deepShelf = Math.max(0, offshoreDist - (isIsland ? 55 : 95)) * (isIsland ? 0.135 : 0.085);
-        const baseDepth = -Math.min(120, offshoreDist * nearShoreSlope + deepShelf);
-        const channelDepth = -Math.min(28, 14.5 + offshoreDist * 0.025) * inChannel * coastalSmoothstep(-32, -135, signedShore);
+        const baseDepth = isShallowLagoon
+          ? -Math.min(26, 2.8 + offshoreDist * 0.022 + Math.max(0, offshoreDist - 900) * 0.024)
+          : -Math.min(120, offshoreDist * nearShoreSlope + deepShelf);
+        const channelDepth = -Math.min(isShallowLagoon ? 18 : 28, (isShallowLagoon ? 9.5 : 14.5) + offshoreDist * 0.02) * inChannel * coastalSmoothstep(-32, -135, signedShore);
         h = Math.max(-120, Math.min(baseDepth, channelDepth));
       } else if (isIsland) {
         // Steep volcanic island cone (Saba / Mount Scenery archetype):
@@ -6031,8 +6034,11 @@ export function createCoastalViews(regionSpec, heights, portPlacement = null) {
     ),
     0.44
   );
+  const coastOffshoreM = region.id === 'venice'
+    ? Math.max(180, 320 * viewScale)
+    : Math.max(240, 780 * viewScale);
   const rawCoast = clampResident(
-    worldFromCoastalFrame(region, shoreAlong, shoreInland - Math.max(240, 780 * viewScale)),
+    worldFromCoastalFrame(region, shoreAlong, shoreInland - coastOffshoreM),
     0.43
   );
   const rawHarbor = clampResident(
@@ -6059,8 +6065,10 @@ export function createCoastalViews(regionSpec, heights, portPlacement = null) {
       terrainSample(heights, wx - 32, wz, region) <= minH &&
       terrainSample(heights, wx, wz + 32, region) <= minH &&
       terrainSample(heights, wx, wz - 32, region) <= minH;
-    if (inGrid && isClearAt(pos.x, pos.z, -8.5)) return pos;
-    for (const targetDepth of [-10.0, -5.5, -3.6]) {
+    const isLagoon = region.id === 'venice';
+    if (inGrid && isClearAt(pos.x, pos.z, isLagoon ? -5.0 : -8.5)) return pos;
+    const depthTargets = isLagoon ? [-6.5, -4.5, -10.0, -3.6] : [-10.0, -5.5, -3.6];
+    for (const targetDepth of depthTargets) {
       let bestX = pos.x, bestZ = pos.z, bestDist2 = Infinity;
       for (let j = 4; j < n - 4; j += 2) {
         const wz = region.z + (j / (n - 1) - 0.5) * span;
@@ -7914,8 +7922,13 @@ export async function upgradeProceduralPackWithRealDEM(
           heights[k] = Math.min(895, hVal);
         } else {
           const shoreDistance = Math.max(0, distLand[k] - step * 0.5);
-          const deepDrop = Math.max(0, shoreDistance - 28) * 0.14;
-          const authoredDepth = Math.min(120, 2 + 0.15 * shoreDistance + deepDrop);
+          // Sheltered shallow lagoons (e.g. Venice's Bacino di San Marco) hold authentic 6-18 m anchorable water
+          // off the quays rather than plunging into a 100 m volcanic drop-off.
+          const isShallowLagoon = region.id === 'venice';
+          const deepDrop = isShallowLagoon ? Math.max(0, shoreDistance - 900) * 0.025 : Math.max(0, shoreDistance - 28) * 0.14;
+          const authoredDepth = isShallowLagoon
+            ? Math.min(28, 3.6 + 0.024 * shoreDistance + deepDrop)
+            : Math.min(120, 2 + 0.15 * shoreDistance + deepDrop);
           heights[k] = Math.max(-120, demH < -2 ? Math.min(demH, -authoredDepth) : -authoredDepth);
         }
       }
@@ -8130,8 +8143,11 @@ function create1550TerritoryBuilder(basePack, options = {}) {
             : 0.3;
           const reefBench = 0.68 + 0.32 * (1 - turquoise * 0.55);
           const shoreDistance = Math.max(0, shoreDist1550.distLand[k] - step * 0.5);
-          const deepDrop = Math.max(0, shoreDistance - 28) * 0.14;
-          const authoredDepth = Math.min(120, 1.8 + 0.145 * shoreDistance * reefBench + deepDrop);
+          const isShallowLagoon = region.id === 'venice';
+          const deepDrop = isShallowLagoon ? Math.max(0, shoreDistance - 900) * 0.025 : Math.max(0, shoreDistance - 28) * 0.14;
+          const authoredDepth = isShallowLagoon
+            ? Math.min(28, 3.6 + 0.024 * shoreDistance + deepDrop)
+            : Math.min(120, 1.8 + 0.145 * shoreDistance * reefBench + deepDrop);
           heights1550[k] = Math.max(-120, demH < -2.5 ? Math.min(demH, -authoredDepth) : -authoredDepth);
         }
       }

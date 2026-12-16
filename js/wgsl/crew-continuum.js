@@ -2270,7 +2270,9 @@ fn crewHairHash(v:u32)->u32 {
   let m2=skinnedPoses[at+1u+9u*3u+2u];
   skinnedPoses[at]=vec4f(skinnedPoses[at].xy,crewStrideSway(at));
 
-  let female=crewHairInfo.scalpShift.w>0.5||(actor.skin.w>0.5&&actor.skin.w<1.5);
+  let bodyFemale=crewHairInfo.scalpShift.w>0.5;
+  let actorFemale=actor.skin.w>0.5&&actor.skin.w<1.5;
+  let female=bodyFemale||actorFemale;
   let indigenous=actor.face.w>1.5;
   let hasComp=actor.face.w<0.0;
   let compMask=select(0u,u32((-actor.face.w)*0.5),hasComp);
@@ -2348,7 +2350,16 @@ fn crewHairHash(v:u32)->u32 {
   }
 
   let scale=rec.place.w;
-  let ds=crewHairInfo.scalpShift.xyz;
+  // Cross-sex reference skull delta (sailor-male crown 1.7721 m vs villager-female crown 1.6898 m -> 8.23 cm):
+  //   - Female body wearing a male scalp mesh (e.g. captain-female Short Cropped type 0) lowers -8.23 cm flush onto crown.
+  //   - Male body hosting a female deckhand wearing female hair (types 5..8 on sailor-male) lifts +8.23 cm onto crown.
+  let hairMeshIsFemale=scalpType>=5u&&scalpType<=8u;
+  let crossSexDelta=select(
+    select(vec3f(0.0),vec3f(0.0,0.0823,-0.0044),!bodyFemale&&hairMeshIsFemale),
+    vec3f(0.0,-0.0823,0.0015),
+    bodyFemale&&!hairMeshIsFemale
+  );
+  let ds=crewHairInfo.scalpShift.xyz+crossSexDelta;
   let db=crewHairInfo.beardShift.xyz;
   let scalpDelta=vec3f(dot(m0.xyz,ds),dot(m1.xyz,ds),dot(m2.xyz,ds))*scale;
   let beardDelta=vec3f(dot(m0.xyz,db),dot(m1.xyz,db),dot(m2.xyz,db))*scale;
@@ -2358,7 +2369,7 @@ fn crewHairHash(v:u32)->u32 {
   let bFlags=select(baseFlags|beardType,baseFlags|CONTINUUM_GONE,beardGone);
   // Clear bodyInset (bit 17), preserve HUMAN_GENOME_PHENO_BIT (bit 18), and set HUMAN_MORPH_HAIR_STRAND_BIT (bit 19).
   let cleanW=(rec.spare.w&(~(1u<<17u)))|(1u<<19u);
-  let scalpFit=crewHairInfo.counts.y;
+  let scalpFit=select(crewHairInfo.counts.y,0u,bodyFemale&&!hairMeshIsFemale);
   let beardFit=crewHairInfo.counts.z;
   hairRecords[person*2u]=ContinuumRecord(vec4f(rec.place.xyz+scalpDelta,scale),rec.turn,vec4u(sFlags,at,identity*2u,reachWord),vec4u(slot,select(scalpType,scalpFit,scalpFit!=0u),rec.spare.z,cleanW));
   hairRecords[person*2u+1u]=ContinuumRecord(vec4f(rec.place.xyz+beardDelta,scale),rec.turn,vec4u(bFlags,at,identity*2u+1u,reachWord),vec4u(slot,select(beardType,beardFit,beardFit!=0u),rec.spare.z,cleanW));
