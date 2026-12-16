@@ -136,7 +136,10 @@ fn vesselShadow(world:vec3f,normal:vec3f)->vec3f {
   // penumbra, so they skip the blocker search and take the four taps a tent of fixed width needs, of
   // the solid map and the canvas's, as a ship's own map does. A ship's own map keeps the full filter.
   let isLand=SH.texel.z>0.5;
-  let facing=select(-1.0,1.0,dot(normal,SH.sun.xyz)>=0.0);
+  let nl=dot(normal,SH.sun.xyz);
+  // Keep normal-offset bias outward past the grazing terminator (nl >= -0.12) so curved surfaces never flip
+  // discontinuously into self-shadow striping right at dot(n, sun) == 0.
+  let facing=select(-1.0,1.0,nl>=-0.12);
   let landTex=max(SH.texel.x,0.08);
   let offset=normal*facing*select(0.008,landTex*0.35,isLand)+SH.sun.xyz*select(0.006,landTex*0.25,isLand);
   let p=SH.lightView*vec4f(world-SH.origin.xyz+offset,1.0);
@@ -165,8 +168,7 @@ fn vesselShadow(world:vec3f,normal:vec3f)->vec3f {
   let span=SH.texel.xy*vec2f(dim);
   let right=vec3f(SH.lightView[0].x,SH.lightView[1].x,SH.lightView[2].x)*span.x*0.5;
   let up=vec3f(SH.lightView[0].y,SH.lightView[1].y,SH.lightView[2].y)*span.y*0.5;
-  let nl=dot(normal,SH.sun.xyz);
-  let denominator=select(-1.0,1.0,nl>=0.0)*max(abs(nl),0.1)*SH.sun.w;
+  let denominator=facing*max(abs(nl),0.14)*SH.sun.w;
   let slope=vec2f(dot(normal,right),-dot(normal,up))*span/denominator;
   var result=vec3f(0);
   let invDim=1.0/vec2f(dim);
@@ -242,7 +244,8 @@ fn waterVesselShadow(world:vec3f,normal:vec3f,view:vec3f,variance:f32)->vec3f {
 fn vesselClothShadow(world:vec3f,normal:vec3f,clothSlack:f32)->vec3f {
   if(SH.origin.w<0.5){return vec3f(1);}
   let isLand=SH.texel.z>0.5;
-  let facing=select(-1.0,1.0,dot(normal,SH.sun.xyz)>=0.0);
+  let nl=dot(normal,SH.sun.xyz);
+  let facing=select(-1.0,1.0,nl>=-0.12);
   let landTex=max(SH.texel.x,0.08);
   let offset=normal*facing*select(0.012,landTex*0.35,isLand)+SH.sun.xyz*select(0.008,landTex*0.25,isLand);
   let p=SH.lightView*vec4f(world-SH.origin.xyz+offset,1.0);
@@ -273,8 +276,7 @@ fn vesselClothShadow(world:vec3f,normal:vec3f,clothSlack:f32)->vec3f {
   let span=SH.texel.xy*vec2f(dim);
   let right=vec3f(SH.lightView[0].x,SH.lightView[1].x,SH.lightView[2].x)*span.x*0.5;
   let up=vec3f(SH.lightView[0].y,SH.lightView[1].y,SH.lightView[2].y)*span.y*0.5;
-  let nl=dot(normal,SH.sun.xyz);
-  let denominator=select(-1.0,1.0,nl>=0.0)*max(abs(nl),0.1)*SH.sun.w;
+  let denominator=facing*max(abs(nl),0.14)*SH.sun.w;
   let slope=vec2f(dot(normal,right),-dot(normal,up))*span/denominator;
   var result=vec3f(0);
   let invDim=1.0/vec2f(dim);

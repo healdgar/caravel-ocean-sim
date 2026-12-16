@@ -97,7 +97,7 @@ import { createVoyageController } from './voyage/voyage-controller.js';
 import { createChartDrawer, rhumbBearing, rhumbDistanceNm } from './voyage/chart-drawer.js';
 import { islandCoordinates } from './terrain-model.js';
 import { greatCircleKm } from './voyage/ocean-climate.js';
-import { createGPUProfiler, createFrameStages } from './profiler.js';
+import { createGPUProfiler, createFrameStages, formatProfilerCopyReport } from './profiler.js';
 import { createWorldDebugUI } from './debug-world.js';
 import { deepSeaColour, coastalCdom, seaSubsurfaceColour } from './sea-colour.js';
 import { measureIsolatedGPUStage } from './gpu-benchmark.js';
@@ -934,7 +934,7 @@ async function main() {
   let fortSoldiers=null,mateSoldiers=null,townsfolk=null,boardArmies=null;
   window.oceanTownsfolk=null;
   window.oceanArmies=null;
-  const props=createProps({device,frameUBO,transView,skyView,sampClamp,envCubeView,sunVisBuf,shadows:landShadows,shader,format:HDR,samples:MSAA,waterOptics,isMobile});
+  const props=createProps({device,frameUBO,transView,skyView,sampClamp,envCubeView,sunVisBuf,shadows:landShadows,playerShadows:shadows,shader,format:HDR,samples:MSAA,waterOptics,isMobile});
   window.oceanProps=props;
   // Launch shore garrison, shore party (mate + captain), townsfolk, and standing armies concurrently in the background so they don't
   // stall Frame 0 serially while their 34 MiB soldier/villager atlases stream in.
@@ -1578,7 +1578,57 @@ async function main() {
   const performancePanel=document.createElement('section');performancePanel.id='performance-panel';
   performancePanel.hidden=qs.get('profile')!=='1'||matchMedia('(max-width:900px), (pointer:coarse)').matches;
   performancePanel.setAttribute('aria-labelledby','performance-title');
-  performancePanel.innerHTML='<div class="panel-header"><strong id="performance-title">Performance</strong></div><div class="panel-body"></div>';
+  performancePanel.innerHTML='<div class="panel-header"><strong id="performance-title">Performance</strong><div class="panel-header-actions" style="display:flex;align-items:center;gap:6px;margin-left:auto;"></div></div><div class="panel-body"></div>';
+  const copyStatsButton=document.createElement('button');
+  copyStatsButton.type='button';
+  copyStatsButton.id='performance-copy-stats';
+  copyStatsButton.textContent='Copy stats';
+  copyStatsButton.title='Copy performance, triangle census, GPU pass timings, and scene context to clipboard';
+  copyStatsButton.style.cssText='padding:3px 8px;font:11px/1.25 system-ui,sans-serif;border-radius:5px;border:1px solid rgba(255,255,255,0.22);background:rgba(255,255,255,0.08);color:#eef4f8;cursor:pointer;';
+  let copyStatsTimer=0;
+  const buildPerformanceStatsReport=()=>{
+    const bInfo=window.__WATERWORLD_BUILD_INFO__??getWaterworldBuild();
+    const bLabel=bInfo?formatBuildLabel(bInfo):(document.getElementById('debug-build-banner')?.textContent?.trim()??'');
+    const regId=terrain?.region?.id??P.region??'open-sea';
+    const modeStr=ashore?.on?'ashore':(cameraMode??'boat');
+    const wxStr=`rain=${(weather?.intensity??P.rain??0).toFixed(2)} clouds=${(P.clouds??0).toFixed(2)} wind=${(P.windSpeed??0).toFixed(1)}m/s`;
+    return formatProfilerCopyReport({
+      build:bLabel,
+      url:typeof location!=='undefined'?location.href:'',
+      adapter:adapter?.info??null,
+      userAgent:typeof navigator!=='undefined'?navigator.userAgent:'',
+      scene:{region:regId,mode:modeStr,ship:boat?.modelId??'nina',camPos:[cam?.x??0,cam?.y??0,cam?.z??0],weather:wxStr,msaa:MSAA},
+      summary:profileSummary,
+      gpuText:profiler.text(),
+      gpuSnapshot:profiler.snapshot(),
+      stageText:stageMeasureResult?.textContent??'',
+      bloomText:bloomMeasureResult?.textContent??'',
+      neuralText:neuralMeasureResult?.textContent??'',
+    });
+  };
+  const copyTextWithFallback=async(text)=>{
+    try{
+      if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(text);return true;}
+    }catch{/* fall through to textarea fallback */}
+    try{
+      const ta=document.createElement('textarea');
+      ta.value=text;ta.setAttribute('readonly','');
+      ta.style.cssText='position:fixed;left:-9999px;top:0;opacity:0;';
+      document.body.append(ta);ta.select();
+      const ok=document.execCommand('copy');
+      ta.remove();
+      return ok;
+    }catch{return false;}
+  };
+  copyStatsButton.addEventListener('click',async()=>{
+    const report=buildPerformanceStatsReport();
+    window.__WATERWORLD_LAST_STATS_REPORT__=report;
+    const ok=await copyTextWithFallback(report);
+    clearTimeout(copyStatsTimer);
+    copyStatsButton.textContent=ok?'Copied!':'Copy failed';
+    copyStatsTimer=setTimeout(()=>{copyStatsButton.textContent='Copy stats';},1800);
+  });
+  performancePanel.querySelector('.panel-header-actions').append(copyStatsButton);
   const profileDetails=document.createElement('details');profileDetails.id='gpu-profile';profileDetails.open=true;
   const profileToggle=document.createElement('summary');profileToggle.textContent='GPU pass timing';
   const deepTraceRow=document.createElement('label');deepTraceRow.style.cssText='display:flex;align-items:center;gap:6px;padding:4px 8px;font:11px/1.3 system-ui,sans-serif;cursor:pointer;';
@@ -6046,7 +6096,8 @@ async function main() {
   performanceButton.setAttribute('aria-pressed',String(!performancePanel.hidden));performanceButton.setAttribute('aria-expanded',String(!performancePanel.hidden));
   performanceButton.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 3v18h18M7 16v-4m5 4V7m5 9v-7"/></svg>';
   const performanceClose=controlIcon(document.createElement('button'),'close','Hide performance stats');
-  performanceClose.onclick=()=>{setPerformanceOpen(false);performanceButton.focus();};performancePanel.querySelector('.panel-header').append(performanceClose);
+  performanceClose.onclick=()=>{setPerformanceOpen(false);performanceButton.focus();};
+  (performancePanel.querySelector('.panel-header-actions')??performancePanel.querySelector('.panel-header')).append(performanceClose);
   performanceButton.onclick=()=>{
     const open=performancePanel.hidden;
     if(open){setPanelOpen(false);setCaptainOpen(false);setBoatOpen(false);setCameraOpen(false);setShareOpen(false);landfallUI.close();warpUI?.close?.();if(document.pointerLockElement)document.exitPointerLock();}
@@ -11100,8 +11151,9 @@ async function main() {
     terrainCamera.forward=frameF.subarray(28,31);
     terrainCamera.playerX=ashore.on?ashore.x:boat.x;terrainCamera.playerZ=ashore.on?ashore.z:boat.z;
     terrainCamera.onFoot=ashore.on;terrainCamera.hulls=treeHulls(frameF[16],frameF[18]);
+    let camGroundY=0;
     if(terrain){
-      const camGroundY=terrain.groundSample(terrainCamera.x,terrainCamera.z);
+      camGroundY=terrain.groundSample(terrainCamera.x,terrainCamera.z);
       const camGroundDist=Math.max(0,terrainCamera.y-Math.max(0,Number.isFinite(camGroundY)?camGroundY:0));
       const landShadowRadius=Math.min(340,165+camGroundDist*0.9);
       const landShadowSun=frameF.subarray(frameF[115]>0.5?96:32,frameF[115]>0.5?99:35);
@@ -11231,9 +11283,23 @@ async function main() {
     const drawProw=vessels.some(v=>v.boat.showProw);
     const gunVolumes=Boolean(gunEffects?.volumesActive);
     mainPass.colorAttachments[0].resolveTarget=hdrView;
-    for(const [i,v] of vessels.entries())if((!v.bakedWreck||skyChanged)&&!v.dormantEncounter)v.shadows.encode(enc,profiler,vesselHasVisibleCrew(v)?v.crew?.drawShadow:null,i?v.id+' ':'');
+    for(const [i,v] of vessels.entries())if((!v.bakedWreck||skyChanged)&&!v.dormantEncounter){
+      const crewShadow=vesselHasVisibleCrew(v)?v.crew?.drawShadow:null;
+      const extraSolid=i===0
+        ? (pass=>{crewShadow?.(pass);props?.drawPlayerVesselCargoShadow?.(pass);})
+        : crewShadow;
+      v.shadows.encode(enc,profiler,extraSolid,i?v.id+' ':'');
+    }
     seaShadows.encode(enc,i=>{const v=vessels[i];return (!v.bakedWreck||skyChanged)&&!v.dormantEncounter&&v.shadows.data[19]>0;});
     frameStages.mark('GPU commands');
+    weatherRenderer?.encodeShelter?.(enc,{
+      terrainCamera,
+      groundY:camGroundY,
+      worldOffset:tWoFrame,
+      landShadows,
+      terrain,
+      active:(weather?.intensity??0)>0.005,
+    });
     if(terrain){
       landShadows.encode(enc,profiler,pass=>{
         terrain.drawShadow(pass,terrainCamera,frameF);

@@ -18,6 +18,8 @@ export const VESSEL_CARGO_SLOT_FLOATS = 8;  // localPos+scale(4), localYaw+propT
 //   2 = trade cargo (visible when hull.cargoMeta.x >= threshold; type adapts to live commodity mask)
 export const VESSEL_CARGO_CAT = Object.freeze({ FITTING: 0, PROVISION: 1, CARGO: 2 });
 
+export const VESSEL_CARGO_GPU_RECORD_FLAG = 0x80000000;
+
 export function vesselCargoPlaceWGSL({ propIds }) {
   const barrelId = propIds['oak-barrel'] >>> 0;
   const crateId = propIds['cargo-crate'] >>> 0;
@@ -27,9 +29,13 @@ export function vesselCargoPlaceWGSL({ propIds }) {
   return CONTINUUM_RECORD_WGSL + /* wgsl */`
 struct VesselCargoParams {
   slotCount: u32,
+  slotOffset: u32,
+  _pad0: u32,
+  _pad1: u32,
   worldOffX: f32,
   worldOffZ: f32,
-  _pad: u32,
+  tradeOffX: f32,
+  tradeOffZ: f32,
 };
 
 struct VesselCargoHull {
@@ -38,7 +44,7 @@ struct VesselCargoHull {
   scaleProv: vec4f,    // xyz: design-to-metre scale, w: provisionFill in [0, 1]
   cargoFill: f32,      // cargoFill in [0, 1]
   cargoMask: u32,      // 4-bit commodity class mask (native u32)
-  flags: u32,          // reserved flags (native u32)
+  flags: u32,          // bit 31 = read live GPU wave pose from tradeRecords[flags & 0x7fffffffu]
   hullSeed: u32,       // deterministic per-hull seed (native u32)
 };
 
@@ -54,6 +60,7 @@ struct VesselCargoSlot {
 @group(0) @binding(1) var<storage, read> hulls: array<VesselCargoHull>;
 @group(0) @binding(2) var<storage, read> slots: array<VesselCargoSlot>;
 @group(0) @binding(3) var<storage, read_write> records: array<ContinuumRecord>;
+@group(0) @binding(4) var<storage, read> tradeRecords: array<ContinuumRecord>;
 
 fn vcQuatRotate(q: vec4f, v: vec3f) -> vec3f {
   let t = 2.0 * cross(q.xyz, v);
@@ -92,8 +99,10 @@ fn vcSelectCargoProp(defaultType: u32, mask: u32, slotIdx: u32) -> u32 {
 
 @compute @workgroup_size(64)
 fn vesselCargoPlace(@builtin(global_invocation_id) gid: vec3u) {
-  let i = gid.x;
-  if (i >= params.slotCount) { return; }
+  let outIdx = gid.x;
+  if (outIdx >= params.slotCount) { return; }
+  let i = params.slotOffset + outIdx;
+  if (i >= arrayLength(&slots)) { return; }
   let s = slots[i];
   let packed = s.packedMeta;
   let hullIdx = packed & 0xffu;
@@ -122,12 +131,27 @@ fn vesselCargoPlace(@builtin(global_invocation_id) gid: vec3u) {
   var turn = vec4f(0.0, 0.0, 0.0, 1.0);
   var flags = CONTINUUM_SEA | CONTINUUM_GONE;
   if (visible) {
+    // Pull live GPU wave-hydrostatic heave, orbital surge/sway, broaching yaw, pitch, and roll directly
+    // from tradeVessels' ContinuumRecord buffer so deck/hold cargo rolls 1:1 with every rolling ship!
+    var hullOrigin = h.originActive.xyz;
+    var hullQuat = h.quat;
+    if ((h.flags & 0x80000000u) != 0u) {
+      let tvSlot = h.flags & 0x7fffffffu;
+      if (tvSlot < arrayLength(&tradeRecords)) {
+        let tvRec = tradeRecords[tvSlot];
+        let tq = tvRec.turn;
+        if (dot(tq, tq) > 1e-6) {
+          hullOrigin = vec3f(tvRec.place.x + params.tradeOffX, tvRec.place.y, tvRec.place.z + params.tradeOffZ);
+          hullQuat = normalize(tq);
+        }
+      }
+    }
     let pLocal = s.localPosScale.xyz * h.scaleProv.xyz;
-    let worldPos = h.originActive.xyz + vcQuatRotate(h.quat, pLocal);
+    let worldPos = hullOrigin + vcQuatRotate(hullQuat, pLocal);
     pos = vec3f(worldPos.x - params.worldOffX, worldPos.y, worldPos.z - params.worldOffZ);
     let halfYaw = 0.5 * s.localYaw;
     let qLocal = vec4f(0.0, sin(halfYaw), 0.0, cos(halfYaw));
-    turn = normalize(vcQuatMul(h.quat, qLocal));
+    turn = normalize(vcQuatMul(hullQuat, qLocal));
     // Keep player vessel (hullIdx == 0) sharp under the scene triangle budget.
     flags = CONTINUUM_SEA | select(0u, CONTINUUM_IMPORTANT_FLAG, hullIdx == 0u);
   }
@@ -136,8 +160,9 @@ fn vesselCargoPlace(@builtin(global_invocation_id) gid: vec3u) {
   rec.place = vec4f(pos, max(0.05, s.localPosScale.w));
   rec.turn = turn;
   rec.tag = vec4u((propType & 0xffffu) | (${CONTINUUM_KIND.RIGID}u << CONTINUUM_KIND_SHIFT) | flags, 0u, (i + 8192u) ^ h.hullSeed, 0u);
-  rec.spare = vec4u(hullIdx, cat, variant, 0u);
-  records[i] = rec;
+  // Keep spare.x == 0u so propContinuumVarying's hot-shot glow channel is strictly zero on all cargo props.
+  rec.spare = vec4u(0u, hullIdx, cat, variant);
+  records[outIdx] = rec;
 }
 `;
 }

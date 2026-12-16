@@ -364,6 +364,7 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32,effSpeed:f32)->f32 {
   let engageXZ=crowd.engage.yz-crowd.worldOffset.xy;
   // latM: where they are aside of their way, as fate.lane keeps it (metres toward the way's right hand).
   var metres=fate.along;var going=fate.going;var latM=fate.lane;var walked=0.0;var ran=0.0;var stopped=false;var hidden=false;
+  var sidestepSpeed=0.0;
   var mountPosApplied=false;var bodyHeading=0.0;var useBodyHeading=false;
   var spot:TownSpot;
   if(fate.mode==ABOUT){
@@ -665,36 +666,51 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32,effSpeed:f32)->f32 {
           let fwd=dot(dXZ,facing0);
           let lat=dot(dXZ,right0);
           if(!isStat&&gap<minCloseGap&&fwd>-0.5&&fwd<1.8){minCloseGap=gap;closeLat=lat;}
-          let lookGap=select(select(1.45,2.2,isCap||isMount),2.8,isStat||isVeh);
-          let backDist=select(-1.2,-2.4,isStat||isVeh);
-          if(fwd>backDist&&fwd<5.5&&gap<lookGap){
+          let lookGap=select(select(select(1.35,0.85,isCap),2.0,isMount),2.8,isStat||isVeh);
+          let maxFwdLook=select(5.5,2.45,isCap);
+          let backDist=select(select(-1.1,-0.35,isCap),-2.4,isStat||isVeh);
+          let capOnPath=!isCap||(!stopped&&abs(lat)<(rSelf+ob.pos.w)*1.45);
+          if(capOnPath&&fwd>backDist&&fwd<maxFwdLook&&gap<lookGap){
             if(isStat){sawStatic=true;}
             let prox=1.0-clamp(max(gap,0.0)/lookGap,0.0,1.0);
-            let sideSign=select(select(-1.0,1.0,lat<0.0),tieBias,abs(lat)<0.24);
-            let clearNeed=max(0.0,(rSelf+ob.pos.w+select(0.42,0.95,isStat||isVeh))-abs(lat));
-            steerRightM+=sideSign*(0.42+clearNeed)*prox*select(0.95,1.80,isStat||isCap||isVeh||isMount);
+            // Commit stably to one side when passing the captain (right-hand default near centerline,
+            // holding current side past 0.14 m so sideSign never flips mid-pass and causes a blink/twitch).
+            let capSide=select(1.0,select(-1.0,1.0,lat<0.0),abs(lat)>0.14);
+            let sideSign=select(select(select(-1.0,1.0,lat<0.0),tieBias,abs(lat)<0.24),capSide,isCap);
+            let clearMargin=select(select(0.42,0.22,isCap),0.95,isStat||isVeh);
+            let clearNeed=max(0.0,(rSelf+ob.pos.w+clearMargin)-abs(lat));
+            let weight=select(select(0.95,0.75*prox,isCap),1.80,isStat||isVeh||isMount);
+            steerRightM+=sideSign*(select(0.42,0.18,isCap)+clearNeed)*prox*weight;
           }
-          if(!stopped&&fwd>0.05&&gap<select(0.65,1.10,isVeh||isMount||isCap)&&abs(lat)<(rSelf+ob.pos.w)*0.95){
-            let qCap=clamp(gap/select(0.65,1.10,isVeh||isMount||isCap),0.0,1.0);
+          let stopGap=select(select(0.65,0.32,isCap),1.10,isVeh||isMount);
+          if(!stopped&&fwd>0.05&&gap<stopGap&&abs(lat)<(rSelf+ob.pos.w)*select(0.95,0.82,isCap)){
+            let qCap=clamp(gap/stopGap,0.0,1.0);
             moveFrac=min(moveFrac,qCap);
-            if(isStat||isCap||isVeh){solidBlocked=true;}
+            if(isStat||isVeh){solidBlocked=true;}
             else if(isMount){mountBlocked=true;}
           }
           if(pen>0.0){
             if(isStat){sawStatic=true;}
-            if(isStat||isCap||isVeh){solidBlocked=true;}
+            if(isStat||isVeh){solidBlocked=true;}
             else if(isMount){mountBlocked=true;}
             let latPush=dot(sep,right0);
             let fwdPush=dot(sep,facing0);
-            let pSign=select(sign(latPush),select(select(-1.0,1.0,lat<0.0),tieBias,abs(lat)<0.22),abs(latPush)<0.22);
-            pushRightM+=pSign*(pen+select(0.02,0.06,isStat))*select(0.75,0.95,isStat||isVeh);
-            if(fwdPush<-0.18&&(!isMount||!oStopped)){pushFwdM-=pen*0.50;moveFrac=min(moveFrac,0.06);}
-            else if(fwdPush<-0.18&&isMount&&oStopped){pushFwdM-=pen*0.18;moveFrac=min(moveFrac,0.18);}
+            let capPushSide=select(1.0,select(-1.0,1.0,lat<0.0),abs(lat)>0.12);
+            let pSign=select(select(sign(latPush),select(select(-1.0,1.0,lat<0.0),tieBias,abs(lat)<0.22),abs(latPush)<0.22),capPushSide,isCap);
+            if(isCap){
+              // Gentle human-paced yield on actual chest-to-chest contact (no instant teleport or snap).
+              pushRightM+=pSign*(pen*0.48+0.015);
+              if(fwdPush<-0.20){pushFwdM-=pen*0.22;moveFrac=min(moveFrac,0.20);}
+            }else{
+              pushRightM+=pSign*(pen+select(0.02,0.06,isStat))*select(0.75,0.95,isStat||isVeh);
+              if(fwdPush<-0.18&&(!isMount||!oStopped)){pushFwdM-=pen*0.50;moveFrac=min(moveFrac,0.06);}
+              else if(fwdPush<-0.18&&isMount&&oStopped){pushFwdM-=pen*0.18;moveFrac=min(moveFrac,0.18);}
+            }
           }
         }
       }
       // Bounded stall-breaker releases mount pinches so narrow streets never deadlock permanently;
-      // NEVER ghosts through solid monuments, wells, stalls, captain, or ox-carts/wagons.
+      // NEVER ghosts through solid monuments, wells, stalls, or ox-carts/wagons.
       let hardBlocked=solidBlocked;
       var stallS=select(0.0,clamp(fate.look,0.0,6.0),init&&!turnedAround);
       if(!stopped&&moveFrac<0.35&&!solidBlocked&&dt>0.0){stallS=min(stallS+dt*select(1.0,1.35,mountBlocked),6.0);}
@@ -707,15 +723,16 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32,effSpeed:f32)->f32 {
       // Fold gentle pedestrian shoulder-glide into the critically damped target so ped-vs-ped passing is C1-smooth (zero jump/bounce!).
       let combinedSteer=steerRightM+clamp(pedSlideRightM,-0.85,0.85);
       let wantRightM=clamp(prefRightM+clamp(combinedSteer,-maxLat*1.35,maxLat*1.35),-maxLat,maxLat);
-      let maxStep=dt*select(1.25,2.4,sawStatic||hardBlocked||mountBlocked);
+      let maxStep=dt*select(0.95,2.2,sawStatic||hardBlocked||mountBlocked);
       // Smooth critically-damped lateral glide strictly inside physical wall-to-wall halfW; raw pushRightM applies ONLY to rigid solids/vehicles/mounts.
-      let smoothRightM=curRightM+clamp((wantRightM-curRightM)*(1.0-exp(-dt*select(4.2,5.8,sawStatic||hardBlocked||mountBlocked))),-maxStep,maxStep);
+      let smoothRightM=curRightM+clamp((wantRightM-curRightM)*(1.0-exp(-dt*select(3.4,5.4,sawStatic||hardBlocked||mountBlocked))),-maxStep,maxStep);
       let latBound=maxLat;
-      let maxPushLat=dt*select(1.4,3.2,sawStatic||hardBlocked||mountBlocked);
+      let maxPushLat=dt*select(1.05,2.8,sawStatic||hardBlocked||mountBlocked);
       let finalRightM=clamp(smoothRightM+clamp(pushRightM,-maxPushLat,maxPushLat),-latBound,latBound);
       var finalLatM=finalRightM*going;
-      // Derive heading steering velocity exclusively from the filtered lateral glide (never raw contact impulses).
-      let latVel=select(0.0,(smoothRightM-curRightM)/max(dt,0.016),dt>1e-4);
+      // Derive heading & walking stride velocity from actual smoothed lateral motion so walkers turn and step rather than ice-skating sideways.
+      let latVel=select(0.0,(finalRightM-curRightM)/max(dt,0.016),dt>1e-4);
+      sidestepSpeed=select(0.0,abs(latVel),!isEngaged);
       // Persist any backward contact yield into fate.clock so metres never snaps forward again on the next frame!
       let backStep=select(0.0,clamp(effPushFwd,-dt*1.35,0.0),dt>0.0);
       var nowBlockedStop=false;
@@ -725,6 +742,7 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32,effSpeed:f32)->f32 {
         if(engageHoldDt>0.0){fate.clock-=engageHoldDt;}
         if(init){finalLatM=curLatM;}
         stopped=true;
+        sidestepSpeed=0.0;
         moveFrac=0.0;
       }else if(!stopped&&dt>0.0){
         if(moveFrac<0.995){fate.clock-=dt*(1.0-moveFrac);}
@@ -740,11 +758,12 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32,effSpeed:f32)->f32 {
         metres=clamp(metres+going*backStep,0.0,w.length);
       }
       spot=wayAtOffset(w,metres,finalLatM);
-      // Smooth physical body-turning & gentle close-pass shoulder-turn (continuous through closeLat == 0 -> zero 44° heading snaps!).
+      // Smooth physical body-turning into actual 2D velocity (including lateral sidesteps so walkers step into their turn instead of sliding sideways).
       let baseYaw=atan2(facing0.x,facing0.y);
-      let effLatVel=clamp(latVel,-0.95,0.95)*smoothstep(0.20,0.68,abs(latVel))*0.55;
-      let travelVec=facing0*max(0.55,effSpeed*moveFrac)+right0*effLatVel;
-      let steerYaw=select(baseYaw,atan2(travelVec.x,travelVec.y),!stopped);
+      let movingLat=!isEngaged&&abs(latVel)>0.14;
+      let effLatVel=clamp(latVel,-0.95,0.95)*smoothstep(0.14,0.52,abs(latVel))*select(0.62,0.90,stopped);
+      let travelVec=facing0*max(select(0.45,0.24,stopped),select(effSpeed*moveFrac,0.0,stopped))+right0*effLatVel;
+      let steerYaw=select(baseYaw,atan2(travelVec.x,travelVec.y),!stopped||movingLat);
       let squeezeAmt=select(0.0,clamp(1.0-max(minCloseGap,0.0)/0.42,0.0,1.0),!stopped&&minCloseGap<0.42);
       let smoothCloseSide=sign(closeLat)*smoothstep(0.14,0.38,abs(closeLat));
       var targetYaw=steerYaw-smoothCloseSide*0.18*squeezeAmt;
@@ -1004,8 +1023,10 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32,effSpeed:f32)->f32 {
       frame=fract((time*0.52+w.phase*11.0))*f32(frames);
     }else{
       // A stride's frame follows the ground covered, scaled by leg length (bodyScale) so children's feet never slide!
-      var cycle=walked/(${CREW_WALK_CYCLE_METRES.toFixed(3)}*bodyScale)+w.phase*7.0;
-      if(stopped){first=plain.x;frames=plain.y;cycle=breathing/f32(frames);}
+      // While sidestepping around the captain or another person, keep walking steps active instead of sliding in Idle.
+      let effWalked=walked+select(0.0,time*min(sidestepSpeed,0.95),stopped&&sidestepSpeed>0.14);
+      var cycle=effWalked/(${CREW_WALK_CYCLE_METRES.toFixed(3)}*bodyScale)+w.phase*7.0;
+      if(stopped&&sidestepSpeed<=0.14){first=plain.x;frames=plain.y;cycle=breathing/f32(frames);}
       frame=fract(cycle)*f32(frames);
     }
   }else if(fate.mode==AFRAID){

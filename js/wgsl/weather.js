@@ -10,8 +10,11 @@ export const WEATHER_RENDER=FRAME_WGSL+ATMO_CORE_WGSL+HULL_PROFILE+INTERACTION_T
 @group(0) @binding(2) var skyLUT:texture_2d<f32>;
 @group(0) @binding(3) var sampC:sampler;
 struct Weather {drift:vec4f,strike:vec4f,phase:vec4f};
+struct RainShelter {originSpan:vec4f,range:vec4f};
 @group(0) @binding(4) var<uniform> W:Weather;
 @group(0) @binding(5) var<uniform> H:InteractionHull;
+@group(0) @binding(6) var shelterDepth:texture_depth_2d;
+@group(0) @binding(7) var<uniform> S:RainShelter;
 `+SKY_RENDER_FUNCS+/* wgsl */ `
 fn weatherHash(i:u32)->f32 {
   var h=i*747796405u+2891336453u;h=((h>>((h>>28u)+4u))^h)*277803737u;
@@ -55,7 +58,7 @@ struct WeatherVertex {@builtin(position) position:vec4f,@location(0) uv:vec2f,@l
   let cov=sqrt(clamp(physW/max(width,1e-5),0.24,1.0));
   let rawHalfLen=select(select(select(.22+seed.y*.20,width*1.25,sleet),max(.016,pixel*.80),hail),max(.024,pixel*.85),snow);
   let streakLen=mix(width*1.25,rawHalfLen,smoothstep(.02,.28,sinAng));
-  let halfLength=select(streakLen,rawHalfLen,pellet);
+  var halfLength=select(streakLen,rawHalfLen,pellet);
   let across=select(side,right,pellet);let along=select(axis,up,pellet);
   let distFade=select(
     smoothstep(4.5,8.5,distance)*(1.0-smoothstep(18.0,31.0,distance)),
@@ -64,11 +67,41 @@ struct WeatherVertex {@builtin(position) position:vec4f,@location(0) uv:vec2f,@l
   var alpha=(.20+seed.z*.22)*distFade*cov;
   // Clip drops below sea level (y < 0).
   alpha*=smoothstep(0.0,0.30,p.y);
+  // Clip precipitation beneath building roofs, eaves, porticos, well roofs, bridges, and market stall canopies
+  // via the GPU orthographic top-down roof-shelter depth map (AGENTS.md rules 1-2: zero CPU loops, zero discard).
+  if(S.originSpan.w>.5 && alpha>.001){
+    let sDim=vec2i(textureDimensions(shelterDepth));
+    let invSpan=S.originSpan.z;
+    let uv0=(p.xz-S.originSpan.xy)*invSpan+0.5;
+    if(all(uv0>=vec2f(0.0)) && all(uv0<vec2f(1.0))){
+      let c0=clamp(vec2i(uv0*vec2f(sDim)),vec2i(0),sDim-vec2i(1));
+      var dMin=textureLoad(shelterDepth,c0,0);
+      // Also test upwind along the falling drop trajectory so wind-driven rain never cuts through thin canopies or tall eaves.
+      let uvUp1=(p.xz-velocity.xz*0.14-S.originSpan.xy)*invSpan+0.5;
+      if(all(uvUp1>=vec2f(0.0)) && all(uvUp1<vec2f(1.0))){
+        let cUp1=clamp(vec2i(uvUp1*vec2f(sDim)),vec2i(0),sDim-vec2i(1));
+        dMin=min(dMin,textureLoad(shelterDepth,cUp1,0));
+      }
+      let uvUp2=(p.xz-velocity.xz*0.34-S.originSpan.xy)*invSpan+0.5;
+      if(all(uvUp2>=vec2f(0.0)) && all(uvUp2<vec2f(1.0))){
+        let cUp2=clamp(vec2i(uvUp2*vec2f(sDim)),vec2i(0),sDim-vec2i(1));
+        dMin=min(dMin,textureLoad(shelterDepth,cUp2,0));
+      }
+      if(dMin<0.9995){
+        let roofY=S.range.x-dMin*S.range.y;
+        if(p.y<roofY+0.08){
+          alpha=0.0;
+        }else if(!pellet && p.y-halfLength<roofY){
+          halfLength=max(0.02,p.y-roofY);
+        }
+      }
+    }
+  }
   // Do not spawn precipitation inside the cabin, hull, or below a solid deck.
   let q=p-H.origin.xyz;
   let local=vec3f(dot(q,H.right.xyz)/(H.size.x/3.6),dot(q,H.up.xyz)/shipY(H.right.w),-dot(q,H.forward.xyz)/(H.size.y/12.0));
   let floor=modelVesselDeck(local.z,H.rig.w);
-  if(H.rig.z>.5 && local.z> -6.3 && local.z<5.6 && abs(local.x)<modelHullWidth(local.z,modelHullDeck(local.z,H.rig.w),H.rig.w) && local.y<floor){alpha=0.0;}
+  if(H.rig.z>.5 && local.z> -6.3 && local.z<5.6 && abs(local.x)<modelHullWidth(local.z,modelHullDeck(local.z,H.rig.w),H.rig.w) && local.y<floor+0.06){alpha=0.0;}
   var out:WeatherVertex;
   if(alpha<=.001){
     out.position=vec4f(2.0,2.0,2.0,1.0);out.uv=vec2f(0.0);out.color=vec4f(0.0);return out;

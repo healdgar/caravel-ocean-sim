@@ -79,17 +79,19 @@ export function bakeRideClip(a, frames = TOWN_RIDE_FRAMES, keep = null) {
   const neck = a.nodeIndex('neck_01');
   const head = a.nodeIndex('head');
   const pelvisAboveSeat = a.seatContact?.pelvisAboveSeat ?? 0.278;
-  const stirrupX = Math.max(0.388, HORSE_BARREL_MAX_RX + 0.138);
+  // Plant boot soles dead-center on the actual forged iron stirrup bars (HORSE_BARREL_MAX_RX + 0.085 = 0.3356 m)
+  // rather than splayed wide outside them.
+  const stirrupX = Math.max(0.335, HORSE_BARREL_MAX_RX + 0.085);
 
   for (let frame = 0; frame < frames; frame++) {
     const phase = (frame / frames) * Math.PI * 2;
     const beat2 = phase * 2;
-    const bobY = 0.016 * Math.sin(beat2);
+    const bobY = 0.014 * Math.sin(beat2);
     const swayX = 0.008 * Math.sin(phase);
     const pelPitch = 0.040 + 0.028 * Math.cos(beat2);
     const chestCounter = 0.032 - 0.022 * Math.cos(beat2);
     const headSteady = -0.025 + 0.012 * Math.sin(phase);
-    const pelvisY = HORSE_SADDLE_SEAT_TOP_Y + pelvisAboveSeat + 0.028 + bobY;
+    const pelvisY = HORSE_SADDLE_SEAT_TOP_Y + pelvisAboveSeat + 0.026 + bobY;
 
     a.sample('Idle', 0);
     resetSymmetricTorso(a);
@@ -102,12 +104,13 @@ export function bakeRideClip(a, frames = TOWN_RIDE_FRAMES, keep = null) {
     if (neck >= 0) turnBone(a, neck, [0, 1, 0], [0, Math.cos(headSteady), Math.sin(headSteady)]);
     if (head >= 0) turnBone(a, head, [0, 0, 1], [0.025 * Math.sin(phase), 0, 1]);
 
-    // Natural equestrian leg wrap: thighs clear the 0.251 m barrel cleanly and soles plant on the iron stirrups.
+    // Natural equestrian leg wrap (1550 Iberian sela à gineta): knees angled forward and downward hugging the
+    // horse's shoulders and saddle flaps (never wide horizontal splits), soles planted on the iron stirrup bars.
     for (const [side, sign] of LEFT_THEN_RIGHT) {
       const ankleAboveSole = a.footContacts?.[side]?.ankleAboveSole ?? 0.11;
       const stirrupBounce = 0.006 * Math.sin(beat2 + (sign > 0 ? 0.25 : -0.25));
       const stirrupFoot = [sign * stirrupX, HORSE_STIRRUP_BAR_TOP_Y + ankleAboveSole + stirrupBounce, HORSE_STIRRUP_Z];
-      const kneePole = [sign * 1.22, pelvisY - 0.04, 0.12];
+      const kneePole = [sign * 0.46, pelvisY - 0.22, 0.78];
       solveCrewLimb(a, ['thigh_' + side, 'calf_' + side, 'foot_' + side], stirrupFoot, kneePole);
       keepSoleFlat(a, side);
     }

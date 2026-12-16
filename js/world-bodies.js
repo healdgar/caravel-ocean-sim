@@ -30,7 +30,7 @@ export const BODY_FLAG_MOUNT = 32;
 export const BODY_FLAG_VEHICLE = 64;
 export const BODY_FLAG_STOPPED = 128;
 
-export const WORLD_BODY_CAPTAIN_RADIUS = 0.44;
+export const WORLD_BODY_CAPTAIN_RADIUS = 0.36;
 
 const REGISTRY_BY_DEVICE = new WeakMap();
 

@@ -11304,7 +11304,7 @@ export async function createTradeVessels({
         const sunk = Boolean(b.damage?.sunk || b.damage?.settledWreck || v.ai?.state === 'sunk');
         if (sunk) continue;
         let rec = out[n];
-        if (!rec) rec = out[n] = { x: 0, z: 0, heave: 0, heading: 0, pitch: 0, roll: 0, sx: 1, sy: 1, sz: 1, archIndex: 0, provFill: 0.65, cargoFill: 0.55, cargoMask: 0, sunk: false, seed: 0 };
+        if (!rec) rec = out[n] = { x: 0, z: 0, heave: 0, heading: 0, pitch: 0, roll: 0, sx: 1, sy: 1, sz: 1, archIndex: 0, intactSlot: -1, provFill: 0.65, cargoFill: 0.55, cargoMask: 0, sunk: false, seed: 0 };
         const sm = v.scaleMul ?? 1;
         const ds = v.arch.designScale ?? [1, 1, 1];
         rec.x = b.x ?? 0;
@@ -11317,6 +11317,7 @@ export async function createTradeVessels({
         rec.sy = ds[1] * sm;
         rec.sz = ds[2] * sm;
         rec.archIndex = v.archIndex ?? v.arch.index ?? 0;
+        rec.intactSlot = (v.intactSlot != null && v.intactSlot !== (0xFFFFFFFF >>> 0)) ? v.intactSlot : -1;
         const fill = Number.isFinite(b.cargoFill) ? b.cargoFill : 0.6;
         rec.cargoFill = fill;
         rec.provFill = Math.max(0.25, Math.min(1.0, 0.35 + 0.6 * fill));
@@ -11327,6 +11328,9 @@ export async function createTradeVessels({
       }
       out.length = n;
       return out;
+    },
+    getCargoRecordsBinding() {
+      return { buffer: scene?.records ?? null, worldOffsetX, worldOffsetZ };
     },
     getWorldFires() {
       worldFiresScratch.length = 0;

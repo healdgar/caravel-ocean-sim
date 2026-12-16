@@ -58,25 +58,38 @@ fn propContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   // Clusters are open shells, lit on whichever side is seen; a splat faces the eye whichever way it is wound.
   let plane=cross(dy,dx);
   let faceted=select(v.normal,normalize(plane)*select(-1.0,1.0,dot(plane,eye-v.world)>=0.0),dot(plane,plane)>1e-16);
-  let shell=select(normalize(v.normal)*select(-1.0,1.0,front),normalize(v.normal),v.coverage.x==CONTINUUM_SPLAT_ENTRY);
-  var n=select(shell,faceted,v.coverage.x==CONTINUUM_FAR_ENTRY);let sun=F.sunDir.xyz;
+  let rawN=normalize(v.normal);
+  let toEye=eye-v.world;
+  // Orient double-sided thin shells toward the viewer without ever inverting valid outward normals on closed
+  // sculpted props that carry locally reversed triangle winding (oak-barrel, cargo-crate, wicker-basket, handcart).
+  let shell=select(rawN*select(-1.0,1.0,dot(rawN,toEye)>=0.0),rawN,v.coverage.x==CONTINUUM_SPLAT_ENTRY);
+  let nGeom=select(shell,faceted,v.coverage.x==CONTINUUM_FAR_ENTRY);
+  var n=nGeom;let sun=F.sunDir.xyz;
   var albedo=propContinuumAlbedo(v);
   let luma=dot(albedo,vec3f(0.2126,0.7152,0.0722));
-  let sx=cross(dy,n);let sy=cross(n,dx);
+  let sx=cross(dy,nGeom);let sy=cross(nGeom,dx);
   let det=dot(dx,sx);
-  let uvFootprint=max(length(dpdx(v.uv)),length(dpdy(v.uv)));
-  let bumpFilter=(1.0-smoothstep(0.015,0.08,uvFootprint))*weathered;
-  let propBump=luma*0.0045*bumpFilter;
+  let duvX=dpdx(v.uv);let duvY=dpdy(v.uv);
+  let uvFootprint=max(length(duvX),length(duvY));
+  let bumpFilter=(1.0-smoothstep(0.012,0.045,uvFootprint))*weathered;
+  let propBump=luma*0.0038*bumpFilter;
   let propGrad=(dpdx(propBump)*sx+dpdy(propBump)*sy)/max(abs(det),0.000001)*sign(det);
-  n=normalize(n-clamp(propGrad,vec3f(-0.26),vec3f(0.26)));
-  // The neural material bank: the surface's chromaticity and luminance read as timber, hemp or canvas, stone, or iron
-  // hardware, sampled in the world along the face's own plane.
-  let npbrHoriz=abs(n.y)>0.65;
-  let npbrAlongX=abs(n.z)>=abs(n.x);
-  let npbrUV=select(select(vec2f(v.world.z,v.world.y),vec2f(v.world.x,v.world.y),npbrAlongX),v.world.xz,npbrHoriz);
-  let npbrDuDx=select(select(vec2f(dx.z,dx.y),vec2f(dx.x,dx.y),npbrAlongX),dx.xz,npbrHoriz);
-  let npbrDuDy=select(select(vec2f(dy.z,dy.y),vec2f(dy.x,dy.y),npbrAlongX),dy.xz,npbrHoriz);
-  let npbrHint=select(select(vec3f(0.0,0.0,1.0),vec3f(1.0,0.0,0.0),npbrAlongX),vec3f(1.0,0.0,0.0),npbrHoriz);
+  n=normalize(n-clamp(propGrad,vec3f(-0.22),vec3f(0.22)));
+  // Sample the neural material bank in object UV space for textured sculpted props (zero texture swimming on
+  // rolling ships and zero triplanar axis-swap seams across curved barrel staves and wicker baskets), keeping
+  // world-space triplanar for plain untextured iron shot and timber tools.
+  let npbrHoriz=abs(nGeom.y)>0.65;
+  let npbrAlongX=abs(nGeom.z)>=abs(nGeom.x);
+  let worldUV=select(select(vec2f(v.world.z,v.world.y),vec2f(v.world.x,v.world.y),npbrAlongX),v.world.xz,npbrHoriz);
+  let worldDuDx=select(select(vec2f(dx.z,dx.y),vec2f(dx.x,dx.y),npbrAlongX),dx.xz,npbrHoriz);
+  let worldDuDy=select(select(vec2f(dy.z,dy.y),vec2f(dy.x,dy.y),npbrAlongX),dy.xz,npbrHoriz);
+  let npbrUV=select(v.uv*1.45,worldUV,plain);
+  let npbrDuDx=select(duvX*1.45,worldDuDx,plain);
+  let npbrDuDy=select(duvY*1.45,worldDuDy,plain);
+  let uvTanRaw=dx*duvY.y-dy*duvX.y;
+  let uvTanLen=length(uvTanRaw);
+  let worldHint=select(select(vec3f(0.0,0.0,1.0),vec3f(1.0,0.0,0.0),npbrAlongX),vec3f(1.0,0.0,0.0),npbrHoriz);
+  let npbrHint=select(select(worldHint,uvTanRaw/max(uvTanLen,1e-5),uvTanLen>1e-5&&bumpFilter>0.01),worldHint,plain);
   let npbrWarmth=(albedo.r-albedo.b)/max(luma,0.04);
   var npbrMat=0u;
   if(luma<0.085&&abs(npbrWarmth)<0.22){npbrMat=8u;}
@@ -86,22 +99,26 @@ fn propContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   let npbr=evalNeuralPbr(npbrMat,npbrUV,npbrDuDx,npbrDuDy,distance(v.world,eye),0.94);
   albedo=clamp(albedo*npbr.albedoMul*npbr.cavityAO,vec3f(0.015),vec3f(0.96));
   n=applyNeuralPbrNormal(n,npbrBasis,npbr.normalTS);
-  let shadowSample=vesselShadow(v.world,n);
+  // Evaluate shadow receiver offset & slope strictly from the smooth geometric normal nGeom so high-frequency
+  // wood/wicker normal perturbation never flips shadow bias across the grazing terminator.
+  let shadowSample=vesselShadow(v.world,nGeom);
+  // Smooth geometric horizon terminator prevents normal-mapped wood grain from leaking bright sun onto dark sides.
+  let geomSunHoriz=smoothstep(-0.08,0.12,dot(nGeom,sun));
   // Far, the sun and sky its optical moments say reach what is seen of the prop; near, all of them.
   let reach=continuumOpticLight(n,sun,v.optics);
-  let direct=sunIlluminance()*sunVis[0]*step(0.0,sun.y)*solarShadowVisibility(shadowSample)*clamp(reach.x+reach.y,0.0,1.0);
+  let direct=sunIlluminance()*sunVis[0]*step(0.0,sun.y)*solarShadowVisibility(shadowSample)*clamp(reach.x+reach.y,0.0,1.0)*geomSunHoriz;
   let sky=textureSampleLevel(envCube,sampC,vec3f(0,1,0),${ENV_MIPS - 1}.0).rgb*reach.z;
   let sea=textureSampleLevel(envCube,sampC,normalize(vec3f(n.x,-.65,n.z)),${ENV_MIPS - 1}.0).rgb*reach.z;
-  let view=normalize(eye-v.world);
+  let view=normalize(toEye);
   // Timber by the tide: cavity shade, the waterline darkened, edges worn pale where hawsers chafe. Iron in the air
   // wears none of it.
   let tideP=tideState();
   let ebbP=select(tideP.x,mix(tideP.x,max(tideP.z,0.35),clamp(-tideP.y/0.35,0.0,0.92)),tideP.y<-0.01);
   let tidalWet=(1.0-smoothstep(min(tideP.x,ebbP)+0.05,max(tideP.x+1.45,ebbP+0.40),v.world.y))*weathered;
-  let curvature=clamp(length(fwidth(n))*0.42*bumpFilter,0.0,1.0);
+  let curvature=clamp(length(fwidth(nGeom))*0.42*bumpFilter,0.0,1.0);
   let cavityAO=mix(1.0,clamp(0.72+0.28*smoothstep(0.08,0.52,luma)-0.16*tidalWet,0.52,1.0),weathered);
-  let edgeChafe=curvature*smoothstep(max(tideP.z,0.0)+0.35,max(tideP.z,0.0)+1.65,v.world.y)*0.12;
-  let dryAlbedo=clamp(albedo*cavityAO+vec3f(0.11,0.09,0.07)*edgeChafe,vec3f(0.02),vec3f(0.95));
+  let edgeChafe=curvature*smoothstep(max(tideP.z,0.0)+0.35,max(tideP.z,0.0)+1.65,v.world.y)*0.035;
+  let dryAlbedo=clamp(albedo*cavityAO+vec3f(0.09,0.075,0.055)*edgeChafe,vec3f(0.02),vec3f(0.95));
   let dryRough=clamp(clamp(select(0.90-luma*0.18-tidalWet*0.18+edgeChafe*0.10,v.plain.w,plain),0.44,0.92)+npbr.roughDelta,0.12,0.94);
   // What the rain leaves: canvas, cordage and timber drink it, stone a little, iron not at all (js/wgsl/rain-surface.js).
   let rainDrinks=select(select(select(0.6,0.3,npbrMat==3u),0.85,npbrMat==6u),0.0,npbrMat==8u);

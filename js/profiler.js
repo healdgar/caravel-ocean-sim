@@ -3,12 +3,12 @@
 export const GPU_PASS_NAMES = [
   'Waves + effects', 'Sky + clouds',
   'Continuum land', 'Continuum scenery',
-  'Cut: boulders', 'Cut: vineyard', 'Cut: city', 'Cut: forest', 'Cut: herds', 'Cut: meadow', 'Cut: trade vessels',
+  'Cut: boulders', 'Cut: vineyard', 'Cut: city', 'Cut: forest', 'Cut: herds', 'Cut: meadow', 'Cut: marine flora', 'Cut: marine fauna', 'Cut: trade vessels',
   'Continuum people + props', 'Cut: people', 'Cut: props',
   'Reflections',
   'Solid shadows', 'Canvas shadows', 'Companion Solid shadows', 'Companion Canvas shadows',
   ...Array.from({length:8},(_,i)=>['escort-'+(i+1)+' Solid shadows','escort-'+(i+1)+' Canvas shadows']).flat(),
-  'Land near shadows', 'Land shadows', 'Land canvas shadows', 'Land canvas shadow pack',
+  'Land near shadows', 'Land near canvas shadows', 'Land near canvas shadow pack', 'Land shadows', 'Land canvas shadows', 'Land canvas shadow pack',
   'Submerged geometry', 'Above-water capture', 'Water reflection filter',
   'Scene', 'Hi-Z pyramid', 'GTAO + contact shadows', 'GTAO apply', 'Local lights cull', 'Local lights apply', 'Cannon smoke', 'Sun shafts', 'TAA resolve', 'TAA sharpen', 'Optical DoF', 'Underwater medium', 'Neural light pass',
   ...Array.from({length:8},(_,i)=>`Bloom down ${i}`),
@@ -25,6 +25,7 @@ export const PRIMARY_GPU_PASS_NAMES = Object.freeze([
   'Solid shadows',
   'Canvas shadows',
   'Land near shadows',
+  'Land near canvas shadows',
   'Land shadows',
   'Land canvas shadows',
   'Submerged geometry',
@@ -49,7 +50,7 @@ export const PRIMARY_GPU_PASS_NAMES = Object.freeze([
 ]);
 const CONTINUUM_COMPUTE_PASSES = Object.freeze([
   'Continuum land', 'Continuum scenery',
-  'Cut: boulders', 'Cut: vineyard', 'Cut: city', 'Cut: forest', 'Cut: herds', 'Cut: meadow', 'Cut: trade vessels',
+  'Cut: boulders', 'Cut: vineyard', 'Cut: city', 'Cut: forest', 'Cut: herds', 'Cut: meadow', 'Cut: marine flora', 'Cut: marine fauna', 'Cut: trade vessels',
   'Continuum people + props', 'Cut: people', 'Cut: props',
 ]);
 const PRIMARY_GPU_PASSES = new Set(PRIMARY_GPU_PASS_NAMES);
@@ -216,4 +217,57 @@ export function createGPUProfiler(device, requested=false, options=null) {
     },
     destroy(){for(const mode of modes.values()){mode.query.destroy();mode.resolve.destroy();mode.staging.destroy();}},
   };
+}
+
+// Assemble a compact, shareable plain-text performance + GPU + scene diagnostic report for the
+// "Copy stats" button in the performance profiler panel.
+export function formatProfilerCopyReport({
+  build = '',
+  url = '',
+  adapter = null,
+  userAgent = '',
+  scene = null,
+  summary = '',
+  gpuText = '',
+  gpuSnapshot = null,
+  stageText = '',
+  bloomText = '',
+  neuralText = '',
+} = {}) {
+  const lines = ['=== Waterworld Performance & GPU Stats ==='];
+  if (build) lines.push(`Build: ${build}`);
+  if (url) lines.push(`URL: ${url}`);
+  const gpuParts = [adapter?.vendor, adapter?.architecture, adapter?.device, adapter?.description].filter(Boolean);
+  if (gpuParts.length) lines.push(`GPU: ${gpuParts.join(' · ')}`);
+  if (userAgent) lines.push(`Browser: ${userAgent}`);
+  if (scene) {
+    const bits = [];
+    if (scene.region) bits.push(`region=${scene.region}`);
+    if (scene.mode) bits.push(`mode=${scene.mode}`);
+    if (scene.ship) bits.push(`ship=${scene.ship}`);
+    if (Array.isArray(scene.camPos)) bits.push(`cam=(${scene.camPos.map((v) => Number(v).toFixed(1)).join(', ')})`);
+    if (scene.weather) bits.push(`weather=${scene.weather}`);
+    if (Number.isFinite(scene.msaa)) bits.push(`msaa=${scene.msaa}x`);
+    if (bits.length) lines.push(`Scene: ${bits.join(' · ')}`);
+  }
+  if (summary) {
+    lines.push('', '--- Frame & Continuum Summary ---', summary.trim());
+  }
+  if (gpuText) {
+    const extra = [];
+    if (Number.isFinite(gpuSnapshot?.medianMs)) extra.push(`median ${gpuSnapshot.medianMs.toFixed(2)} ms`);
+    if (Number.isFinite(gpuSnapshot?.p95Ms)) extra.push(`p95 ${gpuSnapshot.p95Ms.toFixed(2)} ms`);
+    if (Number.isFinite(gpuSnapshot?.sampleCount) && gpuSnapshot.sampleCount > 0) extra.push(`samples ${gpuSnapshot.sampleCount}`);
+    lines.push('', `--- GPU Pass Timing${extra.length ? ` (${extra.join(' · ')})` : ''} ---`, gpuText.trim());
+  }
+  if (stageText && !/Drains GPU between stages|needs browser GPU timestamp/i.test(stageText)) {
+    lines.push('', '--- Isolated GPU Stage Breakdown ---', stageText.trim());
+  }
+  if (bloomText && /^Bloom alone:/i.test(bloomText)) {
+    lines.push('', bloomText.trim());
+  }
+  if (neuralText && /^Neural pass alone/i.test(neuralText)) {
+    lines.push('', neuralText.trim());
+  }
+  return lines.join('\n');
 }

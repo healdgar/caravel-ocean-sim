@@ -4,14 +4,16 @@
 // a single GPU compute pass (js/wgsl/vessel-cargo.js) writing ContinuumRecords directly into
 // the shared prop-continuum scene (AGENTS.md rules 1-3).
 import { boatRotate } from './boat.js';
+import { shipContinuumTurn } from './ship-continuum.js';
 import { vesselHull, vesselVerticalScale, modelDeck, modelDeckWidth } from './hull.js';
 import { ADDITIONAL_DESIGNS } from './models/additional.js';
 import { LATER_SAIL_DESIGNS } from './models/later-sail.js';
+import { ROWING_DESIGNS } from './models/rowing.js';
 import { VICTORY_DESIGN, victorySheer } from './models/victory.js';
 import { PROP_MODELS } from './port-props.js';
 import { propContinuumProp } from './prop-continuum.js';
 import {
-  VESSEL_CARGO_CAT, VESSEL_CARGO_HULL_FLOATS, VESSEL_CARGO_MAX_HULLS, VESSEL_CARGO_MAX_SLOTS,
+  VESSEL_CARGO_CAT, VESSEL_CARGO_GPU_RECORD_FLAG, VESSEL_CARGO_HULL_FLOATS, VESSEL_CARGO_MAX_HULLS, VESSEL_CARGO_MAX_SLOTS,
   VESSEL_CARGO_SLOT_FLOATS, vesselCargoPlaceWGSL,
 } from './wgsl/vessel-cargo.js';
 
@@ -62,12 +64,12 @@ export function basisToQuaternion(right, up, back, out = new Float32Array(4)) {
   return out;
 }
 
-const vcRotR = new Float32Array(3), vcRotU = new Float32Array(3), vcRotB = new Float32Array(3);
 export function shipPoseQuaternion(headingRad, pitchRad, rollRad, out = new Float32Array(4)) {
-  boatRotate(vcRotR, 1, 0, 0, headingRad, pitchRad, rollRad);
-  boatRotate(vcRotU, 0, 1, 0, headingRad, pitchRad, rollRad);
-  boatRotate(vcRotB, 0, 0, 1, headingRad, pitchRad, rollRad);
-  return basisToQuaternion(vcRotR, vcRotU, vcRotB, out);
+  // Use the single canonical analytic quaternion shared by vessel-continuum.js & trade-vessels.js
+  // (exact boatRotate parity to 1e-15 across all 360° headings, pitches, and rolls).
+  const q = shipContinuumTurn(headingRad, pitchRad, rollRad);
+  out[0] = q[0]; out[1] = q[1]; out[2] = q[2]; out[3] = q[3];
+  return out;
 }
 
 // Compute a 4-bit commodity class mask from a live cargo map/object ({ grain: 12, wine: 8, ... }).
@@ -146,23 +148,24 @@ export function buildPlayerVesselCargoSlots(modelId = 'nina') {
       ['cargo-crate', -0.32, dk(0.58), 0.58, 0.08, 1.12, 0.32],
       ['cloth-bale', 0.32, dk(0.62), 0.62, -0.12, 1.12, 0.40],
       ['grain-sacks', -0.02, dk(-1.28), -1.28, 0.48, 1.14, 0.48],
-      ['oak-barrel', 0.02, dk(1.06), 1.06, -0.30, 1.06, 0.56],
-      ['cargo-crate', -(dw(-0.22) - 0.26), dk(-0.22), -0.22, 0.22, 1.04, 0.64],
-      ['cloth-bale', -(dw(-2.55) - 0.28), dk(-2.55), -2.55, 0.18, 1.02, 0.72],
-      ['grain-sacks', (dw(-2.52) - 0.28), dk(-2.52), -2.52, -0.25, 1.02, 0.80],
+      ['oak-barrel', -0.26, dk(0.92), 0.92, -0.30, 1.06, 0.56],
+      ['cargo-crate', -(dw(0.45) - 0.30), dk(0.45), 0.45, 0.22, 1.04, 0.64],
+      ['cloth-bale', -0.62, dk(-3.18), -3.18, 0.18, 1.00, 0.72],
+      ['grain-sacks', 0.62, dk(-3.18), -3.18, -0.25, 1.00, 0.80],
     ];
     deckCargo.forEach(([prop, x, y, z, yaw, scale, threshold], idx) =>
       add(prop, x, y, z, { yaw, scale, cat: CAT.CARGO, threshold, deck: true, variant: 16 + idx }),
     );
 
-    // 2. Deck provisions lashed snugly along waist waterways (clear of crew lanes at |x|~1.0):
+    // 2. Deck provisions lashed snugly along clear waist & fore waterways — strictly clear of all 24 full-watch crew
+    //    stations/patrols (incl. nina_w1..w8, catarina, joao, leonor, beatriz, duarte), shrouds, tackles, and spare spars:
     const provDeck = [
-      ['oak-barrel', -(dw(-1.72) - 0.24), dk(-1.72), -1.72, 0.2, 0.84, 0.15],
-      ['oak-barrel', (dw(-1.72) - 0.24), dk(-1.72), -1.72, -0.3, 0.84, 0.32],
-      ['oak-barrel', -(dw(-0.88) - 0.24), dk(-0.88), -0.88, 0.6, 0.84, 0.50],
-      ['oak-barrel', (dw(-0.88) - 0.24), dk(-0.88), -0.88, -0.7, 0.84, 0.68],
-      ['wicker-basket', -(dw(0.75) - 0.26), dk(0.75), 0.75, 0.4, 0.92, 0.45],
-      ['water-amphora', (dw(0.75) - 0.24), dk(0.75), 0.75, -0.2, 0.88, 0.80],
+      ['oak-barrel', (dw(-2.96) - 0.32), dk(-2.96), -2.96, -0.3, 0.84, 0.15],
+      ['oak-barrel', (dw(-3.44) - 0.32), dk(-3.44), -3.44, 0.5, 0.84, 0.32],
+      ['oak-barrel', (dw(0.66) - 0.30), dk(0.66), 0.66, 0.2, 0.84, 0.50],
+      ['oak-barrel', -(dw(-3.16) - 0.32), dk(-3.16), -3.16, -0.6, 0.84, 0.68],
+      ['wicker-basket', -(dw(-3.72) - 0.32), dk(-3.72), -3.72, 0.4, 0.92, 0.45],
+      ['water-amphora', (dw(1.30) - 0.34), dk(1.30), 1.30, -0.2, 0.88, 0.80],
     ];
     for (const [prop, x, y, z, yaw, scale, threshold] of provDeck) {
       add(prop, x, y, z, { yaw, scale, cat: CAT.PROVISION, threshold, deck: true });
@@ -171,7 +174,7 @@ export function buildPlayerVesselCargoSlots(modelId = 'nina') {
     // 3. Fixed shipboard working fittings (always aboard):
     add('chicken-coop', -0.68, dk(2.15), 2.15, { yaw: 0.08, scale: 0.92, cat: CAT.FITTING, deck: true });
     add('ships-chest', 0.72, dk(2.22), 2.22, { yaw: -0.14, scale: 0.92, cat: CAT.FITTING, deck: true });
-    add('spare-spars', dw(-0.15) - 0.18, dk(-0.15), -0.15, { yaw: Math.PI * 0.5, scale: 0.88, cat: CAT.FITTING, deck: true });
+    add('spare-spars', -(dw(0.86) - 0.18), dk(0.86), 0.86, { yaw: Math.PI * 0.5, scale: 0.88, cat: CAT.FITTING, deck: true });
     add('wooden-bucket', -0.46, dk(-4.48), -4.48, { yaw: 0.4, scale: 0.95, cat: CAT.FITTING, deck: true });
     add('wooden-bucket', 0.44, dk(0.35), 0.35, { yaw: -0.8, scale: 0.95, cat: CAT.FITTING, deck: true });
     add('anchor-buoy', 0.54, dk(-4.52), -4.52, { yaw: 0.55, scale: 0.88, cat: CAT.FITTING, deck: true });
@@ -297,14 +300,23 @@ export function buildPlayerVesselCargoSlots(modelId = 'nina') {
     add('cloth-bale', (dw(hz) - 0.24), dk(hz), hz, { yaw: -0.15, scale: 1.02, cat: CAT.CARGO, threshold: 0.20, deck: true, variant: 25 });
     add('grain-sacks', -(dw(hz + 0.65) - 0.24), dk(hz + 0.65), hz + 0.65, { yaw: 0.4, scale: 1.04, cat: CAT.CARGO, threshold: 0.40, deck: true, variant: 26 });
     add('cargo-crate', (dw(hz + 0.65) - 0.24), dk(hz + 0.65), hz + 0.65, { yaw: -0.3, scale: 1.02, cat: CAT.CARGO, threshold: 0.60, deck: true, variant: 27 });
+  } else if (Object.hasOwn(ROWING_DESIGNS, modelId)) {
+    // Rowing & paddling hulls: stow compact provisions cleanly on the centerline fore/aft cargo bays
+    // strictly clear of rowing benches, thwarts, and inboard oar looms!
+    const dk = (z) => modelDeck(modelId, z);
+    const cargoZ = modelId === 'taino-canoe' ? 3.2 : 3.75;
+    add('oak-barrel', 0.0, dk(cargoZ), cargoZ, { yaw: 0.2, scale: 0.68, cat: CAT.PROVISION, threshold: 0.18, deck: true });
+    add('grain-sacks', 0.0, dk(cargoZ - 0.52), cargoZ - 0.52, { yaw: -0.35, scale: 0.72, cat: CAT.CARGO, threshold: 0.10, deck: true });
+    add('wooden-bucket', 0.0, dk(cargoZ + 0.50), cargoZ + 0.50, { yaw: 0.0, scale: 0.82, cat: CAT.FITTING, deck: true });
+    add('rope-coil', 0.0, dk(-4.2), -4.2, { yaw: 0.3, scale: 0.66, cat: CAT.FITTING, deck: true });
   } else {
-    // Generic fallback for rowing/lateen/coastal vessels: compact waist provisions + fittings.
+    // Generic fallback for other coastal vessels: compact waist provisions + fittings.
     try {
       const dk = (z) => modelDeck(modelId, z);
       const dw = (z) => modelDeckWidth(modelId, z);
-      add('oak-barrel', -(dw(-0.4) * 0.45), dk(-0.4), -0.4, { yaw: 0.2, scale: 0.80, cat: CAT.PROVISION, threshold: 0.18, deck: true });
-      add('grain-sacks', (dw(-0.4) * 0.45), dk(-0.4), -0.4, { yaw: -0.4, scale: 0.80, cat: CAT.CARGO, threshold: 0.10, deck: true });
-      add('wooden-bucket', 0.22, dk(0.6), 0.6, { yaw: 0.0, scale: 0.88, cat: CAT.FITTING, deck: true });
+      add('oak-barrel', -(dw(0.25) * 0.45), dk(0.25), 0.25, { yaw: 0.2, scale: 0.80, cat: CAT.PROVISION, threshold: 0.18, deck: true });
+      add('grain-sacks', (dw(0.25) * 0.45), dk(0.25), 0.25, { yaw: -0.4, scale: 0.80, cat: CAT.CARGO, threshold: 0.10, deck: true });
+      add('wooden-bucket', 0.22, dk(0.85), 0.85, { yaw: 0.0, scale: 0.88, cat: CAT.FITTING, deck: true });
       add('rope-coil', -0.24, dk(-1.4), -1.4, { yaw: 0.3, scale: 0.72, cat: CAT.FITTING, deck: true });
     } catch {
       // Unknown hull fallback: no deck props placed.
@@ -313,8 +325,9 @@ export function buildPlayerVesselCargoSlots(modelId = 'nina') {
   return slots.slice(0, VC_PLAYER_SLOT_BUDGET);
 }
 
-// Physical trade-vessel deck/hold cargo template in design coordinates (hull length 12, beam 3.6).
-// Archetypes: 0/1 cog, 2/3 carrack, 4 river barge (open hold stacked with freight), 5 caravel, 6 barque.
+// Physical trade-vessel deck/hold cargo template in each archetype's real hull design coordinates.
+// Archetypes: 0/1 cog (pinta), 2/3 carrack (santa-maria), 4 river barge (lusoria, already carries baked hold freight),
+// 5 caravel (nina), 6 harbor barque (nina).
 export function buildTradeVesselCargoSlots(archIndex = 0) {
   const CAT = VESSEL_CARGO_CAT;
   const slots = [];
@@ -322,33 +335,32 @@ export function buildTradeVesselCargoSlots(archIndex = 0) {
     slots.push({ prop, x, y, z, yaw, scale, cat, threshold, variant });
 
   if (archIndex === 4) {
-    // Open river barge: visible freight stacked along the open midships cargo well!
-    const y = 0.22;
-    add('oak-barrel', -0.42, y, -1.6, 0.2, 0.76, CAT.CARGO, 0.08, 0);
-    add('oak-barrel', 0.40, y, -1.5, -0.3, 0.76, CAT.CARGO, 0.16, 1);
-    add('cargo-crate', -0.38, y, -0.4, 0.12, 0.74, CAT.CARGO, 0.24, 2);
-    add('grain-sacks', 0.38, y, -0.3, 0.65, 0.76, CAT.CARGO, 0.34, 3);
-    add('cloth-bale', -0.36, y, 0.75, -0.15, 0.72, CAT.CARGO, 0.45, 4);
-    add('water-amphora', 0.42, y, 0.85, 0.4, 0.74, CAT.CARGO, 0.56, 5);
-    add('oak-barrel', 0.0, y, 1.85, 0.1, 0.74, CAT.CARGO, 0.68, 6);
-    add('cargo-crate', 0.0, y + 0.35, -0.9, 0.25, 0.68, CAT.CARGO, 0.80, 7);
-    add('rope-coil', 0.0, y, -2.7, 0.0, 0.65, CAT.FITTING, 0, 8);
-    add('wooden-bucket', -0.45, y, 2.35, 0.3, 0.78, CAT.FITTING, 0, 9);
+    // Open river barge already carries baked hold casks/bales/sacks/crates; add compact fore/aft deck fittings clear of benches & oars.
+    const dk = (z) => modelDeck('lusoria', z) + 0.06;
+    add('rope-coil', 0.0, dk(-4.65), -4.65, 0.0, 0.64, CAT.FITTING, 0, 0);
+    add('wooden-bucket', -0.26, dk(2.85), 2.85, 0.3, 0.76, CAT.FITTING, 0, 1);
+    add('water-amphora', 0.26, dk(2.85), 2.85, -0.4, 0.74, CAT.PROVISION, 0.15, 2);
+    add('wicker-basket', 0.0, dk(3.45), 3.45, 0.2, 0.74, CAT.CARGO, 0.20, 3);
   } else {
-    // Ocean-going cog / carrack / caravel / barque: waist water casks, lashed deck cargo & fittings.
-    const y = archIndex === 2 || archIndex === 3 ? 0.68 : 0.72;
-    add('oak-barrel', -1.18, y, -1.35, 0.2, 0.88, CAT.PROVISION, 0.12, 0);
-    add('oak-barrel', 1.18, y, -1.35, -0.3, 0.88, CAT.PROVISION, 0.25, 1);
-    add('cargo-crate', -1.10, y, -0.45, 0.1, 0.86, CAT.CARGO, 0.12, 2);
-    add('cloth-bale', 1.10, y, -0.45, -0.2, 0.86, CAT.CARGO, 0.26, 3);
-    add('grain-sacks', -1.08, y, 0.55, 0.7, 0.88, CAT.CARGO, 0.42, 4);
-    add('oak-barrel', 1.12, y, 0.55, -0.5, 0.88, CAT.CARGO, 0.58, 5);
-    add('water-amphora', -0.82, y, 1.35, 0.3, 0.86, CAT.CARGO, 0.74, 6);
-    add('cargo-crate', 0.82, y, 1.35, -0.15, 0.84, CAT.CARGO, 0.86, 7);
-    add('chicken-coop', -0.78, y, 2.05, 0.08, 0.90, CAT.FITTING, 0, 8);
-    add('spare-spars', 1.24, y, -0.15, Math.PI * 0.5, 0.92, CAT.FITTING, 0, 9);
-    add('wooden-bucket', -0.44, y, -3.55, 0.4, 0.92, CAT.FITTING, 0, 10);
-    add('rope-coil', 0.52, y, -3.45, 0.0, 0.80, CAT.FITTING, 0, 11);
+    // Ocean-going cog (pinta), carrack (santa-maria), caravel / barque (nina): query each hull's exact sheer-curved deck Y & half-width!
+    const archModel = (archIndex === 0 || archIndex === 1) ? 'pinta' : (archIndex === 2 || archIndex === 3) ? 'santa-maria' : 'nina';
+    const dk = (z) => modelDeck(archModel, z);
+    const dw = (z) => modelDeckWidth(archModel, z);
+    const isSmall = archIndex === 6;
+    const sc = isSmall ? 0.76 : 0.88;
+    const inset = isSmall ? 0.28 : 0.32;
+    add('oak-barrel', -(dw(0.18) - inset), dk(0.18), 0.18, 0.2, sc, CAT.PROVISION, 0.12, 0);
+    add('oak-barrel', (dw(0.18) - inset), dk(0.18), 0.18, -0.3, sc, CAT.PROVISION, 0.25, 1);
+    add('cargo-crate', -(dw(-0.55) - inset), dk(-0.55), -0.55, 0.1, sc, CAT.CARGO, 0.12, 2);
+    add('cloth-bale', (dw(-0.55) - inset), dk(-0.55), -0.55, -0.2, sc, CAT.CARGO, 0.26, 3);
+    add('grain-sacks', -(dw(0.88) - inset), dk(0.88), 0.88, 0.7, sc, CAT.CARGO, 0.42, 4);
+    add('oak-barrel', (dw(0.88) - inset), dk(0.88), 0.88, -0.5, sc, CAT.CARGO, 0.58, 5);
+    add('water-amphora', -(dw(-3.25) - inset), dk(-3.25), -3.25, 0.3, sc, CAT.CARGO, 0.74, 6);
+    add('cargo-crate', (dw(-3.25) - inset), dk(-3.25), -3.25, -0.15, sc, CAT.CARGO, 0.86, 7);
+    add('chicken-coop', -0.68, dk(1.65), 1.65, 0.08, sc, CAT.FITTING, 0, 8);
+    add('spare-spars', dw(-0.15) - 0.18, dk(-0.15), -0.15, Math.PI * 0.5, sc, CAT.FITTING, 0, 9);
+    add('wooden-bucket', -0.44, dk(-3.85), -3.85, 0.4, sc + 0.04, CAT.FITTING, 0, 10);
+    add('rope-coil', 0.48, dk(-3.75), -3.75, 0.0, sc - 0.06, CAT.FITTING, 0, 11);
   }
   return slots.slice(0, VC_TRADE_SLOTS_PER_VESSEL);
 }
@@ -390,8 +402,11 @@ function vcPackSlotMetaU32(hullIdx, cat, variant) {
   return ((hullIdx & 0xff) | ((cat & 0xff) << 8) | ((variant & 0xff) << 16)) >>> 0;
 }
 
-export async function createVesselCargoGPU({ device, shader, scene }) {
+export async function createVesselCargoGPU({ device, shader, scene = null, playerScene = null, tradeScene = null }) {
   const B = GPUBufferUsage;
+  const splitScenes = Boolean(playerScene && tradeScene);
+  const pScene = splitScenes ? playerScene : scene;
+  const tScene = splitScenes ? tradeScene : null;
   const propIds = getVesselCargoPropIds();
   const module = await shader(vesselCargoPlaceWGSL({ propIds }), 'vessel cargo place');
   const pipeline = await device.createComputePipelineAsync({
@@ -400,10 +415,17 @@ export async function createVesselCargoGPU({ device, shader, scene }) {
     compute: { module, entryPoint: 'vesselCargoPlace' },
   });
 
-  const paramsData = new ArrayBuffer(16);
+  const paramsData = new ArrayBuffer(32);
   const paramsU32 = new Uint32Array(paramsData);
   const paramsF32 = new Float32Array(paramsData);
-  const paramsBuf = device.createBuffer({ label: 'vessel cargo params', size: 16, usage: B.UNIFORM | B.COPY_DST });
+  const paramsBuf = device.createBuffer({ label: 'vessel cargo params', size: 32, usage: B.UNIFORM | B.COPY_DST });
+
+  const tradeParamsData = new ArrayBuffer(32);
+  const tradeParamsU32 = new Uint32Array(tradeParamsData);
+  const tradeParamsF32 = new Float32Array(tradeParamsData);
+  const tradeParamsBuf = splitScenes
+    ? device.createBuffer({ label: 'vessel cargo trade params', size: 32, usage: B.UNIFORM | B.COPY_DST })
+    : null;
 
   const hullRaw = new ArrayBuffer(VESSEL_CARGO_MAX_HULLS * VESSEL_CARGO_HULL_FLOATS * 4);
   const hullData = new Float32Array(hullRaw);
@@ -415,16 +437,36 @@ export async function createVesselCargoGPU({ device, shader, scene }) {
   const slotU32 = new Uint32Array(slotRaw);
   const slotBuf = device.createBuffer({ label: 'vessel cargo slots', size: slotRaw.byteLength, usage: B.STORAGE | B.COPY_DST });
 
-  const bindGroup = device.createBindGroup({
-    label: 'vessel cargo place',
-    layout: pipeline.getBindGroupLayout(0),
+  const dummyTradeRecords = device.createBuffer({ label: 'vessel cargo trade records fallback', size: 64, usage: B.STORAGE });
+  const layout = pipeline.getBindGroupLayout(0);
+  const makeBindGroup = (pBuf, recBuf, tvRecBuf, label) => device.createBindGroup({
+    label,
+    layout,
     entries: [
-      { binding: 0, resource: { buffer: paramsBuf } },
+      { binding: 0, resource: { buffer: pBuf } },
       { binding: 1, resource: { buffer: hullBuf } },
       { binding: 2, resource: { buffer: slotBuf } },
-      { binding: 3, resource: { buffer: scene.records } },
+      { binding: 3, resource: { buffer: recBuf } },
+      { binding: 4, resource: { buffer: tvRecBuf ?? dummyTradeRecords } },
     ],
   });
+
+  let boundTradeBuf = dummyTradeRecords;
+  let bindGroup = makeBindGroup(paramsBuf, pScene.records, dummyTradeRecords, 'vessel cargo place');
+  let tradeBindGroup = splitScenes
+    ? makeBindGroup(tradeParamsBuf, tScene.records, dummyTradeRecords, 'vessel cargo trade place')
+    : null;
+
+  function syncTradeRecordsBuffer(tvBuf) {
+    const next = tvBuf ?? dummyTradeRecords;
+    if (next === boundTradeBuf) return;
+    boundTradeBuf = next;
+    if (splitScenes) {
+      tradeBindGroup = makeBindGroup(tradeParamsBuf, tScene.records, next, 'vessel cargo trade place');
+    } else {
+      bindGroup = makeBindGroup(paramsBuf, pScene.records, next, 'vessel cargo place');
+    }
+  }
 
   // Pre-build static trade vessel slot templates per archetype.
   const tradeTemplates = Array.from({ length: 7 }, (_, a) => buildTradeVesselCargoSlots(a));
@@ -432,6 +474,7 @@ export async function createVesselCargoGPU({ device, shader, scene }) {
 
   let playerModelId = null;
   let playerSlotCount = 0;
+  let tradeSlotCount = 0;
   let totalSlotCount = 0;
   let slotsDirty = true;
   const quatScratch = new Float32Array(4);
@@ -471,6 +514,7 @@ export async function createVesselCargoGPU({ device, shader, scene }) {
       }
     }
     totalSlotCount = Math.min(VESSEL_CARGO_MAX_SLOTS, VC_PLAYER_SLOT_BUDGET + VC_TRADE_MAX_NEARBY * VC_TRADE_SLOTS_PER_VESSEL);
+    tradeSlotCount = Math.max(0, totalSlotCount - VC_PLAYER_SLOT_BUDGET);
     slotsDirty = true;
   }
 
@@ -509,6 +553,10 @@ export async function createVesselCargoGPU({ device, shader, scene }) {
     }
 
     // 2. Hulls 1..23: Nearest visible AI trade vessels within VC_TRADE_CARGO_RANGE_M
+    const tvBinding = tradeVessels?.getCargoRecordsBinding?.() ?? null;
+    syncTradeRecordsBuffer(tvBinding?.buffer ?? null);
+    const tradeOffX = Number.isFinite(tvBinding?.worldOffsetX) ? tvBinding.worldOffsetX : 0;
+    const tradeOffZ = Number.isFinite(tvBinding?.worldOffsetZ) ? tvBinding.worldOffsetZ : 0;
     const liveList = tradeVessels?.getCargoVesselStates?.() ?? null;
     if (liveList?.length && camera) {
       nearbyScratch.length = 0;
@@ -549,21 +597,44 @@ export async function createVesselCargoGPU({ device, shader, scene }) {
         hullData[o + 11] = tv.provFill ?? 0.65;
         hullData[o + 12] = tv.cargoFill ?? 0.55;
         hullU32[o + 13] = (tv.cargoMask ?? 0) >>> 0;
-        hullU32[o + 14] = 0;
+        // Read live GPU wave-hydrostatic heave, pitch, roll, surge, sway, and broach directly from tradeRecords[intactSlot]!
+        hullU32[o + 14] = (tvBinding?.buffer && tv.intactSlot >= 0)
+          ? ((VESSEL_CARGO_GPU_RECORD_FLAG | (tv.intactSlot & 0x7fffffff)) >>> 0)
+          : 0;
         hullU32[o + 15] = ((tv.seed ?? (t + 17)) & 0xffff) >>> 0;
       }
     }
 
     if (slotsDirty) {
       device.queue.writeBuffer(slotBuf, 0, slotRaw, 0, totalSlotCount * VESSEL_CARGO_SLOT_FLOATS * 4);
-      scene.setCount(totalSlotCount);
+      if (splitScenes) {
+        pScene.setCount(VC_PLAYER_SLOT_BUDGET);
+        tScene.setCount(tradeSlotCount);
+      } else {
+        pScene.setCount(totalSlotCount);
+      }
       slotsDirty = false;
     }
-    paramsU32[0] = totalSlotCount;
-    paramsF32[1] = 0;
-    paramsF32[2] = 0;
+    paramsU32[0] = splitScenes ? VC_PLAYER_SLOT_BUDGET : totalSlotCount;
+    paramsU32[1] = 0;
+    paramsU32[2] = 0;
     paramsU32[3] = 0;
+    paramsF32[4] = 0;
+    paramsF32[5] = 0;
+    paramsF32[6] = tradeOffX;
+    paramsF32[7] = tradeOffZ;
     device.queue.writeBuffer(paramsBuf, 0, paramsData);
+    if (splitScenes && tradeParamsBuf) {
+      tradeParamsU32[0] = tradeSlotCount;
+      tradeParamsU32[1] = VC_PLAYER_SLOT_BUDGET;
+      tradeParamsU32[2] = 0;
+      tradeParamsU32[3] = 0;
+      tradeParamsF32[4] = 0;
+      tradeParamsF32[5] = 0;
+      tradeParamsF32[6] = tradeOffX;
+      tradeParamsF32[7] = tradeOffZ;
+      device.queue.writeBuffer(tradeParamsBuf, 0, tradeParamsData);
+    }
     device.queue.writeBuffer(hullBuf, 0, hullRaw);
   }
 
@@ -571,13 +642,19 @@ export async function createVesselCargoGPU({ device, shader, scene }) {
     if (!totalSlotCount) return;
     pass.setPipeline(pipeline);
     pass.setBindGroup(0, bindGroup);
-    pass.dispatchWorkgroups(Math.ceil(totalSlotCount / 64));
+    pass.dispatchWorkgroups(Math.ceil((splitScenes ? VC_PLAYER_SLOT_BUDGET : totalSlotCount) / 64));
+    if (splitScenes && tradeBindGroup && tradeSlotCount > 0) {
+      pass.setBindGroup(0, tradeBindGroup);
+      pass.dispatchWorkgroups(Math.ceil(tradeSlotCount / 64));
+    }
   }
 
   function destroy() {
     paramsBuf.destroy();
+    tradeParamsBuf?.destroy();
     hullBuf.destroy();
     slotBuf.destroy();
+    dummyTradeRecords.destroy();
   }
 
   return {

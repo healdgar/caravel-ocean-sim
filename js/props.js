@@ -47,7 +47,7 @@ async function uploadPigments(device, models, size = PROP_CONTINUUM_PIGMENT_SIZE
   return texture;
 }
 
-export function createProps({ device, frameUBO, transView, skyView, sampClamp, envCubeView, sunVisBuf, shadows, shader, format = 'rgba16float', samples = 4, waterOptics = null, resources = null, clouds = null, isMobile = false }) {
+export function createProps({ device, frameUBO, transView, skyView, sampClamp, envCubeView, sunVisBuf, shadows, playerShadows = null, shader, format = 'rgba16float', samples = 4, waterOptics = null, resources = null, clouds = null, isMobile = false }) {
   const B = GPUBufferUsage;
   const neuralPbr = sharedNeuralPbrBank(device);
   const buffer = (label, data, usage) => { const b = device.createBuffer({ label, size: Math.max(4, data.byteLength), usage: usage | B.COPY_DST }); device.queue.writeBuffer(b, 0, data); return b; };
@@ -59,7 +59,7 @@ export function createProps({ device, frameUBO, transView, skyView, sampClamp, e
   // Shot is plain iron and reads no pigment: until a port's are loaded the array is one empty texel.
   let pigment = device.createTexture({ label: 'prop pigments (none yet)', size: [1, 1, 1], format: 'rgba8unorm-srgb', usage: GPUTextureUsage.TEXTURE_BINDING });
   let ready = null, sceneGroup = null, kit = null, kitLoading = null, unavailable = false, activePort = null, scene = null, clutter = null, shot = null, frameCount = 0, destroyed = false;
-  let vesselCargoScene = null, vesselCargoGPU = null, vesselCargoStarting = false, lastCargoArgs = null;
+  let playerCargoScene = null, vesselCargoScene = null, vesselCargoGPU = null, vesselCargoStarting = false, lastCargoArgs = null;
   let heldPropsScene = null;
   let shotPlaced = null, submerged = null, under = null;
   let worldOffsetX = 0, worldOffsetZ = 0;
@@ -88,6 +88,7 @@ export function createProps({ device, frameUBO, transView, skyView, sampClamp, e
       if (cardBindings) {
         scene?.continuum.setCards(cardAtlas, cardRenderer, cardBindings);
         clutter?.setCards(cardAtlas, cardRenderer, cardBindings);
+        playerCargoScene?.setCards(cardAtlas, cardRenderer, cardBindings);
         vesselCargoScene?.setCards(cardAtlas, cardRenderer, cardBindings);
         heldPropsScene?.setCards(cardAtlas, cardRenderer, cardBindings);
       }
@@ -107,26 +108,34 @@ export function createProps({ device, frameUBO, transView, skyView, sampClamp, e
   requestContinuumCapture(waterOptics, PROP_CONTINUUM_MATERIAL_SPEC).then((capture) => { if (destroyed || !capture) return; submerged = capture; makeSceneGroup(); }, (error) => console.warn('props under water', error));
 
   // One scene of the one cut, of `counts` instances of each type at most.
-  const propScene = (counts, label, poses = null, profile = 'props', written = false) => {
+  const propScene = (counts, label, poses = null, profile = 'props', written = false, shadowUniformOverride = null) => {
     const { capacity, room } = continuumRoom(ready.atlas.types, counts);
-    return createContinuumScene({ device, atlas: ready.atlas, programs: ready.programs, capacity, room, view: ready.view, poses, frame: frameUBO, shadowUniform: shadows.uniform, samples, label, profile, written });
+    return createContinuumScene({ device, atlas: ready.atlas, programs: ready.programs, capacity, room, view: ready.view, poses, frame: frameUBO, shadowUniform: shadowUniformOverride ?? shadows.uniform, samples, label, profile, written });
   };
   function ensureVesselCargo() {
     if (destroyed || unavailable || vesselCargoGPU || vesselCargoStarting || !ready || !kit) return;
     vesselCargoStarting = true;
-    // Budget the GPU-written vessel cargo scene cleanly across all shipboard prop types.
-    const counts = PROP_CONTINUUM_TYPES.map((_, t) => (t >= 3 && t <= 20 ? Math.ceil(VESSEL_CARGO_MAX_SLOTS / 4) : 0));
-    const cont = propScene(counts, 'vessel cargo', null, 'props', true);
-    createVesselCargoGPU({ device, shader, scene: cont }).then((gpu) => {
+    // Split player vessel cargo (receiving & casting into the player vessel's 1 cm shadow map) from
+    // AI trade-vessel cargo (receiving & casting into landShadows alongside all AI trade hulls).
+    const playerCounts = PROP_CONTINUUM_TYPES.map((_, t) => (t >= 3 && t <= 20 ? 12 : 0));
+    const tradeCounts = PROP_CONTINUUM_TYPES.map((_, t) => (t >= 3 && t <= 20 ? Math.ceil(VESSEL_CARGO_MAX_SLOTS / 4) : 0));
+    const pCont = propScene(playerCounts, 'player vessel cargo', null, 'props', true, (playerShadows ?? shadows).uniform);
+    const tCont = propScene(tradeCounts, 'trade vessel cargo', null, 'props', true, shadows.uniform);
+    createVesselCargoGPU({ device, shader, playerScene: pCont, tradeScene: tCont }).then((gpu) => {
       vesselCargoStarting = false;
-      if (destroyed) { gpu.destroy(); cont.destroy(); return; }
-      vesselCargoScene = cont;
+      if (destroyed) { gpu.destroy(); pCont.destroy(); tCont.destroy(); return; }
+      playerCargoScene = pCont;
+      vesselCargoScene = tCont;
       vesselCargoGPU = gpu;
-      if (propCards?.bindings) vesselCargoScene.setCards(propCards.atlas, propCards.renderer, propCards.bindings);
+      if (propCards?.bindings) {
+        playerCargoScene.setCards(propCards.atlas, propCards.renderer, propCards.bindings);
+        vesselCargoScene.setCards(propCards.atlas, propCards.renderer, propCards.bindings);
+      }
       if (lastCargoArgs) vesselCargoGPU.update(lastCargoArgs);
     }).catch((err) => {
       vesselCargoStarting = false;
-      cont.destroy();
+      pCont.destroy();
+      tCont.destroy();
       console.warn('Vessel cargo GPU init failed:', err);
     });
   }
@@ -137,7 +146,11 @@ export function createProps({ device, frameUBO, transView, skyView, sampClamp, e
     requestContinuumView({ device, shader, material: PROP_CONTINUUM_MATERIAL_SPEC, format, samples }),
   ]).then(([atlas, programs, view]) => {
     if (destroyed) return;
-    ready = { atlas, programs, view, lighting: shadows.bind(view.pipeline) };
+    ready = {
+      atlas, programs, view,
+      lighting: shadows.bind(view.pipeline),
+      playerLighting: playerShadows ? playerShadows.bind(view.pipeline) : null,
+    };
     makeSceneGroup();
     shot = propScene(PROP_CONTINUUM_TYPES.map((_, t) => (t === PROP_CONTINUUM_SHOT ? GUNNERY_FX_LIMITS.projectiles : 0)), 'shot', null, null);
     if (shotPlaced) placeShot(...shotPlaced);
@@ -408,6 +421,7 @@ export function createProps({ device, frameUBO, transView, skyView, sampClamp, e
     encode(pass, dt = 0, simTime = 0) {
       if (scene && (scene.struck.size || scene.flying.size)) stepDebris(dt, simTime);
       vesselCargoGPU?.encode(pass);
+      playerCargoScene?.encode(pass);
       vesselCargoScene?.encode(pass);
       heldPropsScene?.encode(pass);
       scene?.continuum.encode(pass);
@@ -416,11 +430,15 @@ export function createProps({ device, frameUBO, transView, skyView, sampClamp, e
     },
     draw(pass) {
       if (!ready || !sceneGroup) return;
+      playerCargoScene?.draw(pass, sceneGroup, ready.playerLighting ?? ready.lighting);
       vesselCargoScene?.draw(pass, sceneGroup, ready.lighting);
       heldPropsScene?.draw(pass, sceneGroup, ready.lighting);
       scene?.continuum.draw(pass, sceneGroup, ready.lighting);
       clutter?.draw(pass, sceneGroup, ready.lighting);
       shot?.draw(pass, sceneGroup, ready.lighting);
+    },
+    drawPlayerVesselCargoShadow(pass) {
+      playerCargoScene?.drawShadow(pass);
     },
     drawShadow(pass) {
       vesselCargoScene?.drawShadow(pass);
@@ -430,10 +448,10 @@ export function createProps({ device, frameUBO, transView, skyView, sampClamp, e
       shot?.drawShadow(pass);
     },
     // Under water, single-sampled through the water's own capture: the coarse cut the shadow map's lists hold.
-    drawSubmerged(pass, above = false) { under?.draw(pass, [vesselCargoScene, heldPropsScene, scene?.continuum, clutter, shot], above); },
+    drawSubmerged(pass, above = false) { under?.draw(pass, [playerCargoScene, vesselCargoScene, heldPropsScene, scene?.continuum, clutter, shot], above); },
     // For the continuum census (js/continuum-census.js).
     continuumSources() {
-      return [['props', scene?.continuum], ['clutter', clutter], ['vessel-cargo', vesselCargoScene], ['held-props', heldPropsScene], ['shot', shot]].map(([name, family]) => ({ name, draws: family?.continuumDraws() ?? [] })).filter((source) => source.draws.length);
+      return [['props', scene?.continuum], ['clutter', clutter], ['player-cargo', playerCargoScene], ['vessel-cargo', vesselCargoScene], ['held-props', heldPropsScene], ['shot', shot]].map(([name, family]) => ({ name, draws: family?.continuumDraws() ?? [] })).filter((source) => source.draws.length);
     },
     clear() {
       activePort = null;
@@ -449,6 +467,7 @@ export function createProps({ device, frameUBO, transView, skyView, sampClamp, e
         propCards.bindings = createContinuumCardSceneBindings({ device, renderer: propCards.renderer, resources: cardResources, clouds: cardClouds });
         scene?.continuum.setCards(propCards.atlas, propCards.renderer, propCards.bindings);
         clutter?.setCards(propCards.atlas, propCards.renderer, propCards.bindings);
+        playerCargoScene?.setCards(propCards.atlas, propCards.renderer, propCards.bindings);
         vesselCargoScene?.setCards(propCards.atlas, propCards.renderer, propCards.bindings);
         heldPropsScene?.setCards(propCards.atlas, propCards.renderer, propCards.bindings);
       } else {
@@ -462,9 +481,10 @@ export function createProps({ device, frameUBO, transView, skyView, sampClamp, e
       if (propCards) propCards.bindings = null;
       scene?.continuum.setCards(null, null, null);
       clutter?.setCards(null, null, null);
+      playerCargoScene?.setCards(null, null, null);
       vesselCargoScene?.setCards(null, null, null);
       heldPropsScene?.setCards(null, null, null);
     },
-    destroy() { destroyed = true; dispose(true); flushRetired(); vesselCargoGPU?.destroy(); vesselCargoGPU = null; vesselCargoScene?.destroy(); vesselCargoScene = null; heldPropsScene?.destroy(); heldPropsScene = null; propCards?.atlas.destroy(); propCards = null; shot?.destroy(); shot = null; hull.destroy(); pigment.destroy(); },
+    destroy() { destroyed = true; dispose(true); flushRetired(); vesselCargoGPU?.destroy(); vesselCargoGPU = null; playerCargoScene?.destroy(); playerCargoScene = null; vesselCargoScene?.destroy(); vesselCargoScene = null; heldPropsScene?.destroy(); heldPropsScene = null; propCards?.atlas.destroy(); propCards = null; shot?.destroy(); shot = null; hull.destroy(); pigment.destroy(); },
   };
 }

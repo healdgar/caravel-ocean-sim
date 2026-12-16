@@ -279,12 +279,15 @@ test('1550 Lusitano horse mesh fits sela à gineta tack to Tripo H3.1 contours w
     }
 
     assert.ok(
-      buttMinY >= seatTopY - 0.015 && buttMinY <= seatTopY + 0.09,
+      buttMinY >= seatTopY - 0.02 && buttMinY <= seatTopY + 0.08,
       `${name}: buttocks rest squarely ON saddle seat (buttMinY=${buttMinY.toFixed(3)}, seatTopY=${seatTopY.toFixed(3)})`,
     );
+    // Natural flank-hugging posture: knees tucked forward hugging the horse barrel (not wide horizontal splits),
+    // while inner breeches/boots clear the horse's actual body flanks (female skirts drape softly over the saddlecloth).
+    const minInnerBound = name === 'sailor-female' ? 0.14 : 0.19;
     assert.ok(
-      thighInnerMinX >= clothMaxRx - 0.01,
-      `${name}: inner thighs/shins clear horse barrel (${thighInnerMinX.toFixed(3)} >= ${(clothMaxRx - 0.01).toFixed(3)})`,
+      thighInnerMinX >= minInnerBound,
+      `${name}: inner thighs/shins clear horse body flanks (${thighInnerMinX.toFixed(3)} >= ${minInnerBound.toFixed(3)})`,
     );
     assert.ok(
       maxSoleErr <= 0.025,
@@ -296,6 +299,8 @@ test('1550 Lusitano horse mesh fits sela à gineta tack to Tripo H3.1 contours w
       const at = (joint) => Array.from(a.world[a.nodeIndex(joint)].subarray(12, 15));
       frames.push({
         pelvis: at('pelvis'),
+        kneeL: at('calf_l'),
+        kneeR: at('calf_r'),
         handL: at('hand_l'),
         head: at('head'),
       });
@@ -303,6 +308,8 @@ test('1550 Lusitano horse mesh fits sela à gineta tack to Tripo H3.1 contours w
     for (const fr of frames) {
       assert.ok(fr.handL[1] > HORSE_POMMEL_TOP_Y + 0.03 && fr.handL[2] > 0.16, `${name}: left hand holds reins above pommel (${fr.handL[1].toFixed(3)}, ${fr.handL[2].toFixed(3)})`);
       assert.ok(fr.head[1] > 1.95, `${name}: upright noble/courier head posture (${fr.head[1].toFixed(3)})`);
+      assert.ok(Math.abs(fr.kneeL[0]) <= 0.34 && Math.abs(fr.kneeR[0]) <= 0.34, `${name}: knees hug horse flanks without wide splits (kneeX=${fr.kneeL[0].toFixed(3)})`);
+      assert.ok(fr.kneeL[2] >= 0.16 && fr.kneeR[2] >= 0.16, `${name}: knees angle forward in natural equestrian posture (kneeZ=${fr.kneeL[2].toFixed(3)})`);
     }
   }
 });

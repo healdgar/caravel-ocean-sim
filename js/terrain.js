@@ -4061,6 +4061,18 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
         inlandWaterTrisThisFrame+=Math.floor((inlandWater.stats?.visibleIndices??0)/3);
       }
     },
+    // Top-down orthographic roof & canopy shelter pass (buildings, eaves, porticos, well roofs, bridges,
+    // and market stalls) for GPU rain occlusion in js/wgsl/weather.js.
+    rainShelterKey(){
+      return `${activeRegion?.id??''}|${cityContinuumMade}|${cityContinuum?.count??0}|${cityStruckIndices.size}|${portFractures?1:0}`;
+    },
+    drawRainShelter(pass,camera={x:0,y:6,z:0}){
+      if(portFractures&&isSectionVisible(activeRegion,camera,null,2600))portFractures.drawShadow(pass);
+      for(const sec of loadedSections.values()){
+        if(sec.portFractures&&isSectionVisible(sec.region,camera,null,650))sec.portFractures.drawShadow(pass);
+      }
+      cityContinuum?.drawShadow(pass);
+    },
     drawShadow(pass,camera={x:0,y:6,z:0},viewProjection=null){
       // A building shot down, or a boulder cleaved, casts its shadow as its pieces, cut for the shadow map.
       if(portFractures&&isSectionVisible(activeRegion,camera,null,2600))portFractures.drawShadow(pass);
