@@ -290,40 +290,41 @@ fn humanEvalPhenotype(
   return out;
 }
 
-// Compute exact rest-pivot biometric delta for joint j so rotating joints in crewContinuumStand pivot cleanly
-// around the individual's true anatomical clavicula, pelvis, limb, cervical, and orbital sockets (zero double-shift!).
+// Compute approximate rest-pivot osteological delta for joint j (analytical mirror of Layer-1 humanOsteologyMorphPoint;
+// live crewContinuumStand & humanSkeleton206Stand evaluate humanOsteologyMorphPoint directly on every joint pivot!).
 fn humanJointPivotDelta(j:u32,female:bool,childness:f32,p0:vec4f,p1:vec4f,p2:vec4f,p3:vec4f,p4:vec4f)->vec3f {
-  let cF=1.0-0.55*childness;
+  let cCurve=select(0.0,pow(childness,0.84),childness>0.001);
+  let cF=1.0-0.68*cCurve;
   // Bilateral clavicle & arm chain: follow biacromial shoulder span & brachial arm length
   let isArmL=(j>=23u&&j<=49u);
   let isArmR=(j>=50u&&j<=76u);
   if(isArmL||isArmR){
     let sgn=select(-1.0,1.0,isArmL);
-    let shShift=sgn*(p1.x*0.018*cF-0.016*childness);
+    let shShift=sgn*(p1.x*0.030*cF-0.020*cCurve);
     let isLower=(j>=27u&&j<=49u)||(j>=54u&&j<=76u);
     let isHand=(j>=30u&&j<=49u)||(j>=57u&&j<=76u);
-    let armShift=sgn*(select(0.0,p0.y*0.014+p0.z*0.010,isLower)+select(0.0,p0.z*0.014,isHand))*cF;
-    return vec3f(shShift+armShift,p0.y*0.008*cF,0.0);
+    let armShift=sgn*(select(0.0,p0.y*0.015+p0.z*0.012,isLower)+select(0.0,p0.z*0.012,isHand))*cF;
+    return vec3f(shShift+armShift,p0.y*0.018*cF,0.0);
   }
   // Bilateral leg chain: follow pelvis hip-socket width & crural knee/ankle height
   let isLegL=(j>=77u&&j<=84u);
   let isLegR=(j>=85u&&j<=92u);
   if(isLegL||isLegR){
     let sgn=select(-1.0,1.0,isLegL);
-    let hipShift=sgn*(p1.z*0.012*cF-0.009*childness);
+    let hipShift=sgn*(p1.z*0.020*cF-0.011*cCurve);
     let isKnee=(j==80u||j==88u);
-    let kneeDy=select(0.0,(p0.y*0.012+p0.w*0.014)*cF,isKnee);
+    let kneeDy=select(0.0,(p0.y*0.018+p0.w*0.015)*cF,isKnee);
     return vec3f(hipShift,kneeDy,0.0);
   }
   // Cervical neck & cranium: follow cervical length & facial height
   if(j==7u||j==8u){
-    return vec3f(0.0,p2.x*0.008*cF,0.0);
+    return vec3f(0.0,p2.x*0.009*cF,0.0);
   }
   if(j==9u||(j>=10u&&j<=22u)){
-    var d=vec3f(0.0,p2.x*0.012*cF,0.0);
+    var d=vec3f(0.0,p2.x*0.014*cF,0.0);
     // Ocular & lid joints translate laterally by interocular_spacing while keeping fixed 24 mm oculus globe!
-    if(j==15u||j==17u||j==18u||j==21u){d.x+=p4.z*0.0036*cF;}
-    if(j==16u||j==19u||j==20u||j==22u){d.x-=p4.z*0.0036*cF;}
+    if(j==15u||j==17u||j==18u||j==21u){d.x+=p4.z*0.0054*cF;}
+    if(j==16u||j==19u||j==20u||j==22u){d.x-=p4.z*0.0054*cF;}
     return d;
   }
   return vec3f(0.0);

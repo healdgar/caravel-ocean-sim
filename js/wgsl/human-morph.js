@@ -173,6 +173,7 @@ fn humanMorphPackW(childness:f32,elderness:f32,isRider:bool)->u32 {
 const HUMAN_MORPH_BODY_INSET_BIT:u32=1u<<17u;
 const HUMAN_MORPH_PHENO_TAIL_BIT:u32=1u<<18u;
 const HUMAN_MORPH_HAIR_STRAND_BIT:u32=1u<<19u;
+const HUMAN_MORPH_SKELETON_BIT:u32=1u<<20u;
 
 // Smooth watertight inward clearance inset strictly under upper/lower garment coverage on clothed body meshes.
 fn humanBodyUnderClothInset(p:vec3f,n:vec3f,spareZ:u32,spareW:u32)->vec3f {
@@ -231,24 +232,24 @@ fn humanBiometricsFallback(spareZ:u32,spareW:u32)->HumanBiometricsGPU {
   return bio;
 }
 
-// Smooth C2 anatomical displacement D(p) in canonical T-pose rest metres (+Y up, +Z front, +X left),
-// driven strictly by the 48-locus evaluated HumanBiometricsGPU, eye-anchored per-body craniofacial landmarks,
-// pediatric craniofacial & postcranial morphogenesis (Farkas 1994 / Enlow & Hans), and live FACS musculature.
-fn humanBiometricsMorphPoint(p:vec3f,spareZ:u32,spareW:u32,bio:HumanBiometricsGPU)->vec3f {
+// Layer 1 — Pure Rigid Osteology (Skeleton-First Bone Architecture, AGENTS.md rules 1-3):
+// Runs identically on BOTH the 206-bone cortical skeleton (HUMAN_MORPH_SKELETON_BIT set) AND every living body's
+// outer skin, hair, eyelashes, eyebrows, and garments — AND directly computes every joint's true morphed rotation
+// pivot in crewContinuumStand & humanSkeleton206Stand (one single source of truth, zero soft-tissue bleed onto bones!).
+fn humanOsteologyMorphPoint(p:vec3f,spareZ:u32,spareW:u32,bio:HumanBiometricsGPU)->vec3f {
   if((spareZ&1u)==0u){return p;}
-  let female=(spareZ&2u)!=0u;
+  let isSkel=(spareW&HUMAN_MORPH_SKELETON_BIT)!=0u;
+  // Skeleton vertices sit in canonical BodyParts3D male MRI rest space before skelCanonFit applies female 0.955 dimorphism.
+  let female=((spareZ&2u)!=0u)&&(!isSkel);
   let childness=f32(spareW&255u)*(1.0/255.0);
   let elderness=f32((spareW>>8u)&255u)*(1.0/255.0);
-  // Smooth pediatric developmental curve + continuous adult -> middle-age (34-58) -> elder (50-82) morphogenesis.
   let cCurve=select(0.0,pow(childness,0.84),childness>0.001);
   let approxAge=select(humanAgeFromElderness(elderness),mix(16.0,6.0,childness),childness>0.01);
-  let midCurve=humanMorphS5(34.0,58.0,approxAge)*(1.0-cCurve);
   let elderCurve=humanMorphS5(50.0,82.0,approxAge)*(1.0-cCurve);
 
-  // Per-body measured rest-space facial eye center (faceX, eyeY, eyeZ, ipdHalf): aligns every craniofacial morph,
-  // pediatric reshape, ear/nose/chin Gaussian, and FACS muscle to millimeter precision across ALL 12 human bodies!
-  let defRef=select(vec4f(-0.0074,1.6477,0.1204,0.0379),vec4f(-0.0037,1.5867,0.0528,0.0330),female);
-  let fRef=select(defRef,bio.faceRef,bio.faceRef.w>0.01);
+  // Per-body measured rest-space orbital eye center (canonical MRI ref for 206-bone skeleton; measured body ref for skin).
+  let defRef=select(vec4f(0.0,1.6480,0.0720,0.0379),vec4f(0.0,1.5738,0.0688,0.0330),female);
+  let fRef=select(select(defRef,bio.faceRef,bio.faceRef.w>0.01),vec4f(0.0,1.6480,0.0720,0.0379),isSkel);
   let ec=fRef.xyz;
   let ipdHalf=clamp(fRef.w,0.026,0.044);
 
@@ -267,16 +268,12 @@ fn humanBiometricsMorphPoint(p:vec3f,spareZ:u32,spareW:u32,bio:HumanBiometricsGP
   let robust=bio.p1.w;
   let cervLen=bio.p2.x;
   let acral=bio.p2.y;
-  let muscle=bio.p2.z;
-  let adip=bio.p2.w;
-  let gynAnd=bio.p3.x;
-  let buccal=bio.p3.y;
 
   let cF=1.0-0.68*cCurve;
   let cFace=1.0-0.80*cCurve;
   var q=p;
 
-  // --- Stage 1: Osteological Girdles, Somatotype, Pediatric Postcranial Slenderizing & Appendicular Proportions ---
+  // --- Stage 1A: Postcranial Skeletal Girdles, Cortical Robusticity & Limb Proportions ---
   let footLock=humanMorphS5(0.06,0.18,p.y);
   let armMask=1.0-humanMorphS5(0.18,0.34,abs(p.x));
   let belowNeck=1.0-humanMorphS5(neckY-0.04,neckY+0.05,p.y);
@@ -284,74 +281,63 @@ fn humanBiometricsMorphPoint(p:vec3f,spareZ:u32,spareW:u32,bio:HumanBiometricsGP
   let shU=(p.y-shY)/0.13;
   let chestU=(p.y-(shY-0.12))/0.15;
   let hipU=(p.y-(pelvisY-0.06))/0.16;
-  let waistU=(p.y-(pelvisY+0.07))/0.15;
   let shBand=exp(-(shU*shU))*belowNeck*armMask;
   let chestBand=exp(-(chestU*chestU))*belowNeck*armMask;
   let hipBand=exp(-(hipU*hipU))*armMask;
-  let waistBand=exp(-(waistU*waistU))*armMask;
   let legBand=humanMorphS5(0.14,0.35,p.y)*(1.0-humanMorphS5(0.76,0.92,p.y));
   let relZ=p.z-spineZ;
 
-  // Skeletal girdle breadths (clavicula, costae, pelvis) + muscular/adipose envelope + prepubertal slimming + adult aging
-  let midLean=midCurve*(1.0-0.55*elderCurve);
-  let buildXZ=((adip*0.044+muscle*0.028+robust*0.018)*cF-0.135*cCurve+0.014*midLean-0.026*elderCurve)*torsoMask
-    +((adip*0.032+muscle*0.030+robust*0.016-gynAnd*0.016)*cF-0.088*cCurve+0.008*midLean-0.048*elderCurve)*legBand;
-  let shX=((clavW*0.052+muscle*0.022)*cF-0.195*cCurve-0.042*elderCurve)*shBand;
-  let hipXZ=((pelvW*0.048-gynAnd*0.024)*cF-0.115*cCurve+0.012*midLean-0.014*elderCurve)*hipBand;
-  let waistXZ=((adip*0.026+gynAnd*0.028-muscle*0.018)*cF+0.028*midLean-0.008*elderCurve)*waistBand;
-  let chestZ=((thorD*0.050+muscle*0.022)*cF-0.115*cCurve+0.012*midLean-0.022*elderCurve)*chestBand;
+  // Pure osteological breadth & depth: clavicula, costae, os coxae, cortical shaft robusticity, prepubertal narrowing
+  let boneXZ=((robust*0.024)*cF-0.115*cCurve-0.016*elderCurve)*torsoMask
+    +((robust*0.022)*cF-0.075*cCurve-0.020*elderCurve)*legBand;
+  let shX=(clavW*0.095*cF-0.195*cCurve-0.032*elderCurve)*shBand;
+  let hipXZ=(pelvW*0.086*cF-0.115*cCurve-0.010*elderCurve)*hipBand;
+  let chestZ=(thorD*0.082*cF-0.115*cCurve-0.016*elderCurve)*chestBand;
 
-  q.x+=p.x*(buildXZ+shX+hipXZ+waistXZ)*footLock;
-  q.z+=relZ*(buildXZ+chestZ+hipXZ*0.72+waistXZ)*footLock;
-  // Elder deltoid/shoulder slope droop (sarcopenia across trapezius-acromion contour)
+  q.x+=p.x*(boneXZ+shX+hipXZ)*footLock;
+  q.z+=relZ*(boneXZ+chestZ+hipXZ*0.72)*footLock;
+  // Elder clavicle/acromion droop
   if(elderCurve>0.005){
-    q.y-=0.008*elderCurve*shBand*humanMorphS5(0.09,0.22,abs(p.x))*footLock;
+    q.y-=0.007*elderCurve*shBand*humanMorphS5(0.09,0.22,abs(p.x))*footLock;
   }
 
-  // Slenderize adult muscular neck cylinder on children (eliminates broad adult SCM neck cords!)
+  // Slenderize cervical column on children
   if(cCurve>0.005){
     let neckBand=humanMorphS5(shY-0.01,shY+0.045,p.y)*(1.0-humanMorphS5(neckY+0.04,neckY+0.11,p.y))*(1.0-humanMorphS5(0.068,0.120,abs(p.x-ec.x)));
     let neckMidZ=ec.z-0.115;
-    q.x-=(p.x-ec.x)*(0.21*cCurve)*neckBand;
-    q.z-=(p.z-neckMidZ)*(0.17*cCurve)*neckBand;
+    q.x-=(p.x-ec.x)*(0.20*cCurve)*neckBand;
+    q.z-=(p.z-neckMidZ)*(0.16*cCurve)*neckBand;
   }
 
-  // Abdominal android fullness (mid-life torso weight that leans out past ~70 + soft rounded young-child tummy under age 9)
-  let frontW=humanMorphS5(-0.02,0.08,relZ);
-  let youngBelly=0.0075*humanMorphS5(0.42,0.92,childness);
-  let bellyAmt=max(-0.012,(adip*0.016+max(0.0,gynAnd)*0.010+0.017*midLean+0.006*elderCurve)*(1.0-0.90*cCurve)+youngBelly);
-  q.z+=bellyAmt*waistBand*frontW*footLock;
-
-  // Osteological vertical allometry: leg-to-trunk Cormic index, crural knee shift, & cervical neck length
+  // Osteological vertical allometry: leg-to-trunk Cormic index, crural knee height, & cervical vertebral length
   let legUp=humanMorphS5(0.14,0.88,p.y);
   let cruralPeak=exp(-((p.y-0.50)/0.22)*((p.y-0.50)/0.22));
-  q.y+=(limbRatio*0.016*legUp+cruralIdx*0.014*cruralPeak)*cF*footLock;
+  q.y+=(limbRatio*0.018*legUp+cruralIdx*0.015*cruralPeak)*cF*footLock;
   let neckUp=humanMorphS5(shY+0.01,neckY+0.06,p.y);
-  q.y+=cervLen*0.012*cF*neckUp;
+  q.y+=cervLen*0.014*cF*neckUp;
 
-  // Bilateral arm clavicle translation + brachial forearm elongation + muscularity + prepubertal slim arms
+  // Bilateral clavicular socket translation + humerus/forearm brachial length + hand acral bone scale
   let armSide=humanMorphS5(0.16,0.26,abs(p.x))*humanMorphS5(1.16,1.28,p.y);
   if(armSide>0.001){
     let sgn=sign(p.x);
     let foreT=humanMorphS5(0.38,0.62,abs(p.x));
     let handT=humanMorphS5(0.60,0.72,abs(p.x));
-    q.x+=sgn*(clavW*0.018*cF-0.020*cCurve+(limbRatio*0.014+brachialIdx*0.022)*foreT*cF)*armSide;
+    q.x+=sgn*(clavW*0.030*cF-0.020*cCurve+(limbRatio*0.015+brachialIdx*0.024)*foreT*cF)*armSide;
     let armY=select(1.405,1.368,female);
     let armZ=select(-0.045,-0.056,female);
-    let armGirth=((muscle*0.052+adip*0.028+robust*0.024)*cF-0.145*cCurve+0.012*midLean-0.068*elderCurve)*(1.0-handT)+(acral*0.048*cF-0.06*cCurve)*handT;
-    q.y+=(p.y-armY)*armGirth*armSide-0.006*elderCurve*(1.0-foreT)*armSide;
-    q.z+=(p.z-armZ)*armGirth*armSide;
-    q.x+=sgn*(abs(p.x)-0.64)*(acral*0.055*cF-0.05*cCurve)*handT;
+    let boneGirth=((robust*0.028)*cF-0.125*cCurve-0.025*elderCurve)*(1.0-handT)+(acral*0.050*cF-0.06*cCurve)*handT;
+    q.y+=(p.y-armY)*boneGirth*armSide-0.005*elderCurve*(1.0-foreT)*armSide;
+    q.z+=(p.z-armZ)*boneGirth*armSide;
+    q.x+=sgn*(abs(p.x)-0.64)*(acral*0.058*cF-0.05*cCurve)*handT;
   }
 
-  // Acral foot scale strictly forward/lateral around ankle (keeps sole y=0 flat!)
+  // Acral foot bone scale strictly forward/lateral around ankle (keeps sole y=0 flat!)
   let footZone=1.0-humanMorphS5(0.08,0.16,p.y);
   if(footZone>0.001){
-    q.z+=(p.z+0.03)*(acral*0.055*cF)*footZone;
+    q.z+=(p.z+0.03)*(acral*0.058*cF)*footZone;
   }
 
-  // Realistic elder thoracic kyphosis upper-back forward arc + vertebral disc height compression (~2.2 cm by age 82).
-  // Ends cleanly at C1 (shY + 0.06) so the entire cranium, 24 mm eyeballs, and TMJ jaw translate rigidly with zero shear!
+  // Elder thoracic kyphosis vertebral arc & intervertebral disc compression (~2.2 cm by age 82, rigid above C1)
   if(elderCurve>0.005){
     let stoopMask=humanMorphS5(pelvisY+0.04,shY+0.06,p.y);
     let spineArc=exp(-((p.y-(shY-0.06))/0.22)*((p.y-(shY-0.06))/0.22))*armMask;
@@ -360,7 +346,7 @@ fn humanBiometricsMorphPoint(p:vec3f,spareZ:u32,spareW:u32,bio:HumanBiometricsGP
     q.y-=0.022*elderCurve*humanMorphS5(0.20,shY+0.06,p.y)*footLock;
   }
 
-  // --- Stage 2: Eye-Anchored 17-Trait Craniofacial Osteology + Pediatric Morphogenesis + Fixed-Organ Oculus + FACS ---
+  // --- Stage 1B: Eye-Anchored Craniofacial Osteology (Skull, Orbits, Brow, Nose Bone, Zygoma, Maxilla, Mandible) ---
   let headBlend=humanMorphS5(neckY-0.035,neckY+0.055,p.y);
   if(headBlend>0.0005){
     let dp=p-ec;
@@ -376,17 +362,12 @@ fn humanBiometricsMorphPoint(p:vec3f,spareZ:u32,spareW:u32,bio:HumanBiometricsGP
     let canthal=bio.p5.x;
     let noseBridge=bio.p5.y;
     let noseDors=bio.p5.z;
-    let noseTip=bio.p5.w;
-    let noseAlae=bio.p6.x;
     let zygProm=bio.p6.y;
     let maxProg=bio.p6.z;
     let mandW=bio.p6.w;
     let chinProj=bio.p7.x;
-    let lipFull=bio.p7.y;
-    let earScale=bio.p7.z;
 
-    // Fixed-organ 24 mm oculus guard in exact eye-relative space: zero radial stretch inside each orbital globe,
-    // ONLY pure rigid lateral translation for interocular_spacing so eyeballs stay exact 24 mm spheres!
+    // Fixed-organ 24 mm oculus guard in exact orbital space: rigid lateral translation ONLY inside eye globes!
     let eyeL=vec3f(ipdHalf,0.0,0.0);
     let eyeR=vec3f(-ipdHalf,0.0,0.0);
     let dEye=min(length(dp-eyeL),length(dp-eyeR));
@@ -395,16 +376,19 @@ fn humanBiometricsMorphPoint(p:vec3f,spareZ:u32,spareW:u32,bio:HumanBiometricsGP
     let fMask=headBlend*eyeSafe;
     let hRel=p-headCenter;
 
-    // Rigid lateral orbital socket translation (fixed-organ scaling law!)
-    q.x+=sgnX*(eyeSpace*0.0036*cF)*inOrbit*headBlend;
+    // 1. Rigid orbital socket lateral spacing (~11 mm population IPD variation across skulls, eyeballs & lashes!)
+    q.x+=sgnX*(eyeSpace*0.0054*cF)*inOrbit*headBlend;
 
-    // 1. Cranial vault cephalic index (width vs anteroposterior depth) & facial height
-    q.x+=hRel.x*(cephIdx*0.040*cFace+adip*0.014*cF)*headBlend;
-    q.z+=hRel.z*(-cephIdx*0.032*cFace)*headBlend;
-    q.y+=hRel.y*(faceH*0.036*cFace)*headBlend;
+    // 2. Cranial vault cephalic index (width vs AP depth) & skeletal facial height
+    //    Inside the 24 mm oculus (inOrbit), freeze hRel at the orbital center so the eyeball translates rigidly
+    //    into its morphed bony orbit without ever stretching into an ellipsoid!
+    let nearEye=ec+vec3f(sgnX*ipdHalf,0.0,0.0);
+    let hRelRigid=mix(p,nearEye,inOrbit)-headCenter;
+    q.x+=hRelRigid.x*(cephIdx*0.064*cFace)*headBlend;
+    q.z+=hRelRigid.z*(-cephIdx*0.052*cFace)*headBlend;
+    q.y+=hRelRigid.y*(faceH*0.064*cFace)*headBlend;
 
-    // 2. Pediatric Neurocranium Vault & Frontal Bossing + Supraorbital Brow Recession (cranium.frontale)
-    // Children have a larger rounder upper skull dome, smooth convex forehead, and ZERO heavy adult brow ridge!
+    // 3. Pediatric neurocranium vault dome + frontal bone bossing + supraorbital brow ridge torus (os frontale)
     if(cCurve>0.005){
       let vaultT=humanMorphS5(0.014,0.072,dp.y)*headBlend;
       q.x+=hRel.x*(0.048*cCurve)*vaultT;
@@ -413,23 +397,21 @@ fn humanBiometricsMorphPoint(p:vec3f,spareZ:u32,spareW:u32,bio:HumanBiometricsGP
     }
     let dFore=length(vec3f(dp.x*0.78,dp.y-0.054,dp.z-0.019));
     let wFore=exp(-dFore*dFore/(2.0*0.038*0.038))*fMask;
-    q.z+=(frontBoss*0.0038*cFace+0.0105*cCurve)*wFore;
-    q.y+=(frontBoss*0.0030*cFace+0.0095*cCurve)*wFore;
+    q.z+=(frontBoss*0.0064*cFace+0.0105*cCurve)*wFore;
+    q.y+=(frontBoss*0.0048*cFace+0.0095*cCurve)*wFore;
 
     let dBrow=length(vec3f(max(0.0,adx-0.018),dp.y-0.023,dp.z-0.029));
     let wBrow=exp(-dBrow*dBrow/(2.0*0.022*0.022))*fMask;
-    q.z+=(browRidge*0.0036*cFace-0.0090*cCurve)*wBrow;
+    q.z+=(browRidge*0.0066*cFace-0.0090*cCurve)*wBrow;
     q.y+=(0.0042*cCurve)*wBrow;
 
-    // 3. Periorbital contour (lateral canthal tilt & orbital depth, strictly outside sclera!)
+    // 4. Lateral orbital rim tilt & depth (os zygomaticum / frontozygomatic process, strictly outside sclera!)
     let dLatOrb=length(vec3f(adx-0.044,dp.y-0.006,dp.z+0.004));
     let wLatOrb=exp(-dLatOrb*dLatOrb/(2.0*0.016*0.016))*fMask;
-    q.y+=(canthal*0.0022*cFace)*wLatOrb;
-    q.z+=(-palpH*0.0018*cFace)*wLatOrb;
+    q.y+=(canthal*0.0028*cFace)*wLatOrb;
+    q.z+=(-palpH*0.0024*cFace)*wLatOrb;
 
-    // 4. Pediatric Midface & Lower-Face Vertical Compression (Farkas Kindchenschema!)
-    // Smoothly lifts everything below eye line (midface, philtrum, mouth, chin) toward the eyes so a child's eyes
-    // sit visibly lower on a shorter, rounder face rather than high atop a long adult male face!
+    // 5. Pediatric skeletal midface & lower-face vertical compression (Farkas Kindchenschema)
     if(cCurve>0.005){
       let lowerY=1.0-humanMorphS5(-0.112,-0.014,dp.y);
       let lowerFront=humanMorphS5(-0.095,-0.015,dp.z);
@@ -438,218 +420,325 @@ fn humanBiometricsMorphPoint(p:vec3f,spareZ:u32,spareW:u32,bio:HumanBiometricsGP
       q.z-=(0.0068*cCurve)*lowerMask;
     }
 
-    // 5. Four-axis nasal morphology (viscerocranium.nasale: bridge, dorsum curve, tip projection, alar breadth)
-    // Children have a low concave bridge and a small, compact, softly upturned button nose!
+    // 6. Nasal bones (os nasale: bridge height & bony dorsum convexity/concavity)
     let dBridge=length(vec3f(dp.x,dp.y+0.006,dp.z-0.030));
     let wBridge=exp(-dBridge*dBridge/(2.0*0.018*0.018))*fMask;
-    q.z+=(noseBridge*0.0038*cFace-0.0095*cCurve)*wBridge;
+    q.z+=(noseBridge*0.0068*cFace-0.0095*cCurve)*wBridge;
     q.x-=dp.x*(0.15*cCurve)*wBridge;
 
     let dDors=length(vec3f(dp.x,dp.y+0.022,dp.z-0.041));
     let wDors=exp(-dDors*dDors/(2.0*0.017*0.017))*fMask;
-    q.z+=(noseDors*0.0034*cFace-0.0095*cCurve)*wDors;
+    q.z+=(noseDors*0.0064*cFace-0.0095*cCurve)*wDors;
     q.x-=dp.x*(0.16*cCurve)*wDors;
 
-    let dTip=length(vec3f(dp.x,dp.y+0.039,dp.z-0.050));
-    let wTip=exp(-dTip*dTip/(2.0*0.021*0.021))*fMask;
-    q.z+=(noseTip*0.0044*cFace-0.0135*cCurve)*wTip;
-    q.y+=(-noseTip*0.0022*cFace+0.0078*cCurve)*wTip;
-    q.x+=dp.x*(noseAlae*0.16*cFace-0.27*cCurve)*wTip;
-
-    // 6. Zygomatic cheekbones + generous pediatric buccal cheek fat pads ("baby cheeks" filling adult gaunt hollows!)
+    // 7. Zygomatic cheekbone arches (os zygomaticum)
     let dCheek=length(vec3f(adx-0.046,dp.y+0.036,dp.z-0.006));
     let wCheek=exp(-dCheek*dCheek/(2.0*0.026*0.026))*fMask;
-    q.x+=sgnX*(zygProm*0.0042*cFace+buccal*0.0024*cF+adip*0.0014*cF+0.0035*cCurve)*wCheek;
-    q.z+=(zygProm*0.0036*cFace+buccal*0.0022*cF+0.0048*cCurve)*wCheek;
+    q.x+=sgnX*(zygProm*0.0086*cFace)*wCheek;
+    q.z+=(zygProm*0.0066*cFace)*wCheek;
+
+    // 8. Maxillary midface bone prognathism (maxilla)
+    let dMax=length(vec3f(dp.x,dp.y+0.056,dp.z-0.020));
+    let wMax=exp(-dMax*dMax/(2.0*0.026*0.026))*fMask;
+    q.z+=(maxProg*0.0058*cFace)*wMax;
+
+    // 9. Mandibular gonial jaw angles & mental chin protuberance (mandibula: square vs tapered jaw!)
+    let dJaw=length(vec3f(adx-0.057,dp.y+0.078,dp.z+0.033));
+    let wJaw=exp(-dJaw*dJaw/(2.0*0.034*0.034))*fMask;
+    q.x+=sgnX*(mandW*0.0095*cFace-0.0130*cCurve)*wJaw;
+    q.z-=(0.0052*cCurve)*wJaw;
+
+    let dChin=length(vec3f(dp.x,dp.y+0.103,dp.z-0.022));
+    let wChin=exp(-dChin*dChin/(2.0*0.028*0.028))*fMask;
+    q.z+=(chinProj*0.0082*cFace-0.0115*cCurve)*wChin;
+    q.y+=(-chinProj*0.0052*cFace+0.0065*cCurve)*wChin;
+    q.x-=dp.x*(0.24*cCurve)*wChin;
+
+    // 10. Pediatric head-to-body cranial skeletal allometry (+15% relative head scale around neck base)
+    if(cCurve>0.005){
+      let pivot=vec3f(ec.x,neckY+0.015,headCenter.z);
+      q+=(q-pivot)*(0.15*cCurve*headBlend);
+    }
+  }
+  return q;
+}
+
+// Layer 2 — Soft Tissue, Cartilage, Fat Pads, Muscle Hypertrophy, Aging Folds & Live FACS Musculature:
+// Runs ONLY on living skin, hair, eyelashes/eyebrows, and garments (100% SKIPPED on 206-bone cortical skeletons!).
+fn humanSoftTissueMorphPoint(qBone:vec3f,p:vec3f,spareZ:u32,spareW:u32,bio:HumanBiometricsGPU)->vec3f {
+  let female=(spareZ&2u)!=0u;
+  let childness=f32(spareW&255u)*(1.0/255.0);
+  let elderness=f32((spareW>>8u)&255u)*(1.0/255.0);
+  let cCurve=select(0.0,pow(childness,0.84),childness>0.001);
+  let approxAge=select(humanAgeFromElderness(elderness),mix(16.0,6.0,childness),childness>0.01);
+  let midCurve=humanMorphS5(34.0,58.0,approxAge)*(1.0-cCurve);
+  let elderCurve=humanMorphS5(50.0,82.0,approxAge)*(1.0-cCurve);
+
+  let defRef=select(vec4f(0.0,1.6480,0.0720,0.0379),vec4f(0.0,1.5738,0.0688,0.0330),female);
+  let fRef=select(defRef,bio.faceRef,bio.faceRef.w>0.01);
+  let ec=fRef.xyz;
+  let ipdHalf=clamp(fRef.w,0.026,0.044);
+
+  let pelvisY=select(0.960,0.962,female);
+  let shY=select(1.419,1.375,female);
+  let neckY=ec.y-0.170;
+  let spineZ=ec.z-0.145;
+  let headCenter=ec+vec3f(0.0,-0.005,-0.085);
+
+  let muscle=bio.p2.z;
+  let adip=bio.p2.w;
+  let gynAnd=bio.p3.x;
+  let buccal=bio.p3.y;
+  let cF=1.0-0.68*cCurve;
+  let cFace=1.0-0.80*cCurve;
+
+  var q=qBone;
+
+  // --- Stage 2A: Postcranial Muscle Hypertrophy, Adiposity & Gynoid/Android Soft-Tissue Envelope ---
+  let footLock=humanMorphS5(0.06,0.18,p.y);
+  let armMask=1.0-humanMorphS5(0.18,0.34,abs(p.x));
+  let belowNeck=1.0-humanMorphS5(neckY-0.04,neckY+0.05,p.y);
+  let torsoMask=humanMorphS5(0.68,0.88,p.y)*belowNeck*armMask;
+  let shU=(p.y-shY)/0.13;
+  let chestU=(p.y-(shY-0.12))/0.15;
+  let hipU=(p.y-(pelvisY-0.06))/0.16;
+  let waistU=(p.y-(pelvisY+0.07))/0.15;
+  let shBand=exp(-(shU*shU))*belowNeck*armMask;
+  let chestBand=exp(-(chestU*chestU))*belowNeck*armMask;
+  let hipBand=exp(-(hipU*hipU))*armMask;
+  let waistBand=exp(-(waistU*waistU))*armMask;
+  let legBand=humanMorphS5(0.14,0.35,p.y)*(1.0-humanMorphS5(0.76,0.92,p.y));
+  let relZ=p.z-spineZ;
+
+  let midLean=midCurve*(1.0-0.55*elderCurve);
+  let softXZ=((adip*0.044+muscle*0.028)*cF-0.020*cCurve+0.014*midLean-0.014*elderCurve)*torsoMask
+    +((adip*0.032+muscle*0.030-gynAnd*0.016)*cF-0.013*cCurve+0.008*midLean-0.028*elderCurve)*legBand;
+  let shSoft=(muscle*0.022*cF-0.010*elderCurve)*shBand;
+  let hipSoft=(-gynAnd*0.024*cF+0.012*midLean-0.004*elderCurve)*hipBand;
+  let waistSoft=((adip*0.028+gynAnd*0.028-muscle*0.018)*cF+0.028*midLean-0.008*elderCurve)*waistBand;
+  let chestSoft=(muscle*0.022*cF+0.012*midLean-0.006*elderCurve)*chestBand;
+
+  q.x+=p.x*(softXZ+shSoft+hipSoft+waistSoft)*footLock;
+  q.z+=relZ*(softXZ+chestSoft+hipSoft*0.72+waistSoft)*footLock;
+
+  // Abdominal android fullness & soft rounded young-child tummy
+  let frontW=humanMorphS5(-0.02,0.08,relZ);
+  let youngBelly=0.0075*humanMorphS5(0.42,0.92,childness);
+  let bellyAmt=max(-0.012,(adip*0.016+max(0.0,gynAnd)*0.010+0.017*midLean+0.006*elderCurve)*(1.0-0.90*cCurve)+youngBelly);
+  q.z+=bellyAmt*waistBand*frontW*footLock;
+
+  // Arm muscle/adipose girth & elder biceps/triceps sarcopenia (outside carpal/phalangeal hand bones)
+  let armSide=humanMorphS5(0.16,0.26,abs(p.x))*humanMorphS5(1.16,1.28,p.y);
+  if(armSide>0.001){
+    let handT=humanMorphS5(0.60,0.72,abs(p.x));
+    let foreT=humanMorphS5(0.38,0.62,abs(p.x));
+    let armY=select(1.405,1.368,female);
+    let armZ=select(-0.045,-0.056,female);
+    let softArm=((muscle*0.052+adip*0.028)*cF-0.020*cCurve+0.012*midLean-0.043*elderCurve)*(1.0-handT);
+    q.y+=(p.y-armY)*softArm*armSide-0.002*elderCurve*(1.0-foreT)*armSide;
+    q.z+=(p.z-armZ)*softArm*armSide;
+  }
+
+  // --- Stage 2B: Craniofacial Soft Tissue, Cartilage (Nose Tip/Alae, Ear Pinna), Lips, Aging & Live FACS ---
+  let headBlend=humanMorphS5(neckY-0.035,neckY+0.055,p.y);
+  if(headBlend>0.0005){
+    let dp=p-ec;
+    let adx=abs(dp.x);
+    let sgnX=select(-1.0,1.0,dp.x>=0.0);
+    let hRel=p-headCenter;
+
+    let noseTip=bio.p5.w;
+    let noseAlae=bio.p6.x;
+    let lipFull=bio.p7.y;
+    let earScale=bio.p7.z;
+
+    let eyeL=vec3f(ipdHalf,0.0,0.0);
+    let eyeR=vec3f(-ipdHalf,0.0,0.0);
+    let dEye=min(length(dp-eyeL),length(dp-eyeR));
+    let eyeSafe=humanMorphS5(0.017,0.031,dEye);
+    let fMask=headBlend*eyeSafe;
+    // Scale cranial soft-tissue delta by pediatric head factor so soft-tissue & bone scale identically as one unit!
+    let cHeadScale=1.0+0.15*cCurve*headBlend;
+    var ds=vec3f(0.0);
+
+    // Facial subcutaneous adiposity breadth (eyeSafe-guarded so eyeballs never stretch horizontally!)
+    ds.x+=hRel.x*(adip*0.015*cF)*fMask;
+
+    // Soft nasal tip cartilage & alar breadth (cartilago nasi)
+    let dTip=length(vec3f(dp.x,dp.y+0.039,dp.z-0.050));
+    let wTip=exp(-dTip*dTip/(2.0*0.021*0.021))*fMask;
+    ds.z+=(noseTip*0.0058*cFace-0.0135*cCurve)*wTip;
+    ds.y+=(-noseTip*0.0030*cFace+0.0078*cCurve)*wTip;
+    ds.x+=dp.x*(noseAlae*0.21*cFace-0.27*cCurve)*wTip;
+
+    // Cheek & buccal fat pads ("baby cheeks" on children, soft fullness on high-adiposity/buccal genomes)
+    let dCheek=length(vec3f(adx-0.046,dp.y+0.036,dp.z-0.006));
+    let wCheek=exp(-dCheek*dCheek/(2.0*0.026*0.026))*fMask;
+    ds.x+=sgnX*(buccal*0.0030*cF+adip*0.0018*cF+0.0035*cCurve)*wCheek;
+    ds.z+=(buccal*0.0028*cF+0.0048*cCurve)*wCheek;
 
     if(cCurve>0.005){
       let dBucc=length(vec3f(adx-0.042,dp.y+0.055,dp.z-0.010));
       let wBucc=exp(-dBucc*dBucc/(2.0*0.031*0.031))*fMask;
-      q.x+=sgnX*(0.0128*cCurve)*wBucc;
-      q.z+=(0.0112*cCurve)*wBucc;
-      q.y-=(0.0022*cCurve)*wBucc;
+      ds.x+=sgnX*(0.0128*cCurve)*wBucc;
+      ds.z+=(0.0112*cCurve)*wBucc;
+      ds.y-=(0.0022*cCurve)*wBucc;
     }
 
-    // 7. Maxillary midface projection (viscerocranium.maxilla)
-    let dMax=length(vec3f(dp.x,dp.y+0.056,dp.z-0.020));
-    let wMax=exp(-dMax*dMax/(2.0*0.026*0.026))*fMask;
-    q.z+=(maxProg*0.0034*cFace)*wMax;
+    // Jawline subcutaneous adiposity cushion
+    let dJaw=length(vec3f(adx-0.057,dp.y+0.078,dp.z+0.033));
+    let wJaw=exp(-dJaw*dJaw/(2.0*0.034*0.034))*fMask;
+    ds.x+=sgnX*(adip*0.0024*cF)*wJaw;
 
-    // 8. Vermilion lip fullness & compact pediatric mouth breadth (slit-guarded away from inner oral slit!)
+    // Vermilion lip fullness & compact pediatric mouth breadth (slit-guarded away from inner oral slit!)
     let mouthRelY=-0.073;
     let slitDist=abs(dp.y-mouthRelY);
     let slitGuard=humanMorphS5(0.0032,0.0085,slitDist);
     let dLip=length(vec3f(dp.x*0.75,dp.y-mouthRelY,dp.z-0.021));
     let wLip=exp(-dLip*dLip/(2.0*0.018*0.018))*fMask*slitGuard;
-    q.z+=(lipFull*0.0028*cF+0.0016*cCurve)*wLip;
-    q.y+=sign(dp.y-mouthRelY)*(lipFull*0.0018*cF+0.0008*cCurve)*wLip;
+    ds.z+=(lipFull*0.0036*cF+0.0016*cCurve)*wLip;
+    ds.y+=sign(dp.y-mouthRelY)*(lipFull*0.0024*cF+0.0008*cCurve)*wLip;
     if(cCurve>0.005){
       let wMouthW=exp(-dLip*dLip/(2.0*0.026*0.026))*fMask;
-      q.x-=dp.x*(0.13*cCurve)*wMouthW;
+      ds.x-=dp.x*(0.13*cCurve)*wMouthW;
     }
 
-    // 9. Mandibular gonial jaw corners & mental chin protuberance (viscerocranium.mandibula)
-    // Children have narrow tucked soft jaw angles and a small, recessed, rounded chin!
-    let dJaw=length(vec3f(adx-0.057,dp.y+0.078,dp.z+0.033));
-    let wJaw=exp(-dJaw*dJaw/(2.0*0.034*0.034))*fMask;
-    q.x+=sgnX*(mandW*0.0046*cFace-0.0130*cCurve+adip*0.0022*cF)*wJaw;
-    q.z-=(0.0052*cCurve)*wJaw;
-
-    let dChin=length(vec3f(dp.x,dp.y+0.103,dp.z-0.022));
-    let wChin=exp(-dChin*dChin/(2.0*0.028*0.028))*fMask;
-    q.z+=(chinProj*0.0042*cFace-0.0115*cCurve)*wChin;
-    q.y+=(-chinProj*0.0028*cFace+0.0065*cCurve)*wChin;
-    q.x-=dp.x*(0.24*cCurve)*wChin;
-
-    // 10. Auricula scale (organa.auricula): locked onto exact measured ear landmarks!
-    // Children have noticeably smaller, shorter, flatter, closer-set ears!
+    // Auricula cartilage scale (organa.auricula)
     let earRel=vec3f(0.092,-0.009,-0.105);
     let dEar=length(vec3f(adx,dp.y,dp.z)-earRel);
     let wEar=exp(-dEar*dEar/(2.0*0.029*0.029))*fMask;
-    q.x+=sgnX*(earScale*0.0030*cFace-0.0060*cCurve)*wEar;
-    q.y+=(dp.y-earRel.y)*(earScale*0.08*cFace-0.28*cCurve)*wEar;
-    q.z+=(dp.z-earRel.z)*(earScale*0.06*cFace-0.25*cCurve)*wEar;
+    ds.x+=sgnX*(earScale*0.0036*cFace-0.0060*cCurve)*wEar;
+    ds.y+=(dp.y-earRel.y)*(earScale*0.10*cFace-0.28*cCurve)*wEar;
+    ds.z+=(dp.z-earRel.z)*(earScale*0.08*cFace-0.25*cCurve)*wEar;
 
-    // 11. Continuous Middle-Age (34-58) & Elder (50-82) Craniofacial Morphogenesis
-    // Strictly eyeSafe (fMask) and oral slitGuard protected so 24 mm eyeballs and lip aperture stay exact!
+    // Continuous Middle-Age (34-58) & Elder (50-82) Craniofacial Soft-Tissue Morphogenesis
     if(midCurve>0.005||elderCurve>0.005){
-      // 11a. Temporal fossa hollowing above lateral brow
       let dTemp=length(vec3f(adx-0.056,dp.y-0.028,dp.z+0.026));
       let wTemp=exp(-dTemp*dTemp/(2.0*0.021*0.021))*fMask;
-      q.x-=sgnX*(0.0014*midCurve+0.0038*elderCurve)*wTemp;
-      q.z-=(0.0008*midCurve+0.0020*elderCurve)*wTemp;
+      ds.x-=sgnX*(0.0014*midCurve+0.0038*elderCurve)*wTemp;
+      ds.z-=(0.0008*midCurve+0.0020*elderCurve)*wTemp;
 
-      // 11b. Sub-malar / buccal cheek hollowing below zygomatic arch
       let dSubMal=length(vec3f(adx-0.048,dp.y+0.050,dp.z-0.006));
       let wSubMal=exp(-dSubMal*dSubMal/(2.0*0.022*0.022))*fMask;
-      q.x-=sgnX*(0.0012*midCurve+0.0038*elderCurve)*wSubMal;
-      q.z-=(0.0010*midCurve+0.0032*elderCurve)*wSubMal;
+      ds.x-=sgnX*(0.0012*midCurve+0.0038*elderCurve)*wSubMal;
+      ds.z-=(0.0010*midCurve+0.0032*elderCurve)*wSubMal;
 
-      // 11c. Under-eye tear-trough hollow & upper eyelid hooding (strictly outside 24 mm orbital globe via fMask)
       let dTear=length(vec3f(adx-0.028,dp.y+0.022,dp.z-0.016));
       let wTear=exp(-dTear*dTear/(2.0*0.013*0.013))*fMask;
-      q.z-=(0.0009*midCurve+0.0024*elderCurve)*wTear;
-      q.y-=(0.0005*midCurve+0.0014*elderCurve)*wTear;
+      ds.z-=(0.0009*midCurve+0.0024*elderCurve)*wTear;
+      ds.y-=(0.0005*midCurve+0.0014*elderCurve)*wTear;
 
       let dHood=length(vec3f(adx-0.036,dp.y-0.016,dp.z-0.020));
       let wHood=exp(-dHood*dHood/(2.0*0.014*0.014))*fMask;
-      q.y-=(0.0008*midCurve+0.0026*elderCurve)*wHood;
-      q.z+=(0.0006*midCurve+0.0018*elderCurve)*wHood;
+      ds.y-=(0.0008*midCurve+0.0026*elderCurve)*wHood;
+      ds.z+=(0.0006*midCurve+0.0018*elderCurve)*wHood;
 
-      // 11d. Nasolabial fold crease depression + lateral malar fold roll + marionette crease (slit-guarded!)
       let nlU=clamp((-dp.y-0.038)/0.044,0.0,1.0);
       let nlAxisX=mix(0.020,0.037,nlU);
       let nlSpan=humanMorphS5(-0.088,-0.074,dp.y)*(1.0-humanMorphS5(-0.044,-0.030,dp.y))*humanMorphS5(-0.015,0.018,dp.z);
       let nlDx=adx-nlAxisX;
       let nlGroove=exp(-(nlDx*nlDx)/(2.0*0.0055*0.0055))*nlSpan*fMask*slitGuard;
       let nlRoll=exp(-((nlDx-0.009)*(nlDx-0.009))/(2.0*0.0085*0.0085))*nlSpan*fMask*slitGuard;
-      q.z-=(0.0009*midCurve+0.0026*elderCurve)*nlGroove;
-      q.z+=(0.0008*midCurve+0.0020*elderCurve)*nlRoll;
-      q.y-=(0.0006*midCurve+0.0016*elderCurve)*nlRoll;
+      ds.z-=(0.0009*midCurve+0.0026*elderCurve)*nlGroove;
+      ds.z+=(0.0008*midCurve+0.0020*elderCurve)*nlRoll;
+      ds.y-=(0.0006*midCurve+0.0016*elderCurve)*nlRoll;
 
       let dMar=length(vec3f(adx-0.031,dp.y+0.092,dp.z-0.016));
       let wMar=exp(-dMar*dMar/(2.0*0.012*0.012))*fMask*slitGuard;
-      q.z-=(0.0006*midCurve+0.0020*elderCurve)*wMar;
-      q.y-=(0.0005*midCurve+0.0015*elderCurve)*wMar;
+      ds.z-=(0.0006*midCurve+0.0020*elderCurve)*wMar;
+      ds.y-=(0.0005*midCurve+0.0015*elderCurve)*wMar;
 
-      // 11e. Mandibular jowl softening & descent along lower jaw border
       let dJowl=length(vec3f(adx-0.046,dp.y+0.092,dp.z+0.008));
       let wJowl=exp(-dJowl*dJowl/(2.0*0.022*0.022))*fMask;
-      q.y-=(0.0014*midCurve+0.0044*elderCurve)*wJowl;
-      q.x+=sgnX*(0.0010*midCurve+0.0032*elderCurve)*wJowl;
-      q.z+=(0.0008*midCurve+0.0022*elderCurve)*wJowl;
+      ds.y-=(0.0014*midCurve+0.0044*elderCurve)*wJowl;
+      ds.x+=sgnX*(0.0010*midCurve+0.0032*elderCurve)*wJowl;
+      ds.z+=(0.0008*midCurve+0.0022*elderCurve)*wJowl;
 
-      // 11f. Gently thinner vermilion lips (slit-guarded!)
-      q.z-=(0.0005*midCurve+0.0018*elderCurve)*wLip;
-      q.y-=sign(dp.y-mouthRelY)*(0.0004*midCurve+0.0013*elderCurve)*wLip;
+      ds.z-=(0.0005*midCurve+0.0018*elderCurve)*wLip;
+      ds.y-=sign(dp.y-mouthRelY)*(0.0004*midCurve+0.0013*elderCurve)*wLip;
 
-      // 11g. Subtle lifelong nasal tip droop & earlobe elongation
-      q.y-=(0.0007*midCurve+0.0026*elderCurve)*wTip;
-      q.z+=(0.0005*midCurve+0.0015*elderCurve)*wTip;
+      ds.y-=(0.0007*midCurve+0.0026*elderCurve)*wTip;
+      ds.z+=(0.0005*midCurve+0.0015*elderCurve)*wTip;
 
       let dLobe=length(vec3f(adx,dp.y,dp.z)-vec3f(0.091,-0.028,-0.103));
       let wLobe=exp(-dLobe*dLobe/(2.0*0.017*0.017))*fMask;
-      q.y-=(0.0008*midCurve+0.0034*elderCurve)*wLobe;
-      q.x+=sgnX*(0.0004*midCurve+0.0014*elderCurve)*wLobe;
+      ds.y-=(0.0008*midCurve+0.0034*elderCurve)*wLobe;
+      ds.x+=sgnX*(0.0004*midCurve+0.0014*elderCurve)*wLobe;
 
-      // 11h. Softer anterior cervical neck / submental laxity
       let dSubMent=length(vec3f(dp.x*0.82,dp.y+0.132,dp.z+0.018));
       let wSubMent=exp(-dSubMent*dSubMent/(2.0*0.026*0.026))*fMask;
-      q.z+=(0.0010*midCurve+0.0038*elderCurve)*wSubMent;
-      q.y-=(0.0007*midCurve+0.0024*elderCurve)*wSubMent;
+      ds.z+=(0.0010*midCurve+0.0038*elderCurve)*wSubMent;
+      ds.y-=(0.0007*midCurve+0.0024*elderCurve)*wSubMent;
     }
 
-    // --- Stage 3: Live GPU Anatomical Facial Musculature Deformation (FACS AU1-AU45) ---
+    // Stage 3: Live GPU Anatomical Facial Musculature Deformation (FACS AU1-AU45)
     let auEnergy=dot(bio.auA,vec4f(1.0))+dot(bio.auB,vec4f(1.0));
     if(auEnergy>0.002){
-      // frontalis (AU1/2): smooth bilateral brow arch lift
       if(bio.auA.x>0.002){
         let dFr=length(vec3f(adx-0.028,dp.y-0.024,dp.z-0.026));
         let wFr=exp(-dFr*dFr/(2.0*0.022*0.022))*fMask;
-        q.y+=bio.auA.x*0.0042*wFr;
+        ds.y+=bio.auA.x*0.0042*wFr;
       }
-      // corrugator supercilii + procerus (AU4): medial brow knit inward & downward + glabella ridge
       if(bio.auA.y>0.002){
         let dCor=length(vec3f(adx-0.016,dp.y-0.019,dp.z-0.028));
         let wCor=exp(-dCor*dCor/(2.0*0.017*0.017))*fMask;
-        q.x-=sgnX*bio.auA.y*0.0026*wCor;
-        q.y-=bio.auA.y*0.0028*wCor;
-        q.z+=bio.auA.y*0.0014*wCor;
+        ds.x-=sgnX*bio.auA.y*0.0026*wCor;
+        ds.y-=bio.auA.y*0.0028*wCor;
+        ds.z+=bio.auA.y*0.0014*wCor;
       }
-      // orbicularis oculi pars orbitalis (AU6/7): Duchenne cheek-to-orbit squint lift + crow's-feet compression
       if(bio.auA.z>0.002){
         let dOrb=length(vec3f(adx-0.044,dp.y+0.014,dp.z-0.012));
         let wOrb=exp(-dOrb*dOrb/(2.0*0.020*0.020))*fMask;
-        q.y+=bio.auA.z*0.0028*wOrb;
-        q.z+=bio.auA.z*0.0020*wOrb;
+        ds.y+=bio.auA.z*0.0028*wOrb;
+        ds.z+=bio.auA.z*0.0020*wOrb;
       }
-      // levator labii superioris alaeque nasi + nasalis (AU9/10/38): nostril flare & upper nasolabial furrow
       if(bio.auA.w>0.002){
         let dLev=length(vec3f(adx-0.020,dp.y+0.042,dp.z-0.036));
         let wLev=exp(-dLev*dLev/(2.0*0.015*0.015))*fMask;
-        q.x+=sgnX*bio.auA.w*0.0018*wLev;
-        q.y+=bio.auA.w*0.0024*wLev;
-        q.z+=bio.auA.w*0.0012*wLev;
+        ds.x+=sgnX*bio.auA.w*0.0018*wLev;
+        ds.y+=bio.auA.w*0.0024*wLev;
+        ds.z+=bio.auA.w*0.0012*wLev;
       }
-      // zygomaticus major & minor (AU12): oblique superolateral Duchenne cheek lift & malar fullness bulge!
       if(bio.auB.x>0.002){
         let dZyg=length(vec3f(adx-0.044,dp.y+0.044,dp.z-0.010));
         let wZyg=exp(-dZyg*dZyg/(2.0*0.025*0.025))*fMask;
-        q.x+=sgnX*bio.auB.x*0.0024*wZyg;
-        q.y+=bio.auB.x*0.0048*wZyg;
-        q.z+=bio.auB.x*0.0036*wZyg;
+        ds.x+=sgnX*bio.auB.x*0.0024*wZyg;
+        ds.y+=bio.auB.x*0.0048*wZyg;
+        ds.z+=bio.auB.x*0.0036*wZyg;
       }
-      // orbicularis oris (AU18/22): outer perioral lip ring forward rounding (slit-guarded!)
       if(bio.auB.y>0.002){
         let wPuck=exp(-dLip*dLip/(2.0*0.020*0.020))*fMask*slitGuard;
-        q.z+=bio.auB.y*0.0026*wPuck;
-        q.x-=dp.x*(bio.auB.y*0.045)*wPuck;
+        ds.z+=bio.auB.y*0.0026*wPuck;
+        ds.x-=dp.x*(bio.auB.y*0.045)*wPuck;
       }
-      // depressor anguli oris (AU15): lower corner furrow pull
       if(bio.auB.z>0.002){
         let dDep=length(vec3f(adx-0.030,dp.y+0.090,dp.z-0.014));
         let wDep=exp(-dDep*dDep/(2.0*0.017*0.017))*fMask*slitGuard;
-        q.y-=bio.auB.z*0.0028*wDep;
+        ds.y-=bio.auB.z*0.0028*wDep;
       }
-      // masseter + mentalis (AU31/AU17): jaw ramus clench bulge & chin boss lift
       if(bio.auB.w>0.002){
         let dMas=length(vec3f(adx-0.048,dp.y+0.074,dp.z+0.020));
         let wMas=exp(-dMas*dMas/(2.0*0.022*0.022))*fMask;
-        q.x+=sgnX*bio.auB.w*0.0026*wMas;
-        q.y+=bio.auB.w*0.0022*wChin;
-        q.z+=bio.auB.w*0.0014*wChin;
+        let dChinS=length(vec3f(dp.x,dp.y+0.103,dp.z-0.022));
+        let wChinS=exp(-dChinS*dChinS/(2.0*0.028*0.028))*fMask;
+        ds.x+=sgnX*bio.auB.w*0.0026*wMas;
+        ds.y+=bio.auB.w*0.0022*wChinS;
+        ds.z+=bio.auB.w*0.0014*wChinS;
       }
     }
-
-    // Natural pediatric head-to-body cranial allometry (+15% relative head ratio around neck base, applied cleanly
-    // AFTER differential pediatric sculpting so the large round child head & eyes scale smoothly as one unit!).
-    if(cCurve>0.005){
-      let pivot=vec3f(ec.x,neckY+0.015,headCenter.z);
-      q+=(q-pivot)*(0.15*cCurve*headBlend);
-    }
+    q+=ds*cHeadScale;
   }
-
   return q;
+}
+
+// Unified Skeleton-First Biometrics Entrypoint:
+//   - 206-bone skeleton (HUMAN_MORPH_SKELETON_BIT set): evaluates ONLY Layer 1 Rigid Osteology (zero fat/muscle/FACS bleed!).
+//   - Living bodies, hair, eyelashes/eyebrows & garments: evaluates Layer 1 Osteology -> Layer 2 Soft Tissue + FACS!
+fn humanBiometricsMorphPoint(p:vec3f,spareZ:u32,spareW:u32,bio:HumanBiometricsGPU)->vec3f {
+  if((spareZ&1u)==0u){return p;}
+  let qBone=humanOsteologyMorphPoint(p,spareZ,spareW,bio);
+  if((spareW&HUMAN_MORPH_SKELETON_BIT)!=0u){return qBone;}
+  return humanSoftTissueMorphPoint(qBone,p,spareZ,spareW,bio);
 }
 
 // Backward-compatible legacy entrypoint when no phenotype block is passed.

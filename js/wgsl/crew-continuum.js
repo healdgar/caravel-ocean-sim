@@ -300,6 +300,7 @@ fn propBasisQuat(cx:vec3f,cy:vec3f,cz:vec3f)->vec4f {
 //        counts them, flags: 1 counted on the GPU, 2 afloat
 export function crewContinuumStandWGSL(ground) {
   const N = CREW_JOINT_COUNT;
+  const parentsWgsl = CREW_JOINT_PARENTS.map((p) => `${Math.max(0, p)}u`).join(',');
   return FRAME_WGSL + CONTINUUM_RECORD_WGSL + SKINNED_POSE_WGSL + HUMAN_MORPH_WGSL + HUMAN_GENOME_WGSL + HUMAN_BIOMECHANICS_WGSL + (ground ? continuumGroundWGSL(0, 10) : '') + /* wgsl */`
 struct CrewStandHull { right:vec4f, up:vec4f, forward:vec4f, size:vec4f, origin:vec4f };
 struct CrewStandActor { transform:mat4x4f, shirt:vec4f, trousers:vec4f, skin:vec4f, hair:vec4f, face:vec4f };
@@ -349,6 +350,11 @@ var<workgroup> crewStandHeadM:mat4x4f;
 // Evaluated 48-locus diploid phenotype & live FACS musculature (16 vec4f) + developmental stage (age, child, elder, scale).
 var<workgroup> crewStandPheno:array<vec4f,16>;
 var<workgroup> crewStandStage:vec4f;
+// Single-source-of-truth Skeleton-First osteology: packed (morphZ, osteoW), morphed rest pivots, and exact topological pCorr!
+const CREW_STAND_PARENTS:array<u32,${N}>=array<u32,${N}>(${parentsWgsl});
+var<workgroup> crewStandMorphU:vec2u;
+var<workgroup> crewStandRestM:array<vec4f,${N}>;
+var<workgroup> crewStandPcorr:array<vec4f,${N}>;
 // Live 206-bone shared biomechanics: [0]=(breath, amp, gaitPhase, exert), [1]=(clavElevL, clavElevR, toeL, toeR).
 var<workgroup> crewStandBio:array<vec4f,2>;
 // Active multiplayer GPU emote slot & geriatric posture state + pelvis/leg pivots (available both afloat & ashore).
@@ -788,6 +794,7 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
     crewStandPelvisPiv=vec4f(0.0,0.95,0.0,0.0);
     crewStandHeadM=mat4x4f(vec4f(1.0,0.0,0.0,0.0),vec4f(0.0,1.0,0.0,0.0),vec4f(0.0,0.0,1.0,0.0),vec4f(0.0,0.0,0.0,1.0));
     crewStandStage=vec4f(28.0,0.0,0.0,1.0);
+    crewStandMorphU=vec2u(0u,0u);
     for(var pk=0u;pk<16u;pk++){crewStandPheno[pk]=vec4f(0.0);}
     if(!gone){
       let liftC=${ground ? 'continuumGroundLift(place.xz)' : '0.0'};
@@ -1061,6 +1068,7 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
       let childN=hgClamp((15.5-stage0.w)/10.5,0.0,1.0);
       let elderN=humanAgeToElderness(stage0.w);
       crewStandStage=vec4f(stage0.w,childN,elderN,clamp(evPheno[0].x,0.52,1.22));
+      crewStandMorphU=vec2u(humanMorphPackZ(identity0,female0),humanMorphPackW(childN,elderN,isMounted0));
       // Shared live 206-bone biomechanics (respiratory ribcage expansion, scapulohumeral clavicle lift, toe push-off)
       // synced identically with humanSkeleton206Stand so living skin & internal bones breathe and articulate in lockstep!
       let mSp5=crewStandJoints[slot*${N}u+${CREW_SLOT.spine_05}u];
@@ -1081,22 +1089,89 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
       let strideLR0=dot(fPosL-fPosR,thFwd0);
       crewStandBio[0]=vec4f(clamp(bioB.x+crewStandGest[3].y*0.65,-1.15,1.45),bioB.y,bioB.z,bioB.w);
       crewStandBio[1]=vec4f(elevL0*0.16+bioB.x*bioB.y*0.022,elevR0*0.16+bioB.x*bioB.y*0.022,clamp(-strideLR0*1.4,0.0,0.34),clamp(strideLR0*1.4,0.0,0.34));
-      if((crewStandGest[3].x>0.5||emAct0||drillCode0>=4u||elderPosture0>0.005)&&!severed){
-        // Exact per-body live posed pelvis & upper-body joint pivots (actor space) for zero-seam hierarchical gestures, emotes & elder posture!
-        let pPelv0=crewStandTurn((T*(crewStandJoints[slot*${N}u+${CREW_SLOT.pelvis}u]*vec4f(crewStandRig[${CREW_RIG_REST_OFFSET + CREW_SLOT.pelvis}u].xyz,1.0))).xyz-T[3].xyz)*over0;
-        crewStandPelvisPiv=vec4f(pPelv0,0.0);
-        let pSp2=crewStandTurn((T*(crewStandJoints[slot*${N}u+${CREW_SLOT.spine_02}u]*vec4f(crewStandRig[${CREW_RIG_REST_OFFSET + CREW_SLOT.spine_02}u].xyz,1.0))).xyz-T[3].xyz)*over0;
-        let pClL=crewStandTurn((T*(crewStandJoints[slot*${N}u+${CREW_SLOT.clavicle_l}u]*vec4f(crewStandRig[${CREW_RIG_REST_OFFSET + CREW_SLOT.clavicle_l}u].xyz,1.0))).xyz-T[3].xyz)*over0;
-        let pShL=crewStandTurn((T*(crewStandJoints[slot*${N}u+${CREW_SLOT.upperarm_l}u]*vec4f(crewStandRig[${CREW_RIG_REST_OFFSET + CREW_SLOT.upperarm_l}u].xyz,1.0))).xyz-T[3].xyz)*over0;
-        let pElL=crewStandTurn((T*(crewStandJoints[slot*${N}u+${CREW_SLOT.lowerarm_l}u]*vec4f(crewStandRig[${CREW_RIG_REST_OFFSET + CREW_SLOT.lowerarm_l}u].xyz,1.0))).xyz-T[3].xyz)*over0;
-        let pWrL=crewStandTurn((T*(crewStandJoints[slot*${N}u+${CREW_SLOT.hand_l}u]*vec4f(crewStandRig[${CREW_RIG_REST_OFFSET + CREW_SLOT.hand_l}u].xyz,1.0))).xyz-T[3].xyz)*over0;
-        let pClR=crewStandTurn((T*(crewStandJoints[slot*${N}u+${CREW_SLOT.clavicle_r}u]*vec4f(crewStandRig[${CREW_RIG_REST_OFFSET + CREW_SLOT.clavicle_r}u].xyz,1.0))).xyz-T[3].xyz)*over0;
-        let pShR=crewStandTurn((T*(crewStandJoints[slot*${N}u+${CREW_SLOT.upperarm_r}u]*vec4f(crewStandRig[${CREW_RIG_REST_OFFSET + CREW_SLOT.upperarm_r}u].xyz,1.0))).xyz-T[3].xyz)*over0;
-        let pElR=crewStandTurn((T*(crewStandJoints[slot*${N}u+${CREW_SLOT.lowerarm_r}u]*vec4f(crewStandRig[${CREW_RIG_REST_OFFSET + CREW_SLOT.lowerarm_r}u].xyz,1.0))).xyz-T[3].xyz)*over0;
-        let pWrR=crewStandTurn((T*(crewStandJoints[slot*${N}u+${CREW_SLOT.hand_r}u]*vec4f(crewStandRig[${CREW_RIG_REST_OFFSET + CREW_SLOT.hand_r}u].xyz,1.0))).xyz-T[3].xyz)*over0;
-        crewStandArmPiv[0]=vec4f(pSp2,0.0);
-        crewStandArmPiv[1]=vec4f(pClL,0.0);crewStandArmPiv[2]=vec4f(pShL,0.0);crewStandArmPiv[3]=vec4f(pElL,0.0);crewStandArmPiv[4]=vec4f(pWrL,0.0);
-        crewStandArmPiv[5]=vec4f(pClR,0.0);crewStandArmPiv[6]=vec4f(pShR,0.0);crewStandArmPiv[7]=vec4f(pElR,0.0);crewStandArmPiv[8]=vec4f(pWrR,0.0);
+    }
+  }
+  workgroupBarrier();
+  let eL0=crewStandRig[1u+${N}u+5u].xyz;
+  let eR0=crewStandRig[1u+${N}u+6u].xyz;
+  let faceRef0=vec4f(0.5*(eL0.x+eR0.x),0.5*(eL0.y+eR0.y),0.5*(eL0.z+eR0.z),max(abs(eL0.x-eR0.x)*0.5,0.026));
+  // Single-Source-of-Truth Skeleton-First Joint Pivots: evaluate Layer-1 humanOsteologyMorphPoint across all 93 joints
+  // in parallel so every bone socket, facial pivot, knuckle, and actor-space emote/IK pivot matches the exact skull & skeleton!
+  if(!gone){
+    let bioStand=HumanBiometricsGPU(
+      crewStandPheno[0],crewStandPheno[1],crewStandPheno[2],crewStandPheno[3],
+      crewStandPheno[4],crewStandPheno[5],crewStandPheno[6],crewStandPheno[7],
+      vec4f(0.0),vec4f(0.0),faceRef0
+    );
+    for(var j=lane;j<${N}u;j+=64u){
+      let rRaw=select(
+        crewStandRig[${CREW_RIG_REST_OFFSET}u+j].xyz,
+        crewStandRig[1u+${N}u+(j-10u)].xyz,
+        j>=10u&&j<=22u
+      );
+      crewStandRestM[j]=vec4f(humanOsteologyMorphPoint(rRaw,crewStandMorphU.x,crewStandMorphU.y,bioStand),0.0);
+    }
+  }
+  workgroupBarrier();
+  if(!gone&&lane==0u){
+    // Exact topological osteological pivot conjugation: pCorr[j] = pCorr[par] + (Q_par - Q_j) * d_j
+    // Zero double-shift in rest pose; 0.000 mm seam across spine, neck, head, face, arms, hands, and legs at every pose!
+    crewStandPcorr[0]=vec4f(0.0);
+    for(var j=1u;j<${N}u;j++){
+      if(j>=10u&&j<=22u){
+        crewStandPcorr[j]=crewStandPcorr[${CREW_SLOT.head}u];
+        continue;
+      }
+      if((j>=${CREW_SLOT.index_metacarpal_l}u&&j<=${CREW_SLOT.thumb_03_l}u)||(j>=${CREW_SLOT.index_metacarpal_r}u&&j<=${CREW_SLOT.thumb_03_r}u)){
+        let hS=select(${CREW_SLOT.hand_r}u,${CREW_SLOT.hand_l}u,j<=${CREW_SLOT.thumb_03_l}u);
+        crewStandPcorr[j]=crewStandPcorr[hS];
+        continue;
+      }
+      let par=CREW_STAND_PARENTS[j];
+      let Jj=crewStandJoints[slot*${N}u+j];
+      let Jp=crewStandJoints[slot*${N}u+par];
+      let jLive=max(max(length(Jj[0].xyz),length(Jj[1].xyz)),length(Jj[2].xyz))>0.01;
+      let pLive=max(max(length(Jp[0].xyz),length(Jp[1].xyz)),length(Jp[2].xyz))>0.01;
+      if(jLive&&pLive){
+        let dj=crewStandRestM[j].xyz-crewStandRig[${CREW_RIG_REST_OFFSET}u+j].xyz;
+        crewStandPcorr[j]=vec4f(crewStandPcorr[par].xyz+crewStandMat3Mul(Jp,dj)-crewStandMat3Mul(Jj,dj),0.0);
+      }else{
+        crewStandPcorr[j]=crewStandPcorr[par];
+      }
+    }
+    let over0=1.0/scale;
+    // Exact morphed & conjugated actor-space pivots for head-look, pelvis bounce, gestures, emotes, drill & slope IK!
+    let mNeck=(crewStandJoints[slot*${N}u+${CREW_SLOT.neck_01}u]*vec4f(crewStandRestM[${CREW_SLOT.neck_01}u].xyz,1.0)).xyz+crewStandPcorr[${CREW_SLOT.neck_01}u].xyz;
+    crewStandAxes[2]=vec4f(crewStandTurn((T*vec4f(mNeck,1.0)).xyz-T[3].xyz)*over0,0.0);
+    let mPelv=(crewStandJoints[slot*${N}u+${CREW_SLOT.pelvis}u]*vec4f(crewStandRestM[${CREW_SLOT.pelvis}u].xyz,1.0)).xyz+crewStandPcorr[${CREW_SLOT.pelvis}u].xyz;
+    crewStandPelvisPiv=vec4f(crewStandTurn((T*vec4f(mPelv,1.0)).xyz-T[3].xyz)*over0,0.0);
+    if((crewStandGest[3].x>0.5||crewStandEmoteU.z>0u||crewStandEmoteU.w>=4u||crewStandPosture.x>0.005)&&!severed){
+      let bioS0A=crewStandBio[1];
+      let relShLA=crewStandRestM[${CREW_SLOT.upperarm_l}u].xyz-crewStandRestM[${CREW_SLOT.clavicle_l}u].xyz;
+      let relShRA=crewStandRestM[${CREW_SLOT.upperarm_r}u].xyz-crewStandRestM[${CREW_SLOT.clavicle_r}u].xyz;
+      let liftLA=crewStandMat3Mul(crewStandJoints[slot*${N}u+${CREW_SLOT.clavicle_l}u],crewStandRotAxis(vec3f(0.0,0.0,1.0),bioS0A.x)*relShLA-relShLA);
+      let liftRA=crewStandMat3Mul(crewStandJoints[slot*${N}u+${CREW_SLOT.clavicle_r}u],crewStandRotAxis(vec3f(0.0,0.0,1.0),-bioS0A.y)*relShRA-relShRA);
+      let aSlots=array<u32,9>(
+        ${CREW_SLOT.spine_02}u,
+        ${CREW_SLOT.clavicle_l}u,${CREW_SLOT.upperarm_l}u,${CREW_SLOT.lowerarm_l}u,${CREW_SLOT.hand_l}u,
+        ${CREW_SLOT.clavicle_r}u,${CREW_SLOT.upperarm_r}u,${CREW_SLOT.lowerarm_r}u,${CREW_SLOT.hand_r}u
+      );
+      for(var ai=0u;ai<9u;ai++){
+        let k=aSlots[ai];
+        let cLift=select(select(vec3f(0.0),liftRA,ai>=6u),liftLA,ai>=2u&&ai<=4u);
+        let mP=(crewStandJoints[slot*${N}u+k]*vec4f(crewStandRestM[k].xyz,1.0)).xyz+crewStandPcorr[k].xyz+cLift;
+        crewStandArmPiv[ai]=vec4f(crewStandTurn((T*vec4f(mP,1.0)).xyz-T[3].xyz)*over0,0.0);
+      }
+    }
+    if(${ground ? 'true' : '(crewStandEmoteU.z>0u||crewStandPosture.x>0.005)'}){
+      let lSlots=array<u32,6>(
+        ${CREW_SLOT.thigh_l}u,${CREW_SLOT.calf_l}u,${CREW_SLOT.foot_l}u,
+        ${CREW_SLOT.thigh_r}u,${CREW_SLOT.calf_r}u,${CREW_SLOT.foot_r}u
+      );
+      for(var li=0u;li<6u;li++){
+        let k=lSlots[li];
+        let mP=(crewStandJoints[slot*${N}u+k]*vec4f(crewStandRestM[k].xyz,1.0)).xyz+crewStandPcorr[k].xyz;
+        crewStandLegPivots[li]=vec4f(crewStandTurn((T*vec4f(mP,1.0)).xyz-T[3].xyz)*over0,0.0);
       }
     }
   }
@@ -1104,9 +1179,6 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
   let at=person*${CREW_CONTINUUM_POSE_VEC4S}u;
   let slack=crewStandRig[0].y+${ground ? '0.06' : '0.02'}+select(0.0,${CREW_CONTINUUM_SEVERED_SLACK.toFixed(2)},severed)+select(0.0,0.38,crewStandGest[3].x>0.5)+select(0.0,0.48,crewStandEmoteU.z>0u)+select(0.0,0.34,crewStandEmoteU.w>=4u);
   if(!gone){
-    let eL0=crewStandRig[1u+${N}u+5u].xyz;
-    let eR0=crewStandRig[1u+${N}u+6u].xyz;
-    let faceRef0=vec4f(0.5*(eL0.x+eR0.x),0.5*(eL0.y+eR0.y),0.5*(eL0.z+eR0.z),max(abs(eL0.x-eR0.x)*0.5,0.026));
     if(lane<HUMAN_PHENOTYPE_VEC4S){
       skinnedPoses[at+1u+${N}u*4u+lane]=crewStandPheno[lane];
     }else if(lane==HUMAN_PHENOTYPE_VEC4S){
@@ -1117,14 +1189,9 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
     let lookYaw=crewStandAxes[3].x;let lookPitch=crewStandAxes[3].y+crewStandFaceW[3].x;let headTilt=crewStandFaceW[3].y;
     let faceActive=crewStandFaceW[3].z>0.001;
     let vis=crewStandFaceW[0];let expF=crewStandFaceW[1];let eyeF=crewStandFaceW[2];
-    let bioP0=crewStandPheno[0];let bioP1=crewStandPheno[1];let bioP2=crewStandPheno[2];let bioP4=crewStandPheno[4];
     let muscleTone=clamp(crewStandPheno[7].w,0.55,1.15);
     let childN=crewStandStage.y;
     let cCurve=select(0.0,pow(childN,0.84),childN>0.001);
-    let cF=1.0-0.68*cCurve;
-    let eCurve=humanMorphS5(50.0,82.0,crewStandStage.x)*(1.0-cCurve);
-    let elderHeadShift=vec3f(0.0,-0.022*eCurve,0.018*eCurve);
-    let headPivotS=vec3f(faceRef0.x,faceRef0.y-0.155,faceRef0.z-0.085);
     let emId=crewStandEmoteU.x;
     let emOn=crewStandEmoteU.z>0u&&!severed;
     let drillCode=crewStandEmoteU.w;
@@ -1148,12 +1215,9 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
       // jaw pitch (+ beard/teeth/tongue), lip visemes, smile/frown corners, physical eyeball gaze,
       // Duchenne cheek-tension eyelid squint, synchronized blinking, pediatric eye/brow openness, and speech-driven brows!
       if((faceActive||cCurve>0.005)&&jointLive&&j>=10u&&j<=22u){
-        let cervDy=bioP2.x*0.012*cF;
-        let childMouthUp=0.0135*cCurve;
-        let pJawRaw=crewStandRig[1u+${N}u].xyz;
-        let pLipRaw=crewStandRig[1u+${N}u+1u].xyz;
-        let pJaw=pJawRaw+(pJawRaw-headPivotS)*(0.15*cCurve)+vec3f(0.0,cervDy+childMouthUp,0.0)+elderHeadShift;
-        let pLipL=pLipRaw+(pLipRaw-headPivotS)*(0.15*cCurve)+vec3f(0.0,cervDy+childMouthUp,0.0)+elderHeadShift;
+        // Exact osteologically morphed TMJ condyle & lower lip pivots (directly from Layer-1 humanOsteologyMorphPoint!)
+        let pJaw=crewStandRestM[10u].xyz;
+        let pLipL=crewStandRestM[11u].xyz;
         // Per-model millimeter-calibrated mandible opening (~11.4 mm max across all 88-106 mm TMJ lever arms)
         let jawLever=clamp(pLipL.z-pJaw.z,0.055,0.130);
         let effJaw=clamp(vis.x,0.0,1.0)*(1.0-0.60*clamp(vis.w,0.0,1.0));
@@ -1187,10 +1251,8 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
           let dz=-smSide*0.0044*muscleTone-vis.z*0.0015+vis.y*0.0022;
           D=MjawCor*crewStandMatTrans(vec3f(dx,dy,dz));
         }else if(j==15u||j==16u){
-          // Pivot physical 24 mm oculus globe around its genomic interocular & pediatric-scaled socket!
-          let eyeSgn=select(-1.0,1.0,j==15u);
-          let pEyeRaw=crewStandRig[1u+${N}u+(j-10u)].xyz;
-          let pEye=pEyeRaw+(pEyeRaw-headPivotS)*(0.15*cCurve)+vec3f(eyeSgn*bioP4.z*0.0036*cF,cervDy,0.0)+elderHeadShift;
+          // Pivot physical 24 mm oculus globe around its exact osteologically morphed bony orbital socket!
+          let pEye=crewStandRestM[j].xyz;
           let Re=crewStandRotAxis(vec3f(0.0,1.0,0.0),eyeF.z)*crewStandRotAxis(vec3f(1.0,0.0,0.0),-eyeF.w);
           D=crewStandMatPivot(Re,pEye);
         }else if(j==17u||j==19u){
@@ -1231,36 +1293,8 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
           let Jhand0=crewStandJoints[slot*${N}u+hSlot0];
           if(max(max(length(Jhand0[0].xyz),length(Jhand0[1].xyz)),length(Jhand0[2].xyz))>0.01){J=Jhand0;}
         }
-        var pCorr=vec3f(0.0);
-        let isArmL=j>=23u&&j<=49u;let isArmR=j>=50u&&j<=76u;
-        if(isArmL||isArmR){
-          let sgn=select(-1.0,1.0,isArmL);
-          let shD=vec3f(sgn*(bioP1.x*0.018*cF-0.020*cCurve),bioP0.y*0.008*cF,0.0);
-          pCorr+=crewStandMat3Mul(crewStandJoints[slot*${N}u+${CREW_SLOT.spine_05}u],shD)-crewStandMat3Mul(J,shD);
-          if((j>=27u&&j<=49u)||(j>=54u&&j<=76u)){
-            let foreD=vec3f(sgn*(bioP0.y*0.014+bioP0.z*0.010)*cF,0.0,0.0);
-            let upSlot=select(${CREW_SLOT.upperarm_r}u,${CREW_SLOT.upperarm_l}u,isArmL);
-            pCorr+=crewStandMat3Mul(crewStandJoints[slot*${N}u+upSlot],foreD)-crewStandMat3Mul(J,foreD);
-          }
-          if((j>=30u&&j<=49u)||(j>=57u&&j<=76u)){
-            let handD=vec3f(sgn*(bioP0.z*0.014)*cF,0.0,0.0);
-            let loSlot=select(${CREW_SLOT.lowerarm_r}u,${CREW_SLOT.lowerarm_l}u,isArmL);
-            pCorr+=crewStandMat3Mul(crewStandJoints[slot*${N}u+loSlot],handD)-crewStandMat3Mul(J,handD);
-          }
-        }else if(j>=77u&&j<=92u){
-          let isLegL=j<=84u;let sgn=select(-1.0,1.0,isLegL);
-          let hipD=vec3f(sgn*(bioP1.z*0.012*cF-0.009*childN),0.0,0.0);
-          pCorr+=crewStandMat3Mul(crewStandJoints[slot*${N}u+${CREW_SLOT.pelvis}u],hipD)-crewStandMat3Mul(J,hipD);
-          if((j>=80u&&j<=84u)||(j>=88u&&j<=92u)){
-            let kneeD=vec3f(0.0,(bioP0.y*0.012+bioP0.w*0.014)*cF,0.0);
-            let thSlot=select(${CREW_SLOT.thigh_r}u,${CREW_SLOT.thigh_l}u,isLegL);
-            pCorr+=crewStandMat3Mul(crewStandJoints[slot*${N}u+thSlot],kneeD)-crewStandMat3Mul(J,kneeD);
-          }
-        }else if(j>=7u&&j<=22u){
-          let neckD=vec3f(0.0,bioP2.x*0.012*cF*select(1.0,0.65,j<9u),0.0);
-          pCorr+=crewStandMat3Mul(crewStandJoints[slot*${N}u+${CREW_SLOT.spine_05}u],neckD)-crewStandMat3Mul(J,neckD);
-        }
-        J[3]+=vec4f(pCorr,0.0);
+        // Apply exact topological osteological pivot conjugation across all 93 joints (single-source-of-truth from crewStandRestM!)
+        J[3]+=vec4f(crewStandPcorr[j].xyz,0.0);
         // Live 206-bone biomechanical motion enrichment on living skin/clothing joints (locked to internal skeleton):
         //   - Thoracic breathing ribcage lift & lateral bucket-handle expansion (spine_03..05)
         //   - Scapulohumeral clavicle elevation & protraction (clavicle_l/r)
@@ -1269,7 +1303,7 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
         let bioB0=crewStandBio[0];
         let bioS0=crewStandBio[1];
         let brVal=bioB0.x*bioB0.y;
-        let jPiv=crewStandRig[1u+j].xyz;
+        let jPiv=crewStandRestM[j].xyz;
         if(j>=${CREW_SLOT.spine_03}u&&j<=${CREW_SLOT.spine_05}u){
           let ribW=select(1.0,0.65,j==${CREW_SLOT.spine_05}u);
           let Sbr=mat3x3f(
@@ -1279,15 +1313,27 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
           );
           let Rbr=crewStandRotAxis(vec3f(1.0,0.0,0.0),-brVal*0.015*ribW);
           J=J*crewStandMatPivot(Rbr*Sbr,jPiv);
-        }else if(j==${CREW_SLOT.clavicle_l}u||j==${CREW_SLOT.clavicle_r}u){
-          let sgnC=select(-1.0,1.0,j==${CREW_SLOT.clavicle_l}u);
-          let cElev=select(bioS0.y,bioS0.x,j==${CREW_SLOT.clavicle_l}u);
-          J=J*crewStandMatPivot(crewStandRotAxis(vec3f(0.0,0.0,1.0),sgnC*cElev),jPiv);
-        }else if((j>=${CREW_SLOT.hand_l}u&&j<=${CREW_SLOT.thumb_03_l}u)||(j>=${CREW_SLOT.hand_r}u&&j<=${CREW_SLOT.thumb_03_r}u)){
+        }else if((j>=${CREW_SLOT.clavicle_l}u&&j<=${CREW_SLOT.thumb_03_l}u)||(j>=${CREW_SLOT.clavicle_r}u&&j<=${CREW_SLOT.thumb_03_r}u)){
+          // Scapulohumeral clavicle elevation + exact acromioclavicular socket coupling to entire arm (0.000 mm shoulder seam!)
+          let isLArmC=j<=${CREW_SLOT.thumb_03_l}u;
+          let clavSlotC=select(${CREW_SLOT.clavicle_r}u,${CREW_SLOT.clavicle_l}u,isLArmC);
+          let shSlotC=select(${CREW_SLOT.upperarm_r}u,${CREW_SLOT.upperarm_l}u,isLArmC);
+          let sgnC=select(-1.0,1.0,isLArmC);
+          let cElev=select(bioS0.y,bioS0.x,isLArmC);
+          let RclavC=crewStandRotAxis(vec3f(0.0,0.0,1.0),sgnC*cElev);
+          if(j==clavSlotC){
+            J=J*crewStandMatPivot(RclavC,crewStandRestM[clavSlotC].xyz);
+          }else{
+            let relShC=crewStandRestM[shSlotC].xyz-crewStandRestM[clavSlotC].xyz;
+            let dShLift=RclavC*relShC-relShC;
+            J[3]+=vec4f(crewStandMat3Mul(crewStandJoints[slot*${N}u+clavSlotC],dShLift),0.0);
+          }
+        }
+        if((j>=${CREW_SLOT.hand_l}u&&j<=${CREW_SLOT.thumb_03_l}u)||(j>=${CREW_SLOT.hand_r}u&&j<=${CREW_SLOT.thumb_03_r}u)){
           let isLHand=j<=${CREW_SLOT.thumb_03_l}u;
           let sgnH=select(-1.0,1.0,isLHand);
           let handSlot=select(${CREW_SLOT.hand_r}u,${CREW_SLOT.hand_l}u,isLHand);
-          let pHandRest=crewStandRig[${CREW_RIG_REST_OFFSET}u+handSlot].xyz;
+          let pHandRest=crewStandRestM[handSlot].xyz;
           let gOn=crewStandGest[3].x>0.5&&!severed;
           let gIdH=u32(clamp(floor(crewStandGest[0].x+0.5),0.0,11.0));
           let gIntH=select(0.0,crewStandGest[0].y,gOn);
@@ -1340,9 +1386,9 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
               let curlTarget=mix(select(relaxBase,0.16,isThumbH),hp.x,effInt);
               let spreadTarget=mix(select(0.0,0.08,isThumbH),hp.y,effInt);
               let slot1=j-(rankH-1u);
-              let p1=crewStandRig[${CREW_RIG_REST_OFFSET}u+slot1].xyz;
-              let p2=crewStandRig[${CREW_RIG_REST_OFFSET}u+slot1+1u].xyz;
-              let p3=crewStandRig[${CREW_RIG_REST_OFFSET}u+slot1+2u].xyz;
+              let p1=crewStandRestM[slot1].xyz;
+              let p2=crewStandRestM[slot1+1u].xyz;
+              let p3=crewStandRestM[slot1+2u].xyz;
               if(isThumbH){
                 let tAxis=normalize(p3-p1+vec3f(sgnH*0.01,0.0,0.01));
                 let tAb=normalize(cross(vec3f(0.0,1.0,0.0),tAxis)+vec3f(0.0,0.0,1e-4));
@@ -1565,7 +1611,10 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
           }
         }
       }
-      skinnedWriteJoint(at,${N}u,j,SkinnedJoint(vec4f(x.x,y.x,z.x,t.x),vec4f(x.y,y.y,z.y,t.y),vec4f(x.z,y.z,z.z,t.z)),crewStandRig[1u+j],slack,false);
+      let sphRaw=crewStandRig[1u+j];
+      let rOrig=select(crewStandRig[${CREW_RIG_REST_OFFSET}u+j].xyz,crewStandRig[1u+${N}u+(j-10u)].xyz,j>=10u&&j<=22u);
+      let sphM=select(sphRaw,vec4f(sphRaw.xyz+(crewStandRestM[j].xyz-rOrig),sphRaw.w+0.02),sphRaw.w>=0.0);
+      skinnedWriteJoint(at,${N}u,j,SkinnedJoint(vec4f(x.x,y.x,z.x,t.x),vec4f(x.y,y.y,z.y,t.y),vec4f(x.z,y.z,z.z,t.z)),sphM,slack,false);
     }
   }
   if(lane==0u){

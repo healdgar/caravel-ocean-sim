@@ -387,10 +387,21 @@ fn skelSpineAt(poseAt:u32,frac:f32,zone:u32,female:bool,piv:vec3f)->SkinnedJoint
   let emFlairS=wgEmote.z;
   let slack=skelRig[0].y+0.06+select(0.0,0.38,isSpk0Gest)+select(0.0,0.48,emActiveS);
 
-  // Copy exact 17-vec4f diploid HumanBiometricsGPU phenotype tail from living body so all 202 bones match age & genome!
-  if(lane<${HUMAN_PHENOTYPE_VEC4S + 1}u){
+  // Copy exact 16-vec4f diploid HumanBiometricsGPU phenotype tail from living body so all 202 bones match age & genome,
+  // and write canonical BodyParts3D MRI orbital eye center to slot 16 (female 0.955 dimorphism runs in skelCanonFit!).
+  if(lane<${HUMAN_PHENOTYPE_VEC4S}u){
     skinnedPoses[mine+1u+${B202}u*4u+lane]=bodyPoses[bPose+1u+${N93}u*4u+lane];
+  }else if(lane==${HUMAN_PHENOTYPE_VEC4S}u){
+    skinnedPoses[mine+1u+${B202}u*4u+${HUMAN_PHENOTYPE_VEC4S}u]=vec4f(0.0,1.6480,0.0720,0.0379);
   }
+  // Skeleton-First Pure Osteology bit: skips 100% of soft tissue, fat, muscle hypertrophy, jowls & FACS on cortical bone!
+  let skelSpareW=(body.spare.w&(~HUMAN_MORPH_BODY_INSET_BIT))|HUMAN_MORPH_SKELETON_BIT;
+  let pTail=bPose+1u+${N93}u*4u;
+  let skelBio=HumanBiometricsGPU(
+    bodyPoses[pTail],bodyPoses[pTail+1u],bodyPoses[pTail+2u],bodyPoses[pTail+3u],
+    bodyPoses[pTail+4u],bodyPoses[pTail+5u],bodyPoses[pTail+6u],bodyPoses[pTail+7u],
+    vec4f(0.0),vec4f(0.0),vec4f(0.0,1.6480,0.0720,0.0379)
+  );
 
   // Solve ALL 202 individual articulated macroscopic bones in parallel across 64 lanes!
   for(var b=lane;b<${B202}u;b+=64u){
@@ -399,7 +410,8 @@ fn skelSpineAt(poseAt:u32,frac:f32,zone:u32,female:bool,piv:vec3f)->SkinnedJoint
     let ctrPar=skelRig[rOff+1u];
     let metaF=skelRig[rOff+2u];
     let pivot=pivRad.xyz;
-    let sphere=vec4f(ctrPar.xyz,pivRad.w);
+    let pivotM=humanOsteologyMorphPoint(pivot,body.spare.z,skelSpareW,skelBio);
+    let sphere=vec4f(ctrPar.xyz+(pivotM-pivot),pivRad.w+0.02);
     let param=ctrPar.w;
     let driver=bitcast<u32>(metaF.y);
     let mc=bitcast<u32>(metaF.z);
@@ -416,29 +428,29 @@ fn skelSpineAt(poseAt:u32,frac:f32,zone:u32,female:bool,piv:vec3f)->SkinnedJoint
     let canonFit=skelCanonFit(mc,side,female);
     var drvUse=driver;
     if(mc>=${MC.CARPAL_PROX}u&&mc<=${MC.FINGER_PHALANX}u){
-      // Anchor all 27 hand bones cleanly on hand_l/r; phalanges articulate directly on exact BodyParts3D MRI condyles!
+      // Anchor all 27 hand bones cleanly on hand_l/r; phalanges articulate directly on exact morphed MRI condyles!
       drvUse=select(${S.hand_r}u,${S.hand_l}u,side>0.0);
     }
     var M=skinnedThen(skelReadDriver(bPose,drvUse),canonFit);
     var bio=skinnedIdentity();
 
     if(mc==${MC.VERTEBRA_LUMBAR}u){
-      M=skelSpineAt(bPose,param,${MC.VERTEBRA_LUMBAR}u,female,pivot);
-      bio=skinnedAbout(pivot,skinnedThen(skinnedRotY(wgSpine.x*(0.22*param)),skinnedRotX(-wgSpine.y*(0.35*param))));
+      M=skelSpineAt(bPose,param,${MC.VERTEBRA_LUMBAR}u,female,pivotM);
+      bio=skinnedAbout(pivotM,skinnedThen(skinnedRotY(wgSpine.x*(0.22*param)),skinnedRotX(-wgSpine.y*(0.35*param))));
     }else if(mc==${MC.VERTEBRA_THORACIC}u){
-      M=skelSpineAt(bPose,param,${MC.VERTEBRA_THORACIC}u,female,pivot);
+      M=skelSpineAt(bPose,param,${MC.VERTEBRA_THORACIC}u,female,pivotM);
       // Smooth segmental thoracic axial walk counter-twist, breathing extension, and elder kyphosis curve
       let arch=sin(param*3.14159265);
-      bio=skinnedAbout(pivot,skinnedThen(skinnedRotY(wgSpine.x*(0.32+0.68*param)),skinnedRotX(wgSpine.z*arch*0.18-wgSpine.y*(0.65*arch))));
+      bio=skinnedAbout(pivotM,skinnedThen(skinnedRotY(wgSpine.x*(0.32+0.68*param)),skinnedRotX(wgSpine.z*arch*0.18-wgSpine.y*(0.65*arch))));
     }else if(mc==${MC.VERTEBRA_CERVICAL}u){
-      M=skelSpineAt(bPose,param,${MC.VERTEBRA_CERVICAL}u,female,pivot);
+      M=skelSpineAt(bPose,param,${MC.VERTEBRA_CERVICAL}u,female,pivotM);
       // Compensating cervical lordosis extension counters elder thoracic kyphosis so skull faces level forward!
-      bio=skinnedAbout(pivot,skinnedRotX(wgSpine.y*(0.25*(1.0-param))-wgSpine.z*0.16*(1.0-param*0.35)));
+      bio=skinnedAbout(pivotM,skinnedRotX(wgSpine.y*(0.25*(1.0-param))-wgSpine.z*0.16*(1.0-param*0.35)));
     }else if(mc==${MC.RIB}u){
       // Each of the 24 individual ribs hinges from its exact thoracic vertebra (T1..T12) at its costovertebral pivot!
       let ribN=clamp(param,1.0,12.0);
       let tFrac=(12.0-ribN)/11.0;
-      M=skelSpineAt(bPose,tFrac,${MC.VERTEBRA_THORACIC}u,female,pivot);
+      M=skelSpineAt(bPose,tFrac,${MC.VERTEBRA_THORACIC}u,female,pivotM);
       // True costovertebral mechanics: ribs 1-6 pump-handle (sagittal elevation), ribs 6-10 bucket-handle (lateral flare), 11-12 caliper!
       let pumpW=clamp(1.15-abs(ribN-3.5)*0.16,0.22,1.0);
       let bucketW=clamp(1.12-abs(ribN-7.5)*0.18,0.18,1.0);
@@ -446,31 +458,31 @@ fn skelSpineAt(poseAt:u32,frac:f32,zone:u32,female:bool,piv:vec3f)->SkinnedJoint
       let rx=-breath*bAmp*0.048*pumpW;
       let rz=side*breath*bAmp*0.056*bucketW;
       let ry=-side*breath*bAmp*0.036*caliperW;
-      bio=skinnedAbout(pivot,skinnedThen(skinnedRotY(ry),skinnedThen(skinnedRotZ(rz),skinnedRotX(rx))));
+      bio=skinnedAbout(pivotM,skinnedThen(skinnedRotY(ry),skinnedThen(skinnedRotZ(rz),skinnedRotX(rx))));
     }else if(mc==${MC.STERNUM}u){
       // Manubrium, sternal body, and xiphoid rise superiorly & anteriorly in lockstep with ribs I-VII pump-handle motion!
       let sFrac=1.0-param*0.55;
-      M=skelSpineAt(bPose,0.82-param*0.30,${MC.VERTEBRA_THORACIC}u,female,pivot);
+      M=skelSpineAt(bPose,0.82-param*0.30,${MC.VERTEBRA_THORACIC}u,female,pivotM);
       let liftY=breath*bAmp*0.0055*sFrac;
       let pushZ=breath*bAmp*0.0085*(0.75+0.35*param);
-      bio=skinnedThen(skinnedTranslate(vec3f(0.0,liftY,pushZ)),skinnedAbout(pivot,skinnedRotX(-breath*bAmp*0.022*param)));
+      bio=skinnedThen(skinnedTranslate(vec3f(0.0,liftY,pushZ)),skinnedAbout(pivotM,skinnedRotX(-breath*bAmp*0.022*param)));
     }else if(mc==${MC.CLAVICLE}u){
       let sc=select(wgScapR,wgScapL,side>0.0);
       // Clavicle already rides crewContinuumStand's exact clavicle_l/r lift; add only subtle protraction & breath!
-      bio=skinnedAbout(pivot,skinnedThen(skinnedRotY(-side*sc.y*2.4),skinnedRotZ(side*breath*bAmp*0.022)));
+      bio=skinnedAbout(pivotM,skinnedThen(skinnedRotY(-side*sc.y*2.4),skinnedRotZ(side*breath*bAmp*0.022)));
     }else if(mc==${MC.SCAPULA}u){
       // True 2:1 scapulohumeral rhythm: scapula elevates with live humeral socket lift, glides over ribs & upwardly rotates!
       let sc=select(wgScapR,wgScapL,side>0.0);
       let glide=vec3f(side*abs(sc.y)*0.35,sc.z,sc.y*0.55);
-      bio=skinnedThen(skinnedTranslate(glide),skinnedAbout(pivot,skinnedThen(skinnedRotZ(side*sc.x),skinnedRotX(-sc.w))));
+      bio=skinnedThen(skinnedTranslate(glide),skinnedAbout(pivotM,skinnedThen(skinnedRotZ(side*sc.x),skinnedRotX(-sc.w))));
     }else if(mc==${MC.RADIUS}u){
       // Radius blends between elbow hinge and forearm twist so radius physically pronates around the rigid ulna!
       let elbowD=select(${S.lowerarm_r}u,${S.lowerarm_l}u,side>0.0);
-      M=skelLerpJointAt(skinnedThen(skelReadDriver(bPose,elbowD),canonFit),M,0.78,pivot);
+      M=skelLerpJointAt(skinnedThen(skelReadDriver(bPose,elbowD),canonFit),M,0.78,pivotM);
     }else if(mc==${MC.CARPAL_PROX}u){
       // Proximal carpal row (scaphoid, lunate, triquetrum, pisiform) shares 50% of radiocarpal wrist flexion!
       let foreD=select(${S.lowerarm_twist_02_r}u,${S.lowerarm_twist_02_l}u,side>0.0);
-      M=skelLerpJointAt(skinnedThen(skelReadDriver(bPose,foreD),canonFit),M,0.52,pivot);
+      M=skelLerpJointAt(skinnedThen(skelReadDriver(bPose,foreD),canonFit),M,0.52,pivotM);
     }else if(mc==${MC.METACARPAL}u){
       // 1st metacarpal (thumb CMC) articulates cleanly with shared hand pose; 4th & 5th CMC keep subtle palmar arch!
       if(param<1.5){
@@ -480,16 +492,17 @@ fn skelSpineAt(poseAt:u32,frac:f32,zone:u32,female:bool,piv:vec3f)->SkinnedJoint
         let poseIdS=select(gestPoseS,skelEmoteHandPose(emIdS,side,emFlairS),useEmS);
         let hp=humanHandPoseAngles(poseIdS,1u,0.16);
         let cT=mix(0.16,hp.x,gIntS);let sT=mix(0.08,hp.y,gIntS);
-        let tAxis=normalize(ctrPar.xyz-pivot+vec3f(side*0.01,0.0,0.01));
+        let ctrM=humanOsteologyMorphPoint(ctrPar.xyz,body.spare.z,skelSpareW,skelBio);
+        let tAxis=normalize(ctrM-pivotM+vec3f(side*0.01,0.0,0.01));
         let tAb=normalize(cross(vec3f(0.0,1.0,0.0),tAxis)+vec3f(0.0,0.0,1e-4));
-        bio=skinnedAbout(pivot,skinnedThen(skinnedRotY(side*cT*0.48),skelRotAxis(tAb,-sT*0.75)));
+        bio=skinnedAbout(pivotM,skinnedThen(skinnedRotY(side*cT*0.48),skelRotAxis(tAb,-sT*0.75)));
       }else{
         let cup=max(0.0,param-3.0)*0.040*(0.6+0.4*exert);
-        bio=skinnedAbout(pivot,skinnedRotZ(-side*cup));
+        bio=skinnedAbout(pivotM,skinnedRotZ(-side*cup));
       }
     }else if(mc==${MC.FINGER_PHALANX}u){
       // Exact BodyParts3D MRI 3-joint chained finger solver! Every phalanx hinges strictly around its own real
-      // anatomical knuckle condyles (p1=MCP, p2=PIP, p3=DIP) -> 0.0 mm gap between carpals, metacarpals & phalanges!
+      // osteologically morphed knuckle condyles (p1M=MCP, p2M=PIP, p3M=DIP) -> 0.0 mm gap between carpals & phalanges!
       let digitU=u32(floor(param*0.1+0.01));
       let rankU=u32(floor(param-f32(digitU)*10.0+0.5));
       let useEmS=emActiveS&&emIntS>0.12;
@@ -519,9 +532,9 @@ fn skelSpineAt(poseAt:u32,frac:f32,zone:u32,female:bool,piv:vec3f)->SkinnedJoint
       if(digitU==1u){
         let bProx=select(b-1u,b,rankU==1u);
         let parMc=bitcast<u32>(skelRig[1u+bProx*${STRIDE_B}u+2u].x)-1u;
-        let p1=skelRig[1u+parMc*${STRIDE_B}u].xyz;
-        let p2=skelRig[1u+bProx*${STRIDE_B}u].xyz;
-        let p3=skelRig[1u+(bProx+1u)*${STRIDE_B}u].xyz;
+        let p1=humanOsteologyMorphPoint(skelRig[1u+parMc*${STRIDE_B}u].xyz,body.spare.z,skelSpareW,skelBio);
+        let p2=humanOsteologyMorphPoint(skelRig[1u+bProx*${STRIDE_B}u].xyz,body.spare.z,skelSpareW,skelBio);
+        let p3=humanOsteologyMorphPoint(skelRig[1u+(bProx+1u)*${STRIDE_B}u].xyz,body.spare.z,skelSpareW,skelBio);
         let tAxis=normalize(p3-p1+vec3f(side*0.01,0.0,0.01));
         let tAb=normalize(cross(vec3f(0.0,1.0,0.0),tAxis)+vec3f(0.0,0.0,1e-4));
         bio=skinnedAbout(p1,skinnedThen(skinnedRotY(side*curlT*0.48),skelRotAxis(tAb,-spreadT*0.75)));
@@ -529,9 +542,9 @@ fn skelSpineAt(poseAt:u32,frac:f32,zone:u32,female:bool,piv:vec3f)->SkinnedJoint
         if(rankU>=3u){bio=skinnedThen(bio,skinnedAbout(p3,skinnedRotY(side*curlT*0.50)));}
       }else{
         let bProx=b-(rankU-1u);
-        let p1=skelRig[1u+bProx*${STRIDE_B}u].xyz;
-        let p2=skelRig[1u+(bProx+1u)*${STRIDE_B}u].xyz;
-        let p3=skelRig[1u+(bProx+2u)*${STRIDE_B}u].xyz;
+        let p1=humanOsteologyMorphPoint(skelRig[1u+bProx*${STRIDE_B}u].xyz,body.spare.z,skelSpareW,skelBio);
+        let p2=humanOsteologyMorphPoint(skelRig[1u+(bProx+1u)*${STRIDE_B}u].xyz,body.spare.z,skelSpareW,skelBio);
+        let p3=humanOsteologyMorphPoint(skelRig[1u+(bProx+2u)*${STRIDE_B}u].xyz,body.spare.z,skelSpareW,skelBio);
         let fAxis=normalize(p3-p1+vec3f(side*0.01,0.0,0.0));
         let curlAx=normalize(cross(fAxis,vec3f(0.0,-1.0,0.0))+vec3f(0.0,0.0,-side*1e-4));
         let c1=curlT*0.85;let c2=curlT*1.00;let c3=curlT*0.58;
@@ -543,22 +556,22 @@ fn skelSpineAt(poseAt:u32,frac:f32,zone:u32,female:bool,piv:vec3f)->SkinnedJoint
       // Sesamoid patella glides inferiorly & tilts smoothly into femoral trochlear groove at 48% of knee flexion!
       let thD=select(${S.thigh_r}u,${S.thigh_l}u,side>0.0);
       let kFlex=select(wgLegs.y,wgLegs.x,side>0.0);
-      M=skelLerpJointAt(skinnedThen(skelReadDriver(bPose,thD),canonFit),M,0.48,pivot);
-      bio=skinnedThen(skinnedTranslate(vec3f(0.0,-0.014*clamp(kFlex,0.0,1.6),-0.008*clamp(kFlex,0.0,1.6))),skinnedAbout(pivot,skinnedRotX(kFlex*0.14)));
+      M=skelLerpJointAt(skinnedThen(skelReadDriver(bPose,thD),canonFit),M,0.48,pivotM);
+      bio=skinnedThen(skinnedTranslate(vec3f(0.0,-0.014*clamp(kFlex,0.0,1.6),-0.008*clamp(kFlex,0.0,1.6))),skinnedAbout(pivotM,skinnedRotX(kFlex*0.14)));
     }else if(mc==${MC.TARSAL_SUBTALAR}u){
       // Calcaneus, navicular, cuboid & cuneiforms: subtle subtalar pronation & medial arch spring during gait!
       let tFlex=select(wgLegs.w,wgLegs.z,side>0.0);
-      bio=skinnedAbout(pivot,skinnedRotZ(side*tFlex*0.12));
+      bio=skinnedAbout(pivotM,skinnedRotZ(side*tFlex*0.12));
     }else if(mc==${MC.METATARSAL}u){
       let ballD=select(${S.ball_r}u,${S.ball_l}u,side>0.0);
-      M=skelLerpJointAt(M,skinnedThen(skelReadDriver(bPose,ballD),canonFit),0.28,pivot);
+      M=skelLerpJointAt(M,skinnedThen(skelReadDriver(bPose,ballD),canonFit),0.28,pivotM);
     }else if(mc==${MC.TOE_PHALANX}u){
       // All 14 individual toe phalanges per foot flex dynamically across heel-strike -> toe-off!
       let tFlex=select(wgLegs.w,wgLegs.z,side>0.0);
       let digit=floor(param*0.1);
       let rank=param-digit*10.0;
       let flexAng=-tFlex*(0.45+0.12*rank)*(1.05-0.08*digit);
-      bio=skinnedAbout(pivot,skinnedRotX(flexAng));
+      bio=skinnedAbout(pivotM,skinnedRotX(flexAng));
     }
 
     let Mfinal=skinnedThen(M,bio);
@@ -567,8 +580,7 @@ fn skelSpineAt(poseAt:u32,frac:f32,zone:u32,female:bool,piv:vec3f)->SkinnedJoint
 
   if(lane==0u){
     let keepFlags=(body.tag.x&(~(CONTINUUM_GONE|0xff000000u)))|(select(0u,CONTINUUM_IMPORTANT_FLAG,wgMode>0u));
-    // Pack skelMode (0=internal, 1=anatomy ivory, 2=Dia de los Muertos calavera) into spare.y low bits; clear clothInset bit 17!
-    let skelSpareW=body.spare.w&(~(1u<<17u));
+    // Pack skelMode (0=internal, 1=anatomy ivory, 2=Dia de los Muertos calavera) into spare.y low bits; clear clothInset & set pure osteology bit!
     skelRecords[person]=ContinuumRecord(body.place,body.turn,vec4u(keepFlags,mine,body.tag.z,0u),vec4u(body.spare.x,wgMode,body.spare.z,skelSpareW));
     skinnedWriteHead(mine,${B202}u,slack);
   }
