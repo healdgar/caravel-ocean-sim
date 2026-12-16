@@ -139,7 +139,7 @@ export function createGunneryAudio({play,available=()=>true,listener=()=>({x:0,y
         if(Math.hypot(position.x-ear.x,position.y-(ear.y??0),position.z-ear.z)>450)return false;
         lastEnemyVoiceAt=clock;
         const clip=event.action==='boarding'?'enemy-boarding-cry':event.action==='surrender'?'enemy-surrender-cry':'enemy-fire-order';
-        return enqueue(clip,position,event.gain??.26,false,event.rate??1,{reach:event.reach??95});
+        return enqueue(clip,position,event.gain??.26,false,event.rate??1,{reach:event.reach??95,boat:event.boat});
       }
       if(event.type==='town-panic'){
         if(clock-lastPanicAt<1.2)return false;

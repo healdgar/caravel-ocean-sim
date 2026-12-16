@@ -91,7 +91,8 @@ export function apparentWind(out, heading, speed, sideways, windSpeed, windDirec
   out.apparentSpeed = Math.hypot(out.windForward, out.windSide);
   out.apparentAngle = out.apparentSpeed > 1e-6 ? Math.atan2(-out.windSide, -out.windForward) : 0;
   // Retain the last tack near a dead run or calm to avoid chattering across the stern.
-  if (Math.abs(out.windSide) > 0.12) out.tack = out.windSide < 0 ? 1 : -1;
+  const deadRun = out.windForward > 0 && Math.abs(out.apparentAngle) > 158 * Math.PI / 180;
+  if (!deadRun && Math.abs(out.windSide) > 0.12) out.tack = out.windSide < 0 ? 1 : -1;
   const angle = Math.abs(out.apparentAngle), degrees = angle * 180 / Math.PI;
   out.squareTarget = out.tack * sailClamp((Math.PI / 2 - angle + 0.23) * (1 - sailSmooth(110, 165, degrees)), 0, Math.PI / 3);
   out.lateenTarget = -out.tack * sailClamp(angle * 0.5 - 0.12, 0.08, 1.2);

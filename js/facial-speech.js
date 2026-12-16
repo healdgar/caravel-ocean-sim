@@ -342,8 +342,8 @@ export function buildCharacterVoiceProfile(character = {}, worldContext = {}, em
   if (nature) parts.push(`${nature} temperament`);
   if (emotion?.deliveryStyle) parts.push(emotion.deliveryStyle);
 
-  // Concise ~45-65 word director prompt for `speechMetadata.style` (never spoken aloud!)
-  const style = parts.filter(Boolean).join('; ').slice(0, 460);
+  // Concise director prompt for `speechMetadata.style` (never spoken aloud!)
+  const style = parts.filter(Boolean).join('; ').slice(0, 540);
   return {
     voice, style, sex, age, port,
     tongue: accentInfo.tongue,
@@ -1477,8 +1477,55 @@ export function createFacialSpeech({
     };
   }
 
+  /**
+   * Drives silent text-viseme lip-sync & subtle command expression on a deck/shipboard speaker
+   * (Captain, First Mate, deckhand, or lookout) whose Gemini TTS audio is played spatially by `sceneAudio`.
+   * Never interrupts an active live session, Storyteller dialogue, or engaged conversation!
+   */
+  function pulseDeckLipSync({ speakerIdentity, text, durationSec = 1.4, character = {}, worldContext = {}, profile = null, nowSec = lastNowSec } = {}) {
+    const cleanText = String(text ?? '').trim();
+    if (!cleanText || speakerIdentity == null) return { ok: false, reason: 'empty' };
+    if (activeSpeaker && activeSpeaker.mode !== 'linger' && !activeSpeaker.isDeckPulse) {
+      return { ok: false, reason: 'busy' };
+    }
+    const startSec = Number.isFinite(nowSec) && nowSec > 0 ? nowSec : (lastNowSec || performance.now() * 0.001);
+    if (Number.isFinite(nowSec) && nowSec > 0) lastNowSec = nowSec;
+    const emotion = classifySpeechEmotion(cleanText, worldContext);
+    const resolvedProfile = profile ?? buildCharacterVoiceProfile(character, worldContext, emotion);
+    const exprStyle = resolveExpressiveness(resolvedProfile, character);
+    const track = buildTextVisemeTrack(cleanText);
+    const cues = parseCoSpeechCues(cleanText, emotion, exprStyle.handedness, worldContext);
+    const dur = Math.max(0.35, Math.min(8.0, Number(durationSec) || track.durationSec || 1.4));
+    activeSpeaker = {
+      identity: speakerIdentity >>> 0,
+      text: cleanText,
+      emotion,
+      profile: resolvedProfile,
+      exprStyle,
+      track,
+      cues,
+      liveCue: null,
+      liveCueStartSec: startSec,
+      liveCueEndSec: 0,
+      livePendingText: '',
+      liveWorldContext: worldContext,
+      speechOnsetSec: startSec,
+      mode: 'text',
+      isDeckPulse: true,
+      startSec,
+      audioStartSec: startSec,
+      audioDurationSec: dur,
+      liveSpeaking: false,
+      liveListening: false,
+      liveUserEnergy: 0,
+    };
+    holdUntilSec = startSec + dur + 0.5;
+    return { ok: true, identity: speakerIdentity >>> 0, durationSec: dur };
+  }
+
   return {
     speak,
+    pulseDeckLipSync,
     stop,
     sample,
     triggerBeat,

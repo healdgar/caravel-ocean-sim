@@ -18,7 +18,10 @@ export function createLateenPoses(set,side=-1){
   return Array.from({length:3},(_,i)=>({side,opening:.30,dip:0,fill:0,deployed:set[i],pressure:1}));
 }
 export function yardTransferAvailable(s){
-  return !s.maneuver && Math.abs(s.apparentAngle)>=55*Math.PI/180 && s.apparentSpeed>=.5 && s.rig.some(p=>p.side!==-s.tack);
+  const absAngle=Math.abs(s.apparentAngle);
+  // Lateen yards are never dipped & swapped when in irons (<55°) or running dead before the wind (>155°):
+  // on a dead run, eased lateen sails draw cleanly on either side without transferring spars.
+  return !s.maneuver && absAngle>=55*Math.PI/180 && absAngle<=155*Math.PI/180 && s.apparentSpeed>=.5 && s.rig.some(p=>p.side!==-s.tack);
 }
 export function requestYardTransfer(s){
   if(!yardTransferAvailable(s))return false;
@@ -67,7 +70,10 @@ export function advanceLateenRig(s,boat,dt){
   }else{
     for(let i=0;i<3;i++){
       const p=s.rig[i];p.deployed=s.set[i];
-      const windAcross=rigClamp(s.windSide/1.2,-1,1),pressure=windAcross*p.side;
+      // Following airflow on a broad/dead run fills the eased aft face positively so slight yaw
+      // across dead astern never snaps the sail camber inside-out against the shrouds.
+      const followFill=Math.max(0,s.windForward??0)*Math.sin(p.opening)*.55;
+      const pressure=rigClamp((s.windSide*p.side+followFill)/1.2,-1,1);
       p.pressure=approach(p.pressure,pressure,.8);
       // The clew remains on the yard's side on the bad tack. Wind reverses
       // camber against the supports; it does not sweep cloth through the mast.

@@ -201,9 +201,20 @@ export function crewClimbSide(boat,mast,side){
   if(!crewRunnerGone(boat,mast,side))return side;
   return crewRunnerGone(boat,mast,-side)?0:-side;
 }
-function haulStation(mast,boat){
-  const st=resolveShipNode(boat,`station.haul.${['fore','main','mizzen'][mast]}`,{space:'design'});
-  if(!st||!boat?.enabled||boat.viewStation==='crows-nest'||boat.playerCaptain?.ashore)return st;
+function haulStation(mast,boat,assistSide=0){
+  const baseSt=resolveShipNode(boat,`station.haul.${['fore','main','mizzen'][mast]}`,{space:'design'});
+  if(!baseSt)return baseSt;
+  let st=baseSt;
+  if(assistSide){
+    // Second watch hand assisting a lateen yard transfer stands cleanly on the opposite belaying rail of the mast.
+    const sx=Math.max(.25,(boat.beam||3.6)/3.6);
+    const maxW=Math.max(.2,modelDeckWidth(boat,baseSt[2])-.34/sx);
+    const oppSign=baseSt[0]>=0?-1:1;
+    const ax=Math.max(-maxW,Math.min(maxW,oppSign*Math.max(.42,Math.min(maxW,Math.abs(baseSt[0])||.56))));
+    const ay=crewDeckHeight(boat,baseSt[2],ax);
+    if(Math.abs(ay-baseSt[1])<=.22)st=[ax,ay,baseSt[2]];
+  }
+  if(!boat?.enabled||boat.viewStation==='crows-nest'||boat.playerCaptain?.ashore)return st;
   const cam=deckCameraDesignPosition(boat);
   if(!cam)return st;
   const sx=Math.max(.25,(boat.beam||3.6)/3.6),sz=Math.max(.5,(boat.length||12)/12),sy=vesselVerticalScale(boat);
@@ -671,7 +682,7 @@ function gunCrewRoute(s,target,boat){
 function crewSailHandMast(s){return CLIMBERS[s.id]?.[0]??HANDS[s.id];}
 function crewNeededAtSail(s,needs,maneuver){
   if(!needs)return false;
-  if(CLIMBERS[s.id])return Boolean(needs[CLIMBERS[s.id][0]]&&!maneuver);
+  if(CLIMBERS[s.id])return Boolean(needs[CLIMBERS[s.id][0]]||maneuver);
   return HANDS[s.id]!==undefined&&Boolean(needs[HANDS[s.id]]||maneuver);
 }
 // Canvas needing hands on a line. Canvas lost to mast damage goes on its own, so
@@ -1061,14 +1072,17 @@ export function assignCrewWork(company,boat) {
       }
       if((j.rung??0)<=0&&(['return','waiting-return'].includes(j.stage)||j.kind==='yield')){
         const wantsClimb=CLIMBERS[s.id]&&needs[CLIMBERS[s.id][0]]&&!sails.maneuver&&crewClimberSide(s,boat,sails,CLIMBERS[s.id][0])!==0;
+        const wantsAssistHaul=Boolean(CLIMBERS[s.id]&&sails.maneuver);
         const wantsHaul=HANDS[s.id]!==undefined&&(needs[HANDS[s.id]]||sails.maneuver);
         const wantsHatch=s.id==='rui'&&company.order==='weather'&&(boat.hatchesClosed??0)<.999;
-        if(wantsClimb||wantsHaul||wantsHatch){s.job=null;}else continue;
+        if(wantsClimb||wantsAssistHaul||wantsHaul||wantsHatch){s.job=null;}else continue;
       }else continue;
     }
     let job;
     if(CLIMBERS[s.id] && needs[CLIMBERS[s.id][0]] && !sails.maneuver && crewClimberSide(s,boat,sails,CLIMBERS[s.id][0])!==0){
       const [mast]=CLIMBERS[s.id];job={kind:'rig',mast,side:crewClimberSide(s,boat,sails,mast)};
+    }else if(CLIMBERS[s.id] && sails.maneuver){
+      const [mast,side]=CLIMBERS[s.id];job={kind:'haul',mast,assistSide:side};
     }else if(HANDS[s.id]!==undefined && (needs[HANDS[s.id]] || sails.maneuver)){
       job={kind:'haul',mast:HANDS[s.id]};
     }else if(company.gunneryActive){
@@ -1082,7 +1096,7 @@ export function assignCrewWork(company,boat) {
     if(!job)continue;
     job.stage='approach';job.elapsed=0;job.rung=0;job.revision=company.revision;
     const target=job.kind==='hatch'?resolveShipNode(boat,'station.hatch',{space:'design'})
-      :job.kind==='haul'?haulStation(job.mast,boat)
+      :job.kind==='haul'?haulStation(job.mast,boat,job.assistSide??0)
       :climbRoot(job.mast,job.side,0,boat);
     if((s.navigationRetryAt??0)>company.workTime)continue;
     job.path=crewWorkNavigationRoute(s,routeTo(s,target,boat),boat,{exactTarget:job.kind==='rig'||job.kind==='lookout',job});
@@ -1376,7 +1390,7 @@ function crewWorkFinishStep(s,j,boat,dt,active,moving){
   s.climbPitch=0;
   if((boat.modelId==='victory'||ADDITIONAL_DESIGNS[boat.modelId]||hasExtendedCrewModel(boat.modelId))&&j.rung>0&&!j.lookoutAtStation){
     const runner=crewRunnerMetrics(boat,j.mast,j.side);s.climbPitch=runner.lean;s.yaw=runner.yaw;
-  }else if(j.kind==='haul'&&j.stage==='working')s.climbPitch=.16;
+  }else if(j.kind==='haul'&&j.stage==='working')s.climbPitch=.04;
   else if(hasExtendedCrewModel(boat.modelId)&&proceduralDesign(boat.modelId).cockpit&&j.kind==='hatch'&&j.stage==='working'&&active)s.climbPitch=.36*(1-(boat.hatchesClosed??0));
   const sy=Math.sin(s.yaw/2),cy=Math.cos(s.yaw/2),sx=Math.sin(s.climbPitch/2),cx=Math.cos(s.climbPitch/2);
   s.rotation.set([cy*sx,sy*cx,-sy*sx,cy*cx]);gltfTRS(s.transform,s.position,s.rotation,s.scale);

@@ -10,6 +10,7 @@ import { poseCrewWork, poseRotation } from './crew-pose.js';
 import { applyCrewRealism, ensureCrewRunClip, getCrewMixerMasks } from './crew-physics.js';
 import { applyCrewWounds, CREW_BROKEN_ANGLE, CREW_CRUSHED_SCALE, CREW_ARROW_LENGTH } from './crew-wounds.js';
 import { CREW_JOINT_NAMES } from './crew-skeleton.js';
+import { HUMAN_MOTOR_WEIGHTS } from './models/human-motor-weights.js';
 import { PROP_CONTINUUM_TOOLS, propContinuumTool } from './prop-continuum.js';
 import { LAND_IDLE_SWAY_SCALE } from './crew-clip-pose.js';
 
@@ -18,8 +19,8 @@ const CREW_SOLVE_CLIPS = ['Idle', 'Walk', 'Brace', 'Run'], CREW_SOLVE_RATE = 30;
 // The rig table, in 32-bit words: what precedes the joints, each joint, each inverse bind matrix.
 const CREW_RIG_HEAD_WORDS = 68, CREW_RIG_JOINT_WORDS = 20, CREW_RIG_WORDS = CREW_RIG_HEAD_WORDS + CREW_SOLVE_JOINTS * CREW_RIG_JOINT_WORDS + CREW_SOLVE_JOINTS * 16;
 // One sailor's order is twelve words, and each entry of his list eight. A list is seldom ten entries long, and the
-// longest, a gunner's, is seventeen: there is room for every sailor of a batch to have that at once.
-const CREW_ORDER_WORDS = 12, CREW_STEP_WORDS = 8, CREW_STEPS_EACH = 20, CREW_STEPS_SPARE = 32;
+// longest (a gunner or hauler running the 5-entry GPU neural motor policy) is ~22 entries: room for every sailor.
+const CREW_ORDER_WORDS = 12, CREW_STEP_WORDS = 8, CREW_STEPS_EACH = 26, CREW_STEPS_SPARE = 40;
 const crewClipSeconds = (seconds, duration) => (duration > 0 && Number.isFinite(seconds) ? ((seconds % duration) + duration) % duration : 0);
 
 // One channel of a clip at a time within it, as the skeleton's own sampler reads it.
@@ -244,6 +245,8 @@ async function makeCrewSolver(device, shader) {
   // A buffer that has been outgrown may still be named by a pass not yet submitted.
   const retire = (buffer) => { if (buffer) device.queue.onSubmittedWorkDone().then(() => buffer.destroy(), () => {}); };
   const filled = (label, data) => { const buffer = device.createBuffer({ label, size: data.byteLength, usage }); device.queue.writeBuffer(buffer, 0, data); return buffer; };
+  // Uploaded once per GPU device: trained 206-bone real-environment neural motor policy (5,994 Float32 weights, 24 KB).
+  const motorWeightBuffer = filled('human 206-bone motor policy weights', HUMAN_MOTOR_WEIGHTS);
   // Every rig in one table, and every rig's clip keys in another. Each rig's keys start on a whole pose, so a key
   // is still a run of turns, one a joint.
   const layRigs = () => {
@@ -290,7 +293,7 @@ async function makeCrewSolver(device, shader) {
       if (memory) { const encoder = device.createCommandEncoder(); encoder.copyBufferToBuffer(memory, 0, next, 0, roomMemory * CREW_SOLVE_MEMORY * 16); device.queue.submit([encoder.finish()]); retire(memory); }
       memory = next; roomMemory = room; group = null;
     }
-    group ??= device.createBindGroup({ label: 'crew pose solve', layout: pipeline.getBindGroupLayout(0), entries: [rigBuffer, clipBuffer, orderBuffer, stepBuffer, memory, solved].map((buffer, binding) => ({ binding, resource: { buffer } })) });
+    group ??= device.createBindGroup({ label: 'crew pose solve', layout: pipeline.getBindGroupLayout(0), entries: [rigBuffer, clipBuffer, orderBuffer, stepBuffer, memory, solved, motorWeightBuffer].map((buffer, binding) => ({ binding, resource: { buffer } })) });
   };
   return {
     // A batch joins with the rig it is built on, and is told which that is and where its sailors are remembered.
@@ -337,7 +340,7 @@ async function makeCrewSolver(device, shader) {
       for (let i = at; i < first + whole; i++) orders[i * CREW_ORDER_WORDS + 5] = 0;
       device.queue.writeBuffer(orderBuffer, first * CREW_ORDER_WORDS * 4, orders, first * CREW_ORDER_WORDS, whole * CREW_ORDER_WORDS);
       if (entries) device.queue.writeBuffer(stepBuffer, firstEntry * CREW_STEP_WORDS * 4, steps, firstEntry * CREW_STEP_WORDS, entries * CREW_STEP_WORDS);
-      const bound = first ? device.createBindGroup({ label: 'crew pose solve, later in a pass', layout: pipeline.getBindGroupLayout(0), entries: [rigBuffer, clipBuffer, { buffer: orderBuffer, offset: first * CREW_ORDER_WORDS * 4 }, stepBuffer, memory, { buffer: solved, offset: first * CREW_SOLVE_JOINTS * 64 }].map((resource, binding) => ({ binding, resource: resource.buffer ? resource : { buffer: resource } })) }) : group;
+      const bound = first ? device.createBindGroup({ label: 'crew pose solve, later in a pass', layout: pipeline.getBindGroupLayout(0), entries: [rigBuffer, clipBuffer, { buffer: orderBuffer, offset: first * CREW_ORDER_WORDS * 4 }, stepBuffer, memory, { buffer: solved, offset: first * CREW_SOLVE_JOINTS * 64 }, motorWeightBuffer].map((resource, binding) => ({ binding, resource: resource.buffer ? resource : { buffer: resource } })) }) : group;
       pass.setPipeline(pipeline); pass.setBindGroup(0, bound); pass.dispatchWorkgroups(whole / 8);
       usedPeople = Math.ceil((first + whole) / 16) * 16; usedEntries = entry;
       pass.setPipeline(placing);

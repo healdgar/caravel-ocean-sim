@@ -45,6 +45,7 @@ order.splice(order.indexOf('js/terrain.js'),0,'js/coastal-field.js');
 order.splice(order.indexOf('js/terrain.js'),0,'js/sea-colour.js');
 order.splice(order.indexOf('js/gltf.js'),0,'js/crew-pose-cadence.js');
 order.splice(order.indexOf('js/crew-work.js'),0,'js/crew-navigation.js','js/crew-motion.js','js/models/crew-deck-masks.js','js/crew-deck.js','js/crew-traffic.js');
+order.splice(order.indexOf('js/wgsl/crew-solve.js'),0,'js/world-physics-core.js','js/human-motor-policy.js','js/models/human-motor-weights.js');
 order.splice(order.indexOf('js/crew-pose.js'),0,'js/crew-physics.js');
 order.splice(order.indexOf('js/crew.js'),0,'js/crew-clip-pose.js');
 order.splice(order.indexOf('js/crew.js'),0,'js/crew-solve.js');
@@ -127,6 +128,7 @@ order.splice(order.indexOf('js/ship-mesh.js'),0,'js/rig-gpu-data.js');
 order.splice(order.indexOf('js/ship-mesh.js'),0,'js/ship-collider.js');
 order.splice(order.indexOf('js/vessel-pose.js'),0,'js/vessel-recoil.js');
 order.splice(order.indexOf('js/gunnery-audio.js'), 0, 'js/world-audio-assets.js');
+order.splice(order.indexOf('js/audio.js'), 0, 'js/command-voices.js');
 order.splice(order.indexOf('js/rigging.js'), 0, 'js/rope-wave.js');
 order.splice(order.indexOf('js/gunnery-control.js'), 0, 'js/ship-colors.js', 'js/boarding-docking.js');
 // A ship's detail layer (lines, colours, crow's nest, anchor): its passes and her colours' weave ahead of her hull

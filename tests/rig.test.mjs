@@ -110,3 +110,19 @@ test('ordered yard transfer changes backed geometry into drawing canvas without 
   }
   assert.ok(bare);assert.equal(s.maneuver,null);assert.ok(s.forward>500,'leeward sail geometry draws after transfer');
 });
+
+test('running before the wind keeps lateen sails drawing without downwind tack chatter or unrequested yard swaps',()=>{
+  const b=boat();b.heading=0;
+  // Establish starboard yard side on a broad port-quarter wind first, then swing to a dead run across the stern.
+  for(let i=0;i<60;i++)advanceSails(b,.1,8,-Math.PI/2+.55);
+  const s=sailingState(b),initialSides=s.rig.map(p=>p.side);
+  for(let i=0;i<180;i++){
+    // Wind oscillating +/-14 deg across dead astern (-PI/2)
+    const wind=-Math.PI/2+0.24*Math.sin(i*0.18);
+    advanceSails(b,.1,8,wind);
+    assert.equal(s.maneuver,undefined,'dead run never initiates a yard transfer automatically');
+    assert.equal(requestYardTransfer(s),false,'dead run does not treat stern crosswind wobble as a bad tack');
+    assert.deepEqual(s.rig.map(p=>p.side),initialSides,'yards stay on their side on a dead run');
+    assert.ok(s.rig.every(p=>p.pressure>0.5),'eased lateen sails keep positive forward-filling camber when running astern');
+  }
+});

@@ -4,10 +4,11 @@
 // gaze, fingers, the ease from his last action into this one, and his wounds. JavaScript sends the list and the
 // numbers the simulation owns; no joint is touched there. js/crew-pose.js and js/crew-physics.js hold the same
 // steps in JavaScript, which is what the tests hold this against.
-import { CREW_JOINT_COUNT } from '../crew-skeleton.js';
+import { CREW_JOINT_COUNT, CREW_SLOT } from '../crew-skeleton.js';
+import { MOTOR_OBS_DIM, MOTOR_ACT_DIM, humanMotorPolicyWGSL } from '../human-motor-policy.js';
 
 // What one entry of a sailor's list asks for. An entry is eight numbers; a stance takes several entries.
-export const CREW_SOLVE_OP = Object.freeze({ blend: 1, neutral: 2, turn: 3, shift: 4, move: 5, limb: 6, limbHead: 7, gunBody: 8, seated: 9, rowFeet: 10, ragdoll: 11, grip: 12, seaLegs: 13, gaze: 14, fingers: 15, inertia: 16, injury: 17, climbBody: 18, landMotion: 19 });
+export const CREW_SOLVE_OP = Object.freeze({ blend: 1, neutral: 2, turn: 3, shift: 4, move: 5, limb: 6, limbHead: 7, gunBody: 8, seated: 9, rowFeet: 10, ragdoll: 11, grip: 12, seaLegs: 13, gaze: 14, fingers: 15, inertia: 16, injury: 17, climbBody: 18, landMotion: 19, motorPolicy: 20 });
 // The bones a pose step names, in the order the rig table lists their joints.
 export const CREW_SOLVE_BONES = Object.freeze(['root', 'pelvis', 'spine_01', 'spine_02', 'spine_03', 'neck_01', 'head', 'clavicle_l', 'upperarm_l', 'lowerarm_l', 'hand_l', 'clavicle_r', 'upperarm_r', 'lowerarm_r', 'hand_r', 'thigh_l', 'calf_l', 'foot_l', 'ball_l', 'thigh_r', 'calf_r', 'foot_r', 'ball_r']);
 // A limb is its upper bone's place in that list: an arm at 8 and 12, a leg at 15 and 19.
@@ -49,6 +50,8 @@ struct Op { a: vec4f, b: vec4f }
 @group(0) @binding(4) var<storage, read_write> memory: array<vec4f>;
 // The poses just solved, one a sailor in the order they were asked for. A second pass puts each where it is drawn from.
 @group(0) @binding(5) var<storage, read_write> poses: array<mat4x4f>;
+// Trained 206-bone real-environment neural motor policy weights (5,994 Float32s, 7th storage buffer <= 8 limit).
+@group(0) @binding(6) var<storage, read> motorWeights: array<f32>;
 
 const ROOT = 0u; const PELVIS = 1u; const SPINE1 = 2u; const SPINE2 = 3u; const SPINE3 = 4u; const NECK = 5u; const HEAD = 6u;
 const CLAVICLE_L = 7u; const UPPERARM_L = 8u; const LOWERARM_L = 9u; const HAND_L = 10u;
@@ -65,6 +68,8 @@ var<private> T: array<vec4f, ${CREW_JOINT_COUNT}>;
 var<private> WP: array<mat3x4f, ${CREW_JOINT_COUNT}>;
 var<private> grip: array<vec3f, 2>;
 var<private> gripped: array<u32, 2>;
+var<private> motorGripMod: vec2f;
+${humanMotorPolicyWGSL()}
 
 fn bone(i: u32) -> u32 { return rigs[RIG].bones[i]; }
 fn qmul(a: vec4f, b: vec4f) -> vec4f {
@@ -184,11 +189,14 @@ fn neutral() {
   rest(bone(ROOT)); rest(bone(PELVIS)); rest(bone(SPINE1)); rest(bone(SPINE2)); rest(bone(SPINE3)); rest(bone(CLAVICLE_L)); rest(bone(CLAVICLE_R));
   fkFrom(bone(ROOT));
 }
-fn fingers(left: f32, right: f32) {
+fn fingers(left: f32, right: f32, direct: f32) {
+  let modW = select(1.0, 0.0, direct > 0.5);
+  let lFinal = clamp(left + motorGripMod.x * modW, -0.45, 1.05);
+  let rFinal = clamp(right + motorGripMod.y * modW, -0.45, 1.05);
   for (var j = 0u; j < ${CREW_JOINT_COUNT}u; j++) {
     let side = rigs[RIG].joints[j].link.z;
     if (side == 0) { continue; }
-    let f = rigs[RIG].joints[j].finger; let half = select(right, left, side == 1) * f.w * 0.5;
+    let f = rigs[RIG].joints[j].finger; let half = select(rFinal, lFinal, side == 1) * f.w * 0.5;
     R[j] = qmul(rigs[RIG].joints[j].r, vec4f(sin(half) * f.xyz, cos(half)));
   }
 }
@@ -408,7 +416,7 @@ fn ragdoll(k: u32) {
   limb(1u, ragdollPoint(k, 6u), ragdollPoint(k, 5u));
   limb(2u, ragdollPoint(k, 8u), ragdollPoint(k, 7u));
   limb(3u, ragdollPoint(k, 10u), ragdollPoint(k, 9u));
-  fingers(0.35, 0.35);
+  fingers(0.35, 0.35, 1.0);
 }
 // Weight over the feet as the deck moves, the spine leaning against it and breathing, and held hands put back on
 // what they hold. js/crew-physics.js, applySeaLegsAndBreathing.
@@ -449,6 +457,121 @@ fn seaLegs(k: u32) {
   fkFrom(bone(SPINE1));
   if (gripped[0] != 0u) { limb(0u, grip[0], vec3f(0.52, 0.92, 0.32)); }
   if (gripped[1] != 0u) { limb(1u, grip[1], vec3f(-0.52, 0.92, 0.32)); }
+}
+fn qEuler(rx: f32, ry: f32, rz: f32) -> vec4f {
+  let hx = rx * 0.5; let hy = ry * 0.5; let hz = rz * 0.5;
+  let cx = cos(hx); let sx = sin(hx); let cy = cos(hy); let sy = sin(hy); let cz = cos(hz); let sz = sin(hz);
+  return vec4f(
+    cy * sx * cz + sy * cx * sz,
+    sy * cx * cz - cy * sx * sz,
+    cy * cx * sz - sy * sx * cz,
+    cy * cx * cz + sy * sx * sz
+  );
+}
+fn turnActorEuler(slot: u32, rx: f32, ry: f32, rz: f32) {
+  if (abs(rx) <= 1e-5 && abs(ry) <= 1e-5 && abs(rz) <= 1e-5) { return; }
+  let delta = qEuler(rx, ry, rz);
+  let pq = mquat(parentMatrix(slot));
+  R[slot] = qmul(qmul(qmul(vec4f(-pq.xyz, pq.w), delta), pq), R[slot]);
+  fkFrom(slot);
+}
+// Real-time GPU 206-bone Neural Motor Policy (trained on Waterworld's actual Niña waves, deck, Verlet ropes,
+// crowd avoidance & cannon blasts). Evaluates the 32->48->48->42 MLP directly in WGSL compute and articulates
+// pelvis, all 5 spine segments (spine_01..05 -> 17 vertebrae + 24 ribs + sternum), both cervical joints & head
+// (C7..C1 + 22 skull bones), bilateral clavicles (scapulae 2:1 glide), arms/forearm radius twists/wrists,
+// curved-deck leg/ankle/toe-ball IK, and 30-joint finger grip modulation. Exact GPU mirror of js/crew-physics.js.
+fn motorPolicy(k: u32) {
+  let head = ops[k];
+  let flags = u32(head.a.y);
+  let stance = head.a.z;
+  let w = head.a.w;
+  let riseIn = head.b;
+  var obs: array<f32, ${MOTOR_OBS_DIM}>;
+  for (var p = 0u; p < 4u; p++) {
+    let op = ops[k + 1u + p];
+    let b = p * 8u;
+    obs[b + 0u] = op.a.x; obs[b + 1u] = op.a.y; obs[b + 2u] = op.a.z; obs[b + 3u] = op.a.w;
+    obs[b + 4u] = op.b.x; obs[b + 5u] = op.b.y; obs[b + 6u] = op.b.z; obs[b + 7u] = op.b.w;
+  }
+  var act: array<f32, ${MOTOR_ACT_DIM}>;
+  evalHumanMotorPolicy(&obs, &act);
+
+  // 1. Grounded 3D pelvis CoM shift, curved-deck/slope boot pinning, knee stance & toe-ball push-off
+  if ((flags & 1u) != 0u) {
+    let footL = ${CREW_SLOT.foot_l}u; let footR = ${CREW_SLOT.foot_r}u;
+    let pL = at(footL); let pR = at(footR);
+    let qL = mquat(world(footL)); let qR = mquat(world(footR));
+    var rise = vec2f(riseIn.x, riseIn.y);
+    if ((flags & 2u) != 0u) {
+      rise = vec2f(
+        (riseIn.x * pL.x + riseIn.y * pL.z) * riseIn.z + (-riseIn.y * pL.x + riseIn.x * pL.z) * riseIn.w,
+        (riseIn.x * pR.x + riseIn.y * pR.z) * riseIn.z + (-riseIn.y * pR.x + riseIn.x * pR.z) * riseIn.w
+      );
+    }
+    let comX = act[0] * stance * w;
+    let comZ = act[2] * stance * w;
+    let drop = (max(0.0, -act[1]) * w + max(0.0, -min(rise.x, rise.y))) * stance;
+    if (abs(comX) > 1e-3 || abs(comZ) > 1e-3 || drop > 1e-3 || abs(rise.x) > 1e-3 || abs(rise.y) > 1e-3) {
+      let pelv = ${CREW_SLOT.pelvis}u;
+      let p = at(pelv);
+      moveTo(pelv, vec3f(p.x + comX, p.y - drop, p.z + comZ));
+      let wideL = clamp(act[31] * 0.25 * w, -0.06, 0.08);
+      let wideR = clamp(act[35] * 0.25 * w, -0.06, 0.08);
+      limb(2u, vec3f(pL.x + wideL * stance, pL.y + rise.x * stance, pL.z), vec3f(0.22 + wideL, 0.42, 0.82));
+      limb(3u, vec3f(pR.x - wideR * stance, pR.y + rise.y * stance, pR.z), vec3f(-0.22 - wideR, 0.42, 0.82));
+      let iL = mquat(parentMatrix(footL));
+      R[footL] = qmul(vec4f(-iL.xyz, iL.w), qL);
+      fkFrom(footL);
+      turnActorEuler(footL, act[33] * 0.45 * w, 0.0, 0.0);
+      let iR = mquat(parentMatrix(footR));
+      R[footR] = qmul(vec4f(-iR.xyz, iR.w), qR);
+      fkFrom(footR);
+      turnActorEuler(footR, act[37] * 0.45 * w, 0.0, 0.0);
+    }
+    // Metatarsal toe-ball push-off in exact actor space (drives ball_l/r -> 10 metatarsals & 28 toe phalanges!)
+    turnActorEuler(${CREW_SLOT.ball_l}u, -act[34] * 0.55 * w, 0.0, 0.0);
+    turnActorEuler(${CREW_SLOT.ball_r}u, -act[38] * 0.55 * w, 0.0, 0.0);
+  }
+
+  // 2. Pelvis + Full 5-Segment Thoracolumbar Spine in exact actor space (spine_01..05 -> 17 vertebrae + 24 ribs)
+  let rib = act[41] * w;
+  turnActorEuler(${CREW_SLOT.pelvis}u, act[3] * w * 0.45, act[5] * w * 0.55, -act[4] * w * 0.55);
+  turnActorEuler(${CREW_SLOT.spine_01}u, act[6] * w * 0.50, act[8] * w * 0.50, -act[7] * w * 0.50);
+  turnActorEuler(${CREW_SLOT.spine_02}u, act[6] * w * 0.50, act[8] * w * 0.50, -act[7] * w * 0.50);
+  turnActorEuler(${CREW_SLOT.spine_03}u, act[9] * w * 0.50 - rib * 0.35, act[11] * w * 0.50, -act[10] * w * 0.50);
+  turnActorEuler(${CREW_SLOT.spine_04}u, act[9] * w * 0.50 - rib * 0.40, act[11] * w * 0.50, -act[10] * w * 0.50);
+  turnActorEuler(${CREW_SLOT.spine_05}u, act[12] * w - rib * 0.25, act[14] * w, -act[13] * w);
+
+  // 3. Full 2-Segment Cervical Spine + Head in exact actor space (neck_01, neck_02, head -> C7..C1 + 22 skull bones)
+  turnActorEuler(${CREW_SLOT.neck_01}u, act[15] * w * 0.65, act[18] * w * 0.35, -act[16] * w * 0.65);
+  turnActorEuler(${CREW_SLOT.neck_02}u, act[17] * w * 0.50, act[18] * w * 0.35, -act[16] * w * 0.25);
+  turnActorEuler(${CREW_SLOT.head}u, act[17] * w * 0.40, act[18] * w * 0.30, 0.0);
+
+  // 4. Bilateral Pectoral Girdles in exact actor space (clavicle_l/r -> 2:1 scapulothoracic gliding on scapulae!)
+  let clElevL = (act[19] + max(0.0, rib) * 0.55) * w;
+  let clElevR = (act[21] + max(0.0, rib) * 0.55) * w;
+  turnActorEuler(${CREW_SLOT.clavicle_l}u, 0.0, act[20] * w * 0.45, clElevL * 0.55);
+  turnActorEuler(${CREW_SLOT.clavicle_r}u, 0.0, -act[22] * w * 0.45, -clElevR * 0.55);
+
+  // 5. Bilateral Upper Limbs in exact actor space (humeri, ulnae, pronating radii & 16 carpals)
+  if ((flags & 4u) == 0u) {
+    let armW = w * 0.50;
+    turnActorEuler(${CREW_SLOT.upperarm_l}u, -act[23] * armW, 0.0, act[24] * armW);
+    turnActorEuler(${CREW_SLOT.lowerarm_l}u, -max(0.0, act[25]) * armW * 0.55, 0.0, 0.0);
+    turnActorEuler(${CREW_SLOT.lowerarm_twist_01_l}u, 0.0, act[26] * armW * 0.50, 0.0);
+    turnActorEuler(${CREW_SLOT.hand_l}u, act[26] * armW * 0.22, 0.0, 0.0);
+
+    turnActorEuler(${CREW_SLOT.upperarm_r}u, -act[27] * armW, 0.0, -act[28] * armW);
+    turnActorEuler(${CREW_SLOT.lowerarm_r}u, -max(0.0, act[29]) * armW * 0.55, 0.0, 0.0);
+    turnActorEuler(${CREW_SLOT.lowerarm_twist_01_r}u, 0.0, -act[30] * armW * 0.50, 0.0);
+    turnActorEuler(${CREW_SLOT.hand_r}u, act[30] * armW * 0.22, 0.0, 0.0);
+  }
+
+  if (gripped[0] != 0u) { limb(0u, grip[0], vec3f(0.52, 0.92, 0.32)); }
+  if (gripped[1] != 0u) { limb(1u, grip[1], vec3f(-0.52, 0.92, 0.32)); }
+
+  // 6. Store neural finger grasp modulation for all 30 finger joints (28 finger phalanges + 10 metacarpals)
+  motorGripMod = vec2f(act[39] * w * 0.42, act[40] * w * 0.42);
 }
 // Dynamic GTA-grade on-land locomotion layer: acceleration/sprint/slope lean, centrifugal cornering bank,
 // horizon-stabilized neck, ground-pinned landing compression crouch, and ballistic airborne jump/fall limb IK.
@@ -589,6 +712,8 @@ fn inertia(sailor: u32, flags: u32, weight: f32) {
   let sailor = sailors[id.x]; let flags = u32(sailor.more.y);
   if ((flags & 1u) == 0u) { return; }
   RIG = sailor.at.z;
+  gripped[0] = 0u; gripped[1] = 0u;
+  motorGripMod = vec2f(0.0);
   for (var j = 0u; j < ${CREW_JOINT_COUNT}u; j++) { T[j] = vec4f(rigs[RIG].joints[j].t.xyz, 0.0); }
   blendClip(0u, sailor.clip.x, 1.0, true);
   if (sailor.clip.z > 0.0) { blendClip(1u, sailor.clip.y, sailor.clip.z, false); }
@@ -614,9 +739,10 @@ fn inertia(sailor: u32, flags: u32, weight: f32) {
       // What a hand holds: a place it was sent to, or wherever its reach left it.
       case ${CREW_SOLVE_OP.grip}u { let side = u32(a.y); gripped[side] = 1u; grip[side] = select(vec3f(a.w, b.x, b.y), at(bone(HAND_L + 4u * side)), a.z > 0.5); k += 1u; }
       case ${CREW_SOLVE_OP.seaLegs}u { seaLegs(k); k += 2u; }
+      case ${CREW_SOLVE_OP.motorPolicy}u { motorPolicy(k); k += 5u; }
       case ${CREW_SOLVE_OP.landMotion}u { landMotion(k); k += 2u; }
       case ${CREW_SOLVE_OP.gaze}u { gaze(a.y, a.z); k += 1u; }
-      case ${CREW_SOLVE_OP.fingers}u { fingers(a.y, a.z); k += 1u; }
+      case ${CREW_SOLVE_OP.fingers}u { fingers(a.y, a.z, a.w); k += 1u; }
       case ${CREW_SOLVE_OP.inertia}u { inertia(sailor.at.w, u32(a.y), a.z); k += 1u; }
       case ${CREW_SOLVE_OP.injury}u {
         let n = u32(a.y); let kind = u32(a.z);

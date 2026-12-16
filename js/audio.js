@@ -4,6 +4,7 @@ import { createVoiceDirector } from './voice-lines.js';
 import { GUNNERY_AUDIO_ASSETS } from './gunnery-audio-assets.js';
 import { WORLD_AUDIO_ASSETS } from './world-audio-assets.js';
 import { createGunneryAudio } from './gunnery-audio.js';
+import { createCommandVoiceEngine, isCommandVoiceClip } from './command-voices.js';
 import { weatherClamp, weatherAudioLevels, createHullAudioState, createTimberAudioState } from './weather-state.js';
 import { CREW_WALK_CLIP_SECONDS, CREW_WALK_CYCLE_METRES } from './crew-motion.js';
 import { WALKER_WORDS, ROUTE_STEP_M, unpackRouteHalfWidthSlope } from './town-streets.js';
@@ -20,7 +21,7 @@ const ON_DEMAND_SOUNDS=new Set([...BATTLE_SOUNDS,'shore-surf','shore-birds','tow
 const EAGER_SOUNDS=Object.freeze(Object.keys(ALL_SOUNDS).filter(id=>!ON_DEMAND_SOUNDS.has(id)));
 // A clip asked for before it is decoded still starts if it is ready this soon; later than that its moment
 // has passed. An order must be prompter, because the next line waits only for its stated length.
-const LATE_START_SECONDS=1.5,ORDER_LATE_START_SECONDS=.4;
+const LATE_START_SECONDS=1.5,ORDER_LATE_START_SECONDS=.4,TTS_LATE_START_SECONDS=2.8;
 // The bustle clip is 7 dB louder on file than the panic loop that once stood in for it; this keeps the
 // bustle as loud in the mix as busyWalkGain was tuned to make it.
 const TOWN_BUSTLE_TRIM=.45;
@@ -412,7 +413,7 @@ export function collectFootstepEvents(memory,opts={}){
 // One context, bounded ambience sources, and three bounded sets of event voices: twelve gun reports, four
 // spoken voices, and eight for everything else. Nothing is fetched or started until the listener enables
 // sound with a browser gesture.
-export function createSceneAudio({onStatus=()=>{}}={}){
+export function createSceneAudio({onStatus=()=>{},getVoiceContext=null,onVoiceSpoken=null,ttsEndpoint='./api/tts',ttsFetch=undefined,ttsEnabled=null}={}){
   let context,master,limiter,loading,enabled=false,hidden=false,ready=false,volume=.7;
   let time=0,nextBird=25,nextShoreBird=8,nextFirePop=0,nextBubbleAt=0,nextTownPanic=0,nextIndigenousVoice=4,nextSailLuffAt=0;
   let lastScreamAt=-100,lastOarStrokeAt=-100,prevRowPhase=null,lastLookoutKind=null,lastLookoutCallAt=-100;
@@ -421,8 +422,17 @@ export function createSceneAudio({onStatus=()=>{}}={}){
   let listener={x:0,y:2,z:0,rx:1,rz:0},shipDistance=1,anchorReeling=false,anchorPosition={x:0,y:0,z:0},previewCursor=0,previewUntil=0;
   let footsteps=createFootstepMemory(),epoch=0,battleWarmed=false,warmedCulture=null;
   let shoreProbe=null,townProbe=null,nextProbeAt=0,probedTerrain=null,probedTowns=null;
+  let voiceContextProvider=typeof getVoiceContext==='function'?getVoiceContext:()=>({});
+  let voiceSpokenHandler=typeof onVoiceSpoken==='function'?onVoiceSpoken:null;
   const buffers=new Map(),decoding=new Map(),failed=new Set(),loops=new Map(),pending=[];
   const voices=new Set(),reports=new Set(),speech=new Set(),playing=new Map();
+  const commandVoices=createCommandVoiceEngine({
+    endpoint:ttsEndpoint,
+    ...(ttsFetch!==undefined?{fetchFn:ttsFetch}:{}),
+    enabled:ttsEnabled,
+    getContext:()=>context,
+    getVoiceContext:()=>voiceContextProvider(),
+  });
   // missing counts the clips that could not be fetched or decoded, not those that have yet to be asked for.
   const status=()=>onStatus({enabled,ready,loading:!!loading,missing:failed.size});
   const mute=()=>{if(context)master.gain.setTargetAtTime(enabled&&!hidden?volume:0,context.currentTime,.06);};
@@ -452,7 +462,12 @@ export function createSceneAudio({onStatus=()=>{}}={}){
   // The clips of a battle are wanted together, and soon after its first order.
   function warmBattle(){
     if(battleWarmed||!enabled||!ready)return;
-    battleWarmed=true;for(const id of BATTLE_SOUNDS)load(id);
+    battleWarmed=true;
+    for(const id of BATTLE_SOUNDS){
+      if(commandVoices.active&&isCommandVoiceClip(id))continue;
+      load(id);
+    }
+    if(commandVoices.active)commandVoices.warmBattle();
   }
   // The garrison queues its cries for us to sound. Unheard, they are dropped as they come and not kept for later.
   function drainFortCries(fort,each){
@@ -470,24 +485,55 @@ export function createSceneAudio({onStatus=()=>{}}={}){
       voice.level.gain.setTargetAtTime(0,at,.012);source.stop(at+.05);
     }catch{/* already ended */}
   }
-  // Returns the seconds the clip will sound for, or nothing when it cannot be played.
-  function play(id,gain,position,rate=1,spatial=false,options={}){
-    if(!enabled||hidden||!ready||context.state!=='running')return;
-    if(buffers.has(id))return start(id,gain,position,rate,spatial,options);
-    const job=ON_DEMAND_SOUNDS.has(id)?load(id):null;
+  function playLegacyAsset(id,gain,position,rate=1,spatial=false,options={}){
+    if(buffers.has(id))return startBuffer(id,buffers.get(id),gain,position,rate,spatial,options);
+    const job=(ON_DEMAND_SOUNDS.has(id)||isCommandVoiceClip(id))?load(id):null;
     if(!job)return;
     // Not decoded yet: the caller is told how long the clip runs, and it starts if it is ready while it still matters.
     const asked=context.currentTime,from=epoch,where={x:position.x,y:position.y??position.heave??0,z:position.z};
     job.then(()=>{
-      if(from===epoch&&buffers.has(id)&&enabled&&!hidden&&context.currentTime-asked<=(orderSound(id)?ORDER_LATE_START_SECONDS:LATE_START_SECONDS))start(id,gain,where,rate,spatial,options);
+      if(from===epoch&&buffers.has(id)&&enabled&&!hidden&&context.currentTime-asked<=(orderSound(id)?ORDER_LATE_START_SECONDS:LATE_START_SECONDS))startBuffer(id,buffers.get(id),gain,where,rate,spatial,options);
     });
     const seconds=ALL_SOUNDS[id].seconds;
     return Math.min(seconds-Math.min(options.offset??0,seconds),Number.isFinite(options.duration)?Math.max(.02,options.duration):seconds)/rate;
   }
-  function start(id,gain,position,rate,spatial,options){
-    if(context.state!=='running')return;
+  // Returns the seconds the clip will sound for, or nothing when it cannot be played.
+  function play(id,gain,position,rate=1,spatial=false,options={}){
+    if(!enabled||hidden||!ready||context.state!=='running')return;
+    // Route ALL spoken commands, crew acknowledgements, gunnery orders, lookout hails, enemy shouts,
+    // and coastal greetings through character-grounded Gemini 3.8 Flash TTS when live TTS is available.
+    if(isCommandVoiceClip(id)&&commandVoices.active){
+      const resolved=commandVoices.resolve(id,options);
+      if(resolved){
+        const ttsOpts=options.ttsFullClip?{...options,offset:0,duration:undefined,ttsSource:true}:{...options,ttsSource:true};
+        const ttsRate=id.startsWith('crew-')||id.startsWith('captain-')||id.startsWith('lookout-')||id.startsWith('enemy-')||id.startsWith('indigenous-')?1:rate;
+        if(resolved.buffer){
+          const secs=startBuffer(id,resolved.buffer,gain,position,ttsRate,spatial,ttsOpts);
+          if(secs>0)voiceSpokenHandler?.({...resolved.spec,durationSec:secs,position});
+          return secs;
+        }
+        const asked=context.currentTime,from=epoch,where={x:position.x,y:position.y??position.heave??0,z:position.z};
+        commandVoices.fetchAndDecode(resolved.spec,resolved.key).then(buf=>{
+          if(from!==epoch||!enabled||hidden||context?.state!=='running')return;
+          if(buf){
+            if(context.currentTime-asked<=TTS_LATE_START_SECONDS){
+              const secs=startBuffer(id,buf,gain,where,ttsRate,spatial,ttsOpts);
+              if(secs>0)voiceSpokenHandler?.({...resolved.spec,durationSec:secs,position:where});
+            }
+          }else if(ALL_SOUNDS[id]){
+            // Offline / TTS unavailable fallback -> play bundled legacy clip cleanly.
+            playLegacyAsset(id,gain,where,rate,spatial,options);
+          }
+        });
+        const est=ALL_SOUNDS[id]?.seconds??1.6;
+        return Math.min(est,Number.isFinite(ttsOpts.duration)?Math.max(.02,ttsOpts.duration):est);
+      }
+    }
+    return playLegacyAsset(id,gain,position,rate,spatial,options);
+  }
+  function startBuffer(id,buffer,gain,position,rate,spatial,options){
+    if(!buffer||context.state!=='running')return;
     const pool=id==='cannon-report'?reports:speechSound(id)?speech:voices,limit=pool===reports?12:pool===speech?4:8;
-    const buffer=buffers.get(id);
     const offset=weatherClamp(options.offset??0,0,Math.max(0,buffer.duration-.01));
     const duration=Math.min(buffer.duration-offset,Number.isFinite(options.duration)?Math.max(.02,options.duration):buffer.duration),seconds=duration/rate;
     if(pool===voices){
@@ -509,7 +555,8 @@ export function createSceneAudio({onStatus=()=>{}}={}){
     const range=Math.hypot(dx,(position.y??position.heave??0)-listener.y,dz);
     // The loudness trim is applied to the clamped gain, not clamped with it: a trim above one would otherwise
     // flatten every loud call of that clip to the same level. The limiter on the master follows.
-    level.gain.value=weatherClamp(gain,0,1)*soundcraftLufsTrim(id)*(spatial?1/(1+Math.max(0,range-8)/(options.reach??24)):1);
+    const lufsTrim=options.ttsSource?1:soundcraftLufsTrim(id);
+    level.gain.value=weatherClamp(gain,0,1)*lufsTrim*(spatial?1/(1+Math.max(0,range-8)/(options.reach??24)):1);
     const filters=[];let tail=source;
     if(typeof context.createBiquadFilter==='function'){
       for(const[type,hz]of[['highpass',options.highpassHz],['lowpass',options.lowpassHz]])if(Number.isFinite(hz)){
@@ -633,12 +680,18 @@ export function createSceneAudio({onStatus=()=>{}}={}){
     if(!loading){
       // Whatever failed last time is tried again, here or when it is next wanted.
       failed.clear();battleWarmed=false;warmedCulture=null;
-      if(EAGER_SOUNDS.some(id=>!buffers.has(id)))loading=Promise.all(EAGER_SOUNDS.map(id=>load(id))).then(()=>{ready=true;loading=null;startLoops();status();});
+      const startupIds=commandVoices.active?EAGER_SOUNDS.filter(id=>!isCommandVoiceClip(id)):EAGER_SOUNDS;
+      if(startupIds.some(id=>!buffers.has(id)))loading=Promise.all(startupIds.map(id=>load(id))).then(()=>{ready=true;loading=null;startLoops();if(commandVoices.active)commandVoices.warmEssential();status();});
+      else if(!ready){ready=true;startLoops();if(commandVoices.active)commandVoices.warmEssential();status();}
     }
     status();await loading;await resumePromise;timberAudio.reset();
   }
   return {
     get enabled(){return enabled;},get ready(){return ready;},
+    get commandVoicesActive(){return commandVoices.active;},
+    setVoiceContextProvider(fn){if(typeof fn==='function')voiceContextProvider=fn;},
+    setOnVoiceSpoken(fn){voiceSpokenHandler=typeof fn==='function'?fn:null;},
+    onCaptainProfileChanged(){commandVoices.onProfileChanged();},
     enable,
     resume(){if(enabled&&context&&context.state!=='running')context.resume().then(()=>mute()).catch(()=>{});},
     async toggle(){
@@ -652,8 +705,13 @@ export function createSceneAudio({onStatus=()=>{}}={}){
     previewCrew(id,boat){
       if(dialogue.busy||(context?.currentTime??0)<previewUntil)return false;
       const person=CREW_VOICES.find(p=>p.id===id)??CREW_VOICES[previewCursor++%Math.max(1,CREW_VOICES.length)];
-      const duration=person&&play('crew-'+person.id,.6,boat??listener,1,true);
-      if(duration>0){previewUntil=context.currentTime+duration+.1;return person.name;}return false;
+      const duration=person&&play('crew-'+person.id,.6,boat??listener,1,true,{ttsFullClip:true});
+      if(duration>0){
+        previewUntil=context.currentTime+duration+.1;
+        const liveMate=person.id==='tomas'?voiceContextProvider?.()?.firstMate:null;
+        return liveMate?.name||person.name;
+      }
+      return false;
     },
     anchor(event,boat){
       if(!event)return;
@@ -713,14 +771,14 @@ export function createSceneAudio({onStatus=()=>{}}={}){
           play('water-bubble',ev.gain??0.30,p,ev.rate??1,true,{reach:ev.reach??48});
           return true;
         case 'enemy-voice':{
-          if(ev.propagate)return gunsAudio.event({...ev,position:p});
+          if(ev.propagate)return gunsAudio.event({...ev,boat:ev.boat??boat,position:p});
           const clip=ev.action==='boarding'?'enemy-boarding-cry':ev.action==='surrender'?'enemy-surrender-cry':'enemy-fire-order';
-          play(clip,ev.gain??0.34,p,ev.rate??1,true,{reach:ev.reach??125});
+          play(clip,ev.gain??0.34,p,ev.rate??1,true,{reach:ev.reach??125,boat:ev.boat??boat});
           return true;
         }
         case 'indigenous-voice':{
           const clip=indigenousVoiceClipForCulture(ev.cultureId);
-          play(clip,ev.gain??0.30,p,ev.rate??1,true,{reach:ev.reach??95});
+          play(clip,ev.gain??0.30,p,ev.rate??1,true,{reach:ev.reach??95,cultureId:ev.cultureId});
           return true;
         }
         case 'lookout-sighting':
@@ -732,8 +790,8 @@ export function createSceneAudio({onStatus=()=>{}}={}){
           const isLand=ev.kind==='land';
           const isMarine=ev.kind==='whale'||ev.kind==='dolphin'||ev.kind==='humpback'||ev.kind==='sperm-whale'||ev.kind==='orca';
           const clip=isLand?'lookout-land-ho':isMarine?'lookout-whale-ho':'lookout-sail-ho';
-          // Play only the crisp Spanish masthead hail ("¡Vela!" / "¡Tierra!" / "¡Ballena!") without the long bilingual studio readout
-          play(clip,ev.gain??0.26,{x:p.x,y:(p.y??0)+11,z:p.z},ev.rate??0.98,true,{duration:0.95,release:0.22,reach:ev.reach??75});
+          // Play full crisp Gemini TTS masthead hail (`ttsFullClip: true`); keep legacy 0.95 s trim ONLY if falling back to old MP3.
+          play(clip,ev.gain??0.28,{x:p.x,y:(p.y??0)+11,z:p.z},ev.rate??0.98,true,{duration:0.95,release:0.22,reach:ev.reach??75,ttsFullClip:true});
           return true;
         }
         case 'town-panic':
@@ -776,19 +834,19 @@ export function createSceneAudio({onStatus=()=>{}}={}){
           playSynth('sword',p,.34);
           if(((ev.round??1)%2)===1){
             play('cannon-report',.24,p,1.68,true,{duration:.26,highpassHz:340});
-            play('enemy-boarding-cry',.28,p,1,true,{reach:95});
+            play('enemy-boarding-cry',.28,p,1,true,{reach:95,boat:ev.boat??boat});
           }else{
             play('cannon-rammer',.26,p,1.35,true,{duration:.35});
           }
           const voice=CREW_VOICES[(ev.round??0)%Math.max(1,CREW_VOICES.length)];
-          if(voice)play('crew-'+voice.id,.32,p,.96+((ev.round??0)%3)*.05,true,{duration:.65});
+          if(voice)play('crew-'+voice.id,.32,p,.96+((ev.round??0)%3)*.05,true,{duration:.65,ttsFullClip:true});
           return true;
         }
         case 'vessel-captured':{
           playSynth('bell',p,.35);
           const v1=CREW_VOICES[0],v2=CREW_VOICES[1];
-          if(v1)play('crew-'+v1.id,.46,p,1.04,true);
-          if(v2)play('crew-'+v2.id,.38,p,.98,true,{offset:.08});
+          if(v1)play('crew-'+v1.id,.46,p,1.04,true,{ttsFullClip:true});
+          if(v2)play('crew-'+v2.id,.38,p,.98,true,{offset:.08,ttsFullClip:true});
           return true;
         }
         case 'boarding-repulsed':
@@ -813,7 +871,7 @@ export function createSceneAudio({onStatus=()=>{}}={}){
           return playSynth('spyglass',listener,.28);
         case 'surrender':
           playSynth('surrender-drum',p,.42);
-          play('enemy-surrender-cry',.32,p,1,true,{reach:115});
+          play('enemy-surrender-cry',.32,p,1,true,{reach:115,boat:ev.boat??boat});
           play('timber-creak',.26,p,.92,true,{duration:.8});
           return true;
         case 'watch-bell':
@@ -939,10 +997,15 @@ export function createSceneAudio({onStatus=()=>{}}={}){
       }
       if(indigenousCulture&&indigenousPos){
         // Their speech is fetched when they are first in earshot, ahead of the first words.
-        if(indigenousCulture!==warmedCulture){warmedCulture=indigenousCulture;load(indigenousVoiceClipForCulture(indigenousCulture));}
+        const indClip=indigenousVoiceClipForCulture(indigenousCulture);
+        if(indigenousCulture!==warmedCulture){
+          warmedCulture=indigenousCulture;
+          if(commandVoices.active)commandVoices.warmIds([indClip],{cultureId:indigenousCulture});
+          else load(indClip);
+        }
         if(time>=nextIndigenousVoice){
           // The long wait follows only words that were spoken; with every voice taken they try again shortly.
-          const spoken=play(indigenousVoiceClipForCulture(indigenousCulture),0.26,indigenousPos,0.97+Math.random()*0.06,true,{reach:95})>0;
+          const spoken=play(indClip,0.26,indigenousPos,0.97+Math.random()*0.06,true,{reach:95,cultureId:indigenousCulture})>0;
           nextIndigenousVoice=time+(spoken?12+Math.random()*16:1.5);
         }
       }

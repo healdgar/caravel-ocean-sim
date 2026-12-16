@@ -1465,16 +1465,21 @@ export function createVoyageController(cfg) {
     }
   }
 
-  // Keep lateen yards trimmed on the leeward side under autopilot AND during combat turns
-  // (e.g. "Bear" broadside maneuvers) so backed yards never blind the quarterdeck or stall the ship.
-  function autoTrimBackedLateen(dt, inCombat = false) {
+  // Under time-warp autopilot (Watch/Passage/Crossing, rate > 5x), keep lateen yards trimmed leeward
+  // on genuinely backed reaches so fast-forwarded ocean legs never stall. At real-time 1x (On deck),
+  // NEVER auto-transfer yards without an explicit Captain order — and never swap when running dead downwind.
+  function autoTrimBackedLateen() {
     try {
+      if (voyage.rate <= 5) {
+        backedYardTimer = 0;
+        return;
+      }
       const ss = sailingState(boat);
       if (!ss || !Array.isArray(ss.rig) || (ss.area ?? 0) <= 0.08) {
         backedYardTimer = 0;
         return;
       }
-      if (voyage.rate > 5 && ss.maneuver) {
+      if (ss.maneuver) {
         const targetSide = ss.maneuver.side ?? -ss.tack;
         for (let i = 0; i < ss.rig.length; i++) {
           ss.rig[i].side = targetSide;
@@ -1486,24 +1491,15 @@ export function createVoyageController(cfg) {
         ss.canvasTack = ss.tack;
         backedYardTimer = 0;
       } else if (yardTransferAvailable(ss)) {
-        if (voyage.rate > 5) {
-          const targetSide = -ss.tack;
-          for (const p of ss.rig) {
-            p.side = targetSide;
-            p.dip = 0;
-            p.pressure = Math.abs(p.pressure || 1);
-          }
-          ss.maneuver = null;
-          ss.canvasTack = ss.tack;
-          backedYardTimer = 0;
-        } else {
-          backedYardTimer += dt;
-          const threshold = inCombat ? 1.0 : 2.2;
-          if (backedYardTimer >= threshold) {
-            requestYardTransfer(ss);
-            backedYardTimer = 0;
-          }
+        const targetSide = -ss.tack;
+        for (const p of ss.rig) {
+          p.side = targetSide;
+          p.dip = 0;
+          p.pressure = Math.abs(p.pressure || 1);
         }
+        ss.maneuver = null;
+        ss.canvasTack = ss.tack;
+        backedYardTimer = 0;
       } else {
         backedYardTimer = 0;
       }
@@ -1514,11 +1510,8 @@ export function createVoyageController(cfg) {
   function steer(dt) {
     if (!voyage) return;
     const moored = (boat.mooringRestraint ?? 0) > 0.08;
-    const inCombat = Boolean(cfg.isBattleActive?.());
     if (manualHelm || !helmsman.engaged) {
-      if (inCombat && !moored && !boat.anchorDeployed && !boat.aground) {
-        autoTrimBackedLateen(dt, true);
-      }
+      backedYardTimer = 0;
       return;
     }
     if (moored) {
@@ -1547,7 +1540,7 @@ export function createVoyageController(cfg) {
         if (postErr > 22) warpTurnThrottling = true;
       }
     }
-    autoTrimBackedLateen(dt, inCombat);
+    autoTrimBackedLateen();
   }
 
   /** Called when the player steers by hand (A/D). The helmsman stands by until re-ordered. */

@@ -3594,6 +3594,7 @@ async function main() {
         mateSoldiers?.refreshAppearance?.();
       }
       captainCustomizer?.sync?.();
+      sceneAudio?.onCaptainProfileChanged?.();
       if(markCustom)syncBrowserUrlState?.(performance.now(),true);
       return next;
     };
@@ -3784,6 +3785,7 @@ async function main() {
     // The white flag is a surrender however it is hoisted: the list does what the button does.
     if(getShipColorsInfo(colorsSelect.value).isSurrender&&!boat.damage?.surrendered){strikeBtn.onclick();return;}
     setVesselColors(boat,colorsSelect.value);
+    sceneAudio?.onCaptainProfileChanged?.();
     updateCrewUI();helm?.update?.(performance.now(),true);
   };
   strikeBtn.onclick=()=>{
@@ -3961,7 +3963,7 @@ async function main() {
     for(const [id,button] of orderButtons){
       if(['full','reduced','furl'].includes(id))button.hidden=shipAsset.model.rig.sails.length===0;
       button.setAttribute('aria-pressed',String(id==='transfer'?!!sails.maneuver:crew.state.order===id));
-      if(id==='transfer'){const possible=getShipParts(SHIP_ID).rig.transferYards;button.hidden=!possible;button.disabled=!possible||!yardTransferAvailable(sails);button.title=sails.maneuver?'Transfer underway':yardTransferAvailable(sails)?'Move yards to leeward':'Available on the bad tack, once clear of the wind';}
+      if(id==='transfer'){const possible=getShipParts(SHIP_ID).rig.transferYards;const runningAstern=Math.abs(sails.apparentAngle)>155*Math.PI/180;button.hidden=!possible;button.disabled=!possible||!yardTransferAvailable(sails);button.title=sails.maneuver?'Transfer underway':yardTransferAvailable(sails)?'Move yards to leeward':runningAstern?'Running before the wind — yards draw on either side without swapping':'Available on the bad tack, once clear of the wind';}
     }
     if(crewDetails.open)for(const [i,s] of crew.state.crew.entries())crewRows[i].textContent=`${s.name} · ${s.role} · ${crewWorkLabel(s)}`;
   }
@@ -4941,6 +4943,7 @@ async function main() {
         onNewVoyage:()=>{
           eraseSavedCareer();careerStore.claim();careerPort?.reset();portDamage.clear();
           firstMate=null;boat.mateVacant=true;try{sessionStorage.removeItem('waterworld.mate');}catch{/* ignore */}
+          sceneAudio?.onCaptainProfileChanged?.();
           storyteller?.refresh?.();
         },
       });
@@ -7093,6 +7096,36 @@ async function main() {
     captainSound.textContent=state.enabled?'Mute sound':'Enable sound';captainSound.setAttribute('aria-pressed',String(state.enabled));
     soundStatus.textContent=state.loading?'Loading sounds…':state.ready?(state.missing?`${state.missing} sounds unavailable; toggle sound to retry.`:'Sound follows the wind, ship motion and weather.'):'Enable sound for wind, hull, weather and seabirds.';
   }});
+  sceneAudio.setVoiceContextProvider(()=>{
+    const dateMs=gameDateMs();
+    const capAge=captainProfile?Math.round(captainAgeAt(captainProfile,Number.isFinite(dateMs)?dateMs:undefined)):28;
+    const hereName=careerPort?.here?.name??terrain?.port?.name??terrain?.region?.name??'Lisboa';
+    const crown=careerPort?.here?.crown??terrain?.region?.crown??'';
+    return {
+      captain:captainProfile?{
+        id:captainProfile.id??`captain-${captainProfile.name||'player'}`,
+        name:captainProfile.name||'Captain',
+        sex:captainProfile.sex||'male',
+        age:capAge,
+        ancestry:captainProfile.ancestry||'iberian',
+        port:hereName,
+      }:null,
+      firstMate,
+      crew:vessels[0]?.crew?.state?.crew??[],
+      boat,
+      windSpeed:P.windSpeed,
+      weather,
+      worldContext:{
+        homePort:hereName,
+        town:terrain?.port??null,
+        now:{
+          realm:crown?{crown}:undefined,
+          voyage:{daysOut:voyageCtl?.voyage?.day??0,from:hereName},
+        },
+      },
+    };
+  });
+  window.oceanAudio=sceneAudio;
   soundButton.onclick=()=>sceneAudio.toggle().catch(()=>{soundStatus.textContent='Could not start audio. Tap Enable sound to retry.';});
   seaBody.append(soundButton,soundStatus);
   const soundDefaultOn=qs.get('sound')==='1'||(qs.get('sound')!=='0'&&!navigator.webdriver);
@@ -7104,13 +7137,13 @@ async function main() {
     };
     for(const evt of ['pointerdown','keydown','touchstart','wheel'])addEventListener(evt,unlockDefaultAudio,{passive:true});
   }
-  const voiceControls=document.createElement('details');voiceControls.id='voice-controls';voiceControls.innerHTML='<summary>Crew voices</summary><p>Twelve named voices. Orders use Captain Trevenen’s rough Cornish voice.</p>';
+  const voiceControls=document.createElement('details');voiceControls.id='voice-controls';voiceControls.innerHTML='<summary>Crew voices</summary><p>Live Gemini TTS voices follow your Captain’s appearance, age, and flag, plus your First Mate and crew.</p>';
   const voiceRow=document.createElement('label');voiceRow.textContent='Crew member';
   const voiceSelect=document.createElement('select');voiceSelect.setAttribute('aria-label','Crew voice');
   for(const person of CREW_VOICES){const o=document.createElement('option');o.value=person.id;o.textContent=person.name;voiceSelect.append(o);}
   const previewVoice=document.createElement('button');previewVoice.textContent='Hear crew voice';
   const previewStatus=document.createElement('p');previewStatus.setAttribute('role','status');
-  previewVoice.onclick=()=>{const name=sceneAudio.previewCrew(voiceSelect.value,boat);previewStatus.textContent=name?`${name}: “Aye captain!”`:sceneAudio.enabled?'Wait for the current line or sound loading to finish.':'Enable sound first.';};
+  previewVoice.onclick=()=>{const name=sceneAudio.previewCrew(voiceSelect.value,boat);previewStatus.textContent=name?`${name}: “Aye, aye, Captain!”`:sceneAudio.enabled?'Wait for the current line or sound loading to finish.':'Enable sound first.';};
   voiceRow.append(voiceSelect);voiceControls.append(voiceRow,previewVoice,previewStatus);seaBody.append(voiceControls);
   const typeLabel=document.createElement('label');typeLabel.className='resolution-control';typeLabel.textContent='Precipitation';
   const typeSelect=document.createElement('select');typeSelect.id='precipitation-type';typeSelect.setAttribute('aria-label','Precipitation type');
@@ -9147,6 +9180,33 @@ async function main() {
       storyteller.setVoiceStatus(tag);
     },
   });
+  sceneAudio?.setOnVoiceSpoken?.(ev=>{
+    if(!ev||liveSession||engagedNpc)return;
+    let speakerIdentity=null;
+    if(ev.speakerRole==='captain'){
+      speakerIdentity=PLAYER_CAPTAIN_FACE_IDENTITY;
+    }else if(ev.isFirstMate||ev.slotId==='tomas'){
+      speakerIdentity=CREW_FACE_SPEAKER_MATE_ID;
+    }else if(ev.speakerRole==='crew'||ev.speakerRole==='lookout'){
+      const deck=vessels[0]?.crew?.state?.crew??[];
+      const match=deck.find(s=>s&&s.role!=='Captain'&&(
+        s.id===ev.slotId||
+        s.identityId===ev.slotId||
+        (ev.speakerRole==='lookout'&&/lookout/i.test(String(s.role??'')))
+      ));
+      if(match&&Number.isInteger(match.faceIdentity))speakerIdentity=match.faceIdentity>>>0;
+    }
+    if(speakerIdentity!=null){
+      facialSpeech.pulseDeckLipSync({
+        speakerIdentity,
+        text:ev.text,
+        durationSec:ev.durationSec,
+        character:ev.character,
+        profile:ev.profile,
+        nowSec:performance.now()*0.001,
+      });
+    }
+  });
   function resolveSpeakerIdentityForSoul(personId){
     if(personId==null||personId===firstMate?.id)return CREW_FACE_SPEAKER_MATE_ID;
     const folkList=folkSeen()?.souls;
@@ -10180,6 +10240,7 @@ async function main() {
     voyageCtl?.showToast?.(`${firstMate.name} signed on as First Mate — ${qualSummary}.`,7);
     // Their figure is made afresh on deck & ashore, and the streets are laid again without them.
     syncShipMateFaceId();
+    sceneAudio?.onCaptainProfileChanged?.();
     mateAshore=null;folkPlan.at=-Infinity;folkPlan.day=-1;
     trackedLeadId=null;
     storyteller?.refresh?.();

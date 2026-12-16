@@ -163,6 +163,7 @@ var<workgroup> wgScapR:vec4f;       // upRot, protract, elev, posteriorTilt
 var<workgroup> wgLegs:vec4f;        // kneeFlexL, kneeFlexR, toeFlexL, toeFlexR
 var<workgroup> wgSpine:vec4f;       // strideTwist, breathExt, elderKyph, femaleFlag
 var<workgroup> wgEmote:vec4f;       // emoteIdF, intensity, femaleFlair, activeFlag
+var<workgroup> wgGrip:vec2f;        // live GPU-solved finger grasp curl (left, right) from neural motor policy!
 
 fn skelEmoteHandPose(eId:u32,side:f32,femaleFlair:f32)->u32 {
   let isRight=side<0.0;
@@ -359,6 +360,15 @@ fn skelSpineAt(poseAt:u32,frac:f32,zone:u32,female:bool,piv:vec3f)->SkinnedJoint
       wgLegs=vec4f(kFlexL,kFlexR,toeL,toeR);
       let sTwist=clamp(strideLR*0.26,-0.16,0.16);
       wgSpine=vec4f(sTwist,breath.x*breath.y*0.022,elderKyph0*0.16,select(0.0,1.0,female));
+      // Measure live neural-policy / work finger curl directly from hand_l/r vs index_02_l/r driver matrices
+      // so all 28 finger phalanges & 10 metacarpals grip real ropes/tillers in 1:1 lockstep with living hands!
+      let mHL=skelReadDriver(bPose,${S.hand_l}u);let mI2L=skelReadDriver(bPose,${S.index_02_l}u);
+      let mHR=skelReadDriver(bPose,${S.hand_r}u);let mI2R=skelReadDriver(bPose,${S.index_02_r}u);
+      let axHL=normalize(vec3f(mHL.r0.x,mHL.r1.x,mHL.r2.x)+vec3f(1e-5,0.0,0.0));
+      let axIL=normalize(vec3f(mI2L.r0.x,mI2L.r1.x,mI2L.r2.x)+vec3f(1e-5,0.0,0.0));
+      let axHR=normalize(vec3f(mHR.r0.x,mHR.r1.x,mHR.r2.x)+vec3f(1e-5,0.0,0.0));
+      let axIR=normalize(vec3f(mI2R.r0.x,mI2R.r1.x,mI2R.r2.x)+vec3f(1e-5,0.0,0.0));
+      wgGrip=vec2f(clamp(acos(clamp(dot(axHL,axIL),-1.0,1.0))*0.95,0.0,1.05),clamp(acos(clamp(dot(axHR,axIR),-1.0,1.0))*0.95,0.0,1.05));
     }
   }
   workgroupBarrier();
@@ -491,7 +501,8 @@ fn skelSpineAt(poseAt:u32,frac:f32,zone:u32,female:bool,piv:vec3f)->SkinnedJoint
         let gestPoseS=select(0u,u32(clamp(floor(select(skelFace.gest1.y,skelFace.gest1.x,side>0.0)+0.5),0.0,9.0)),isSpk0Gest);
         let poseIdS=select(gestPoseS,skelEmoteHandPose(emIdS,side,emFlairS),useEmS);
         let hp=humanHandPoseAngles(poseIdS,1u,0.16);
-        let cT=mix(0.16,hp.x,gIntS);let sT=mix(0.08,hp.y,gIntS);
+        let liveCurlT=max(0.16,select(wgGrip.y,wgGrip.x,side>0.0)*0.72);
+        let cT=mix(liveCurlT,hp.x,gIntS);let sT=mix(0.08,hp.y,gIntS);
         let ctrM=humanOsteologyMorphPoint(ctrPar.xyz,body.spare.z,skelSpareW,skelBio);
         let tAxis=normalize(ctrM-pivotM+vec3f(side*0.01,0.0,0.01));
         let tAb=normalize(cross(vec3f(0.0,1.0,0.0),tAxis)+vec3f(0.0,0.0,1e-4));
@@ -523,9 +534,10 @@ fn skelSpineAt(poseAt:u32,frac:f32,zone:u32,female:bool,piv:vec3f)->SkinnedJoint
       }
       let gestPoseS=select(0u,u32(clamp(floor(poseRaw+0.5),0.0,9.0)),isSpk0Gest);
       let poseIdS=select(gestPoseS,skelEmoteHandPose(emIdS,side,emFlairS),useEmS);
-      let relaxS=0.14+0.055*f32(max(digitU,2u)-2u)+0.018*sin(wgBreath.z+f32(digitU)*0.55+side);
+      let liveGripS=select(wgGrip.y,wgGrip.x,side>0.0);
+      let relaxS=max(0.14+0.055*f32(max(digitU,2u)-2u)+0.018*sin(wgBreath.z+f32(digitU)*0.55+side),liveGripS*(0.88+0.05*f32(max(digitU,2u)-2u)));
       let hp=humanHandPoseAngles(poseIdS,digitU,relaxS);
-      let curlT=mix(select(relaxS,0.16,digitU==1u),hp.x,gIntS);
+      let curlT=mix(select(relaxS,max(0.16,liveGripS*0.72),digitU==1u),hp.x,gIntS);
       // Gentle anatomical ray convergence (-0.038) closes BodyParts3D's slightly fanned MRI rest hand cleanly!
       let restConverge=select(0.0,-(f32(digitU)-3.0)*0.038,digitU>=2u);
       let spreadT=mix(select(0.08,restConverge,digitU>=2u),hp.y+restConverge*0.55,gIntS);
