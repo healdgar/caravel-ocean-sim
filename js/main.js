@@ -5307,6 +5307,12 @@ async function main() {
         const d=Math.hypot(s.position[0]-ashore.x,s.position[2]-ashore.z);
         consider({kind:'person',post:s,soul:s.soul,doing:watchDoing(s)},d,s.position[0],s.position[2],8.5);
       }
+      for(const a of armyFolkSeen()??[]){
+        if(!a?.soul||a.visible===false)continue;
+        const ax=a.position[0]+woFolk.x,az=a.position[2]+woFolk.z;
+        const d=Math.hypot(ax-ashore.x,az-ashore.z);
+        consider({kind:'person',army:a,soul:a.soul,doing:armyDoing(a)},d,ax,az,8.5);
+      }
       if(mateAshore?.figure?.visible&&mateAshore.figure.soul){
         const mf=mateAshore.figure;
         const d=Math.hypot(mf.position[0]-ashore.x,mf.position[2]-ashore.z);
@@ -7853,33 +7859,43 @@ async function main() {
   }
   // Real standing and field armies from the Castle & Commons simulation (js/board-armies.js).
   const ARMY_CHECK_FRAMES=45,ARMY_WAIT_MS=5000;
-  const armyPlan={asking:false,day:-1,at:-Infinity,frames:0,seen:null};
+  const armyPlan={asking:false,day:-1,at:-Infinity,frames:0,seen:null,streetsRef:null,streetsWays:0};
   function tendArmies(now){
     const fastEcon=isEconFastForward();
     if(isBoardDetailDeferred())return;
     const checkEvery=fastEcon?10:ARMY_CHECK_FRAMES;
     const waitMs=fastEcon?350:ARMY_WAIT_MS;
     if(!boardArmies||!terrain?.baseRegion||boardLife?.state!=='alive'||armyPlan.asking)return;
-    if(armyPlan.seen===boardArmies&&boardLife.day===armyPlan.day)return;
-    if((armyPlan.frames++%checkEvery)&&armyPlan.day>=0)return;
-    if(now-armyPlan.at<waitMs&&armyPlan.day>=0)return;
+    const curStreets=terrain?.port?.streets??null;
+    const curWays=(curStreets?.allWays?.length??curStreets?.ways?.length??0);
+    const streetsChanged=curStreets!==armyPlan.streetsRef||curWays!==armyPlan.streetsWays;
+    if(armyPlan.seen===boardArmies&&boardLife.day===armyPlan.day&&!streetsChanged)return;
+    if(!streetsChanged&&(armyPlan.frames++%checkEvery)&&armyPlan.day>=0)return;
+    if(!streetsChanged&&now-armyPlan.at<waitMs&&armyPlan.day>=0)return;
     if(typeof boardLife.armies!=='function')return;
     armyPlan.asking=true;
     boardLife.armies().then(snap=>{
       if(!boardArmies||!terrain?.baseRegion)return;
       const region=terrain.baseRegion;
-      const off=terrain.getWorldOffset?.()??{x:0,z:0};
+      const tRef=terrain;
+      const bridges=tRef.bridges??[];
+      const liveStreets=tRef?.port?.streets??null;
       boardArmies.setArmies(snap,{
         origin:{x:region.x,z:region.z},
-        groundAt:(x,z)=>terrain.surfaceHeight(x+off.x,z+off.z),
-        places:terrain?.port?.country?.places??null,
-        furniture:terrain?.port?.furniture??null,
-        solids:terrain?.port?townSolids(terrain.port,0.8,{includeFurniture:true,cityMargin:0.45}):null,
+        groundAt:(x,z)=>{const w=tRef.getWorldOffset?.()??{x:0,z:0};return tRef.groundSample(x+w.x,z+w.z);},
+        inlandWaterAt:(x,z)=>{const w=tRef.getWorldOffset?.()??{x:0,z:0};return tRef.inlandWaterAt?.(x+w.x,z+w.z)??null;},
+        bridgeAt:(x,z)=>bridgeSurfaceAt(x,z,bridges,{captureMargin:1.8}),
+        places:tRef?.port?.country?.places??null,
+        furniture:tRef?.port?.furniture??null,
+        solids:tRef?.port?townSolids(tRef.port,0.8,{includeFurniture:true,cityMargin:0.45}):null,
+        streets:liveStreets,
         // The dress of the land's own peoples, for the hosts of their earthen towns.
-        indigenousCulture:terrain?.port?.indigenousSettlement?.cultureId??resolveIndigenousCultureRegion(region.latitude,region.longitude)?.id??null,
+        indigenousCulture:tRef?.port?.indigenousSettlement?.cultureId??resolveIndigenousCultureRegion(region.latitude,region.longitude)?.id??null,
       });
       armyPlan.day=snap?.day??boardLife.day;
       armyPlan.seen=boardArmies;
+      armyPlan.streetsRef=liveStreets;
+      armyPlan.streetsWays=(liveStreets?.allWays?.length??liveStreets?.ways?.length??0);
       armyPlan.at=performance.now();
     }).catch(error=>{console.warn('The board\'s armies:',error);armyPlan.at=performance.now();}).finally(()=>{armyPlan.asking=false;});
   }
@@ -8009,6 +8025,7 @@ async function main() {
   const watchSeen=()=>{const garrison=fortSoldiers?.state;return garrison?.watch&&garrison.port===terrain?.port?garrison.soldiers:null;};
   const watchOnScreen=(s,rect)=>s.soul&&s.visible!==false&&s.casualtyState!=='fallen'?folkStandsAt(s.position[0],s.position[1],s.position[2],rect):null;
   const armyFolkSeen=()=>{const list=boardArmies?.locate?.();return list?.length?list:null;};
+  const armyDoing=(a)=>a?.dutyLabel?`${a.dutyLabel} — ${a.hostName}`:`Serving in ${a.hostName}${a.state&&a.state!=='idle'?' ('+a.state+')':''}`;
   const armyFolkOnScreen=(s,rect,off)=>s.soul&&s.visible!==false?folkStandsAt(s.position[0]+off.x,s.position[1],s.position[2]+off.z,rect):null;
   const shipFolkSeen=()=>{const vs=terrain?.tradeVessels?.locate?.();if(!vs?.length)return null;const out=[];for(const v of vs)for(const d of v.deckPeople??[])out.push(d);return out.length?out:null;};
   const shipFolkOnScreen=(d,rect,off)=>d.soul?folkStandsAt(d.x+off.x,d.y,d.z+off.z,rect):null;
@@ -8056,7 +8073,7 @@ async function main() {
       return {deck:deckHit,deckIndex:deckIdx,soul,doing};
     }
     if(shipHit)return {ship:shipHit,soul:shipHit.soul,doing:shipHit.doing};
-    if(armyHit)return {army:armyHit,soul:armyHit.soul,doing:`Serving in ${armyHit.hostName}${armyHit.state&&armyHit.state!=='idle'?' ('+armyHit.state+')':''}`};
+    if(armyHit)return {army:armyHit,soul:armyHit.soul,doing:armyDoing(armyHit)};
     if(post)return {post,soul:post.soul,doing:watchDoing(post)};
     if(best<0)return null;
     return {index:best,soul:streets.souls[best],doing:folkAbout(streets,best,folkWalker(streets,best))};
@@ -8067,7 +8084,7 @@ async function main() {
     const deck=shipFolkSeen()?.find(d=>d.soul?.id===id);
     if(deck)return deck.doing;
     const armyHit=armyFolkSeen()?.find(a=>a.soul?.id===id);
-    if(armyHit)return `Serving in ${armyHit.hostName}${armyHit.state&&armyHit.state!=='idle'?' ('+armyHit.state+')':''}`;
+    if(armyHit)return armyDoing(armyHit);
     const post=watchSeen()?.find(s=>s.soul?.id===id);
     return post?watchDoing(post):firstMate?.id===id?mateDoing(mateAshore):'';
   }

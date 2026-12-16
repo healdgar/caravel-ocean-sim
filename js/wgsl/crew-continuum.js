@@ -652,6 +652,62 @@ fn crewEmoteHandPose(eId:u32,side:f32,femaleFlair:f32)->u32 {
   if(eId==10u){return select(0u,1u,isRight);}
   return 0u;
 }
+// 1550s military drill & march upper-body postures encoded in integer trousers.w (4..7):
+//   4 = Crisp Military March & Attention (phase-locked contralateral march arm swing while striding; ramrod-straight at halt)
+//   5 = Tercio Breastplate Salute (left arm straight at side; right flat open palm smartly across heart/sternum)
+//   6 = Drill Commander Cadence Beat (commanding right arm marking 1-2 tempo; left hand braced at waist/sword-pommel)
+//   7 = Military Brow Salute (crisp flat right hand at brow; left arm ramrod-straight at side)
+fn crewDrillArmAngles(dCode:u32,timeNow:f32,side:f32,legSwing:f32)->CrewGestArm {
+  var sh=vec4f(0.0);var arm=vec4f(0.0);var clav=0.0;
+  let isRight=side<0.0;
+  if(dCode==4u){ // CRISP MILITARY MARCH & ATTENTION (subtle crisp cadence layered cleanly atop the Walk clip)
+    let moveMag=smoothstep(0.08,0.45,abs(legSwing));
+    let contra=-side*clamp(legSwing,-1.0,1.0);
+    let swingFwd=0.02+contra*0.14*moveMag;
+    let elBend=mix(0.04,0.06+max(0.0,contra)*0.12,moveMag);
+    sh=vec4f(swingFwd,0.03,0.0,0.0);
+    arm=vec4f(elBend,0.0,0.0,0.0);
+    clav=0.015*moveMag*max(0.0,contra);
+  }else if(dCode==5u){ // TERCIO BREASTPLATE SALUTE (PARADE ATTENTION)
+    if(isRight){
+      sh=vec4f(0.28,0.10,0.34,-0.38);
+      arm=vec4f(1.66,0.46,-0.06,0.0);
+      clav=0.04;
+    }else{
+      sh=vec4f(0.03,0.04,0.0,0.0);
+      arm=vec4f(0.14,0.0,0.0,0.0);
+    }
+  }else if(dCode==6u){ // DRILL COMMANDER CADENCE BEAT
+    let beat=sin(timeNow*4.4);
+    if(isRight){
+      sh=vec4f(0.72+0.22*beat,0.24,-0.06,0.18);
+      arm=vec4f(0.58-0.24*beat,0.36,0.12*beat,0.0);
+      clav=0.06+0.04*max(0.0,beat);
+    }else{
+      sh=vec4f(-0.08,0.32,0.06,-0.26);
+      arm=vec4f(1.18,-0.22,0.08,0.0);
+      clav=0.03;
+    }
+  }else if(dCode==7u){ // MILITARY BROW SALUTE
+    if(isRight){
+      sh=vec4f(0.42,1.18,0.14,0.88);
+      arm=vec4f(2.14,-0.34,-0.08,0.0);
+      clav=0.09;
+    }else{
+      sh=vec4f(0.03,0.04,0.0,0.0);
+      arm=vec4f(0.14,0.0,0.0,0.0);
+    }
+  }
+  return CrewGestArm(sh,arm,clav);
+}
+fn crewDrillHandPose(dCode:u32,side:f32)->u32 {
+  let isRight=side<0.0;
+  if(dCode==4u){return 0u;}
+  if(dCode==5u){return select(0u,6u,isRight);}
+  if(dCode==6u){return select(4u,2u,isRight);}
+  if(dCode==7u){return select(0u,6u,isRight);}
+  return 0u;
+}
 fn crewStandFaceHash(v:u32)->f32 {
   var h=v*0x9e3779b1u+0x85ebca6bu;
   h=(h^(h>>15u))*0x2c1b3c6du;
@@ -757,12 +813,14 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
         }
       }
       let emAct0=emId0>0u&&emInt0>0.001;
+      let rawDrill0=u32(floor(max(0.0,actor.trousers.w)));
+      let drillCode0=select(0u,rawDrill0,rawDrill0>=4u&&rawDrill0<=7u&&!severed&&!isMounted0);
       let emFlair0=select(0.0,1.0,(emFlags0&1u)!=0u||female0);
       let emUsesLegs0=emAct0&&(emId0==2u||emId0==3u||emId0==4u||emId0==7u||emId0==8u);
       let emLegBlend0=select(0.0,emInt0,emUsesLegs0);
       let elderKneeLift0=0.0007*elderPosture0*(1.0-emLegBlend0);
       let elderDrop0=-0.0006*elderPosture0*(1.0-emLegBlend0);
-      crewStandEmoteU=vec4u(emId0,emFlags0,select(0u,1u,emAct0),0u);
+      crewStandEmoteU=vec4u(emId0,emFlags0,select(0u,1u,emAct0),drillCode0);
       crewStandEmoteF=vec4f(emInt0,emPhase0,emElapsed0,emFlair0);
       crewStandPosture=vec4f(elderPosture0,elderKneeLift0,elderDrop0,emLegBlend0);
       let over0=1.0/scale;
@@ -780,6 +838,7 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
       crewStandAxes[2]=vec4f(pNeck,0.0);
       let camW=${ground ? 'F.camPos.xyz' : 'crewStandFace.cam.xyz'};
       let timeNow=${ground ? 'F.camPos.w' : 'crewStandFace.cam.w'};
+      crewStandGest[3].z=timeNow;
       let distCam=length(camW-(place+vec3f(0.0,liftC+1.45*scale,0.0)));
       var pelvisDrop=elderDrop0;var plantL=0.0;var plantR=0.0;
       if(${ground ? 'true' : '(emAct0||elderPosture0>0.005)'}){
@@ -1022,7 +1081,7 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
       let strideLR0=dot(fPosL-fPosR,thFwd0);
       crewStandBio[0]=vec4f(clamp(bioB.x+crewStandGest[3].y*0.65,-1.15,1.45),bioB.y,bioB.z,bioB.w);
       crewStandBio[1]=vec4f(elevL0*0.16+bioB.x*bioB.y*0.022,elevR0*0.16+bioB.x*bioB.y*0.022,clamp(-strideLR0*1.4,0.0,0.34),clamp(strideLR0*1.4,0.0,0.34));
-      if((crewStandGest[3].x>0.5||emAct0||elderPosture0>0.005)&&!severed){
+      if((crewStandGest[3].x>0.5||emAct0||drillCode0>=4u||elderPosture0>0.005)&&!severed){
         // Exact per-body live posed pelvis & upper-body joint pivots (actor space) for zero-seam hierarchical gestures, emotes & elder posture!
         let pPelv0=crewStandTurn((T*(crewStandJoints[slot*${N}u+${CREW_SLOT.pelvis}u]*vec4f(crewStandRig[${CREW_RIG_REST_OFFSET + CREW_SLOT.pelvis}u].xyz,1.0))).xyz-T[3].xyz)*over0;
         crewStandPelvisPiv=vec4f(pPelv0,0.0);
@@ -1043,7 +1102,7 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
   }
   workgroupBarrier();
   let at=person*${CREW_CONTINUUM_POSE_VEC4S}u;
-  let slack=crewStandRig[0].y+${ground ? '0.06' : '0.02'}+select(0.0,${CREW_CONTINUUM_SEVERED_SLACK.toFixed(2)},severed)+select(0.0,0.38,crewStandGest[3].x>0.5)+select(0.0,0.48,crewStandEmoteU.z>0u);
+  let slack=crewStandRig[0].y+${ground ? '0.06' : '0.02'}+select(0.0,${CREW_CONTINUUM_SEVERED_SLACK.toFixed(2)},severed)+select(0.0,0.38,crewStandGest[3].x>0.5)+select(0.0,0.48,crewStandEmoteU.z>0u)+select(0.0,0.34,crewStandEmoteU.w>=4u);
   if(!gone){
     let eL0=crewStandRig[1u+${N}u+5u].xyz;
     let eR0=crewStandRig[1u+${N}u+6u].xyz;
@@ -1068,6 +1127,8 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
     let headPivotS=vec3f(faceRef0.x,faceRef0.y-0.155,faceRef0.z-0.085);
     let emId=crewStandEmoteU.x;
     let emOn=crewStandEmoteU.z>0u&&!severed;
+    let drillCode=crewStandEmoteU.w;
+    let drillOn=drillCode>=4u&&!emOn&&!severed;
     let emInt=select(0.0,crewStandEmoteF.x,emOn);
     let emPhase=crewStandEmoteF.y;
     let emElapsed=crewStandEmoteF.z;
@@ -1244,6 +1305,11 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
             let aE=crewEmoteArmAngles(emId,emPhase,emElapsed,emFlair,sgnH);
             wrF=mix(wrF,aE.arm.z*emInt,emInt);
             wrW=mix(wrW,aE.arm.w*emInt,emInt);
+          }else if(drillOn&&!gOn){
+            let legSwingH=clamp((bioS0.w-bioS0.z)*2.94,-1.0,1.0);
+            let aD=crewDrillArmAngles(drillCode,crewStandGest[3].z,sgnH,legSwingH);
+            wrF=aD.arm.z;
+            wrW=aD.arm.w;
           }
           if(abs(wrF)>1e-4||abs(wrW)>1e-4){
             let Rwr=crewStandRotAxis(vec3f(0.0,0.0,1.0),-sgnH*wrF)*crewStandRotAxis(vec3f(0.0,1.0,0.0),sgnH*wrW);
@@ -1264,8 +1330,10 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
               let gestPoseId=u32(clamp(floor(select(crewStandGest[1].y,crewStandGest[1].x,isLHand)+0.5),0.0,9.0));
               let emPoseId=crewEmoteHandPose(emId,sgnH,emFlair);
               let useEmHand=emOn&&emInt>0.12;
-              let basePoseId=select(gestPoseId,emPoseId,useEmHand);
-              let baseInt=select(gIntH,max(gIntH,emInt),useEmHand);
+              let drillPoseId=crewDrillHandPose(drillCode,sgnH);
+              let useDrillHand=drillOn&&!useEmHand&&gIntH<0.5&&drillPoseId>0u;
+              let basePoseId=select(select(gestPoseId,drillPoseId,useDrillHand),emPoseId,useEmHand);
+              let baseInt=select(select(gIntH,0.92,useDrillHand),max(gIntH,emInt),useEmHand);
               let poseId=select(basePoseId,4u,handHolds&&baseInt<0.5);
               let effInt=select(baseInt,max(baseInt,0.88),handHolds);
               let hp=humanHandPoseAngles(poseId,digitH,relaxBase);
@@ -1317,7 +1385,8 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
       // Hierarchical actor-space pelvis bounce/sway/roll/yaw + elder thoracic kyphosis + co-speech & full-body emote kinematics!
       // Runs identically on living bodies & propagates through skinnedPoses into garments, hair, and the 206-bone skeleton!
       let gestOn=crewStandGest[3].x>0.5&&!severed&&jointLive;
-      let upperActive=(gestOn||emOn||elderPosture>0.005)&&!severed&&jointLive;
+      let drillAct=drillOn&&!gestOn&&jointLive;
+      let upperActive=(gestOn||emOn||drillAct||elderPosture>0.005)&&!severed&&jointLive;
       var pNeckUse=pNeck;
       var Qpelv=mat3x3f(vec3f(1.0,0.0,0.0),vec3f(0.0,1.0,0.0),vec3f(0.0,0.0,1.0));
       var dPelv=vec3f(0.0);
@@ -1344,8 +1413,9 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
             gTwist=-gHand*0.05*gIntA*sin(crewStandGest[0].z*3.14159265);
           }
         }
-        // Compose natural geriatric thoracic kyphosis (+0.105 rad forward arc on 84+ yr olds) with co-speech & emote torso motion
-        let tLean=0.105*elderPosture+mix(gLean,emBody.torso.x,emInt);
+        // Compose natural geriatric thoracic kyphosis (+0.105 rad forward arc on 84+ yr olds) with co-speech, emote & drill brace
+        let drillBrace=select(0.0,select(-0.025,-0.048,drillCode==5u||drillCode==7u),drillAct);
+        let tLean=0.105*elderPosture+drillBrace+mix(gLean,emBody.torso.x,emInt);
         let tTwist=mix(gTwist,emBody.torso.y,emInt);
         let tRoll=emBody.torso.z;
         var spW=1.0;
@@ -1360,11 +1430,18 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
           x=Qt*x;y=Qt*y;z=Qt*z;t=Qt*(t-pSp2)+pSp2;
           pNeckUse=QtFull*(pNeckUse-pSp2)+pSp2;
         }
-        if((gestOn||emOn)&&j>=${CREW_SLOT.clavicle_l}u&&j<=${CREW_SLOT.thumb_03_r}u){
+        if((gestOn||emOn||drillAct)&&j>=${CREW_SLOT.clavicle_l}u&&j<=${CREW_SLOT.thumb_03_r}u){
           let isL=j<=${CREW_SLOT.thumb_03_l}u;
           let sideA=select(-1.0,1.0,isL);
           let pBase=select(5u,1u,isL);
           var shV=vec4f(0.0);var armV=vec4f(0.0);var clavElev=0.0;
+          if(drillAct){
+            let legSwingA=clamp((crewStandBio[1].w-crewStandBio[1].z)*2.94,-1.0,1.0);
+            let armD=crewDrillArmAngles(drillCode,crewStandGest[3].z,sideA,legSwingA);
+            shV=armD.sh;
+            armV=armD.arm;
+            clavElev=armD.clav;
+          }
           if(gestOn){
             let isBilatA=abs(gHand)<0.5;
             let isDomA=(isL&&gHand<0.0)||(!isL&&gHand>=0.0);

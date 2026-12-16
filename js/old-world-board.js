@@ -814,13 +814,15 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
       const x = typed[o], z = typed[o + 2], yaw = typed[o + 3], [nx, nz] = outOf(x, z);
       if (family === fam('WALL_TOWER')) {
         const r = T.width / 2 - 1.1;
-        posts.push({ kind: 'crown', x: x + nx * r, rise: T.height - 0.9, z: z + nz * r, nx, nz, piece: i });
+        posts.push({ kind: 'crown', x: x + nx * r, rise: T.height - 0.9, z: z + nz * r, nx, nz, ux: -nz, uz: nx, run: Math.max(0, Math.min(1.6, r * 0.6)), piece: i });
       } else if (family === fam('BASTION')) {
-        posts.push({ kind: 'bastion', x, rise: T.height, z, nx, nz, piece: i });
+        const span = Math.max(0, Math.min(3.4, Math.min(T.width, T.depth) * 0.28));
+        posts.push({ kind: 'bastion', x, rise: T.height, z, nx, nz, ux: -nz, uz: nx, run: span, piece: i });
       } else if (family === fam('GATE')) {
         const ux = Math.cos(yaw), uz = -Math.sin(yaw), s = (uz * (x - cx) - ux * (z - cz)) >= 0 ? 1 : -1, ox0 = uz * s, oz0 = -ux * s;
-        gatePosts.push({ kind: 'gate-roof', x, rise: T.height - 0.9, z, nx: ox0, nz: oz0, piece: i });
-        for (const hand of [-1, 1]) gatePosts.push({ kind: 'gate-portal', x: x + ox0 * (CITY_GATE.thick / 2 + 1.3) + ux * hand * 2.6, rise: 0, z: z + oz0 * (CITY_GATE.thick / 2 + 1.3) + uz * hand * 2.6, nx: ox0, nz: oz0, piece: i });
+        const roofRun = Math.max(0, Math.min(3.2, (T.width || 8) * 0.34));
+        gatePosts.push({ kind: 'gate-roof', x, rise: T.height - 0.9, z, nx: ox0, nz: oz0, ux, uz, run: roofRun, piece: i });
+        for (const hand of [-1, 1]) gatePosts.push({ kind: 'gate-portal', x: x + ox0 * (CITY_GATE.thick / 2 + 1.3) + ux * hand * 2.6, rise: 0, z: z + oz0 * (CITY_GATE.thick / 2 + 1.3) + uz * hand * 2.6, nx: ox0, nz: oz0, ux, uz, run: 0, piece: i });
       }
     }
     const kept = [...gatePosts], left = [...posts];

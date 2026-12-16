@@ -2059,7 +2059,22 @@ export function createFortificationSoldiersForInstance(inst, startIndex = 0) {
     // A circuit stands in the world's frame about its middle (js/fort-plan.js portCircuitBuildings).
     for (const post of inst.work.posts) {
       const lx = post.x - inst.x, lz = post.z - inst.z;
-      specs.push({ lx, ly: post.y, lz, routeZ: [lz, lz], localYaw: Math.atan2(post.nx, post.nz), role: CIRCUIT_POST_ROLES[post.kind] ?? 'Centinela de Muralla', stationKind: post.kind });
+      const run = Number.isFinite(post.run) ? post.run : 0;
+      let routeSeg = null;
+      if (run > 0.45 && Number.isFinite(post.ux) && Number.isFinite(post.uz)) {
+        const uLen = Math.hypot(post.ux, post.uz) || 1;
+        const wx = post.ux / uLen, wz = post.uz / uLen;
+        const ux = wx * cosY - wz * sinY, uz = wx * sinY + wz * cosY;
+        routeSeg = [[lx - ux * run, lz - uz * run], [lx + ux * run, lz + uz * run]];
+      }
+      specs.push({
+        lx, ly: post.y, lz,
+        routeZ: [lz, lz],
+        routeSeg,
+        localYaw: Math.atan2(post.nx, post.nz),
+        role: CIRCUIT_POST_ROLES[post.kind] ?? 'Centinela de Muralla',
+        stationKind: post.kind,
+      });
     }
   } else {
     // A work's garrison (js/fort-plan.js portWorkBuildings): a gunner beside each gun, sentries on its salients, on its
@@ -2071,6 +2086,13 @@ export function createFortificationSoldiersForInstance(inst, startIndex = 0) {
     const inward = insetOutline(trace.outline, 2.6);
 
     const specDist = (spec, lx, lz) => {
+      const seg = spec.routeSeg ?? spec.idleSeg;
+      if (seg) {
+        const ax = seg[0][0], az = seg[0][1], bx = seg[1][0], bz = seg[1][1];
+        const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz;
+        const t = l2 > 1e-6 ? Math.max(0, Math.min(1, ((lx - ax) * dx + (lz - az) * dz) / l2)) : 0;
+        return Math.hypot(ax + dx * t - lx, az + dz * t - lz);
+      }
       const z0 = Math.min(spec.routeZ[0], spec.routeZ[1]), z1 = Math.max(spec.routeZ[0], spec.routeZ[1]);
       const cz = Math.max(z0, Math.min(z1, lz));
       return Math.hypot(spec.lx - lx, cz - lz);
@@ -2137,33 +2159,58 @@ export function createFortificationSoldiersForInstance(inst, startIndex = 0) {
       for (const t of [0.25, 0.5, 0.75, 1.0]) consider(tx * (1 - t), tz * (1 - t));
       return best;
     };
-    const safePatrolRouteZ = (lx, lz, desiredRun, deck, ly) => {
-      if (!(desiredRun > 0.15)) return [lz, lz];
-      const ok = (z) => {
+    const safePatrolSegment = (lx, lz, uxIn, uzIn, desiredRun, deck, ly) => {
+      const uLen = Math.hypot(uxIn, uzIn);
+      if (!(desiredRun > 0.2) || !(uLen > 1e-4)) return null;
+      const ux = uxIn / uLen, uz = uzIn / uLen;
+      const ok = (px, pz) => {
         if (deck) {
-          if (!deckContainsPoint(deck, lx, z, 0) || !surfaceMatches(deck, lx, z)) return false;
+          if (!deckContainsPoint(deck, px, pz, 0) || !surfaceMatches(deck, px, pz)) return false;
         } else {
-          if (depthInOutline(trace.outline, lx, z) < 1.2) return false;
-          if (isWalkingDeck && Math.abs(localDeckY(lx, z, 'rampart') - ly) > 0.05) return false;
+          if (depthInOutline(trace.outline, px, pz) < 1.2) return false;
+          if (isWalkingDeck && Math.abs(localDeckY(px, pz, 'rampart') - ly) > 0.05) return false;
         }
-        return clearOfGuns(lx, z, ly) && specs.every((spec) => specDist(spec, lx, z) > 1.35);
+        return clearOfGuns(px, pz, ly) && specs.every((spec) => specDist(spec, px, pz) > 1.35);
       };
       const step = 0.25;
-      let zLo = lz, zHi = lz;
+      let neg = 0, pos = 0;
       for (let d = step; d <= desiredRun + 1e-6; d += step) {
-        const z = lz - Math.min(d, desiredRun);
-        if (!ok(z)) break;
-        zLo = z;
+        const s = Math.min(d, desiredRun);
+        if (!ok(lx - ux * s, lz - uz * s)) break;
+        neg = s;
       }
       for (let d = step; d <= desiredRun + 1e-6; d += step) {
-        const z = lz + Math.min(d, desiredRun);
-        if (!ok(z)) break;
-        zHi = z;
+        const s = Math.min(d, desiredRun);
+        if (!ok(lx + ux * s, lz + uz * s)) break;
+        pos = s;
       }
-      return zHi - zLo >= 0.4 ? [zLo, zHi] : [lz, lz];
+      if (neg + pos < 0.55) return null;
+      return [[lx - ux * neg, lz - uz * neg], [lx + ux * pos, lz + uz * pos]];
+    };
+    const bestPatrolSegment = (lx, lz, axes, desiredRun, deck, ly) => {
+      let best = null, bestLen = 0;
+      for (const [ux, uz] of axes) {
+        const seg = safePatrolSegment(lx, lz, ux, uz, desiredRun, deck, ly);
+        if (!seg) continue;
+        const len = Math.hypot(seg[1][0] - seg[0][0], seg[1][1] - seg[0][1]);
+        if (len > bestLen) { bestLen = len; best = seg; }
+      }
+      return best;
+    };
+    const routeZOfSegment = (seg, lz) => (
+      seg && Math.abs(seg[1][0] - seg[0][0]) < 1e-3
+        ? [Math.min(seg[0][1], seg[1][1]), Math.max(seg[0][1], seg[1][1])]
+        : [lz, lz]
+    );
+    const segmentLen = (spec) => {
+      const seg = spec.routeSeg;
+      if (seg) return Math.hypot(seg[1][0] - seg[0][0], seg[1][1] - seg[0][1]);
+      return Math.abs(spec.routeZ[1] - spec.routeZ[0]);
     };
 
     // 1. Gunners beside each embrasure cannon, clear of every carriage footprint and trail.
+    // While idle (at peace, not loading or under fire), gunners walk a short battery-watch inspection beat along
+    // their clear gun bay and snap briskly back to their piece the instant combat or loading begins.
     const gunnerSpecs = [], salientSpecs = [], rampartSpecs = [], gateSpecs = [];
     const pushSpec = (bucket, spec) => { specs.push(spec); bucket.push(spec); };
     (trace.guns ?? []).forEach((gun, gunIndex) => {
@@ -2184,7 +2231,16 @@ export function createFortificationSoldiersForInstance(inst, startIndex = 0) {
         const lz = gun.z - gun.nz * back - gun.nx * beside;
         if (!free(lx, lz, ly)) continue;
         if (gunDeck && (!deckContainsPoint(gunDeck, lx, lz, 0) || !surfaceMatches(gunDeck, lx, lz))) continue;
-        pushSpec(gunnerSpecs, { lx, ly, lz, routeZ: [lz, lz], localYaw: Math.atan2(gun.nx, gun.nz), role: 'Artillero', stationKind: 'embrasure', gunIndex });
+        const idleSeg = safePatrolSegment(lx, lz, gun.nz, -gun.nx, 1.85, gunDeck, ly);
+        pushSpec(gunnerSpecs, {
+          lx, ly, lz,
+          routeZ: [lz, lz],
+          idleSeg,
+          localYaw: Math.atan2(gun.nx, gun.nz),
+          role: 'Artillero',
+          stationKind: 'embrasure',
+          gunIndex,
+        });
         break;
       }
     });
@@ -2200,8 +2256,16 @@ export function createFortificationSoldiersForInstance(inst, startIndex = 0) {
         const spot = findClearOnDeck(near.deck, target[0], target[1]);
         if (!spot) continue;
         const ly = near.deck.y + yGround;
-        const routeZ = safePatrolRouteZ(spot[0], spot[1], 1.2, near.deck, ly);
-        pushSpec(salientSpecs, { lx: spot[0], ly, lz: spot[1], routeZ, localYaw: Math.atan2(corner[0], corner[1]), role: 'Vigía de Garita', stationKind: 'bastion' });
+        const cLen = Math.hypot(corner[0], corner[1]) || 1;
+        const routeSeg = bestPatrolSegment(spot[0], spot[1], [[-corner[1] / cLen, corner[0] / cLen], [0, 1], [1, 0]], 2.8, near.deck, ly);
+        pushSpec(salientSpecs, {
+          lx: spot[0], ly, lz: spot[1],
+          routeZ: routeZOfSegment(routeSeg, spot[1]),
+          routeSeg,
+          localYaw: Math.atan2(corner[0], corner[1]),
+          role: 'Vigía de Garita',
+          stationKind: 'bastion',
+        });
       }
     } else {
       for (const at of uniqueSalients) {
@@ -2210,12 +2274,20 @@ export function createFortificationSoldiersForInstance(inst, startIndex = 0) {
         const spot = findClearInOutline(target[0], target[1], 'bastion');
         if (!spot) continue;
         const [lx, lz, ly] = spot;
-        const routeZ = safePatrolRouteZ(lx, lz, 1.2, null, ly);
-        pushSpec(salientSpecs, { lx, ly, lz, routeZ, localYaw: Math.atan2(lx, lz), role: 'Vigía de Garita', stationKind: 'bastion' });
+        const cLen = Math.hypot(lx, lz) || 1;
+        const routeSeg = bestPatrolSegment(lx, lz, [[-lz / cLen, lx / cLen], [0, 1], [1, 0]], 2.4, null, ly);
+        pushSpec(salientSpecs, {
+          lx, ly, lz,
+          routeZ: routeZOfSegment(routeSeg, lz),
+          routeSeg,
+          localYaw: Math.atan2(lx, lz),
+          role: 'Vigía de Garita',
+          stationKind: 'bastion',
+        });
       }
     }
 
-    // 3. Rampart sentries on stone curtain walks, or along the clear flanks of a solid platform battery.
+    // 3. Rampart sentries on stone curtain walks (EVERY compass orientation!), or along the clear flanks of a platform battery.
     if (decks) {
       const curtains = decks.filter((d) => d.kind === 'curtain');
       if (curtains.length) {
@@ -2235,11 +2307,19 @@ export function createFortificationSoldiersForInstance(inst, startIndex = 0) {
         chosen.forEach(({ deck, cx, cz }, beat) => {
           const ly = deck.y + yGround;
           if (!surfaceMatches(deck, cx, cz) || !free(cx, cz, ly)) return;
-          const dc = Math.cos(deck.yaw ?? 0), ds = Math.sin(deck.yaw ?? 0);
-          const run = Math.abs(dc) > 0.85 ? Math.min(6, (deck.z1 - deck.z0) * 0.4) : 0;
-          const routeZ = safePatrolRouteZ(cx, cz, run, deck, ly);
-          const localYaw = routeZ[1] - routeZ[0] > 0.1 ? (beat % 2 ? Math.PI : 0) : Math.atan2(-dc, ds);
-          pushSpec(rampartSpecs, { lx: cx, ly, lz: cz, routeZ, localYaw, role: beat % 2 ? 'Alabardero' : 'Centinela de Muralla', stationKind: 'rampart' });
+          const dyaw = deck.yaw ?? 0;
+          const ux = Math.sin(dyaw), uz = Math.cos(dyaw);
+          const run = Math.min(7.0, (deck.z1 - deck.z0) * 0.42);
+          const routeSeg = safePatrolSegment(cx, cz, ux, uz, run, deck, ly);
+          const routeZ = routeZOfSegment(routeSeg, cz);
+          const localYaw = routeSeg
+            ? Math.atan2((beat % 2 ? -1 : 1) * ux, (beat % 2 ? -1 : 1) * uz)
+            : Math.atan2(-Math.cos(dyaw), Math.sin(dyaw));
+          pushSpec(rampartSpecs, {
+            lx: cx, ly, lz: cz, routeZ, routeSeg, localYaw,
+            role: beat % 2 ? 'Alabardero' : 'Centinela de Muralla',
+            stationKind: 'rampart',
+          });
         });
       } else {
         const platforms = decks.filter((d) => d.kind === 'platform');
@@ -2248,18 +2328,27 @@ export function createFortificationSoldiersForInstance(inst, startIndex = 0) {
           const zMid = (deck.z0 + deck.z1) * 0.5, zSpan = deck.z1 - deck.z0;
           if (zSpan < 4) continue;
           const ly = deck.y + yGround;
+          const dyaw = deck.yaw ?? 0;
+          const axes = [[Math.sin(dyaw), Math.cos(dyaw)], [Math.cos(dyaw), -Math.sin(dyaw)]];
           for (const px of [deck.x1 - 1.2, deck.x0 + 1.2]) {
             const [tx, tz] = deckFromLocal(deck, px, zMid);
             const spot = findClearOnDeck(deck, tx, tz);
             if (!spot) continue;
-            const routeZ = safePatrolRouteZ(spot[0], spot[1], Math.min(6, zSpan * 0.38), deck, ly);
-            pushSpec(rampartSpecs, { lx: spot[0], ly, lz: spot[1], routeZ, localYaw: beat % 2 ? Math.PI : 0, role: beat % 2 ? 'Alabardero' : 'Centinela de Muralla', stationKind: 'rampart' });
+            const routeSeg = bestPatrolSegment(spot[0], spot[1], axes, Math.min(6.0, zSpan * 0.38), deck, ly);
+            pushSpec(rampartSpecs, {
+              lx: spot[0], ly, lz: spot[1],
+              routeZ: routeZOfSegment(routeSeg, spot[1]),
+              routeSeg,
+              localYaw: beat % 2 ? Math.PI : 0,
+              role: beat % 2 ? 'Alabardero' : 'Centinela de Muralla',
+              stationKind: 'rampart',
+            });
             beat++;
           }
         }
       }
     } else {
-      // Synthetic / legacy trace without explicit piece decks: walk the longest non-gun walls on their local deck.
+      // Synthetic / legacy trace without explicit piece decks: walk the longest non-gun walls along their true tangent.
       const gunWalls = new Set((trace.guns ?? []).map((gun) => gun.wall));
       const beats = traceWalls(trace).filter((wall) => wall.index !== trace.gate.wall && wall.length >= 8).sort((a, b) => Number(gunWalls.has(a.index)) - Number(gunWalls.has(b.index)) || b.length - a.length).slice(0, 8);
       beats.forEach((wall, beat) => {
@@ -2267,13 +2356,20 @@ export function createFortificationSoldiersForInstance(inst, startIndex = 0) {
         const spot = findClearInOutline(tx, tz, 'rampart');
         if (!spot) return;
         const [lx, lz, ly] = spot;
-        const run = Math.abs(wall.uz) > 0.85 ? Math.min(6, wall.length * 0.3) : 1.2;
-        const routeZ = safePatrolRouteZ(lx, lz, run, null, ly);
-        pushSpec(rampartSpecs, { lx, ly, lz, routeZ, localYaw: beat % 2 ? Math.PI : 0, role: beat % 2 ? 'Alabardero' : 'Centinela de Muralla', stationKind: 'rampart' });
+        const run = Math.min(6.0, wall.length * 0.3);
+        const routeSeg = safePatrolSegment(lx, lz, wall.ux, wall.uz, run, null, ly);
+        pushSpec(rampartSpecs, {
+          lx, ly, lz,
+          routeZ: routeZOfSegment(routeSeg, lz),
+          routeSeg,
+          localYaw: Math.atan2((beat % 2 ? -1 : 1) * wall.ux, (beat % 2 ? -1 : 1) * wall.uz),
+          role: beat % 2 ? 'Alabardero' : 'Centinela de Muralla',
+          stationKind: 'rampart',
+        });
       });
     }
 
-    // 4. Gate guards on the gatehouse roof, timber gate portal ground, or rear gorge of an open battery.
+    // 4. Gate guards on the gatehouse roof (patrolling the parapet), timber gate portal ground, or rear gorge.
     const gate = trace.gate;
     if (gate) {
       if (decks) {
@@ -2284,7 +2380,11 @@ export function createFortificationSoldiersForInstance(inst, startIndex = 0) {
           for (const hand of [-1, 1]) {
             const [tx, tz] = deckFromLocal(gateRoof, halfSpan * hand, zMid);
             const spot = findClearOnDeck(gateRoof, tx, tz);
-            if (spot) pushSpec(gateSpecs, { lx: spot[0], ly: gateRoof.y + yGround, lz: spot[1], routeZ: [spot[1], spot[1]], localYaw: Math.atan2(gate.nx, gate.nz), role: 'Guardia de Puerta', stationKind: 'gate-roof' });
+            if (spot) {
+              const ly = gateRoof.y + yGround;
+              const routeSeg = safePatrolSegment(spot[0], spot[1], gate.ux, gate.uz, Math.min(2.2, halfSpan), gateRoof, ly);
+              pushSpec(gateSpecs, { lx: spot[0], ly, lz: spot[1], routeZ: routeZOfSegment(routeSeg, spot[1]), routeSeg, localYaw: Math.atan2(gate.nx, gate.nz), role: 'Guardia de Puerta', stationKind: 'gate-roof' });
+            }
           }
         } else if (gatePortal) {
           for (const hand of [-1, 1]) {
@@ -2298,7 +2398,11 @@ export function createFortificationSoldiersForInstance(inst, startIndex = 0) {
             const near = nearestWorkDeck(trace, gateX, gateZ, ['platform', 'tower', 'bastion']);
             if (!near || near.dist > 3.5) continue;
             const spot = findClearOnDeck(near.deck, gateX, gateZ);
-            if (spot) pushSpec(gateSpecs, { lx: spot[0], ly: near.deck.y + yGround, lz: spot[1], routeZ: [spot[1], spot[1]], localYaw: Math.atan2(gate.nx, gate.nz), role: 'Guardia de Puerta', stationKind: 'rampart' });
+            if (spot) {
+              const ly = near.deck.y + yGround;
+              const routeSeg = safePatrolSegment(spot[0], spot[1], gate.ux, gate.uz, 2.0, near.deck, ly);
+              pushSpec(gateSpecs, { lx: spot[0], ly, lz: spot[1], routeZ: routeZOfSegment(routeSeg, spot[1]), routeSeg, localYaw: Math.atan2(gate.nx, gate.nz), role: 'Guardia de Puerta', stationKind: 'rampart' });
+            }
           }
         }
       } else {
@@ -2307,14 +2411,15 @@ export function createFortificationSoldiersForInstance(inst, startIndex = 0) {
           const spot = findClearInOutline(gateX, gateZ, 'gate');
           if (!spot) continue;
           const [lx, lz, ly] = spot;
-          pushSpec(gateSpecs, { lx, ly, lz, routeZ: [lz, lz], localYaw: Math.atan2(gate.nx, gate.nz), role: 'Guardia de Puerta', stationKind: 'rampart' });
+          const routeSeg = safePatrolSegment(lx, lz, gate.ux, gate.uz, 1.8, null, ly);
+          pushSpec(gateSpecs, { lx, ly, lz, routeZ: routeZOfSegment(routeSeg, lz), routeSeg, localYaw: Math.atan2(gate.nx, gate.nz), role: 'Guardia de Puerta', stationKind: 'rampart' });
         }
       }
     }
 
     // Order watch posts in balanced rounds (2 gunners, 1 patrolling rampart sentry, 1 salient lookout, 1 gate guard)
     // so a finite garrison watch roll staffs every function of a castle rather than spending every man on guns alone.
-    const patrolFirst = (list) => [...list].sort((a, b) => Math.abs(b.routeZ[1] - b.routeZ[0]) - Math.abs(a.routeZ[1] - a.routeZ[0]));
+    const patrolFirst = (list) => [...list].sort((a, b) => segmentLen(b) - segmentLen(a));
     const qGun = [...gunnerSpecs], qRamp = patrolFirst(rampartSpecs), qSal = patrolFirst(salientSpecs), qGate = [...gateSpecs];
     specs.length = 0;
     while (qGun.length || qRamp.length || qSal.length || qGate.length) {
@@ -2367,8 +2472,15 @@ export function createFortificationSoldiersForInstance(inst, startIndex = 0) {
       lz: spec.lz,
       routeZ: [...spec.routeZ],
       targetZ: spec.routeZ[1],
+      routeSeg: spec.routeSeg ? [[...spec.routeSeg[0]], [...spec.routeSeg[1]]] : null,
+      idleSeg: spec.idleSeg ? [[...spec.idleSeg[0]], [...spec.idleSeg[1]]] : null,
+      targetEnd: (globalIdx & 1) ? 0 : 1,
+      homeGunLxz: spec.stationKind === 'embrasure' ? [spec.lx, spec.lz] : null,
+      homeGunYaw: spec.localYaw ?? 0,
+      watchYaw: spec.localYaw ?? 0,
       localYaw: spec.localYaw ?? 0,
       yaw: worldYaw,
+      drillCode: 4,
       wait: (globalIdx % 7) * 0.45,
       time: globalIdx * 0.41,
       walkTime: globalIdx * 0.29,
@@ -2630,6 +2742,38 @@ function settleUnitOnFracture(unit, inst, host, state, garrison, mapPoint = null
       s.baseLy -= s.ly - footing.floor;
       s._poseReady = false;
     }
+    if (s.routeSeg) {
+      s.homeRouteSeg ??= [[...s.routeSeg[0]], [...s.routeSeg[1]]];
+      const [a0, b0] = s.homeRouteSeg;
+      const dx = b0[0] - a0[0], dz = b0[1] - a0[1], len = Math.hypot(dx, dz);
+      if (len > 0.05) {
+        const ux = dx / len, uz = dz / len;
+        const proj = (s.lx - a0[0]) * ux + (s.lz - a0[1]) * uz;
+        const steps = Math.max(1, Math.ceil(len / 0.5));
+        let loD = proj, hiD = proj;
+        for (let i = 1; i <= steps; i++) {
+          const d = proj + (len * i) / steps;
+          if (d > len + 1e-6) break;
+          const x = a0[0] + ux * d, z = a0[1] + uz * d;
+          if (holds && !holds(x, z)) { hiD = d; continue; }
+          const [rx, rz] = mapPoint ? mapPoint(x, z) : [x, z];
+          const there = footingUnder(state, rx, s.ly, rz, near);
+          if (there.stood && !there.stands) break;
+          hiD = d;
+        }
+        for (let i = 1; i <= steps; i++) {
+          const d = proj - (len * i) / steps;
+          if (d < -1e-6) break;
+          const x = a0[0] + ux * d, z = a0[1] + uz * d;
+          if (holds && !holds(x, z)) { loD = d; continue; }
+          const [rx, rz] = mapPoint ? mapPoint(x, z) : [x, z];
+          const there = footingUnder(state, rx, s.ly, rz, near);
+          if (there.stood && !there.stands) break;
+          loD = d;
+        }
+        s.routeSeg = [[a0[0] + ux * loD, a0[1] + uz * loD], [a0[0] + ux * hiD, a0[1] + uz * hiD]];
+      }
+    }
     if (!s.routeZ || Math.abs(s.routeZ[1] - s.routeZ[0]) <= 0.05) continue;
     s.homeRouteZ ??= [...s.routeZ];
     const [from, to] = s.homeRouteZ, length = Math.abs(to - from), steps = Math.max(1, Math.ceil(length / 0.5));
@@ -2723,9 +2867,11 @@ export function reviveGarrisonSoldiers(building, only = null) {
     if (s.homeBaseLy !== undefined) s.baseLy = s.homeBaseLy;
     if (s.homeLxz) { s.lx = s.homeLxz[0]; s.lz = s.homeLxz[1]; }
     if (s.homeRouteZ) s.routeZ = s.homeRouteZ;
+    if (s.homeRouteSeg) s.routeSeg = [[...s.homeRouteSeg[0]], [...s.homeRouteSeg[1]]];
     s.homeBaseLy = undefined;
     s.homeLxz = undefined;
     s.homeRouteZ = undefined;
+    s.homeRouteSeg = undefined;
     s.garrisonFall = null;
     s.fallenElapsedS = 0;
     s.fallenAtMs = null;
@@ -2939,28 +3085,77 @@ export function stepFortGarrison(garrison, dt = 0, wind = 0, dateMs = null) {
     }
 
     const engagedWatch = !isDown && Number.isFinite(s.engageYaw);
-    if (!isDown && !underFire && !working && !engagedWatch && s.routeZ && Math.abs(s.routeZ[1] - s.routeZ[0]) > 0.05) {
-      if (s.wait > 0) {
-        s.wait = Math.max(0, s.wait - dt);
+    // Gunners on an idle battery inspection beat hurry back to their exact cannon station the instant combat or loading begins.
+    if (!isDown && (underFire || working) && s.homeGunLxz) {
+      const gx = s.homeGunLxz[0] - s.lx, gz = s.homeGunLxz[1] - s.lz;
+      const gDist = Math.hypot(gx, gz);
+      if (gDist > 0.04) {
+        const step = Math.min(gDist, 1.55 * dt);
+        s.lx += (gx / gDist) * step;
+        s.lz += (gz / gDist) * step;
+        s.localYaw = Math.atan2(gx, gz);
+        moving = step > 0;
+        crewAdvanceWalk(s, step);
+        s._poseReady = false;
       } else {
-        const dz = s.targetZ - s.lz;
-        const dist = Math.abs(dz);
-        const speed = 0.78;
-        const step = Math.min(dist, speed * dt);
-        if (dist > 1e-4) {
-          s.lz += Math.sign(dz) * step;
-          s.localYaw = dz >= 0 ? 0 : Math.PI;
-          moving = step > 0;
-          crewAdvanceWalk(s, step);
-          s._poseReady = false;
+        s.lx = s.homeGunLxz[0];
+        s.lz = s.homeGunLxz[1];
+        s.localYaw = s.homeGunYaw ?? s.localYaw;
+      }
+    } else if (!isDown && !underFire && !working && !engagedWatch) {
+      const seg = s.routeSeg ?? s.idleSeg;
+      const segLen = seg ? Math.hypot(seg[1][0] - seg[0][0], seg[1][1] - seg[0][1]) : 0;
+      if (seg && segLen > 0.08) {
+        const isIdleGunner = !s.routeSeg && Boolean(s.idleSeg);
+        if (s.wait > 0) {
+          s.wait = Math.max(0, s.wait - dt);
+          if (isIdleGunner && Number.isFinite(s.homeGunYaw)) s.localYaw = s.homeGunYaw;
+        } else {
+          const endIdx = s.targetEnd ? 1 : 0;
+          const tx = seg[endIdx][0], tz = seg[endIdx][1];
+          const dx = tx - s.lx, dz = tz - s.lz;
+          const dist = Math.hypot(dx, dz);
+          const speed = isIdleGunner ? 0.88 : 1.05;
+          const step = Math.min(dist, speed * dt);
+          if (dist > 1e-4) {
+            s.lx += (dx / dist) * step;
+            s.lz += (dz / dist) * step;
+            s.localYaw = Math.atan2(dx, dz);
+            moving = step > 0;
+            crewAdvanceWalk(s, step);
+            s._poseReady = false;
+          }
+          if (dist - step <= 1e-4) {
+            s.targetEnd = endIdx ? 0 : 1;
+            s.wait = (isIdleGunner ? 4.2 : 2.3) + ((s.crewIndex ?? 0) % 5) * 0.45;
+            if (Number.isFinite(s.watchYaw)) s.localYaw = s.watchYaw;
+            s._poseReady = false;
+          }
         }
-        if (dist - step <= 1e-4) {
-          s.targetZ = Math.abs(s.targetZ - s.routeZ[1]) < 1e-3 ? s.routeZ[0] : s.routeZ[1];
-          s.wait = 2.4 + (s.crewIndex % 5) * 0.45;
-          s._poseReady = false;
+      } else if (s.routeZ && Math.abs(s.routeZ[1] - s.routeZ[0]) > 0.05) {
+        if (s.wait > 0) {
+          s.wait = Math.max(0, s.wait - dt);
+        } else {
+          const dz = s.targetZ - s.lz;
+          const dist = Math.abs(dz);
+          const speed = 1.02;
+          const step = Math.min(dist, speed * dt);
+          if (dist > 1e-4) {
+            s.lz += Math.sign(dz) * step;
+            s.localYaw = dz >= 0 ? 0 : Math.PI;
+            moving = step > 0;
+            crewAdvanceWalk(s, step);
+            s._poseReady = false;
+          }
+          if (dist - step <= 1e-4) {
+            s.targetZ = Math.abs(s.targetZ - s.routeZ[1]) < 1e-3 ? s.routeZ[0] : s.routeZ[1];
+            s.wait = 2.4 + ((s.crewIndex ?? 0) % 5) * 0.45;
+            s._poseReady = false;
+          }
         }
       }
     }
+    s.drillCode = (!isDown && !underFire && !working && !engagedWatch && s.casualtyState !== 'fallen' && s.casualtyState !== 'wounded') ? 4 : 1;
 
     const desiredYaw = engagedWatch ? s.engageYaw : ((s.localYaw ?? 0) + (inst?.yaw ?? 0));
     const yawDiff = Math.abs(Math.atan2(Math.sin(desiredYaw - s.yaw), Math.cos(desiredYaw - s.yaw)));
@@ -3305,7 +3500,7 @@ export async function createFortSoldiers({
           b.actors[offset + 35] = packCrewFaceW(s.face[3], s.compMask ?? 0, Boolean(s.indigenous));
           b.actors[offset + 31] = (s.dress ?? 0) / DRESS_MASK_SCALE;
           b.actors[offset + 19] = !s.visible ? 1.0 : (woundAmt * 0.45);
-          b.actors[offset + 23] = 1 + scorchAmt * 0.42;
+          b.actors[offset + 23] = (s.drillCode || 1) + scorchAmt * 0.42;
           b.actors[offset + 27] = crewBodyKind(s, own || (b.captainBody?.manifest?.sex === s.sex)) + bandageSeed;
           // Only someone close enough to see their hands needs a skeleton solved for them.
           const away = localCam ? Math.hypot(s.position[0] - localCam.x, (s.position[1] ?? 0) - (localCam.y ?? 0), s.position[2] - localCam.z) / crewLensZoom(localCam) : 0;

@@ -826,6 +826,13 @@ export function watchDoing(soldier) {
   const soul = soldier?.soul ?? {}, work = soldier?.building ?? {};
   const named = String(work.label || work.cairnSpec?.name || '').split(/\s+(?:[(·&]|Watchtower\b)/)[0].trim();
   const where = named ? `the ${named}` : WATCH_WORKS[soldier?.buildingPrefabId] || 'the fort';
-  const duty = soul.of === 'host' ? `on guard with ${soul.host || 'the host'}` : soul.of === 'office' ? 'holding the place' : 'on watch';
+  const patrolling = (soldier?.walk ?? 0) > 0.2;
+  const duty = patrolling
+    ? (soul.of === 'host' ? `patrolling with ${soul.host || 'the host'}` : 'patrolling watch')
+    : soul.of === 'host'
+      ? `on guard with ${soul.host || 'the host'}`
+      : soul.of === 'office'
+        ? 'holding the place'
+        : 'on watch';
   return `${duty} ${WATCH_POSTS[soldier?.stationKind] ?? 'on the walls of'} ${where}`;
 }
