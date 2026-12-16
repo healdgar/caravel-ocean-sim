@@ -235,7 +235,7 @@ fn continuumSkinnedPose(record:ContinuumRecord,data:u32,part:u32,vertex:u32,p:Co
   // (rawRef = faceX, eyeY, eyeZ, ipdHalf) without distorting the 13.2/13.4 mm palpebral aperture width!
   if(isLashBrow&&hasPheno){
     let meshFemale=(record.spare.y&0x10000000u)!=0u;
-    let refEye=select(vec4f(0.0,1.6480,0.0720,0.0379),vec4f(0.0,1.5738,0.0688,0.0330),meshFemale);
+    let refEye=select(vec4f(0.0006,1.6502,0.0655,0.0390),vec4f(-0.0002,1.5695,0.0646,0.0340),meshFemale);
     let rawRefLB=continuumPoses[phenoBase+16u];
     if(rawRefLB.w>0.01){
       let sideSgn=select(-1.0,1.0,fittedPos.x>=0.0);
@@ -281,7 +281,7 @@ fn continuumSkinnedPose(record:ContinuumRecord,data:u32,part:u32,vertex:u32,p:Co
       let femaleC=(record.spare.z&2u)!=0u;
       let headMid=vec3f(0.0,select(1.66,1.59,femaleC),select(0.01,-0.02,femaleC));
       let outDir=normalize(bodyPos-headMid+vec3f(0.0,0.001,0.0));
-      let isBeardV=(record.spare.y&0x40000000u)!=0u||fittedPos.y<select(1.59,1.52,femaleC);
+      let isBeardV=(record.spare.y&0x40000000u)!=0u;
       // Coiled 4A-4C scalp strands lift slightly with natural spring shrinkage & crown volume (zero skull clipping!).
       let loft=select(outDir*(shrinkW*0.011)+vec3f(0.0,shrinkW*0.012,0.0),outDir*(shrinkW*0.004),isBeardV);
       var dCoil=coil+loft;
@@ -317,7 +317,8 @@ fn continuumSkinnedPose(record:ContinuumRecord,data:u32,part:u32,vertex:u32,p:Co
     if(windWord!=0u){
       let flex=f32(windWord&65535u)/65535.0;
       if(flex>0.0){
-        let isGarment=p.position.y<1.47;
+        let isHairStrandW=(record.spare.w&HUMAN_MORPH_HAIR_STRAND_BIT)!=0u;
+        let isGarment=!isHairStrandW&&p.position.y<1.47;
         let phase=f32(windWord>>16u)/65535.0*6.2831853+f32(record.tag.z&1023u)*0.173;
         let gust=0.68+0.32*sin(dot(record.place.xz,wDir)*0.16-t*(1.5+speed*0.20)+phase);
         let pushCap=select(0.055,0.026,isGarment);

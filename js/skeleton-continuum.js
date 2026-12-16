@@ -86,6 +86,29 @@ export function packSkeletonRigTable(rig) {
   return new Uint8Array(words);
 }
 
+const SKEL_SRGB_TO_LINEAR = Float32Array.from({ length: 256 }, (_, i) => {
+  const s = i / 255;
+  return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+});
+function skelLinearToSrgbByte(lin) {
+  const c = Math.max(0, Math.min(1, lin));
+  const s = c <= 0.0031308 ? c * 12.92 : 1.055 * (c ** (1 / 2.4)) - 0.055;
+  return Math.max(0, Math.min(255, Math.round(s * 255)));
+}
+
+function skelWriteAlignedMip(device, texture, mipLevel, width, height, rgba) {
+  const unaligned = width * 4;
+  const bytesPerRow = (unaligned + 255) & ~255;
+  let src = rgba;
+  if (bytesPerRow !== unaligned) {
+    src = new Uint8Array(bytesPerRow * height);
+    for (let y = 0; y < height; y++) {
+      src.set(rgba.subarray(y * unaligned, y * unaligned + unaligned), y * bytesPerRow);
+    }
+  }
+  device.queue.writeTexture({ texture, mipLevel }, src, { bytesPerRow, rowsPerImage: height }, [width, height, 1]);
+}
+
 async function decodeImageTexture(device, url, format, label, fetchAsset, mobileCap = 0) {
   const res = await fetchAsset(url);
   if (!res.ok) throw Error(`Failed to fetch ${label} (${url}): HTTP ${res.status}`);
@@ -99,14 +122,76 @@ async function decodeImageTexture(device, url, format, label, fetchAsset, mobile
   } catch {
     bmp = await createImageBitmap(blob, { colorSpaceConversion: 'none' });
   }
+  const w0 = bmp.width, h0 = bmp.height;
+  // Build complete hardware mipmap pyramid (linear sRGB box filter for albedo, Toksvig variance-preserving filter for detail!)
+  const isSrgb = format.includes('srgb');
+  let pixels = null;
+  try {
+    const canvas = typeof OffscreenCanvas !== 'undefined'
+      ? new OffscreenCanvas(w0, h0)
+      : (typeof document !== 'undefined' ? Object.assign(document.createElement('canvas'), { width: w0, height: h0 }) : null);
+    const ctx = canvas?.getContext?.('2d', { willReadFrequently: true });
+    if (ctx) {
+      ctx.drawImage(bmp, 0, 0, w0, h0);
+      const id = ctx.getImageData(0, 0, w0, h0).data;
+      pixels = new Uint8Array(id.buffer, id.byteOffset, id.byteLength);
+    }
+  } catch { pixels = null; }
+  const mipLevelCount = pixels ? (Math.floor(Math.log2(Math.max(w0, h0))) + 1) : 1;
   const tex = device.createTexture({
     label,
-    size: [bmp.width, bmp.height, 1],
+    size: [w0, h0, 1],
+    mipLevelCount,
     format,
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
   });
-  device.queue.copyExternalImageToTexture({ source: bmp }, { texture: tex }, [bmp.width, bmp.height]);
+  if (!pixels) {
+    device.queue.copyExternalImageToTexture({ source: bmp }, { texture: tex }, [w0, h0]);
+    bmp.close?.();
+    return tex;
+  }
   bmp.close?.();
+  let cur = pixels, w = w0, h = h0;
+  skelWriteAlignedMip(device, tex, 0, w, h, cur);
+  for (let mip = 1; mip < mipLevelCount; mip++) {
+    const nw = Math.max(1, w >> 1), nh = Math.max(1, h >> 1);
+    const next = new Uint8Array(nw * nh * 4);
+    for (let y = 0; y < nh; y++) {
+      const sy0 = Math.min(h - 1, y * 2), sy1 = Math.min(h - 1, sy0 + 1);
+      for (let x = 0; x < nw; x++) {
+        const sx0 = Math.min(w - 1, x * 2), sx1 = Math.min(w - 1, sx0 + 1);
+        const i00 = (sy0 * w + sx0) * 4, i10 = (sy0 * w + sx1) * 4;
+        const i01 = (sy1 * w + sx0) * 4, i11 = (sy1 * w + sx1) * 4;
+        const p = (y * nw + x) * 4;
+        if (isSrgb) {
+          next[p] = skelLinearToSrgbByte(0.25 * (SKEL_SRGB_TO_LINEAR[cur[i00]] + SKEL_SRGB_TO_LINEAR[cur[i10]] + SKEL_SRGB_TO_LINEAR[cur[i01]] + SKEL_SRGB_TO_LINEAR[cur[i11]]));
+          next[p + 1] = skelLinearToSrgbByte(0.25 * (SKEL_SRGB_TO_LINEAR[cur[i00 + 1]] + SKEL_SRGB_TO_LINEAR[cur[i10 + 1]] + SKEL_SRGB_TO_LINEAR[cur[i01 + 1]] + SKEL_SRGB_TO_LINEAR[cur[i11 + 1]]));
+          next[p + 2] = skelLinearToSrgbByte(0.25 * (SKEL_SRGB_TO_LINEAR[cur[i00 + 2]] + SKEL_SRGB_TO_LINEAR[cur[i10 + 2]] + SKEL_SRGB_TO_LINEAR[cur[i01 + 2]] + SKEL_SRGB_TO_LINEAR[cur[i11 + 2]]));
+          next[p + 3] = 255;
+        } else {
+          // Normal (RGB) + roughness (A) with Toksvig normal-variance roughness preservation!
+          let mx = 0, my = 0, mz = 0, mr = 0;
+          for (const idx of [i00, i10, i01, i11]) {
+            mx += (cur[idx] / 255) * 2 - 1;
+            my += (cur[idx + 1] / 255) * 2 - 1;
+            mz += Math.max(0.05, (cur[idx + 2] / 255) * 2 - 1);
+            mr += cur[idx + 3] / 255;
+          }
+          mx *= 0.25; my *= 0.25; mz *= 0.25; mr *= 0.25;
+          const mLen = Math.hypot(mx, my, mz);
+          const invL = mLen > 1e-4 ? 1 / mLen : 1;
+          const varR = Math.max(0, Math.min(0.24, (1 - Math.min(1, mLen)) * 1.8));
+          const rOut = Math.min(1, Math.sqrt(mr * mr + varR));
+          next[p] = Math.max(0, Math.min(255, Math.round((mx * invL * 0.5 + 0.5) * 255)));
+          next[p + 1] = Math.max(0, Math.min(255, Math.round((my * invL * 0.5 + 0.5) * 255)));
+          next[p + 2] = Math.max(0, Math.min(255, Math.round((mz * invL * 0.5 + 0.5) * 255)));
+          next[p + 3] = Math.max(0, Math.min(255, Math.round(rOut * 255)));
+        }
+      }
+    }
+    skelWriteAlignedMip(device, tex, mip, nw, nh, next);
+    cur = next; w = nw; h = nh;
+  }
   return tex;
 }
 

@@ -477,6 +477,7 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32,effSpeed:f32)->f32 {
     // After dark, in heavy rain, or during severe plague/quarantine most shelter indoors — never despawn an engaged citizen.
     if(!isEngaged&&w.abroad>townOutdoorCap()){
       if(id.x<WB_WALKER_MAX){worldBodies[WB_WALKER_BASE+id.x]=WorldBody(vec4f(0.0),vec4f(0.0));}
+      if((fate.how&1u)!=0u){fate.how=0u;fates[id.x]=fate;}
       return;
     }
     // Out along the route, a stop on the way perhaps, then indoors; then the same way back.
@@ -490,6 +491,7 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32,effSpeed:f32)->f32 {
     let arrived=inLeg>=walking+w.pauseFor;
     if(!isEngaged&&arrived&&((w.flags>>select(2u,1u,back))&1u)==0u){
       if(id.x<WB_WALKER_MAX){worldBodies[WB_WALKER_BASE+id.x]=WorldBody(vec4f(0.0),vec4f(0.0));}
+      if((fate.how&1u)!=0u){fate.how=0u;fates[id.x]=fate;}
       return;
     }
     let stopAt=walking*w.pauseAt;
@@ -519,10 +521,10 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32,effSpeed:f32)->f32 {
     }else{
       let rawInit=(fate.how&1u)!=0u;
       let rawDt=select(0.0,secondsSince(fate.since,time),rawInit);
-      // Re-initialize cleanly after genuinely returning from indoors (> 1.5 s), and cap per-step dt <= 0.10 s.
-      // When actively engaged with the captain, never drop elapsed time across hitches/mic-prompts (up to 60 s)
-      // so the citizen remains planted on the exact spot without creeping forward along their route.
-      let init=rawInit&&rawDt>=0.0&&(rawDt<1.5||(isEngaged&&rawDt<60.0));
+      // Indoors/sheltering explicitly clears bit 0 of fate.how above, so keep continuity across pauses,
+      // Photo Mode freezes, or transient hitches (up to 120 s) while still capping integration dt <= 0.10 s
+      // — preventing citizens from snapping back to their route centerline when resuming from pause!
+      let init=rawInit&&rawDt>=0.0&&rawDt<120.0;
       let dt=select(0.0,min(rawDt,0.10),init);
       let engageHoldDt=select(0.0,min(rawDt,60.0),isEngaged&&rawInit&&rawDt>=0.0&&rawDt<60.0);
       let baseCenter=wayAtOffset(w,metres,0.0);
@@ -538,7 +540,7 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32,effSpeed:f32)->f32 {
       let prefRightM=w.side*halfW;
       let tieBias=select(select(-1.0,1.0,(id.x&1u)==0u),select(-1.0,1.0,curRightM>=0.0),abs(curRightM)>0.22);
       let wasBlockedStop=init&&(fate.how&2u)!=0u;
-      let rSelf=0.38;
+      let rSelf=0.34;
       var steerRightM=0.0;
       var pedSlideRightM=0.0;
       var pushRightM=0.0;
@@ -666,10 +668,10 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32,effSpeed:f32)->f32 {
           let fwd=dot(dXZ,facing0);
           let lat=dot(dXZ,right0);
           if(!isStat&&gap<minCloseGap&&fwd>-0.5&&fwd<1.8){minCloseGap=gap;closeLat=lat;}
-          let lookGap=select(select(select(1.35,0.85,isCap),2.0,isMount),2.8,isStat||isVeh);
-          let maxFwdLook=select(5.5,2.45,isCap);
-          let backDist=select(select(-1.1,-0.35,isCap),-2.4,isStat||isVeh);
-          let capOnPath=!isCap||(!stopped&&abs(lat)<(rSelf+ob.pos.w)*1.45);
+          let lookGap=select(select(select(1.35,0.62,isCap),2.0,isMount),2.8,isStat||isVeh);
+          let maxFwdLook=select(5.5,1.95,isCap);
+          let backDist=select(select(-1.1,-0.25,isCap),-2.4,isStat||isVeh);
+          let capOnPath=!isCap||(!stopped&&abs(lat)<(rSelf+ob.pos.w)*1.30);
           if(capOnPath&&fwd>backDist&&fwd<maxFwdLook&&gap<lookGap){
             if(isStat){sawStatic=true;}
             let prox=1.0-clamp(max(gap,0.0)/lookGap,0.0,1.0);
@@ -677,13 +679,13 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32,effSpeed:f32)->f32 {
             // holding current side past 0.14 m so sideSign never flips mid-pass and causes a blink/twitch).
             let capSide=select(1.0,select(-1.0,1.0,lat<0.0),abs(lat)>0.14);
             let sideSign=select(select(select(-1.0,1.0,lat<0.0),tieBias,abs(lat)<0.24),capSide,isCap);
-            let clearMargin=select(select(0.42,0.22,isCap),0.95,isStat||isVeh);
+            let clearMargin=select(select(0.42,0.18,isCap),0.95,isStat||isVeh);
             let clearNeed=max(0.0,(rSelf+ob.pos.w+clearMargin)-abs(lat));
-            let weight=select(select(0.95,0.75*prox,isCap),1.80,isStat||isVeh||isMount);
-            steerRightM+=sideSign*(select(0.42,0.18,isCap)+clearNeed)*prox*weight;
+            let weight=select(select(0.95,0.68*prox,isCap),1.80,isStat||isVeh||isMount);
+            steerRightM+=sideSign*(select(0.42,0.14,isCap)+clearNeed)*prox*weight;
           }
-          let stopGap=select(select(0.65,0.32,isCap),1.10,isVeh||isMount);
-          if(!stopped&&fwd>0.05&&gap<stopGap&&abs(lat)<(rSelf+ob.pos.w)*select(0.95,0.82,isCap)){
+          let stopGap=select(select(0.65,0.24,isCap),1.10,isVeh||isMount);
+          if(!stopped&&fwd>0.05&&gap<stopGap&&abs(lat)<(rSelf+ob.pos.w)*select(0.95,0.78,isCap)){
             let qCap=clamp(gap/stopGap,0.0,1.0);
             moveFrac=min(moveFrac,qCap);
             if(isStat||isVeh){solidBlocked=true;}
@@ -698,9 +700,12 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32,effSpeed:f32)->f32 {
             let capPushSide=select(1.0,select(-1.0,1.0,lat<0.0),abs(lat)>0.12);
             let pSign=select(select(sign(latPush),select(select(-1.0,1.0,lat<0.0),tieBias,abs(lat)<0.22),abs(latPush)<0.22),capPushSide,isCap);
             if(isCap){
-              // Gentle human-paced yield on actual chest-to-chest contact (no instant teleport or snap).
-              pushRightM+=pSign*(pen*0.48+0.015);
-              if(fwdPush<-0.20){pushFwdM-=pen*0.22;moveFrac=min(moveFrac,0.20);}
+              // Critically-damped human-paced shoulder yield ONLY on real torso contact (never raw pushRightM snap
+              // and never backward-pushing a stationary citizen across a leg/indoors boundary!).
+              if(!stopped||pen>0.14){
+                pedSlideRightM+=pSign*(pen*0.52+0.02);
+              }
+              if(!stopped&&fwdPush<-0.20){moveFrac=min(moveFrac,0.22);}
             }else{
               pushRightM+=pSign*(pen+select(0.02,0.06,isStat))*select(0.75,0.95,isStat||isVeh);
               if(fwdPush<-0.18&&(!isMount||!oStopped)){pushFwdM-=pen*0.50;moveFrac=min(moveFrac,0.06);}
@@ -736,6 +741,9 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32,effSpeed:f32)->f32 {
       // Persist any backward contact yield into fate.clock so metres never snaps forward again on the next frame!
       let backStep=select(0.0,clamp(effPushFwd,-dt*1.35,0.0),dt>0.0);
       var nowBlockedStop=false;
+      // Safe lower bound on fate.clock shifts so yielding/backStep NEVER wraps inLeg backwards across 0
+      // into the previous leg's indoors window (which would instantaneously vanish/teleport the citizen!).
+      let maxClockBack=max(0.0,inLeg-0.08);
       if(isEngaged){
         // Halt firmly in place (zero lateral drift and zero hitch-clock leak) so the citizen stays
         // facing the captain until dismissed, angered, or excused, then resumes seamlessly afterward.
@@ -745,17 +753,22 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32,effSpeed:f32)->f32 {
         sidestepSpeed=0.0;
         moveFrac=0.0;
       }else if(!stopped&&dt>0.0){
-        if(moveFrac<0.995){fate.clock-=dt*(1.0-moveFrac);}
+        var clockShift=0.0;
+        if(moveFrac<0.995){clockShift-=dt*(1.0-moveFrac);}
+        if(backStep<-1e-4){clockShift+=backStep/max(effSpeed,0.25);}
+        let safeShift=max(clockShift,-maxClockBack);
+        fate.clock+=safeShift;
         if(backStep<-1e-4){
-          fate.clock+=backStep/max(effSpeed,0.25);
-          metres=clamp(metres+going*backStep,0.0,w.length);
+          let safeBack=max(backStep,-maxClockBack*max(effSpeed,0.25));
+          metres=clamp(metres+going*safeBack,0.0,w.length);
         }
         // Hysteretic stop/go threshold (only for real solid/vehicle/mount blocks; ped-vs-ped passes keep >= 0.26 stride!).
         let stopThresh=select(0.11,0.24,wasBlockedStop);
         if(moveFrac<stopThresh){stopped=true;nowBlockedStop=true;}
-      }else if(backStep<-0.005){
-        fate.clock+=backStep/max(effSpeed,0.25);
-        metres=clamp(metres+going*backStep,0.0,w.length);
+      }else if(!stopped&&backStep<-0.005){
+        let safeShift=max(backStep/max(effSpeed,0.25),-maxClockBack);
+        fate.clock+=safeShift;
+        metres=clamp(metres+going*safeShift*max(effSpeed,0.25),0.0,w.length);
       }
       spot=wayAtOffset(w,metres,finalLatM);
       // Smooth physical body-turning into actual 2D velocity (including lateral sidesteps so walkers step into their turn instead of sliding sideways).
@@ -996,8 +1009,9 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32,effSpeed:f32)->f32 {
       var cycle=walked/${TOWN_RIDE_CYCLE_METRES.toFixed(3)}+w.phase*7.0;
       if(stopped){cycle=breathing/(f32(frames)*2.5);}
       frame=fract(cycle)*f32(frames);
-    }else if(!isEngaged&&workClipId==1u&&wcA.y>0u&&(workWhileWalk||!stopped)){
-      // Carrying crate / grain sack / cloth bale / barrel / basket in both hands.
+    }else if(!isEngaged&&workClipId==1u&&propAttach==1u&&wcA.y>0u&&(workWhileWalk||!stopped)){
+      // Two-hand waist/belly cradle (crate / grain sack / cloth bale / keg barrel / large basket); one-handed
+      // side-hung buckets (propAttach==0) fall through to natural Walk/Idle so the carrying arm hangs at the side!
       first=wcA.x;frames=wcA.y;activeWork=true;
       var cycle=walked/(${CREW_WALK_CYCLE_METRES.toFixed(3)}*bodyScale)+w.phase*7.0;
       if(stopped){cycle=0.05*sin(breathing*0.08)+0.25;}

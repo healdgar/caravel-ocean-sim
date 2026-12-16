@@ -612,56 +612,102 @@ fn skeletonContinuumVarying(s:ContinuumSurface,v:ptr<function,ContinuumVarying>)
   (*v).localP=select(s.local,continuumPointAt(s.model,s.vertex).position,s.vertex!=CONTINUUM_NO_VERTEX);
 }
 fn skeletonContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
-  // Always sample cortical bone PBR textures in uniform control flow!
-  let boneTex=textureSample(boneAlbedo,boneSampler,v.uv).rgb;
-  let boneDet=textureSample(boneDetail,boneSampler,v.uv);
-  var n=normalize(select(-v.normal,v.normal,front));
-
-  // Cotangent-frame tangent-space normal perturbation from Nano Banana 3 cortical bone Haversian grain
+  // Seamless object-space triplanar sampling of mipmapped Nano Banana 3 cortical bone PBR textures
+  // (eliminates all 4,090 per-vertex cranial/mandibular UV projection & wrap seams across the entire 206-bone skeleton!).
+  let nGeom=normalize(select(-v.normal,v.normal,front));
   let dp1=dpdx(v.world);
   let dp2=dpdy(v.world);
-  let duv1=dpdx(v.uv);
-  let duv2=dpdy(v.uv);
-  let det=duv1.x*duv2.y-duv1.y*duv2.x;
-  let tn=vec3f(boneDet.r*2.0-1.0,boneDet.g*2.0-1.0,max(boneDet.b*2.0-1.0,0.35));
+  let dl1=dpdx(v.localP);
+  let dl2=dpdy(v.localP);
+  let curvRaw=length(fwidth(v.normal))/max(length(fwidth(v.world)),1e-4);
+  let curvCrevice=clamp(curvRaw*0.0085,0.0,1.0);
+  let triScale=6.4;
+  let uvX=v.localP.zy*triScale;
+  let uvY=v.localP.xz*triScale;
+  let uvZ=v.localP.xy*triScale;
+  // Always sample all 3 triplanar projections in uniform control flow for hardware anisotropic mip filtering!
+  let albX=textureSample(boneAlbedo,boneSampler,uvX).rgb;
+  let albY=textureSample(boneAlbedo,boneSampler,uvY).rgb;
+  let albZ=textureSample(boneAlbedo,boneSampler,uvZ).rgb;
+  let detX=textureSample(boneDetail,boneSampler,uvX);
+  let detY=textureSample(boneDetail,boneSampler,uvY);
+  let detZ=textureSample(boneDetail,boneSampler,uvZ);
+  // Derive object-space blend weights from local surface normal (cross of local position screen derivatives, fallback to v.normal)
+  let locNRaw=cross(dl1,dl2);
+  let locNLen=length(locNRaw);
+  let locN=select(nGeom,locNRaw/max(locNLen,1e-6),locNLen>1e-8);
+  var triW=pow(abs(locN),vec3f(4.0));
+  triW=triW/max(triW.x+triW.y+triW.z,1e-4);
+  let boneTex=albX*triW.x+albY*triW.y+albZ*triW.z;
+  let boneDet=detX*triW.x+detY*triW.y+detZ*triW.z;
+
+  // Seamless object-space triplanar Haversian cortical normal perturbation (zero UV-seam tangent flips!)
   let isTooth=v.boneInfo.z>25.5;
-  let normStrength=select(0.62,0.14,isTooth);
-  if(abs(det)>1e-8){
-    let invD=1.0/det;
-    let T=normalize((dp1*duv2.y-dp2*duv1.y)*invD);
-    let B=normalize((dp2*duv1.x-dp1*duv2.x)*invD);
-    let nPert=normalize(T*(tn.x*normStrength)+B*(tn.y*normStrength)+n*tn.z);
-    if(dot(nPert,n)>0.2){n=nPert;}
-  }
+  let normStrength=select(0.46,0.10,isTooth);
+  let tnX=(detX.rg*2.0-1.0)*normStrength;
+  let tnY=(detY.rg*2.0-1.0)*normStrength;
+  let tnZ=(detZ.rg*2.0-1.0)*normStrength;
+  // Transform local-space tangent perturbation into world space via dimensionless cotangent projection
+  let gLoc=vec3f(tnY.x*triW.y+tnZ.x*triW.z, tnX.y*triW.x+tnZ.y*triW.z, tnX.x*triW.x+tnY.y*triW.y)*0.0028;
+  let r1B=cross(dp2,nGeom);
+  let r2B=cross(nGeom,dp1);
+  let detB=dot(dp1,r1B);
+  let detScaleB=length(dp1)*length(dp2);
+  let detOkB=detScaleB>1e-16 && abs(detB)>1e-4*detScaleB;
+  let safeDetB=select(1.0,detB,detOkB);
+  let dh1=dot(gLoc,dl1);
+  let dh2=dot(gLoc,dl2);
+  let rawBoneBump=select(vec3f(0.0),(r1B*dh1+r2B*dh2)/safeDetB,detOkB);
+  let bbLen=length(rawBoneBump);
+  let clampedBB=select(rawBoneBump,rawBoneBump*(0.30/bbLen),bbLen>0.30);
+  var n=normalize(nGeom-clampedBB);
 
   let aoRaw=v.boneInfo.x;
-  let ao=clamp(aoRaw,0.30,1.0);
   let boneId=v.boneInfo.y;
   let mc=v.boneInfo.z;
   let mode=floor(v.boneInfo.w);
   let dentalWear=clamp((v.boneInfo.w-mode)*4.0,0.0,1.0);
   let idHash=fract(sin(f32(v.coverage.z)*12.9898+boneId*78.233)*43758.5453);
 
-  // Subtle biological bone-to-bone mineral variation (epiphyses slightly warmer/more porous, diaphyses cleaner ivory)
-  var albedo=boneTex*mix(0.88,1.04,idHash)*mix(0.76,1.04,ao);
-  var rough=clamp(boneDet.a,0.46,0.82);
-  var f0=vec3f(0.038); // Calcified hydroxyapatite cortical bone IOR ~1.48 -> F0 ~0.038
+  // Deepen anatomical sutures, foramina, orbital sockets, alveoli & intervertebral recesses via combined baked + curvature AO!
+  let isCranial=mc>3.5&&mc<5.5;
+  let isVertebra=mc>=0.5&&mc<=3.5;
+  let isClavRib=mc>=5.5&&mc<=9.5;
+  let sutureCrev=curvCrevice*select(0.24,0.34,isCranial||isVertebra);
+  let ao=clamp(aoRaw*(1.0-sutureCrev),0.18,1.0);
 
-  // Physical carbonated-hydroxyapatite dental enamel PBR (IOR ~1.63 -> F0 ~0.058, smooth glossy crown -> matte cementum root!)
+  // Distinct cortical osteology: compact satin ivory diaphyses/cranium vs slightly warmer, more porous epiphyses & vertebrae
+  let epiphysealWarm=clamp(1.0-aoRaw*1.15,0.0,1.0);
+  var albedo=boneTex*mix(0.90,1.05,idHash)*mix(vec3f(0.62,0.54,0.44),vec3f(1.04,1.02,0.97),ao);
+  albedo=mix(albedo,albedo*vec3f(1.02,0.94,0.82),epiphysealWarm*0.28);
+  var rough=clamp(boneDet.a+select(0.0,-0.06,isCranial)+epiphysealWarm*0.14+select(0.0,0.08,isVertebra),0.36,0.86);
+  var f0=vec3f(0.038); // Calcified hydroxyapatite cortical bone IOR ~1.48 -> F0 ~0.038
+  if(isCranial){albedo*=vec3f(1.04,1.02,0.98);}
+  else if(isClavRib){
+    // Break up uniform clavicle/rib tubes with subtle longitudinal periosteal mineral modulation
+    let periGrain=0.93+0.14*fract(sin(dot(floor(v.localP*42.0),vec3f(12.9,78.2,37.7)))*43758.5);
+    albedo*=mix(1.0,periGrain,0.35);
+    rough=clamp(rough+0.04*(1.0-aoRaw),0.38,0.84);
+  }
+
+  // Shared Living/Anatomy Carbonated-Hydroxyapatite Dental Enamel + Warm Dentin PBR (IOR 1.63 -> F0 0.058):
+  // Warm living dentin near the cervical neck -> clean ivory mid-crown -> subtly translucent opalescent incisal edge!
+  // (Replaces cold blue-grey porcelain look!)
   if(isTooth){
-    let crownT=smoothstep(0.46,0.72,aoRaw);
-    let incisalT=smoothstep(0.78,0.98,aoRaw);
-    let rootCol=vec3f(0.56,0.47,0.34);
-    let youngEnamel=vec3f(0.84,0.81,0.74);
-    let agedEnamel=vec3f(0.69,0.61,0.47);
+    let crownT=smoothstep(0.42,0.70,aoRaw);
+    let cervicalDentin=smoothstep(0.38,0.62,aoRaw)*(1.0-smoothstep(0.64,0.88,aoRaw));
+    let incisalT=smoothstep(0.80,0.98,aoRaw);
+    let rootCol=vec3f(0.54,0.44,0.31);
+    let youngEnamel=vec3f(0.86,0.81,0.71);
+    let agedEnamel=vec3f(0.71,0.61,0.45);
     let crownBase=mix(youngEnamel,agedEnamel,dentalWear)*mix(0.95,1.04,idHash);
-    let crownTip=mix(crownBase,crownBase*vec3f(1.06,1.07,1.09),incisalT*0.45);
+    // Warm underlying cervical dentin glow + subtle neutral-opalescent incisal enamel (NOT steel blue!)
+    let withDentin=mix(crownBase,crownBase*vec3f(1.05,0.96,0.82),cervicalDentin*0.36);
+    let crownTip=mix(withDentin,withDentin*vec3f(0.99,1.00,1.01),incisalT*0.28);
     albedo=mix(rootCol,crownTip,crownT);
-    rough=mix(0.58,mix(0.18,0.32,dentalWear),crownT);
+    rough=mix(0.62,mix(0.14,0.28,dentalWear),crownT);
     f0=mix(vec3f(0.038),vec3f(0.058),crownT);
   }
-  // Subtle costal-cartilage / intervertebral nuance vs crisp calcified enamel-ivory cranial plates
-  if(mc>3.5&&mc<5.5){albedo*=vec3f(1.04,1.03,1.00);} // Cranium & mandible slightly cleaner ivory
   // Dia de los Muertos mode (mode >= 1.5): authentic hand-painted calavera cempasuchil marigold, turquoise & crimson motifs!
   if(mode>1.5){
     let warmFest=vec3f(1.06,0.99,0.90);
@@ -676,19 +722,16 @@ fn skeletonContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
     let accent2=select(cobalt,marigold,palSel>0.38);
     let pH=v.localP;
     if(mc>3.5&&mc<4.5){
-      // Forehead 8-petal cempasuchil marigold rosette in canonical unrotated BodyParts3D skull coords (front = +Z)
       let dBrow=length(vec2f(pH.x,pH.y-1.662));
       let angB=atan2(pH.y-1.662,pH.x);
       let petalB=0.5+0.5*cos(angB*8.0);
       let frontMask=smoothstep(0.035,0.068,pH.z);
       let flower=smoothstep(0.030,0.021,dBrow-petalB*0.007)*frontMask;
       let centerDot=smoothstep(0.010,0.005,dBrow)*frontMask;
-      // Scalloped floral orbital rings around both eye sockets (|x| ~ 0.032, y ~ 1.616)
       let dOrb=length(vec2f(abs(pH.x)-0.032,pH.y-1.616));
       let angO=atan2(pH.y-1.616,abs(pH.x)-0.032);
       let petalO=0.5+0.5*cos(angO*10.0);
       let orbRing=smoothstep(0.009,0.003,abs(dOrb-(0.023+petalO*0.004)))*frontMask;
-      // Crown & temporal filigree scrollwork visible from front, 3/4, side, and back!
       let crownBand=smoothstep(0.018,0.004,abs(pH.y-1.674-sin(atan2(pH.x,pH.z)*6.0)*0.012))*smoothstep(1.63,1.65,pH.y);
       let crownDots=smoothstep(0.58,0.85,cos(atan2(pH.x,pH.z)*12.0))*smoothstep(0.012,0.004,abs(pH.y-1.696));
       albedo=mix(albedo,accent,flower*0.88);
@@ -697,14 +740,12 @@ fn skeletonContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
       albedo=mix(albedo,accent2,crownBand*0.62);
       albedo=mix(albedo,marigold,crownDots*0.82);
     }else if(mc>4.5&&mc<5.5){
-      // Mandible chin cempasuchil motif & delicate ink scrollwork
       let dChin=length(vec2f(pH.x,pH.y-1.526));
       let chinDot=smoothstep(0.018,0.010,dChin)*smoothstep(0.04,0.068,pH.z);
       let jawLine=smoothstep(0.007,0.002,abs(pH.y-1.540-sin(pH.x*48.0)*0.005));
       albedo=mix(albedo,accent,chinDot*0.86);
       albedo=mix(albedo,ink,jawLine*0.38);
     }else if(mc>6.5&&mc<7.5){
-      // Sternum / manubrium marigold emblem
       let dSt=length(vec2f(pH.x*1.5,pH.y-1.355));
       let stMotif=smoothstep(0.032,0.015,dSt);
       albedo=mix(albedo,marigold,stMotif*0.76);
@@ -717,16 +758,22 @@ fn skeletonContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   let sky=textureSampleLevel(envCube,sampC,vec3f(0.0,1.0,0.0),${ENV_MIPS - 1}.0).rgb;
   let sea=textureSampleLevel(envCube,sampC,normalize(vec3f(n.x,-0.65,n.z)),${ENV_MIPS - 1}.0).rgb;
   let view=normalize(F.camPos.xyz-v.world);
-  let ndl=max(dot(n,sun),0.0);
-  // Subtle warm subsurface translucency in thin bones (scapula blade, ribs, cranial sutures)
-  let wrapDiff=max(0.0,(dot(n,sun)+0.18)/1.18)/3.14159265;
-  let ambient=vesselAmbient(n,sky,sea)*mix(0.42,1.0,ao);
-  let spec=direct*vesselSpecular(n,view,sun,rough,f0)*ndl;
-  let envF=vesselEnvironment(n,view,rough,f0)*mix(0.35,1.0,ao);
-  let envRefl=textureSampleLevel(envCube,sampC,reflect(-view,n),rough*f32(${ENV_MIPS - 1})).rgb*envF*F.windP[1].w*0.55;
+  let ndlRaw=dot(n,sun);
+  let ndl=max(ndlRaw,0.0);
+  // Warm cortical ivory subsurface wrap + physical thin-bone backlit translucency (orbital walls, cranial plates, ribs, scapula, tooth incisal edge!)
+  let wrapRGB=select(vec3f(0.18,0.13,0.08),vec3f(0.24,0.19,0.12),isTooth);
+  let diffRGB=max(vec3f(0.0),(vec3f(ndlRaw)+wrapRGB)/(vec3f(1.0)+wrapRGB))/(vec3f(1.0)+wrapRGB);
+  let backDot=clamp(dot(-sun,view),0.0,1.0);
+  let rimV=max(1.0-clamp(dot(n,view),0.0,1.0),0.0);
+  let thinBoneW=select(select(0.28,0.82,isCranial||isClavRib),0.95,isTooth);
+  let boneTrans=(backDot*backDot*backDot)*(rimV*rimV)*thinBoneW*select(vec3f(0.32,0.22,0.11),vec3f(0.36,0.28,0.16),isTooth)*albedo;
+  let ambient=vesselAmbient(n,sky,sea)*mix(0.32,1.0,ao)*select(vec3f(1.03,1.00,0.96),vec3f(1.04,1.01,0.95),isTooth);
+  let spec=direct*vesselSpecular(n,view,sun,rough,f0)*ndl*mix(0.45,1.0,ao);
+  let envF=vesselEnvironment(n,view,rough,f0)*mix(0.30,1.0,ao);
+  let envRefl=textureSampleLevel(envCube,sampC,reflect(-view,n),rough*f32(${ENV_MIPS - 1})).rgb*envF*F.windP[1].w*select(0.48,0.72,isTooth);
   // When peering inside a living person (mode == 0), add subtle warm internal cavity fill so bones read crisply inside the torso!
   let cavityFill=select(vec3f(0.0),albedo*vec3f(0.26,0.20,0.16)*mix(0.55,1.0,ao),mode<0.5);
-  var col=albedo*(direct*wrapDiff+ambient)+spec+envRefl+cavityFill
+  var col=albedo*(direct*(diffRGB/3.14159265)+ambient)+(direct/3.14159265)*boneTrans+spec+envRefl+cavityFill
     +lunarSurface(n,view,albedo,rough,f0,sunVis[1]*lunarShadowVisibility(shadowSample))
     +lightningSurface(n,view,albedo,rough)+gunFlashSurface(v.world,n,view,albedo,rough)
     +worldFireSurface(v.world,n,view,albedo,rough);

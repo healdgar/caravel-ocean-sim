@@ -14,11 +14,13 @@ import {deckCameraDesignPosition} from './boat.js';
 const CREW_BODY_HALF_WIDTH=.24,CREW_BODY_HALF_DEPTH=.19;
 // Centre to centre: clear of each other's arms, shoulders touching, and turned to fit.
 const TRAFFIC_ROOMY=.56,TRAFFIC_BY_STANDER=.545,TRAFFIC_BRUSH=.50,TRAFFIC_TURNED=.40,TRAFFIC_SQUEEZED=.32,TRAFFIC_SQUEEZE_AFTER=4,TRAFFIC_SQUEEZE_FOR=2;
-// First-person deck camera keep-out: hard cylinder + forward sight-cone so no sailor ever blocks the lens.
-export const CREW_CAMERA_KEEP_OUT_M = 1.45;
-export const CREW_CAMERA_HARD_M = 1.25;
-export const CREW_CAMERA_CONE_FWD_M = 2.25;
-export const CREW_CAMERA_CONE_LAT_M = 0.72;
+// First-person deck camera keep-out: realistic human personal-space cylinder so no sailor clips inside
+// the camera lens while still letting you walk right up to ~0.65 m or rotate the camera to inspect faces.
+// Forward sight-cone activates ONLY while standing still at the helm watch (never when looking around or walking!).
+export const CREW_CAMERA_KEEP_OUT_M = 0.88;
+export const CREW_CAMERA_HARD_M = 0.62;
+export const CREW_CAMERA_CONE_FWD_M = 1.35;
+export const CREW_CAMERA_CONE_LAT_M = 0.45;
 
 function crewTrafficIsPlayerCaptain(o, boat) {
   if (!boat?.enabled || boat.viewStation === 'crows-nest' || boat.playerCaptain?.ashore) return false;
@@ -40,7 +42,10 @@ export function crewTrafficCameraAnchor(boat) {
   const viewYaw = (pc && Number.isFinite(pc.viewYaw)) ? pc.viewYaw : defaultYaw;
   const fx = Math.sin(viewYaw), fz = -Math.cos(viewYaw);
   const rx = Math.cos(viewYaw), rz = Math.sin(viewYaw);
-  return { x: dx * sx, y: dy * sy + 0.028, z: dz * sz, fx, fz, rx, rz, viewYaw };
+  const walkedM = Math.hypot((boat.deckWalkX || 0) * sx, (boat.deckWalkZ || 0) * sz);
+  const yawDiff = Math.abs(Math.atan2(Math.sin(viewYaw - defaultYaw), Math.cos(viewYaw - defaultYaw)));
+  const atHelmWatch = walkedM < 0.25 && yawDiff < 0.35;
+  return { x: dx * sx, y: dy * sy + 0.028, z: dz * sz, fx, fz, rx, rz, viewYaw, atHelmWatch };
 }
 const CREW_TURN_FULL=1.05;
 const TRAFFIC_TURN_RATE=4.5,TRAFFIC_HEMMED=.8,TRAFFIC_CREEP=.1,TRAFFIC_EASE=14,TRAFFIC_TURN_ABOVE=.25,TRAFFIC_GRAZE=.003,TRAFFIC_NOT_COMING=1.2,TRAFFIC_GIVE_SECONDS=4,TRAFFIC_GIVE_CLEAR=1.25;
@@ -404,17 +409,18 @@ export function crewTrafficStep(s,company,boat,{x,z,toX,toZ,speed,dt,segmentClea
       else if (d < CREW_CAMERA_KEEP_OUT_M + 0.5) crewTrafficNote(phantomCap, px, pz, d, t, false, 0, 0, gap);
     }
   }
-  // Also guard the forward sight-cone in front of the captain's eyes so passing walkers detour laterally/aft instead of crossing the lens.
-  if (camAnchor && !crewTrafficIsPlayerCaptain(s, boat) && Math.abs(camAnchor.y - s.position[1]) <= 1.25) {
-    const coneX = camAnchor.x + camAnchor.fx * 1.15, coneZ = camAnchor.z + camAnchor.fz * 1.15;
+  // Guard the narrow forward helm sight-cone ONLY while the captain is standing watch at the helm
+  // (never when walking on deck or turning the camera to inspect/talk to crewmates).
+  if (camAnchor?.atHelmWatch && !crewTrafficIsPlayerCaptain(s, boat) && Math.abs(camAnchor.y - s.position[1]) <= 1.25) {
+    const coneX = camAnchor.x + camAnchor.fx * 0.85, coneZ = camAnchor.z + camAnchor.fz * 0.85;
     const px = coneX - x, pz = coneZ - z, d = Math.hypot(px, pz);
     if (d <= TRAFFIC_SIGHT) {
       const r2 = prefX * prefX + prefZ * prefZ;
       const t = r2 > 1e-9 ? Math.max(0, Math.min(TRAFFIC_LOOK_TIME, (px * prefX + pz * prefZ) / r2)) : 0;
       const gap = Math.hypot(px - prefX * t, pz - prefZ * t);
       const coneGuard = { role: 'CameraCone', position: [coneX, camAnchor.y, coneZ], casualState: 'able' };
-      if (gap < CREW_CAMERA_CONE_LAT_M + 0.25 && gap < d - 0.003) { threat = true; crewTrafficNote(coneGuard, px, pz, d, t, false, 0, 0, gap); }
-      else if (d < CREW_CAMERA_CONE_LAT_M + 0.45) crewTrafficNote(coneGuard, px, pz, d, t, false, 0, 0, gap);
+      if (gap < CREW_CAMERA_CONE_LAT_M + 0.18 && gap < d - 0.003) { threat = true; crewTrafficNote(coneGuard, px, pz, d, t, false, 0, 0, gap); }
+      else if (d < CREW_CAMERA_CONE_LAT_M + 0.35) crewTrafficNote(coneGuard, px, pz, d, t, false, 0, 0, gap);
     }
   }
   if(!threat&&!holding){

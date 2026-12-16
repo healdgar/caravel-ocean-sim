@@ -330,8 +330,9 @@ fn crewClothed(tagged:vec3f,p:vec3f,shirt:vec3f,trousers:vec3f,skin:vec3f,hair:v
 // The light a person throws toward the eye, before the air between (the continuum's material veils it as every
 // family's is, js/wgsl/crew-continuum.js).
 fn crewShadeLit(v:CrewVertex,front:bool,baseIn:vec3f)->vec3f {
-  let dPdx=dpdx(v.world);let dPdy=dpdy(v.world);
-  let dBpdx=dpdx(v.bodyPos);let dBpdy=dpdy(v.bodyPos);
+  return crewShadeLitDeriv(v,front,baseIn,dpdx(v.world),dpdy(v.world),dpdx(v.bodyPos),dpdy(v.bodyPos));
+}
+fn crewShadeLitDeriv(v:CrewVertex,front:bool,baseIn:vec3f,dPdx:vec3f,dPdy:vec3f,dBpdx:vec3f,dBpdy:vec3f)->vec3f {
   let woundAmt=v.damage.x;let scorchAmt=v.damage.y;let bSeed=v.damage.z;
   let bp=v.bodyPos;
   let nHash=fract(sin(dot(bp*vec3f(19.3,27.1,23.7)+vec3f(bSeed*31.0),vec3f(12.9898,78.233,45.164)))*43758.5453);
@@ -360,7 +361,8 @@ fn crewShadeLit(v:CrewVertex,front:bool,baseIn:vec3f)->vec3f {
   let r1=cross(dPdy,nGeom);let r2=cross(nGeom,dPdx);
   let det=dot(dPdx,r1);
   let detScale=length(dPdx)*length(dPdy);
-  let detOk=abs(det)>1e-5 && abs(det)>1e-4*detScale;
+  // Dimensionless conditioning guard (never reject valid close-up portraits whose surface area det < 1e-5 m^2!).
+  let detOk=detScale>1e-16 && abs(det)>1e-4*detScale;
   let safeDet=select(1.0,det,detOk);
   let rawPerturb=select(vec3f(0.0),(r1*dhdx+r2*dhdy)/safeDet,detOk);
   let pLen=length(rawPerturb);
@@ -419,31 +421,34 @@ fn crewShadeLit(v:CrewVertex,front:bool,baseIn:vec3f)->vec3f {
   }
   let albedo=baseColor*mix(1.0,mix(.68,.92,v.skin),wet.x);
   let view=normalize(F.camPos.xyz-v.world);
-  // Pre-integrated warm hemoglobin subsurface scatter wrap, anatomical T-zone dual-lobe sebum specular, geometry-driven
-  // facial cavity micro-AO, and soft vellus-hair grazing sheen on skin; cloth (skinAmt == 0) keeps exact vessel lighting
+  // Consolidated energy-accounted dual-lobe skin BRDF (broad matte micro-dermis + narrow sebum lobe calibrated by
+  // regional T-zone weights) plus soft grazing vellus peach-fuzz sheen; cloth (skinAmt == 0) keeps exact vessel lighting
   // whenever clothSheen == 0.
   let inHead=smoothstep(1.42,1.52,bp.y);
   let frontFace=smoothstep(0.022,0.078,bp.z);
-  let noseBridge=(1.0-smoothstep(0.012,0.032,abs(bp.x)))*smoothstep(1.49,1.67,bp.y)*frontFace;
+  let noseBridge=(1.0-smoothstep(0.010,0.026,abs(bp.x)))*smoothstep(1.50,1.66,bp.y)*frontFace;
   let cheekZone=smoothstep(0.018,0.042,abs(bp.x))*(1.0-smoothstep(0.056,0.084,abs(bp.x)))*smoothstep(1.49,1.64,bp.y)*frontFace;
-  let tZone=clamp(noseBridge*0.85+cheekZone*0.55+inHead*frontFace*0.25,0.0,1.0);
+  let tZone=clamp(noseBridge*0.80+cheekZone*0.35+inHead*frontFace*0.18,0.0,1.0);
   let underCavity=inHead*smoothstep(-0.14,-0.74,nGeom.y)*skinAmt;
-  let cavityAO=1.0-underCavity*0.22;
-  let rough=clamp(mix(mix(.92,.82,skinAmt),mix(.55,.42,skinAmt),wet.y)+roughBias,0.08,0.99);
-  let wrapRGB=vec3f(.15,.10,.075)*skinAmt;
+  let cavityAO=1.0-underCavity*0.18;
+  // Broad matte epidermis lobe (0.64..0.68 dry skin) + gentle calibrated sebum sheen (0.38..0.44 dry, never plastic/oily!).
+  let rough=clamp(mix(mix(.92,.67,skinAmt),mix(.55,.32,skinAmt),wet.y)+roughBias,0.08,0.99);
+  let wrapRGB=vec3f(.19,.11,.075)*skinAmt;
   let ndlRaw=dot(n,sun);
   let diffRGB=max(vec3f(0.0),(vec3f(ndlRaw)+wrapRGB)/(vec3f(1.0)+wrapRGB))/(vec3f(1.0)+wrapRGB);
-  let skinAmb=mix(ambient,ambient*vec3f(1.035,0.995,0.955),skinAmt*0.42)*mix(vec3f(1.0),vec3f(1.04,0.94,0.88)*cavityAO,underCavity);
+  let skinAmb=mix(ambient,ambient*vec3f(1.04,0.995,0.955),skinAmt*0.44)*mix(vec3f(1.0),vec3f(1.04,0.94,0.88)*cavityAO,underCavity);
   let f0=mix(vec3f(.04),vec3f(.022),skinAmt);
-  let spec=vesselSpecular(n,view,sun,rough,f0);
-  let oilRough=clamp(mix(0.42,0.22,wet.y)-tZone*0.06,0.16,0.52);
-  let oilSpec=vesselSpecular(n,view,sun,oilRough,vec3f(0.028))*(0.14+0.34*tZone+0.24*wet.y)*skinAmt;
+  let broadW=mix(1.0,0.84-0.12*tZone,skinAmt);
+  let narrowW=(0.045+0.075*tZone+0.24*wet.y)*skinAmt;
+  let spec=vesselSpecular(n,view,sun,rough,f0)*broadW;
+  let oilRough=clamp(mix(0.44,0.20,wet.y)-tZone*0.05,0.16,0.52);
+  let oilSpec=vesselSpecular(n,view,sun,oilRough,vec3f(0.022))*narrowW;
   let reflected=textureSampleLevel(envCube,sampC,reflect(-view,n),rough*${ENV_MIPS-1}.0).rgb;
-  let envSkinAtten=mix(1.0,mix(0.14,0.34,tZone),skinAmt*(1.0-wet.y));
+  let envSkinAtten=mix(1.0,mix(0.10,0.20,tZone),skinAmt*(1.0-wet.y));
   let grazing=1.0-clamp(dot(n,view),0.0,1.0);
   let g4=grazing*grazing*grazing*grazing;
   let clothSheen=g4*(1.0-skinAmt)*(1.0-wet.x*0.7)*(1.0-bootZone*0.75)*${clothSheen.toFixed(4)};
-  let vellusSheen=g4*(1.0-wet.y*0.8)*skinAmt*0.036*vec3f(1.06,0.94,0.84)*(0.35+0.65*max(ndlRaw+0.35,0.0));
+  let vellusSheen=g4*(1.0-wet.y*0.8)*skinAmt*0.044*vec3f(1.08,0.95,0.84)*(0.38+0.62*max(ndlRaw+0.35,0.0));
   let col=lunarSurface(n,view,albedo,rough,f0,sunVis[1]*lunarShadowVisibility(shadowSample))+lightningSurface(n,view,albedo,rough)+gunFlashSurface(v.world,n,view,albedo,rough)+worldFireSurface(v.world,n,view,albedo,rough)+albedo*(direct*(diffRGB/PI+vec3f(clothSheen)+vellusSheen)+skinAmb*(1.0+clothSheen*0.5))+direct*(spec+oilSpec)*max(ndlRaw,0.0)
     +reflected*F.windP[1].w*vesselEnvironment(n,view,rough,f0)*envSkinAtten;
   return col;

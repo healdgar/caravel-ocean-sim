@@ -121,7 +121,8 @@ export function buildSkinDetailTextureData(size = 256) {
     }
   }
 
-  // Generate full mip pyramid (re-averaging normals smoothly toward neutral [128,128] so distant faces never shimmer!)
+  // Generate full mip pyramid with Toksvig normal-variance roughness preservation so distant skin retains true micro-surface
+  // matte diffusion instead of turning glossy/plastic when fine pore normals average toward neutral!
   const mips = [{ size, data: mip0 }];
   let prev = mip0, curSize = size;
   while (curSize > 1) {
@@ -129,21 +130,32 @@ export function buildSkinDetailTextureData(size = 256) {
     const next = new Uint8Array(nextSize * nextSize * 4);
     for (let y = 0; y < nextSize; y++) {
       for (let x = 0; x < nextSize; x++) {
-        let sx = 0, sy = 0, sc = 0, sr = 0;
+        let sx = 0, sy = 0, sz = 0, sc = 0, sr = 0;
         for (let oy = 0; oy < 2; oy++) {
           for (let ox = 0; ox < 2; ox++) {
             const p = ((y * 2 + oy) * curSize + (x * 2 + ox)) * 4;
-            sx += prev[p];
-            sy += prev[p + 1];
+            const nx = (prev[p] / 255) * 2 - 1;
+            const ny = (prev[p + 1] / 255) * 2 - 1;
+            const nz = Math.sqrt(Math.max(0.01, 1 - nx * nx - ny * ny));
+            sx += nx;
+            sy += ny;
+            sz += nz;
             sc += prev[p + 2];
             sr += prev[p + 3];
           }
         }
+        const mx = sx * 0.25, my = sy * 0.25, mz = sz * 0.25;
+        const meanLen = Math.hypot(mx, my, mz);
+        const invL = meanLen > 1e-4 ? 1 / meanLen : 1;
+        // Toksvig variance: shortened mean normal vector encodes sub-pixel slope dispersion -> raise roughness!
+        const toksvigVar = Math.max(0, Math.min(0.28, (1 - Math.min(1, meanLen)) * 2.4));
+        const rBase = (sr * 0.25) / 255;
+        const rOut = Math.min(1, Math.sqrt(rBase * rBase + toksvigVar));
         const o = (y * nextSize + x) * 4;
-        next[o] = Math.round(sx * 0.25);
-        next[o + 1] = Math.round(sy * 0.25);
+        next[o] = Math.max(0, Math.min(255, Math.round((mx * invL * 0.5 + 0.5) * 255)));
+        next[o + 1] = Math.max(0, Math.min(255, Math.round((my * invL * 0.5 + 0.5) * 255)));
         next[o + 2] = Math.round(sc * 0.25);
-        next[o + 3] = Math.round(sr * 0.25);
+        next[o + 3] = Math.max(0, Math.min(255, Math.round(rOut * 255)));
       }
     }
     mips.push({ size: nextSize, data: next });

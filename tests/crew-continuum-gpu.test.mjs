@@ -86,7 +86,7 @@ test('each person is cut by distance: clusters near, the far body past the hando
       const P = await requestCrewContinuumPipelines({ device, shader });
       const distances = [2, 5, 12, 20, 24, 40, 80, 160, 320, 640, 2560], N = distances.length;
       const tanY = Math.tan(Math.PI / 6), W = 1920, H = 1080, f = 1 / tanY, near = 0.1;
-      const frame = new Float32Array(148);
+      const frame = new Float32Array(152);
       frame.set([f * H / W, 0, 0, 0, 0, f, 0, 0, 0, 0, 0, -1, 0, 0, near, 0], 0);
       frame.set([0, 1.6, 0, 0], 16); frame.set([tanY * W / H, 0, 0, 0], 20); frame.set([0, tanY, 0, 0], 24); frame.set([0, 0, -1, 0], 28); frame.set([0, 1, 0, 1], 32); frame.set([W, H, 1 / W, 1 / H], 36);
       const hull = new Float32Array(52); hull.set([1, 0, 0, 1, 0, 1, 0, 0, 0, 0, -1, 0], 0);

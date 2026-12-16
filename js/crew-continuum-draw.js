@@ -17,7 +17,8 @@ import { getSkinDetailTexture } from './skin-detail-texture.js';
 import { LAND_SHADOW_FORMAT } from './shadows.js';
 import {
   CREW_CONTINUUM_ASSETS, CREW_CONTINUUM_BODIES, CREW_CONTINUUM_GARMENTS, CREW_CONTINUUM_GARMENT_ASSETS, CREW_CONTINUUM_MOBILE_ASSETS,
-  crewContinuumGarmentFor, crewContinuumGarmentShare, crewContinuumMissingMessage, crewContinuumRig, crewContinuumWear, validateCrewContinuumManifest,
+  crewContinuumGarmentFor, crewContinuumGarmentShare, crewContinuumMeasureEyeCenters, crewContinuumMissingMessage, crewContinuumRig,
+  crewContinuumWear, validateCrewContinuumManifest,
 } from './crew-continuum.js';
 import { HAIR_BODY_ANCHORS, HAIR_REF_ANCHORS, hairContinuumFitWordsFor, hairContinuumShiftsFor, loadHairContinuum } from './hair-continuum.js';
 import { loadSkeletonContinuum } from './skeleton-continuum.js';
@@ -28,7 +29,7 @@ import {
 import {
   HUMAN_SKELETON_MODE, HUMAN_SKELETON_POSE_VEC4S, SKELETON_CONTINUUM_MATERIAL, humanSkeleton206StandWGSL,
 } from './wgsl/human-skeleton-206.js';
-import { CREW_JOINT_COUNT, CREW_REST_MALE_PLACES } from './crew-skeleton.js';
+import { CREW_JOINT_COUNT, CREW_REST_MALE_PLACES, CREW_SLOT } from './crew-skeleton.js';
 import { HUMAN_GENOME_WORDS } from './human-genome.js';
 
 // What the GPU is told of a person, beside their joints and actor record (the batch's orders).
@@ -314,10 +315,17 @@ async function openCrewContinuumBody(device, id, fetchAsset, { mobile, verifySha
   const hRef = hAnc ? HAIR_REF_ANCHORS[hAnc.sex] : null;
   const headMetrics = hRef ? { crownY: hRef.crownY + hAnc.scalp[1], midZ: hRef.midZ + hAnc.scalp[2] } : null;
   const restPlaces = standIn?.animator ? crewContinuumRestPlaces(standIn.animator) : null;
-  const restPlacesData = restPlaces ?? Float32Array.from(CREW_REST_MALE_PLACES.flatMap(([x, y, z]) => [x, y, z, 1]));
+  const eyeCenters = !garment && manifest.has3DEyeballs ? crewContinuumMeasureEyeCenters(words, manifest) : null;
+  const restPlacesData = restPlaces
+    ? new Float32Array(restPlaces)
+    : Float32Array.from(CREW_REST_MALE_PLACES.flatMap(([x, y, z]) => [x, y, z, 1]));
+  if (eyeCenters) {
+    restPlacesData.set([eyeCenters.left[0], eyeCenters.left[1], eyeCenters.left[2], 1], CREW_SLOT.FACIAL_L_Eye * 4);
+    restPlacesData.set([eyeCenters.right[0], eyeCenters.right[1], eyeCenters.right[2], 1], CREW_SLOT.FACIAL_R_Eye * 4);
+  }
   return {
     id, manifest, standIn, words: continuumAtlasMetaWords(words), types: uploadedAtlas.types, atlas: uploadedAtlas,
-    rig: uniform(`crew continuum ${id} rig`, crewContinuumRig(manifest, restPlaces)), wear: uniform(`crew continuum ${id} wear`, crewContinuumWear(manifest, headMetrics)),
+    rig: uniform(`crew continuum ${id} rig`, crewContinuumRig(manifest, restPlacesData, eyeCenters)), wear: uniform(`crew continuum ${id} wear`, crewContinuumWear(manifest, headMetrics)),
     restPlacesBuf: uniform(`crew continuum ${id} restPlaces`, restPlacesData),
     texture, albedo: texture.createView(),
     sampler: device.createSampler({ label: `crew continuum ${id} picture`, magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge', maxAnisotropy: 8 }),

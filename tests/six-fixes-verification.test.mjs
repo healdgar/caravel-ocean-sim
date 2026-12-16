@@ -167,11 +167,12 @@ test('3. Rain shelter orthographic frame projects roofs and market stalls accura
   assert.match(WEATHER_RENDER, /if\(p\.y<roofY\+0\.08\)\{/);
 });
 
-test('4. Pedestrian avoidance uses tight human personal-space bubble and smooth non-sliding sidestep', () => {
-  assert.ok(WORLD_BODY_CAPTAIN_RADIUS <= 0.38, `captain body radius is realistic human width (${WORLD_BODY_CAPTAIN_RADIUS})`);
-  assert.match(TOWNSFOLK_WALK, /let lookGap=select\(select\(select\(1\.35,0\.85,isCap\),2\.0,isMount\),2\.8,isStat\|\|isVeh\);/);
-  assert.match(TOWNSFOLK_WALK, /let stopGap=select\(select\(0\.65,0\.32,isCap\),1\.10,isVeh\|\|isMount\);/);
+test('4. Pedestrian avoidance uses tight human personal-space bubble and smooth non-sliding sidestep without clock-wrap vanish', () => {
+  assert.ok(WORLD_BODY_CAPTAIN_RADIUS <= 0.34, `captain body radius is realistic human width (${WORLD_BODY_CAPTAIN_RADIUS})`);
+  assert.match(TOWNSFOLK_WALK, /let lookGap=select\(select\(select\(1\.35,0\.62,isCap\),2\.0,isMount\),2\.8,isStat\|\|isVeh\);/);
+  assert.match(TOWNSFOLK_WALK, /let stopGap=select\(select\(0\.65,0\.24,isCap\),1\.10,isVeh\|\|isMount\);/);
   assert.match(TOWNSFOLK_WALK, /let capSide=select\(1\.0,select\(-1\.0,1\.0,lat<0\.0\),abs\(lat\)>0\.14\);/);
+  assert.match(TOWNSFOLK_WALK, /let maxClockBack=max\(0\.0,inLeg-0\.08\);/);
   assert.match(TOWNSFOLK_WALK, /let effWalked=walked\+select\(0\.0,time\*min\(sidestepSpeed,0\.95\),stopped&&sidestepSpeed>0\.14\);/);
   assert.match(TOWNSFOLK_WALK, /if\(stopped&&sidestepSpeed<=0\.14\)\{/);
 });

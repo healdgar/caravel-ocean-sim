@@ -112,8 +112,18 @@ function loadReferenceHead(id) {
 
   const headPos = [...rest.subarray(JOINT_HEAD * 4, JOINT_HEAD * 4 + 3)];
   const neckPos = [...rest.subarray(JOINT_NECK * 4, JOINT_NECK * 4 + 3)];
-  const eyeL = [...rest.subarray(JOINT_L_EYE * 4, JOINT_L_EYE * 4 + 3)];
-  const eyeR = [...rest.subarray(JOINT_R_EYE * 4, JOINT_R_EYE * 4 + 3)];
+  let eyeL = [...rest.subarray(JOINT_L_EYE * 4, JOINT_L_EYE * 4 + 3)];
+  let eyeR = [...rest.subarray(JOINT_R_EYE * 4, JOINT_R_EYE * 4 + 3)];
+  const manifestPath = path.join(ROOT, 'assets/crew/continuum', id, 'manifest.json');
+  if (fs.existsSync(manifestPath)) {
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    const sL = manifest?.rig?.spheres?.[JOINT_L_EYE];
+    const sR = manifest?.rig?.spheres?.[JOINT_R_EYE];
+    if (sL && sR && sL[3] >= 0 && sR[3] >= 0) {
+      eyeL = [sL[0], sL[1], sL[2]];
+      eyeR = [sR[0], sR[1], sR[2]];
+    }
+  }
   const browL = [...rest.subarray(JOINT_L_BROW * 4, JOINT_L_BROW * 4 + 3)];
   const browR = [...rest.subarray(JOINT_R_BROW * 4, JOINT_R_BROW * 4 + 3)];
   // Keep upper-body triangles (y >= 1.18) for fast follicle raycasting & strand-vs-skin repulsion.
@@ -239,7 +249,46 @@ function loadReferenceHead(id) {
     return cur;
   }
 
-  return { id, headPos, neckPos, eyeL, eyeR, browL, browR, crownY, foreZ, occZ, midZ, earY, earZ, noseY, noseZ, lipUpperY, lipZ, mouthY, chinY, chinFrontY, chinZ, raycast, repel };
+  // Clamps attached scalp/temple/jaw guides cleanly inside [minClearance, maxClearance] above the real head mesh so
+  // no strand can ever lift off the temples or cranium into protruding wings or horns.
+  function hug(p, minClearance = 0.0014, maxClearance = 0.0042) {
+    let cur = repel(p, minClearance);
+    const tri = grid(cur[0], cur[1], cur[2]);
+    if (tri >= 0) {
+      const dist = Math.sqrt(closest[0]);
+      if (dist < 0.055) {
+        const s = closest[1], t = closest[2], w0 = 1 - s - t;
+        const ia = upperCorners[tri * 3] * 3, ib = upperCorners[tri * 3 + 1] * 3, ic = upperCorners[tri * 3 + 2] * 3;
+        const q = [
+          pos[ia] * w0 + pos[ib] * s + pos[ic] * t,
+          pos[ia + 1] * w0 + pos[ib + 1] * s + pos[ic + 1] * t,
+          pos[ia + 2] * w0 + pos[ib + 2] * s + pos[ic + 2] * t,
+        ];
+        const vn = norm3([
+          nrm[ia] * w0 + nrm[ib] * s + nrm[ic] * t,
+          nrm[ia + 1] * w0 + nrm[ib + 1] * s + nrm[ic + 1] * t,
+          nrm[ia + 2] * w0 + nrm[ib + 2] * s + nrm[ic + 2] * t,
+        ]);
+        const signed = dot3(sub3(cur, q), vn);
+        if (signed > maxClearance) {
+          cur = add3(q, vn, maxClearance);
+        } else if (signed < minClearance) {
+          cur = add3(q, vn, minClearance);
+        }
+      }
+    }
+    return cur;
+  }
+
+  return { id, headPos, neckPos, eyeL, eyeR, browL, browR, crownY, foreZ, occZ, midZ, earY, earZ, noseY, noseZ, lipUpperY, lipZ, mouthY, chinY, chinFrontY, chinZ, raycast, repel, hug };
+}
+
+// Projects a desired growth flow strictly tangent to the local scalp/skin normal, adding only a tiny controlled loft.
+function projectTangent(flow, normal, normalLift = 0.06) {
+  const proj = sub3(flow, normal, dot3(flow, normal));
+  const len = Math.hypot(...proj);
+  const tang = len > 1e-5 ? proj.map((v) => v / len) : norm3(cross3(normal, [0, 0, 1]));
+  return norm3(add3(tang, normal, normalLift));
 }
 
 // Appends one 3D V-arched multi-segment hair strand (grass/rope ribbon with central ridge and tapered sharp tip)
@@ -517,11 +566,11 @@ function appendScalpUnderCap(mesh, ref, partX = 0) {
       const idx = mesh.position.length / 3;
       mesh.position.push(p[0], p[1], p[2]);
       mesh.normal.push(hit.normal[0], hit.normal[1], hit.normal[2]);
-      // Low along (0.06) + dark root tone (0.18) -> lush dark hair-root depth under locks!
-      const along8 = 16;
+      // Low along (0.055) + lockTone (0.14 < 0.21 under-cap sentinel) -> solid dark hair-root scalp under-cap!
+      const along8 = 14;
       const cross8 = 128;
       mesh.high.push((along8 | (cross8 << 8)) >>> 0);
-      mesh.word.push(packTangentToneSeed(T, 0.18, ((io * 7 + il * 13) % 29) / 29));
+      mesh.word.push(packTangentToneSeed(T, 0.14, ((io * 7 + il * 13) % 29) / 29));
       mesh.skin.push(packSkin([JOINT_HEAD, 0, 0, 0], [1, 0, 0, 0]));
       mesh.wind.push(packWind(0, 0.1));
       mesh.part.push(JOINT_HEAD);
@@ -553,20 +602,21 @@ function buildScalpGroom(ref, style, seed) {
   const skinFn = scalpSkinFor(ref);
   const tonsure = style === 'tonsure-fringe';
   const countMap = {
-    'cropped-curls': 2480,
-    'parted-locks': 2380,
-    'mariner-queue': 2240,
-    'indigenous-long': 2360,
-    'tonsure-fringe': 1420,
-    'parted-waves': 2440,
-    'nape-chignon': 2220,
-    'crown-braids': 2220,
-    'indigenous-long-f': 2460,
+    'cropped-curls': 2660,
+    'parted-locks': 2580,
+    'mariner-queue': 2620,
+    'indigenous-long': 2520,
+    'tonsure-fringe': 1560,
+    'parted-waves': 2620,
+    'nape-chignon': 2460,
+    'crown-braids': 2440,
+    'indigenous-long-f': 2620,
   };
-  const follicles = sampleScalpFollicles(ref, countMap[style] ?? 2320, rand, { tonsure });
+  const follicles = sampleScalpFollicles(ref, countMap[style] ?? 2520, rand, { tonsure });
   const partX = style === 'parted-locks' ? -0.014 : 0.0;
   const gatherPt = [0, ref.crownY - 0.148, ref.occZ - 0.020];
   const bunPt = [0, ref.crownY - 0.116, ref.occZ - 0.030];
+  const isPulledBack = style === 'mariner-queue' || style === 'nape-chignon' || style === 'crown-braids';
 
   // Layer 0: Snug dark-rooted sculpted scalp under-cap (seals 100% of crown/parting gaps on all haired grooms!)
   if (!tonsure) {
@@ -576,28 +626,28 @@ function buildScalpGroom(ref, style, seed) {
   for (let i = 0; i < follicles.length; i++) {
     const { point, normal, sparseWisp } = follicles[i];
     const [rx, ry, rz] = point;
+    const ax = Math.abs(rx);
     const sideSign = rx >= partX ? 1 : -1;
-    // Independent organic per-strand phase & frequency jitter (no azimuthal phase-bucket snapping so adjacent locks
-    // never fuse into flat kelp sheets!).
+    const isTempleZone = ax > 0.034 && rz > ref.midZ - 0.018 && ry < ref.crownY - 0.022;
     const phase = rand();
     const freqJitter = 0.84 + rand() * 0.32;
     const lockSeed = rand();
-    // 3-Layer Silky Multi-Fiber Hair Architecture (eliminates chunky tubular noodles!):
-    //   layer 0 (30%): dark-rooted flat-cambered volume cards hugging the scalp cap (6.6..7.8 mm full width)
-    //   layer 1 (40%): medium fine silky directional locks (4.8..5.8 mm full width)
-    //   layer 2 (30%): ultra-fine flat wispy outer framing & flyaway strands breaking up silhouettes (2.0..3.2 mm full width)
+    // 3-Layer Silky Multi-Fiber Hair Architecture (lockTone strictly >= 0.24 so only scalp under-cap holds < 0.21):
+    //   layer 0 (30%): dark-rooted flat-cambered volume cards hugging the scalp cap
+    //   layer 1 (40%): medium fine silky directional locks
+    //   layer 2 (30%): ultra-fine flat wispy outer framing & flyaway strands breaking up silhouettes
     const mod20 = i % 20;
     const layer = sparseWisp ? 2 : (mod20 < 6 ? 0 : (mod20 < 14 ? 1 : 2));
     const isUnderCoat = layer === 0;
     const isFineTop = layer === 2;
     const tone = layer === 0
-      ? Math.min(1, Math.max(0, 0.36 + (rand() - 0.5) * 0.30))
+      ? Math.min(0.62, Math.max(0.24, 0.38 + (rand() - 0.5) * 0.24))
       : layer === 1
-        ? Math.min(1, Math.max(0, 0.54 + (rand() - 0.5) * 0.44))
-        : Math.min(1, Math.max(0, 0.72 + (rand() - 0.5) * 0.44));
+        ? Math.min(0.82, Math.max(0.32, 0.56 + (rand() - 0.5) * 0.36))
+        : Math.min(0.98, Math.max(0.88, 0.90 + rand() * 0.08));
 
-    const wScale = layer === 0 ? 0.86 : (layer === 1 ? 0.62 : 0.34);
-    const curlScale = layer === 0 ? 0.75 : (layer === 1 ? 1.05 : 1.38);
+    const wScale = layer === 0 ? 0.82 : (layer === 1 ? 0.58 : 0.32);
+    const curlScale = layer === 0 ? 0.72 : (layer === 1 ? 1.00 : 1.28);
 
     let segs = 7, len = 0.10, baseW = 0.0042, flexMax = 0.45, curlAmp = 0.0030, curlFreq = 6.8;
     if (style === 'cropped-curls') {
@@ -662,27 +712,31 @@ function buildScalpGroom(ref, style, seed) {
       curlFreq = 4.6 * freqJitter;
     }
 
-    // Flush-seated tapered hairline roots (eliminates jagged comb-teeth spikes!) + sleek flat camber (zero noodle ridge!).
-    const nearHairline = rz > ref.midZ + 0.024 && ry < ref.crownY - 0.026;
-    const rootLift = nearHairline ? -0.0010 : (isUnderCoat ? 0.0004 : (isFineTop ? 0.0018 : 0.0010));
+    // Flush-seated tapered hairline roots + strictly scalp-tangent initial growth (ZERO radial temple horns!).
+    const nearHairline = (rz > ref.midZ + 0.020 && ry < ref.crownY - 0.024) || isTempleZone;
+    const rootLift = nearHairline ? -0.0004 : (isUnderCoat ? 0.0004 : (isFineTop ? 0.0014 : 0.0008));
     const root = add3(point, normal, rootLift);
-    const archRatio = isUnderCoat ? 0.10 : (isFineTop ? 0.08 : 0.12);
-    // Taper front-hairline roots to fine points so blunt rectangular bases never stab down onto the forehead!
-    const rootW = nearHairline ? baseW * 0.24 : baseW * 0.88;
+    const archRatio = isUnderCoat ? 0.09 : (isFineTop ? 0.07 : 0.11);
+    const rootW = nearHairline ? baseW * 0.32 : baseW * 0.84;
     const pts = [root], widths = [rootW], arches = [rootW * archRatio];
-    let cur = add3(point, normal, rootLift + (nearHairline ? 0.0010 : (isUnderCoat ? 0.0014 : (isFineTop ? 0.0024 : 0.0018))));
-    // Smooth part-line emergence & backward framing sweep past temples/ears so NO strands dangle in front of cheeks!
+    let cur = add3(point, normal, rootLift + (nearHairline ? 0.0008 : (isUnderCoat ? 0.0012 : (isFineTop ? 0.0020 : 0.0015))));
+    // Smooth part-line emergence & backward framing sweep past temples/ears projected TANGENT to the curved skull.
     const distFromPart = Math.abs(rx - partX);
     const partSpread = Math.min(1, distFromPart / 0.028);
-    const frontFacePush = rz > ref.midZ + 0.008 ? 0.24 : 0.0;
-    let sweepSide = [sideSign * (0.16 + 0.52 * partSpread), (isUnderCoat ? 0.10 : (isFineTop ? 0.28 : 0.22)) * (1 - partSpread) - 0.04, -0.54 - frontFacePush];
-    if (style === 'cropped-curls') {
+    const frontFacePush = rz > ref.midZ + 0.008 ? 0.32 : 0.0;
+    let sweepSide = [sideSign * (0.14 + 0.42 * partSpread), (isUnderCoat ? 0.06 : (isFineTop ? 0.18 : 0.14)) * (1 - partSpread) - 0.10, -0.62 - frontFacePush];
+    if (isPulledBack) {
+      const toTie0 = sub3(style === 'nape-chignon' ? bunPt : gatherPt, cur);
+      sweepSide = norm3([toTie0[0] * 0.45, toTie0[1] - 0.04, Math.min(-0.55, toTie0[2])]);
+    } else if (style === 'cropped-curls') {
       const swirlAngle = Math.atan2(rx, rz - (ref.midZ - 0.035)) + 0.65;
-      sweepSide = [Math.sin(swirlAngle) * 0.54, 0.10 - 0.22 * partSpread, Math.min(-0.18, Math.cos(swirlAngle) * 0.50 - 0.24)];
-    } else if (style === 'indigenous-long' && rz > ref.midZ + 0.038 && Math.abs(rx) < 0.045) {
-      sweepSide = [sideSign * (0.28 + 0.50 * partSpread), -0.38, -0.18];
+      sweepSide = [Math.sin(swirlAngle) * 0.48, 0.06 - 0.24 * partSpread, Math.min(-0.26, Math.cos(swirlAngle) * 0.46 - 0.26)];
+    } else if (style === 'indigenous-long' && rz > ref.midZ + 0.038 && ax < 0.045) {
+      sweepSide = [sideSign * (0.24 + 0.44 * partSpread), -0.44, -0.26];
     }
-    let dir = norm3(add3(normal, sweepSide, isUnderCoat ? 1.25 : 1.05));
+    // Strictly project initial direction onto the local scalp tangent plane! Temples & pulled-back styles use minimal loft (0.03..0.05).
+    const normalLoft = (isPulledBack || isTempleZone) ? 0.035 : (isUnderCoat ? 0.06 : (isFineTop ? 0.13 : 0.10));
+    let dir = projectTangent(sweepSide, normal, normalLoft);
 
     // Non-uniform station spacing: short 6mm-12mm root-crest steps over the curved skull, lengthening along the free hang!
     let prevU = 0;
@@ -694,186 +748,127 @@ function buildScalpGroom(ref, style, seed) {
       if (style === 'mariner-queue') {
         const toTie = sub3(gatherPt, cur);
         const dist = Math.hypot(...toTie);
-        // Hold front-temple strands flush over the temples on the first ~22% of length before sweeping sleekly back into the queue
-        const isFrontTemple = rz > ref.midZ + 0.020 && Math.abs(rx) > 0.036;
-        const pullW = isFrontTemple && u < 0.24 ? (0.18 + u * 1.2) : (0.86 * u + 0.34);
+        const pullW = 0.85 * u + 0.42;
         if (dist > 0.012) dir = norm3(add3(dir, norm3(toTie), pullW));
         else { cur = add3(gatherPt, [(rand() - 0.5) * 0.006, -u * 0.010, -0.005]); }
       } else if (style === 'nape-chignon' || style === 'crown-braids') {
         const target = style === 'nape-chignon' ? bunPt : [sideSign * 0.054 * (1 - u * 0.65), ref.crownY - 0.075 - u * 0.055, ref.occZ - 0.012];
         const toTarget = sub3(target, cur);
-        if (Math.hypot(...toTarget) > 0.012) dir = norm3(add3(dir, norm3(toTarget), 0.84 * u + 0.32));
+        if (Math.hypot(...toTarget) > 0.012) dir = norm3(add3(dir, norm3(toTarget), 0.84 * u + 0.38));
       } else {
         // Cohesive gravity drape sweeping gently back past cheekbones & ears onto shoulders
-        const grav = style === 'cropped-curls' ? 0.56 : 1.44;
-        const horizDamp = Math.max(0.32, 1 - u * 0.64);
-        const backSweep = rz > ref.midZ + 0.008 ? 0.28 * (1 - u * 0.65) : 0.06;
+        const grav = style === 'cropped-curls' ? 0.60 : 1.48;
+        const horizDamp = Math.max(0.30, 1 - u * 0.66);
+        const backSweep = rz > ref.midZ + 0.008 ? 0.30 * (1 - u * 0.65) : 0.08;
         dir = norm3([
-          dir[0] * horizDamp + sideSign * (isUnderCoat ? 0.05 : 0.08) * (1 - u),
+          dir[0] * horizDamp + sideSign * (isUnderCoat ? 0.04 : 0.06) * (1 - u),
           dir[1] - grav * (0.24 + 1.08 * u),
           dir[2] * horizDamp - backSweep,
         ]);
       }
-      const waveA = Math.sin(u * curlFreq + phase * 6.283) * curlAmp * Math.min(1, u * 2.0);
-      const waveB = Math.cos(u * curlFreq * 0.85 + phase * 6.283) * curlAmp * 0.55 * Math.min(1, u * 2.0);
+      const waveDamp = isPulledBack ? 0.45 : (isTempleZone ? 0.55 : 1.0);
+      const waveA = Math.sin(u * curlFreq + phase * 6.283) * curlAmp * waveDamp * Math.min(1, u * 2.0);
+      const waveB = Math.cos(u * curlFreq * 0.85 + phase * 6.283) * curlAmp * 0.50 * waveDamp * Math.min(1, u * 2.0);
       const sideVec = norm3(cross3(dir, [0, 1, 0.1]));
       const outVec = norm3(cross3(sideVec, dir));
       let next = add3(cur, dir, ds);
       next = add3(add3(next, sideVec, waveA), outVec, waveB);
-      const hugClearance = isUnderCoat ? (0.0024 + u * 0.0014) : (isFineTop ? (0.0058 + u * 0.0036) : (0.0044 + u * 0.0026));
-      next = ref.repel(next, hugClearance);
+      const hugMin = isUnderCoat ? (0.0018 + u * 0.0012) : (isFineTop ? (0.0040 + u * 0.0024) : (0.0030 + u * 0.0018));
+      // Enforce an explicit upper clearance envelope on pulled-back wraps & all proximal temple/crown stations so hair
+      // hugs the temporal bone cleanly (<= 4.5 mm on temples) instead of ever projecting laterally into devil horns!
+      const shouldHug = (isPulledBack && u < 0.72 && cur[2] > ref.occZ - 0.006)
+        || (isTempleZone && u < 0.55)
+        || (style === 'cropped-curls' && u < 0.65)
+        || (u < 0.32);
+      if (shouldHug) {
+        const hugMax = isPulledBack
+          ? (0.0028 + u * 0.0032 + (isFineTop ? 0.0016 : 0))
+          : (isTempleZone ? (0.0032 + u * 0.0042 + (isFineTop ? 0.0016 : 0)) : (0.0048 + u * 0.0055 + (isFineTop ? 0.0022 : 0)));
+        next = ref.hug(next, hugMin, hugMax);
+      } else {
+        next = ref.repel(next, hugMin);
+      }
       dir = norm3(sub3(next, cur));
       cur = next;
       pts.push(cur);
-      // Natural sculpted lock taper: fine roots ramping up on hairline locks and tapering gracefully to delicate wisps!
       const minTaper = isUnderCoat ? 0.18 : (isFineTop ? 0.08 : 0.12);
-      const rootRamp = nearHairline ? Math.min(1, 0.35 + k * 0.38) : 1.0;
+      const rootRamp = nearHairline ? Math.min(1, 0.42 + k * 0.34) : 1.0;
       const taper = Math.max(minTaper, 1 - (u ** 1.45) * (1 - minTaper)) * rootRamp;
       widths.push(baseW * taper);
       arches.push(baseW * taper * archRatio);
     }
-    // Tag Layer 2 outer flyaways (tone in [0.88, 0.98]) so hairContinuumCoverage gives them airy individual fibers
-    // while keeping Layer 0/1 main locks (tone in [0.22, 0.82]) cohesive & zero-static!
     if (isFineTop) {
-      appendFlatStrand(mesh, pts, widths, skinFn, flexMax, phase, 0.88 + rand() * 0.10, lockSeed, normal);
+      appendFlatStrand(mesh, pts, widths, skinFn, flexMax, phase, Math.max(0.88, tone), lockSeed, normal);
     } else {
-      appendStrand(mesh, pts, widths, arches, skinFn, flexMax, phase, Math.min(0.82, tone), lockSeed, normal);
+      appendStrand(mesh, pts, widths, arches, skinFn, flexMax, phase, Math.min(0.82, Math.max(0.24, tone)), lockSeed, normal);
     }
   }
 
-  // Delicate feathered anterior hairline baby-hairs (1.2-2.2 cm) sweeping sleekly UP & BACK into the main locks
-  // so the hairline softens smoothly with ZERO long stray loops crossing the forehead!
+  // Delicate feathered anterior hairline & temple baby-hairs (1.2-2.2 cm) projected strictly tangent to the scalp
+  // and clamped flush within 0.8..2.6 mm clearance so the entire hairline & temples blend smoothly with ZERO spikes!
   if (!tonsure) {
     const centerAnchor = [0, ref.crownY - 0.088, ref.midZ - 0.004];
-    for (let f = 0; f < 160; f++) {
-      const u = (f / 159) * 2 - 1;
-      const xTarget = u * 0.058 + (rand() - 0.5) * 0.004;
+    for (let f = 0; f < 180; f++) {
+      const u = (f / 179) * 2 - 1;
+      const xTarget = u * 0.060 + (rand() - 0.5) * 0.004;
       const ax = Math.abs(xTarget);
       const widowDip = 0.004 * Math.exp(-((xTarget / 0.018) ** 2));
       const templeRecede = 0.006 * Math.exp(-(((ax - 0.044) / 0.018) ** 2));
-      const yTarget = (ref.crownY - 0.044) - widowDip + templeRecede + rand() * 0.012;
-      const zTarget = ref.foreZ - ax * 0.30;
+      const yTarget = (ref.crownY - 0.045) - widowDip + templeRecede + rand() * 0.012;
+      const zTarget = ref.foreZ - ax * 0.32;
       const rayDir = norm3([xTarget, yTarget - centerAnchor[1], zTarget - centerAnchor[2]]);
       const hit = ref.raycast(centerAnchor, rayDir, 0.04, 0.18);
-      if (!hit || hit.point[1] < ref.crownY - 0.052) continue;
+      if (!hit || hit.point[1] < ref.crownY - 0.056) continue;
       const sgn = xTarget >= partX ? 1 : -1;
       const segs = 4;
       const wLen = 0.014 + rand() * 0.012;
-      const bW = 0.00075 + rand() * 0.00045;
-      const pts = [add3(hit.point, hit.normal, -0.0008)];
+      const bW = 0.00070 + rand() * 0.00040;
+      const pts = [add3(hit.point, hit.normal, -0.0004)];
       const widths = [bW * 0.25];
-      let cur = add3(hit.point, hit.normal, 0.0006);
-      // Sweep cleanly upward and back into the scalp hair (never draping down onto the forehead!)
-      let dir = norm3(add3(hit.normal, [sgn * (0.26 + Math.min(0.40, Math.abs(xTarget - partX) * 12)), 0.48, -0.92], 1.45));
+      let cur = add3(hit.point, hit.normal, 0.0005);
+      let dir = projectTangent([sgn * (0.22 + Math.min(0.32, Math.abs(xTarget - partX) * 8)), 0.34, -0.92], hit.normal, 0.03);
       for (let k = 1; k <= segs; k++) {
         const uu = k / segs;
-        dir = norm3([dir[0] * 0.85 + sgn * 0.12, dir[1] * 0.72 + 0.10, dir[2] * 0.86 - 0.25]);
-        const next = ref.repel(add3(cur, dir, wLen / segs), 0.0014 + uu * 0.0012);
+        dir = norm3([dir[0] * 0.84 + sgn * 0.10, dir[1] * 0.72 + 0.06, dir[2] * 0.86 - 0.26]);
+        const next = ref.hug(add3(cur, dir, wLen / segs), 0.0010 + uu * 0.0008, 0.0024 + uu * 0.0014);
         dir = norm3(sub3(next, cur));
         cur = next;
         pts.push(cur);
         widths.push(bW * Math.max(0.08, 1 - (uu ** 1.3) * 0.92));
       }
-      appendFlatStrand(mesh, pts, widths, skinFn, 0.16, rand(), 0.88 + rand() * 0.10, rand(), hit.normal);
+      appendFlatStrand(mesh, pts, widths, skinFn, 0.14, rand(), 0.88 + rand() * 0.10, rand(), hit.normal);
     }
   }
 
-  // Dense overlapping crown-part & anterior hairline root-cover locks arching cleanly across the part seam so ZERO
-  // pink bald V-triangle EVER appears at the forehead parting on parted-waves, parted-locks, or braids!
+  // Dense overlapping crown-part & anterior hairline root-cover locks hugging the cranial arch cleanly.
   if (!tonsure) {
     const centerAnchor = [0, ref.crownY - 0.088, ref.midZ - 0.004];
     for (let p = 0; p < 240; p++) {
       const zFrac = p / 239;
       const zTarget = (ref.foreZ + 0.002) * (1 - zFrac) + (ref.occZ + 0.015) * zFrac;
-      // Follow actual cranial arch height from front hairline (crownY - 0.048) over apex (crownY) to occiput!
       const yTarget = ref.crownY - 0.048 * ((1 - Math.sin(zFrac * Math.PI)) ** 1.2) + 0.006;
       const sgn = (p % 2 === 0) ? 1 : -1;
-      // Start slightly ACROSS the part centerline so opposing locks gently cross & seal the forehead parting!
       const xOff = partX - sgn * (0.0015 + rand() * 0.0045) + (rand() - 0.5) * 0.005;
       const rayDir = norm3([xOff, yTarget - centerAnchor[1], zTarget - centerAnchor[2]]);
       const hit = ref.raycast(centerAnchor, rayDir, 0.04, 0.18);
       if (!hit || hit.point[1] < ref.crownY - 0.056) continue;
-      const segs = 6, pLen = style === 'cropped-curls' ? 0.046 : 0.095, bW = 0.0032 + rand() * 0.0009;
-      const pts = [add3(hit.point, hit.normal, -0.0006)];
-      const widths = [bW * 0.42], arches = [bW * 0.10];
-      let cur = add3(hit.point, hit.normal, 0.0018);
-      let dir = norm3([sgn * (0.36 + rand() * 0.16), 0.18 + rand() * 0.08, -0.60 + (rand() - 0.5) * 0.12]);
+      const segs = 6, pLen = style === 'cropped-curls' ? 0.046 : 0.095, bW = 0.0030 + rand() * 0.0008;
+      const pts = [add3(hit.point, hit.normal, -0.0004)];
+      const widths = [bW * 0.38], arches = [bW * 0.09];
+      let cur = add3(hit.point, hit.normal, 0.0014);
+      let dir = projectTangent([sgn * (0.34 + rand() * 0.14), 0.12 + rand() * 0.06, -0.68 + (rand() - 0.5) * 0.12], hit.normal, 0.05);
       for (let k = 1; k <= segs; k++) {
         const u = k / segs;
-        dir = norm3([dir[0] * 0.84 + sgn * 0.16, dir[1] - 0.54 * u, dir[2] * 0.82 - 0.12]);
-        const next = ref.repel(add3(cur, dir, pLen / segs), 0.0024 + u * 0.0018);
+        dir = norm3([dir[0] * 0.84 + sgn * 0.14, dir[1] - 0.50 * u, dir[2] * 0.82 - 0.14]);
+        const stepP = add3(cur, dir, pLen / segs);
+        const next = u < 0.55 ? ref.hug(stepP, 0.0018 + u * 0.0014, 0.0042 + u * 0.0032) : ref.repel(stepP, 0.0022 + u * 0.0014);
         dir = norm3(sub3(next, cur));
         cur = next;
         pts.push(cur);
         const w = bW * Math.max(0.10, 1 - u * 0.88);
-        widths.push(w); arches.push(w * 0.10);
+        widths.push(w); arches.push(w * 0.09);
       }
-      appendStrand(mesh, pts, widths, arches, skinFn, 0.26, rand(), 0.34 + rand() * 0.42, rand(), hit.normal);
-    }
-  }
-
-  // Fine shingled temple & sideburn locks so light gaps never flash at the temples between locks (incl. mariner-queue!).
-  {
-    const centerAnchor = [0, ref.crownY - 0.095, ref.midZ - 0.004];
-    for (const sgn of [-1, 1]) {
-      for (let t = 0; t < 64; t++) {
-        const f = t / 63;
-        const yTarget = (ref.crownY - 0.036) * (1 - f) + (ref.earY - 0.006) * f + (rand() - 0.5) * 0.006;
-        const zFwd = style === 'mariner-queue' ? 0.088 : 0.052;
-        const zTarget = (ref.midZ + zFwd) * (1 - f * 0.52) + (ref.earZ + 0.024) * (f * 0.52) + (rand() - 0.5) * 0.008;
-        const xSpread = style === 'mariner-queue' ? (0.050 + f * 0.022) : (0.072 + rand() * 0.012);
-        const rayDir = norm3([sgn * xSpread, yTarget - centerAnchor[1], zTarget - centerAnchor[2]]);
-        const hit = ref.raycast(centerAnchor, rayDir, 0.04, 0.18);
-        if (!hit) continue;
-        const [hx, hy, hz] = hit.point;
-        const earDy = (hy - ref.earY) / 0.034, earDz = (hz - ref.earZ) / 0.026;
-        if (Math.abs(hx) > 0.052 && earDy * earDy + earDz * earDz < 1.0) continue;
-        const segs = 4, tLen = (style === 'cropped-curls' || tonsure) ? (0.034 + rand() * 0.014) : (0.056 + rand() * 0.024);
-        const bW = 0.0038 + rand() * 0.0008;
-        const pts = [add3(hit.point, hit.normal, -0.0005)];
-        const widths = [bW * 0.95], arches = [bW * 0.30];
-        let cur = add3(hit.point, hit.normal, 0.0014);
-        let dir = norm3(add3(hit.normal, [sgn * 0.10, -0.52 - f * 0.25, -0.68], 1.15));
-        for (let k = 1; k <= segs; k++) {
-          const u = k / segs;
-          dir = norm3([dir[0] * 0.80, dir[1] - 0.42 * u, dir[2] * 0.82 - 0.14]);
-          const next = ref.repel(add3(cur, dir, tLen / segs), 0.0022 + u * 0.0014);
-          dir = norm3(sub3(next, cur));
-          cur = next;
-          pts.push(cur);
-          const w = bW * Math.max(0.14, 1 - u * 0.84);
-          widths.push(w); arches.push(w * 0.30);
-        }
-        appendStrand(mesh, pts, widths, arches, skinFn, 0.18, rand(), 0.34 + rand() * 0.44, rand(), hit.normal);
-      }
-      // Extra full anterior-temple volume sweep on mariner-queue so pulled-back queue covers front temples cleanly
-      if (style === 'mariner-queue') {
-        for (let q = 0; q < 36; q++) {
-          const f = q / 35;
-          const yTarget = ref.crownY - 0.042 - f * 0.048 + (rand() - 0.5) * 0.005;
-          const xTarget = sgn * (0.043 + f * 0.014 + (rand() - 0.5) * 0.004);
-          const zTarget = ref.foreZ + 0.010 - f * 0.014;
-          const rayDir = norm3([xTarget, yTarget - centerAnchor[1], zTarget - centerAnchor[2]]);
-          const hit = ref.raycast(centerAnchor, rayDir, 0.04, 0.18);
-          if (!hit) continue;
-          const segs = 5, qLen = 0.068 + rand() * 0.020, bW = 0.0046 + rand() * 0.0008;
-          const pts = [add3(hit.point, hit.normal, 0.0004)];
-          const widths = [bW * 0.65], arches = [bW * 0.14];
-          let cur = add3(hit.point, hit.normal, 0.0022);
-          let dir = norm3(add3(hit.normal, [sgn * 0.22, -0.18 - f * 0.15, -0.35], 1.15));
-          for (let k = 1; k <= segs; k++) {
-            const u = k / segs;
-            dir = norm3([dir[0] * 0.85, dir[1] - 0.16 * u, dir[2] * 0.80 - 0.45 * u]);
-            const next = ref.repel(add3(cur, dir, qLen / segs), 0.0028 + u * 0.0014);
-            dir = norm3(sub3(next, cur));
-            cur = next;
-            pts.push(cur);
-            const w = bW * Math.max(0.16, 1 - u * 0.82);
-            widths.push(w); arches.push(w * 0.14);
-          }
-          appendStrand(mesh, pts, widths, arches, skinFn, 0.14, rand(), 0.34 + rand() * 0.42, rand(), hit.normal);
-        }
-      }
+      appendStrand(mesh, pts, widths, arches, skinFn, 0.24, rand(), 0.34 + rand() * 0.42, rand(), hit.normal);
     }
   }
 
@@ -987,130 +982,142 @@ function buildBeardGroom(ref, style, seed) {
   const mesh = createEmptyGroomMesh();
   const oralOrigin = [0, ref.lipUpperY + 0.001, ref.midZ + 0.024];
 
-  const moustacheSkin = () => [[JOINT_HEAD, JOINT_UPPER_LIP, 0, 0], [0.68, 0.32, 0, 0], JOINT_HEAD];
+  const moustacheSkin = (p) => {
+    const lipW = Math.max(0.28, Math.min(0.75, 1.0 - Math.abs(p[0]) / 0.038));
+    return [[JOINT_UPPER_LIP, JOINT_HEAD, 0, 0], [lipW, 1.0 - lipW, 0, 0], JOINT_HEAD];
+  };
   const beardSkin = (p, u) => {
-    const neckShare = style === 'sea-beard' && u > 0.65 ? Math.min(0.22, (u - 0.65) * 0.55) : 0;
-    return [[JOINT_JAW, JOINT_HEAD, JOINT_NECK, 0], [0.72 - neckShare * 0.5, 0.28 - neckShare * 0.5, neckShare, 0], JOINT_JAW];
+    // Upper cheek follicles follow cranial zygomatic skin (HEAD) while mandible & chin follow JAW cleanly!
+    const cheekBlend = Math.max(0, Math.min(1, (p[1] - (ref.chinY + 0.044)) / 0.045)) * Math.max(0, Math.min(1, (Math.abs(p[0]) - 0.025) / 0.030));
+    const neckShare = style === 'sea-beard' && u > 0.65 ? Math.min(0.20, (u - 0.65) * 0.50) : 0;
+    const jawW = Math.max(0.22, 0.86 * (1 - cheekBlend * 0.72) - neckShare * 0.5);
+    const headW = Math.max(0.10, 1.0 - jawW - neckShare);
+    return [[JOINT_JAW, JOINT_HEAD, JOINT_NECK, 0], [jawW, headW, neckShare, 0], JOINT_JAW];
   };
 
-  // 1. Moustache locks: rooted squarely on the cutaneous upper lip / philtrum (strictly ABOVE the mouth slit and BELOW
-  //    the nostrils), sweeping outward laterally toward the mouth corners so the lower lip & mouth line stay crisp.
-  const mCount = style === 'moustache' ? 230 : 190;
+  // 1. Moustache locks: fine dense skin-hugging cutaneous upper-lip strands (zero blunt wide ribbons or lip clipping!).
+  const mCount = style === 'moustache' ? 290 : 250;
   for (let i = 0; i < mCount; i++) {
-    const uX = ((i + 0.5) / mCount) * 2 - 1 + (rand() - 0.5) * 0.07;
+    const uX = ((i + 0.5) / mCount) * 2 - 1 + (rand() - 0.5) * 0.06;
     const absU = Math.abs(uX);
-    const x = uX * 0.028;
-    // Arch gently from mid-philtrum down toward the outer mouth corners, staying strictly above the mouth slit!
-    const yTarget = ref.lipUpperY + 0.002 + (rand() - 0.45) * 0.0065 - (absU ** 1.4) * 0.0065;
+    const x = uX * 0.029;
+    const yTarget = ref.lipUpperY + 0.002 + (rand() - 0.45) * 0.0068 - (absU ** 1.35) * 0.0068;
     const zSpan = Math.max(0.04, ref.lipZ - oralOrigin[2]);
     const dirRay = norm3([x, yTarget - oralOrigin[1], zSpan]);
     const hit = ref.raycast(oralOrigin, dirRay, 0.02, 0.16);
     if (!hit) continue;
-    // Hard anatomical guard: never root below the mouth slit or on the underside of the nose tip!
-    const minHitY = ref.mouthY + 0.0030 - absU * 0.0035;
-    if (hit.point[1] < minHitY || hit.point[1] > ref.noseY - 0.009 || hit.point[2] < ref.lipZ - 0.028) continue;
+    const minHitY = ref.mouthY + 0.0032 - absU * 0.0034;
+    if (hit.point[1] < minHitY || hit.point[1] > ref.noseY - 0.0085 || hit.point[2] < ref.lipZ - 0.028) continue;
     const sgn = x >= 0 ? 1 : -1;
-    const segs = 6;
-    const len = (style === 'sea-beard' ? 0.019 : 0.015) + absU * 0.011 + rand() * 0.005;
-    const baseW = 0.0013 + rand() * 0.0005;
-    const root = add3(hit.point, hit.normal, -0.0014);
-    const pts = [root], widths = [baseW * 0.82];
-    let cur = [...hit.point];
-    // Sweep outward laterally along the upper lip rather than straight down over the lower lip!
-    let dir = norm3([sgn * (0.64 + absU * 0.42), -0.34 - absU * 0.24, 0.28 - absU * 0.32]);
+    const segs = 5;
+    const len = (style === 'sea-beard' ? 0.017 : 0.014) + absU * 0.009 + rand() * 0.004;
+    const baseW = 0.00090 + rand() * 0.00038;
+    const root = add3(hit.point, hit.normal, -0.0003);
+    const pts = [root], widths = [baseW * 0.48];
+    let cur = add3(hit.point, hit.normal, 0.0005);
+    let dir = projectTangent([sgn * (0.68 + absU * 0.36), -0.44 - absU * 0.22, 0.14 - absU * 0.28], hit.normal, 0.10);
     for (let k = 1; k <= segs; k++) {
       const u = k / segs;
-      const tipLift = style === 'iberian-barba' && u > 0.55 ? 0.22 : (style === 'moustache' && u > 0.60 ? 0.16 : 0);
-      dir = norm3([dir[0] + sgn * 0.24 * u, dir[1] - 0.16 + tipLift, dir[2] - 0.16]);
-      let next = add3(cur, dir, len / segs);
-      next = ref.repel(next, 0.0015);
+      const tipLift = style === 'iberian-barba' && u > 0.55 ? 0.18 : (style === 'moustache' && u > 0.60 ? 0.14 : 0);
+      dir = norm3([dir[0] + sgn * 0.22 * u, dir[1] - 0.16 + tipLift, dir[2] - 0.14]);
+      const next = ref.hug(add3(cur, dir, len / segs), 0.0009, 0.0030 + u * 0.0035);
+      dir = norm3(sub3(next, cur));
       cur = next;
       pts.push(cur);
       widths.push(baseW * Math.max(0.10, 1 - (u ** 1.35) * 0.90));
     }
-    appendFlatStrand(mesh, pts, widths, moustacheSkin, style === 'sea-beard' ? 0.24 : 0.14, rand(), 0.35 + rand() * 0.55, rand(), hit.normal);
+    const mWisp = rand() < 0.28;
+    appendFlatStrand(mesh, pts, widths, moustacheSkin, style === 'sea-beard' ? 0.18 : 0.10, rand(), mWisp ? (0.88 + rand() * 0.08) : (0.34 + rand() * 0.44), rand(), hit.normal);
   }
 
   if (style === 'moustache') return mesh;
 
-  // 2. Chin, soul-patch, and jawline/cheek beard strands — rooted squarely on the FRONT of the chin and jawline
-  //    (never on the throat behind the chin!).
+  // 2. Chin, soul-patch, and jawline/cheek beard strands: fine tapered hairs conforming tightly around the mandible
+  //    with smooth upper-cheek length/density feathering (zero sparse dark blotches or wide ribbon islands!).
   const jawOrigin = [0, ref.chinFrontY + 0.010, ref.midZ + 0.012];
-  const emitBeardStrand = (hit, absT, isSoulPatch = false) => {
+  const emitBeardStrand = (hit, absT, isSoulPatch = false, borderFade = 1.0) => {
     const phase = rand();
-    const isChinCenter = absT < 0.42;
-    const isWisp = rand() < 0.38;
-    const segs = isSoulPatch ? 4 : (style === 'sea-beard' ? 8 : 6);
-    const len = isSoulPatch
-      ? (0.014 + rand() * 0.008)
+    const isChinCenter = absT < 0.44;
+    const isWisp = rand() < 0.34;
+    const segs = isSoulPatch ? 4 : (style === 'sea-beard' ? 7 : 5);
+    const lenBase = isSoulPatch
+      ? (0.011 + rand() * 0.006)
       : style === 'sea-beard'
-        ? (isChinCenter ? 0.056 + rand() * 0.026 : 0.044 + rand() * 0.024)
-        : (isChinCenter ? 0.040 + rand() * 0.020 : 0.020 + rand() * 0.014);
-    const baseW = ((isSoulPatch ? 0.0016 : (style === 'sea-beard' ? 0.0032 : 0.0022)) + rand() * 0.0008) * (isWisp ? 0.62 : 1.0);
-    const root = add3(hit.point, hit.normal, -0.0014);
-    const pts = [root], widths = [baseW * 0.90], arches = [baseW * 0.14];
-    let cur = [...hit.point];
-    // Grow forward-down along the natural full 1550 chin & jaw silhouette without pinching into a narrow tassel.
-    let dir = norm3(add3(hit.normal, [0, -0.82, 0.24], 1.05));
+        ? (isChinCenter ? 0.052 + rand() * 0.022 : 0.036 + rand() * 0.018)
+        : (isChinCenter ? 0.032 + rand() * 0.014 : 0.013 + rand() * 0.009);
+    const len = lenBase * (0.45 + 0.55 * borderFade);
+    const baseW = ((isSoulPatch ? 0.00105 : (style === 'sea-beard' ? 0.00185 : 0.00135)) + rand() * 0.00042) * (isWisp ? 0.65 : 1.0) * (0.68 + 0.32 * borderFade);
+    const root = add3(hit.point, hit.normal, -0.0003);
+    const pts = [root], widths = [baseW * 0.42], arches = [baseW * 0.10];
+    let cur = add3(hit.point, hit.normal, 0.0005);
+    // Tangent-projected downward mandibular growth (cheek hairs hug the jaw instead of sticking outward like thorns!)
+    const sgnB = hit.point[0] >= 0 ? 1 : -1;
+    let dir = projectTangent([-sgnB * 0.14 * absT, -0.92, 0.10 - 0.18 * absT], hit.normal, isChinCenter ? 0.16 : 0.08);
     for (let k = 1; k <= segs; k++) {
       const u = k / segs;
-      const pointPull = style === 'iberian-barba' ? -cur[0] * 1.9 * u : -cur[0] * 0.12 * u;
-      const waveX = Math.sin(u * 8.5 + phase * 6.283) * (style === 'sea-beard' ? 0.0030 : 0.0015) * u;
-      const waveZ = Math.cos(u * 7.2 + phase * 6.283) * (style === 'sea-beard' ? 0.0024 : 0.0011) * u;
-      dir = norm3([dir[0] * 0.80 + pointPull, dir[1] - 0.44, dir[2] * 0.78 + 0.06]);
+      const pointPull = style === 'iberian-barba' ? -cur[0] * 1.45 * u : -cur[0] * 0.12 * u;
+      const waveX = Math.sin(u * 8.5 + phase * 6.283) * (style === 'sea-beard' ? 0.0024 : 0.0010) * u;
+      const waveZ = Math.cos(u * 7.2 + phase * 6.283) * (style === 'sea-beard' ? 0.0018 : 0.0008) * u;
+      dir = norm3([dir[0] * 0.78 + pointPull, dir[1] - 0.48, dir[2] * 0.78 + 0.04]);
       let next = add3(cur, dir, len / segs);
       next[0] += waveX; next[2] += waveZ;
-      next = ref.repel(next, 0.0018);
+      if (!isChinCenter || u < 0.45) {
+        const maxC = isChinCenter ? (0.0042 + u * 0.012) : (0.0028 + u * (style === 'sea-beard' ? 0.010 : 0.0042));
+        next = ref.hug(next, 0.0010, maxC);
+      } else {
+        next = ref.repel(next, 0.0014);
+      }
+      dir = norm3(sub3(next, cur));
       cur = next;
       pts.push(cur);
-      const w = baseW * Math.max(0.12, 1 - (u ** 1.40) * 0.88);
-      widths.push(w); arches.push(w * 0.14);
+      const w = baseW * Math.max(0.10, 1 - (u ** 1.40) * 0.90);
+      widths.push(w); arches.push(w * 0.10);
     }
-    if (isWisp || isSoulPatch) {
-      appendFlatStrand(mesh, pts, widths, beardSkin, isSoulPatch ? 0.12 : (style === 'sea-beard' ? 0.48 : 0.30), phase, 0.30 + rand() * 0.60, rand(), hit.normal);
+    const bTone = isWisp ? (0.88 + rand() * 0.08) : (0.32 + rand() * 0.48);
+    if (isWisp || isSoulPatch || !isChinCenter) {
+      appendFlatStrand(mesh, pts, widths, beardSkin, isSoulPatch ? 0.10 : (style === 'sea-beard' ? 0.36 : 0.22), phase, bTone, rand(), hit.normal);
     } else {
-      appendStrand(mesh, pts, widths, arches, beardSkin, style === 'sea-beard' ? 0.48 : 0.30, phase, 0.30 + rand() * 0.60, rand(), hit.normal);
+      appendStrand(mesh, pts, widths, arches, beardSkin, style === 'sea-beard' ? 0.36 : 0.22, phase, bTone, rand(), hit.normal);
     }
   };
 
   // 2a. Dense front-chin & soul-patch coverage directly on the pogonion & chin curve.
-  const chinCount = style === 'sea-beard' ? 160 : 140;
+  const chinCount = style === 'sea-beard' ? 250 : 220;
   for (let i = 0; i < chinCount; i++) {
-    const uX = ((i + 0.5) / chinCount) * 2 - 1 + (rand() - 0.5) * 0.08;
+    const uX = ((i + 0.5) / chinCount) * 2 - 1 + (rand() - 0.5) * 0.07;
     const x = uX * 0.032;
-    const isSoul = Math.abs(x) < 0.011 && rand() < 0.24;
+    const isSoul = Math.abs(x) < 0.011 && rand() < 0.22;
     const yTarget = isSoul
-      ? (ref.mouthY - 0.015 + rand() * 0.007)
-      : (ref.chinY + 0.006 + rand() * (ref.mouthY - 0.020 - (ref.chinY + 0.006)));
+      ? (ref.mouthY - 0.014 + rand() * 0.006)
+      : (ref.chinY + 0.005 + rand() * (ref.mouthY - 0.019 - (ref.chinY + 0.005)));
     const zSpan = Math.max(0.05, ref.chinZ - jawOrigin[2]);
     const dirRay = norm3([x, yTarget - jawOrigin[1], zSpan]);
     const hit = ref.raycast(jawOrigin, dirRay, 0.02, 0.16);
     if (!hit) continue;
-    // Strict front-chin guard: reject throat/neck hits behind the chin!
     if (hit.point[1] < ref.chinY + 0.001 || hit.point[2] < ref.chinZ - 0.026) continue;
-    emitBeardStrand(hit, Math.abs(uX) * 0.35, isSoul);
+    emitBeardStrand(hit, Math.abs(uX) * 0.35, isSoul, 1.0);
   }
 
-  // 2b. Jawline and lower-cheek beard strands sweeping from chin around both mandibles toward the sideburns.
-  const bCount = style === 'sea-beard' ? 420 : 250;
+  // 2b. Dense feathered jawline & lower-cheek beard strands merging cleanly toward the sideburns.
+  const bCount = style === 'sea-beard' ? 620 : 390;
   for (let i = 0; i < bCount; i++) {
-    const uA = ((i + 0.5) / bCount) * 2 - 1 + (rand() - 0.5) * 0.06;
-    const maxAngle = style === 'sea-beard' ? 1.32 : 0.94;
+    const uA = ((i + 0.5) / bCount) * 2 - 1 + (rand() - 0.5) * 0.05;
+    const maxAngle = style === 'sea-beard' ? 1.30 : 0.88;
     const theta = uA * maxAngle;
     const absT = Math.abs(theta);
-    const cheekH = style === 'sea-beard' ? 0.056 : 0.030;
-    const yTarget = ref.chinY + 0.008 + rand() * (0.028 + absT * cheekH);
-    // Keep lower lip vermilion & mouth slit clean!
-    if (absT < 0.38 && yTarget > ref.mouthY - 0.018) continue;
+    const cheekH = style === 'sea-beard' ? 0.052 : 0.024;
+    const vFrac = rand();
+    const yTarget = ref.chinY + 0.007 + vFrac * (0.026 + absT * cheekH);
+    if (absT < 0.40 && yTarget > ref.mouthY - 0.018) continue;
     const radEst = 0.080;
     const dirRay = norm3([Math.sin(theta) * radEst, yTarget - jawOrigin[1], Math.cos(theta) * radEst]);
     const hit = ref.raycast(jawOrigin, dirRay, 0.02, 0.16);
     if (!hit) continue;
-    if (hit.point[1] > ref.earY + 0.004 || hit.point[1] < ref.chinY + 0.001) continue;
-    // Reject throat hits behind the jaw curve!
+    if (hit.point[1] > ref.earY + 0.002 || hit.point[1] < ref.chinY + 0.001) continue;
     const minJawZ = ref.chinZ - 0.024 - Math.abs(hit.point[0]) * 1.15;
     if (hit.point[2] < minJawZ) continue;
-    emitBeardStrand(hit, absT, false);
+    const borderFade = Math.max(0.15, Math.min(1.0, (1.0 - vFrac) * 1.65));
+    emitBeardStrand(hit, absT, false, borderFade);
   }
   return mesh;
 }
@@ -1252,7 +1259,7 @@ function buildLashBrowGroom(ref, female, seed) {
       for (let k = 1; k <= segs; k++) {
         const uu = k / segs;
         let next = add3(cur, dir, len / segs);
-        next = add3(ref.repel(next, 0.0005 + uu * 0.0005), n0, 0.00015);
+        next = ref.hug(next, 0.0004 + uu * 0.0004, 0.0012 + uu * 0.0008);
         dir = norm3(sub3(next, cur));
         cur = next;
         pts.push(cur);

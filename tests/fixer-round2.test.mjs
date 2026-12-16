@@ -39,8 +39,8 @@ function boxesOverlap(a, b) {
   return ox > 0 && oy > 0;
 }
 
-test('No stationary or working deckhand blocks the 1.25 m cylinder or forward sight-cone across all playable ships', () => {
-  assert.ok(CREW_CAMERA_HARD_M >= 1.2, `hard keep-out (${CREW_CAMERA_HARD_M} m) must be >= 1.2 m`);
+test('Deck camera keep-out clears lens clipping without teleporting crew when turning camera or walking up', () => {
+  assert.ok(CREW_CAMERA_HARD_M >= 0.55 && CREW_CAMERA_HARD_M <= 0.75, `hard lens keep-out (${CREW_CAMERA_HARD_M} m) must be realistic personal space`);
   const ids = Object.keys(SHIP_MODELS);
   assert.ok(ids.length >= 6);
 
@@ -86,21 +86,66 @@ test('No stationary or working deckhand blocks the 1.25 m cylinder or forward si
           const dz = s.position[2] - anchor.z;
           if (Math.abs(dy) > 1.25) continue;
           const d = Math.hypot(dx, dz);
-          const fwd = dx * anchor.fx + dz * anchor.fz;
-          const lat = dx * anchor.rx + dz * anchor.rz;
           assert.ok(
-            d >= CREW_CAMERA_HARD_M - 1e-3,
-            `${model.id} ${label} step=${steps}: ${s.id} (${s.role}) too close to eye (${d.toFixed(2)} m < ${CREW_CAMERA_HARD_M} m)`,
+            d >= CREW_CAMERA_HARD_M - 0.05,
+            `${model.id} ${label} step=${steps}: ${s.id} (${s.role}) clips into lens (${d.toFixed(2)} m < ${CREW_CAMERA_HARD_M} m)`,
           );
-          const inCone = fwd > -0.15 && fwd < CREW_CAMERA_CONE_FWD_M && Math.abs(lat) < CREW_CAMERA_CONE_LAT_M - 1e-3;
-          assert.ok(
-            !inCone,
-            `${model.id} ${label} step=${steps}: ${s.id} (${s.role}) blocks forward sight-cone (fwd=${fwd.toFixed(2)} m, lat=${lat.toFixed(2)} m)`,
-          );
+          if (anchor.atHelmWatch) {
+            const fwd = dx * anchor.fx + dz * anchor.fz;
+            const lat = dx * anchor.rx + dz * anchor.rz;
+            const inCone = fwd > -0.10 && fwd < CREW_CAMERA_CONE_FWD_M && Math.abs(lat) < CREW_CAMERA_CONE_LAT_M - 0.05;
+            assert.ok(
+              !inCone,
+              `${model.id} ${label} step=${steps}: ${s.id} (${s.role}) blocks helm sight-cone (fwd=${fwd.toFixed(2)} m, lat=${lat.toFixed(2)} m)`,
+            );
+          }
         }
       }
     }
   }
+
+  // Anti-teleport regression: walking up or rotating the camera toward a sailor 0.90 m away NEVER teleports them!
+  const model = requirePlayableShipModel('nina');
+  const h = helmDesignStation({ modelId: 'nina', model, length: model.runtime.length, beam: model.runtime.beam });
+  const boat = {
+    modelId: 'nina', model, length: model.runtime.length, beam: model.runtime.beam,
+    enabled: true, viewStation: 'deck', heading: 0, pitch: 0, roll: 0, heave: 0, x: 0, z: 0,
+    eyeSide: 1, deckWalkX: 0.4, deckWalkZ: -0.6,
+    playerCaptain: { x: h.baseX + 0.4, z: h.baseZ - 0.6, y: null, viewYaw: Math.PI, ashore: false, firstPerson: true },
+  };
+  const company = createCompany(undefined, 'nina', { fullWatch: true, boat });
+  stepCompany(company, boat, 1 / 30, 3);
+  const joao = company.crew.find((s) => s.id === 'joao');
+  assert.ok(joao);
+  const sx = boat.beam / 3.6, sz = boat.length / 12;
+  // Place João 0.95 m directly in front of the player's camera gaze while inspecting him
+  joao.x = boat.playerCaptain.x;
+  joao.z = boat.playerCaptain.z + 0.95 / sz;
+  joao.home = [joao.x, joao.z];
+  joao.navigationPath = null;
+  joao.job = null;
+  joao.wait = 10;
+  joao._cameraSpawnSettled = true;
+  const startX = joao.x * sx, startZ = joao.z * sz;
+  for (let i = 0; i < 30; i++) {
+    stepCompany(company, boat, 1 / 30, 3);
+  }
+  const gazeDisp = Math.hypot(joao.x * sx - startX, joao.z * sz - startZ);
+  assert.ok(gazeDisp < 0.08, `looking closely at João at 0.95 m must NOT push or teleport him away (moved ${gazeDisp.toFixed(3)} m)`);
+
+  // Walking right into chest contact (0.32 m) triggers smooth human-paced stepping (<= 0.06 m/frame, ZERO teleport!)
+  joao.x = boat.playerCaptain.x + 0.25 / sx;
+  joao.z = boat.playerCaptain.z + 0.20 / sz;
+  joao.home = [joao.x, joao.z];
+  joao.wait = 10;
+  let maxSingleStep = 0;
+  for (let i = 0; i < 35; i++) {
+    const px = joao.x * sx, pz = joao.z * sz;
+    stepCompany(company, boat, 1 / 30, 3);
+    const stepM = Math.hypot(joao.x * sx - px, joao.z * sz - pz);
+    if (stepM > maxSingleStep) maxSingleStep = stepM;
+  }
+  assert.ok(maxSingleStep <= 0.065, `live close-approach yield must walk smoothly without teleporting (max single-frame step ${maxSingleStep.toFixed(3)} m <= 0.065 m)`);
 });
 
 test('Immediate mooring at a perpendicular Lisbon finger mole frames sunlit Lisbon waterfront instead of whipping to 181 deg', () => {

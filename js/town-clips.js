@@ -209,23 +209,19 @@ function poseCower(a, amount) {
   });
 }
 
-// Optional station pose helper: walking or standing while carrying a crate/basket in both hands before the waist.
+// Optional station pose helper: walking or standing while cradling a keg/crate/sack/bale at waist-belly height
+// (zero extra elbow-hinge over-flexion so hands never hoist barrels up into the carrier's eyes or face!).
 export function bakeCarryStationClip(a, frames, duration, keep) {
-  const halfElbow = 0.52;
-  const elbowHinge = [Math.sin(halfElbow), 0, 0, Math.cos(halfElbow)];
-  const bent = new Float32Array(4);
   const spine2 = a.nodeIndex('spine_02');
   for (let frame = 0; frame < frames; frame++) {
+    const phase = (frame / frames) * Math.PI * 2;
     a.sample('Walk', frame / frames * duration);
-    if (spine2 >= 0) turnBone(a, spine2, [0, 1, 0], [0, Math.cos(-0.06), Math.sin(-0.06)]);
+    if (spine2 >= 0) turnBone(a, spine2, [0, 1, 0], [0, Math.cos(-0.045), Math.sin(-0.045)]);
     const chest = nodeAt(a, a.nodeIndex('spine_02'));
+    const bob = 0.010 * Math.sin(phase * 2);
     LEFT_THEN_RIGHT.forEach(([side, sign]) => {
-      const target = [chest[0] + sign * 0.13, chest[1] - 0.06, chest[2] + 0.24];
-      solveCrewLimb(a, ['upperarm_' + side, 'lowerarm_' + side, 'hand_' + side], target, [sign * 0.65, -0.35, -0.45]);
-      const lower = a.nodeIndex('lowerarm_' + side);
-      gltfQuatMultiply(bent, a.pose[lower].r, elbowHinge);
-      a.pose[lower].r.set(bent);
-      a.updateBranch(lower);
+      const target = [chest[0] + sign * 0.19, chest[1] - 0.19 + bob, chest[2] + 0.24];
+      solveCrewLimb(a, ['upperarm_' + side, 'lowerarm_' + side, 'hand_' + side], target, [sign * 0.56, -0.58, -0.28]);
     });
     keep(frame);
   }

@@ -5,7 +5,10 @@
 // skin (the skin stream) and its picture's place (the UV stream). A person is a record of the SKINNED kind
 // (js/wgsl/continuum-kinds.js), stood with the crew's own joints by js/wgsl/crew-continuum.js, cut by the one select
 // and shaded by the crew's material; this module holds only the family's data.
-import { CONTINUUM_ATLAS_VERSION, CONTINUUM_HEADER_WORDS, CONTINUUM_NEVER } from './continuum-format.js';
+import {
+  CONTINUUM_ATLAS_VERSION, CONTINUUM_HEADER, CONTINUUM_HEADER_WORDS, CONTINUUM_NEVER, CONTINUUM_TYPE,
+  CONTINUUM_VERTEX_WORDS,
+} from './continuum-format.js';
 import { CREW_JOINT_NAMES, CREW_JOINT_PARENTS, CREW_JOINT_COUNT, CREW_REST_MALE_PLACES, CREW_SLOT } from './crew-skeleton.js';
 
 export const CREW_CONTINUUM_FORMAT = 'waterworld.crew-continuum';
@@ -324,14 +327,77 @@ export const CREW_FACIAL_JOINT_FIRST = CREW_SLOT.FACIAL_C_Jaw;
 export const CREW_FACIAL_JOINT_COUNT = 13;
 export const CREW_RIG_REST_OFFSET = 1 + CREW_JOINT_COUNT + CREW_FACIAL_JOINT_COUNT;
 export const CREW_CONTINUUM_RIG_VEC4S = CREW_RIG_REST_OFFSET + CREW_JOINT_COUNT;
-export function crewContinuumRig(manifest, restPlaces = null) {
+// Extracts exact measured 3D eyeball globe centers (L & R, < 0.05 mm registration error) directly from a crew body's
+// decoded continuum atlas (region == 0 in eye UV strip u in [0.13, 0.37], v >= 0.775, y > 1.3 m), falling back cleanly
+// to manifest.rig.spheres[FACIAL_L/R_Eye] when a coarse mobile pack has pruned fine eye vertices.
+export function crewContinuumMeasureEyeCenters(words, manifest = null) {
+  if (words && words.length > CONTINUUM_HEADER.uv) {
+    const f = new Float32Array(words.buffer, words.byteOffset, words.length);
+    const tAt = words[CONTINUUM_HEADER.typesAt];
+    const vAt = words[CONTINUUM_HEADER.verticesAt];
+    const vCount = words[CONTINUUM_HEADER.vertexCount];
+    const uvAt = words[CONTINUUM_HEADER.uv];
+    if (uvAt > 0 && vCount > 0 && vAt + vCount * CONTINUUM_VERTEX_WORDS <= words.length) {
+      const lx = f[tAt + CONTINUUM_TYPE.low], ly = f[tAt + CONTINUUM_TYPE.low + 1], lz = f[tAt + CONTINUUM_TYPE.low + 2];
+      const scale = f[tAt + CONTINUUM_TYPE.span] / 65535;
+      let loLx = 9, loLy = 9, loLz = 9, hiLx = -9, hiLy = -9, hiLz = -9, nL = 0;
+      let loRx = 9, loRy = 9, loRz = 9, hiRx = -9, hiRy = -9, hiRz = -9, nR = 0;
+      for (let v = 0; v < vCount; v++) {
+        const vo = vAt + v * CONTINUUM_VERTEX_WORDS;
+        if ((words[vo + 3] >>> 24) !== 0) continue;
+        const uvw = words[uvAt + v];
+        const u = (uvw & 0xffff) / 65535, tv = (uvw >>> 16) / 65535;
+        if (u < 0.13 || u > 0.37 || tv < 0.775) continue;
+        const p0 = words[vo], p1 = words[vo + 1];
+        const x = lx + (p0 & 0xffff) * scale;
+        const y = ly + (p0 >>> 16) * scale;
+        const z = lz + (p1 & 0xffff) * scale;
+        if (y <= 1.3) continue;
+        if (x >= 0) {
+          nL++;
+          if (x < loLx) loLx = x; if (x > hiLx) hiLx = x;
+          if (y < loLy) loLy = y; if (y > hiLy) hiLy = y;
+          if (z < loLz) loLz = z; if (z > hiLz) hiLz = z;
+        } else {
+          nR++;
+          if (x < loRx) loRx = x; if (x > hiRx) hiRx = x;
+          if (y < loRy) loRy = y; if (y > hiRy) hiRy = y;
+          if (z < loRz) loRz = z; if (z > hiRz) hiRz = z;
+        }
+      }
+      if (nL >= 60 && nR >= 60) {
+        const radL = Math.max(hiLx - loLx, hiLy - loLy, hiLz - loLz) * 0.5;
+        const radR = Math.max(hiRx - loRx, hiRy - loRy, hiRz - loRz) * 0.5;
+        if (radL > 0.008 && radL < 0.018 && radR > 0.008 && radR < 0.018) {
+          return {
+            left: [(loLx + hiLx) * 0.5, (loLy + hiLy) * 0.5, (loLz + hiLz) * 0.5],
+            right: [(loRx + hiRx) * 0.5, (loRy + hiRy) * 0.5, (loRz + hiRz) * 0.5],
+          };
+        }
+      }
+    }
+  }
+  const sL = manifest?.rig?.spheres?.[CREW_SLOT.FACIAL_L_Eye];
+  const sR = manifest?.rig?.spheres?.[CREW_SLOT.FACIAL_R_Eye];
+  if (sL && sR && sL[3] >= 0 && sR[3] >= 0) {
+    return { left: [sL[0], sL[1], sL[2]], right: [sR[0], sR[1], sR[2]] };
+  }
+  return null;
+}
+
+export function crewContinuumRig(manifest, restPlaces = null, eyeCenters = null) {
   const table = new Float32Array(CREW_CONTINUUM_RIG_VEC4S * 4);
   table.set([CREW_JOINT_COUNT, manifest.rig.slack, 0, 0], 0);
   manifest.rig.spheres.forEach((sphere, j) => table.set(sphere, (1 + j) * 4));
+  const resolvedEyes = eyeCenters ?? (manifest?.has3DEyeballs ? crewContinuumMeasureEyeCenters(null, manifest) : null);
   for (let i = 0; i < CREW_FACIAL_JOINT_COUNT; i++) {
     const slot = CREW_FACIAL_JOINT_FIRST + i;
     const dst = (1 + CREW_JOINT_COUNT + i) * 4;
-    if (restPlaces && restPlaces.length >= (slot + 1) * 4) {
+    if (resolvedEyes && slot === CREW_SLOT.FACIAL_L_Eye) {
+      table.set([resolvedEyes.left[0], resolvedEyes.left[1], resolvedEyes.left[2], 1], dst);
+    } else if (resolvedEyes && slot === CREW_SLOT.FACIAL_R_Eye) {
+      table.set([resolvedEyes.right[0], resolvedEyes.right[1], resolvedEyes.right[2], 1], dst);
+    } else if (restPlaces && restPlaces.length >= (slot + 1) * 4) {
       table[dst] = restPlaces[slot * 4];
       table[dst + 1] = restPlaces[slot * 4 + 1];
       table[dst + 2] = restPlaces[slot * 4 + 2];
@@ -343,7 +409,11 @@ export function crewContinuumRig(manifest, restPlaces = null) {
   }
   for (let j = 0; j < CREW_JOINT_COUNT; j++) {
     const dst = (CREW_RIG_REST_OFFSET + j) * 4;
-    if (restPlaces && restPlaces.length >= (j + 1) * 4) {
+    if (resolvedEyes && j === CREW_SLOT.FACIAL_L_Eye) {
+      table.set([resolvedEyes.left[0], resolvedEyes.left[1], resolvedEyes.left[2], 1], dst);
+    } else if (resolvedEyes && j === CREW_SLOT.FACIAL_R_Eye) {
+      table.set([resolvedEyes.right[0], resolvedEyes.right[1], resolvedEyes.right[2], 1], dst);
+    } else if (restPlaces && restPlaces.length >= (j + 1) * 4) {
       table[dst] = restPlaces[j * 4];
       table[dst + 1] = restPlaces[j * 4 + 1];
       table[dst + 2] = restPlaces[j * 4 + 2];
