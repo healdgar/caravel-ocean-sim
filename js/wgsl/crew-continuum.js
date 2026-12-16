@@ -1043,7 +1043,7 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
   }
   workgroupBarrier();
   let at=person*${CREW_CONTINUUM_POSE_VEC4S}u;
-  let slack=crewStandRig[0].y+${ground ? '0.14' : '0.08'}+select(0.0,${CREW_CONTINUUM_SEVERED_SLACK.toFixed(2)},severed)+select(0.0,0.38,crewStandGest[3].x>0.5)+select(0.0,0.48,crewStandEmoteU.z>0u);
+  let slack=crewStandRig[0].y+${ground ? '0.06' : '0.02'}+select(0.0,${CREW_CONTINUUM_SEVERED_SLACK.toFixed(2)},severed)+select(0.0,0.38,crewStandGest[3].x>0.5)+select(0.0,0.48,crewStandEmoteU.z>0u);
   if(!gone){
     let eL0=crewStandRig[1u+${N}u+5u].xyz;
     let eR0=crewStandRig[1u+${N}u+6u].xyz;
@@ -2270,9 +2270,10 @@ fn crewHairHash(v:u32)->u32 {
   let m2=skinnedPoses[at+1u+9u*3u+2u];
   skinnedPoses[at]=vec4f(skinnedPoses[at].xy,crewStrideSway(at));
 
-  let bodyFemale=crewHairInfo.scalpShift.w>0.5;
+  let batchFemale=crewHairInfo.scalpShift.w>0.5;
+  let bodyFemale=select(batchFemale,crewHairInfo.beardShift.w>0.5,abs(crewHairInfo.beardShift.w)>0.5);
   let actorFemale=actor.skin.w>0.5&&actor.skin.w<1.5;
-  let female=bodyFemale||actorFemale;
+  let female=batchFemale||actorFemale;
   let indigenous=actor.face.w>1.5;
   let hasComp=actor.face.w<0.0;
   let compMask=select(0u,u32((-actor.face.w)*0.5),hasComp);
@@ -2408,7 +2409,11 @@ fn crewGarmentHash(v:u32)->f32 {
   let identity=body.tag.z;
   let worn=crewGarmentHash(identity^crewGarmentRun.seed)<crewGarmentRun.share;
   let gone=(body.tag.x&CONTINUUM_GONE)!=0u||!worn;
-  let slack=crewGarmentRig[0].y+0.08+select(0.0,${CREW_CONTINUUM_SEVERED_SLACK.toFixed(2)},(body.tag.x&CONTINUUM_DAMAGED)!=0u);
+  // Bound garment LOD slack to actual torso/drape clearance instead of extreme-pose hem-stretch outliers
+  // (1.14-1.30 m), which previously inflated every cluster sphere by +1.38 m and pinned cloaks at 3-5x more
+  // triangles than the sculpted human body underneath.
+  let baseSlack=min(crewGarmentRig[0].y,min(crewBodyRig[0].y,0.22));
+  let slack=baseSlack+0.04+select(0.0,${CREW_CONTINUUM_SEVERED_SLACK.toFixed(2)},(body.tag.x&CONTINUUM_DAMAGED)!=0u);
   if(!gone){
     if(lane<${HUMAN_PHENOTYPE_VEC4S + 1}u){
       skinnedPoses[mine+1u+${N}u*4u+lane]=crewBodyPoses[at+1u+${N}u*4u+lane];
@@ -2422,7 +2427,9 @@ fn crewGarmentHash(v:u32)->f32 {
     }
   }
   if(lane==0u){
-    var flags=body.tag.x;
+    // Keep the wearer's face/hands at CONTINUUM_IMPORTANT sharpness while outer cloaks/robes cut at the shared scene
+    // pixel error (avoiding 4x triangle amplification on cloth draped over an already-rendered opaque body).
+    var flags=body.tag.x&(~CONTINUUM_IMPORTANT_FLAG);
     if(gone){flags|=CONTINUUM_GONE;}
     crewGarmentRecords[person]=ContinuumRecord(body.place,body.turn,vec4u(flags,mine,identity,0u),vec4u(body.spare.x,0u,body.spare.z,body.spare.w));
     skinnedPoses[mine]=vec4f(f32(${N}u),slack,select(crewStrideSway(at),vec2f(0.0),gone));

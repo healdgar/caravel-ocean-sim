@@ -5,6 +5,7 @@
 //   3. IndexedDB board-keep LRU & QuotaExceededError resilience, featured Venice 1550 port preset, forest heap headroom
 //   4. Lisbon Tagus estuary departure route & non-oscillating suggestSeaRoomHeading fairway lock
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { test } from 'node:test';
 
 import {
@@ -15,7 +16,9 @@ import {
 import {
   CREW_CONTINUUM_MATERIAL,
   HAIR_CONTINUUM_MATERIAL,
+  crewContinuumGarmentStandWGSL,
   crewContinuumHairStandWGSL,
+  crewContinuumStandWGSL,
 } from '../js/wgsl/crew-continuum.js';
 import { packCrewFaceW } from '../js/crew-components.js';
 import {
@@ -348,4 +351,55 @@ test('D4: suggestSeaRoomHeading locks onto Tagus fairway without 217° <-> 262°
   });
   assert.ok(route && route.waypoints.length >= 2, 'Lisbon -> Cabo da Roca must plan seaward offing/channel departure');
   assert.ok(Math.abs(route.courseTrue - 247.5) <= 15, `departure course should follow Tagus fairway (~247°), got ${route.courseTrue}`);
+});
+
+// -----------------------------------------------------------------------------
+// Round 3 (#369): Quarterdeck female deckhand hairline + Pemaquid GPU perf
+// -----------------------------------------------------------------------------
+
+test('R3: physical body sex encoded in beardShift.w separates batch grooming sex from skull height (female deckhands on sailor-male)', () => {
+  const hairStand = crewContinuumHairStandWGSL();
+  const drawSrc = fs.readFileSync(new URL('../js/crew-continuum-draw.js', import.meta.url), 'utf8');
+
+  assert.match(drawSrc, /hairShifts\[7\]\s*=\s*bodyIsFemale\s*\?\s*1\s*:\s*-1;/, 'crew-continuum-draw encodes physical body sex in beardShift.w');
+  assert.match(hairStand, /let batchFemale=crewHairInfo\.scalpShift\.w>0\.5;/, 'hairStand reads batch grooming sex from scalpShift.w');
+  assert.match(
+    hairStand,
+    /let bodyFemale=select\(batchFemale,crewHairInfo\.beardShift\.w>0\.5,abs\(crewHairInfo\.beardShift\.w\)>0\.5\);/,
+    'hairStand resolves physical body sex from beardShift.w with fallback to batchFemale when 0',
+  );
+  assert.match(hairStand, /let female=batchFemale\|\|actorFemale;/, 'hairStand selects female styles from batchFemale or actorFemale');
+});
+
+test('R3: cold-weather garments cap pose slack, clear CONTINUUM_IMPORTANT_FLAG, skip redundant shadows & dry submerged captures, and forest yields to shared pixel error', () => {
+  const garmentStand = crewContinuumGarmentStandWGSL();
+  const afloatStand = crewContinuumStandWGSL(false);
+  const ashoreStand = crewContinuumStandWGSL(true);
+  const drawSrc = fs.readFileSync(new URL('../js/crew-continuum-draw.js', import.meta.url), 'utf8');
+  const forestSrc = fs.readFileSync(new URL('../js/forest-scenery.js', import.meta.url), 'utf8');
+  const terrainSrc = fs.readFileSync(new URL('../js/terrain.js', import.meta.url), 'utf8');
+
+  // Garment LOD slack capped to physical torso/drape clearance instead of 1.14-1.30 m hem outliers
+  assert.match(garmentStand, /let baseSlack=min\(crewGarmentRig\[0\]\.y,min\(crewBodyRig\[0\]\.y,0\.22\)\);/);
+  assert.match(garmentStand, /var flags=body\.tag\.x&\(~CONTINUUM_IMPORTANT_FLAG\);/);
+  // Tight non-redundant additive slack on living bodies (still > worst-case pieceSlack)
+  assert.match(afloatStand, /crewStandRig\[0\]\.y\+0\.02/);
+  assert.match(ashoreStand, /crewStandRig\[0\]\.y\+0\.06/);
+
+  // Redundant garment shadow & dry-deck / hair / garment submerged capture elimination
+  assert.match(drawSrc, /garmentScene\.setShadows\(false\);/);
+  assert.doesNotMatch(drawSrc, /garmentScene\.drawShadow\(/);
+  assert.match(drawSrc, /batchCanSubmerge\s*=\s*sea\s*&&\s*anySubmerge;/);
+  assert.match(drawSrc, /if\s*\(!above\s*&&\s*!batchCanSubmerge\)\s*return;/);
+  assert.doesNotMatch(drawSrc, /hairCapture\(\)\?\.draw\(/);
+  assert.doesNotMatch(drawSrc, /garmentCapture\(\)\?\.draw\(/);
+
+  // Forest horizon card thinning yields smoothly to the ONE shared continuumPixelError() scalar
+  assert.match(forestSrc, /continuumPixelError\(\)\s*\/\s*CONTINUUM_BASE_PIXEL_ERROR/);
+  assert.match(forestSrc, /fp\.minPixels\*coarsening\*coarsening/);
+  assert.match(forestSrc, /scene\.setProfile\(coarsening>1\.001\?\{\.\.\.fp,minPixels:minPx\}:'forest'\)/);
+
+  // Clean terrain teardown references discovery?.upgradedPack (zero ReferenceError on pagehide/destroy)
+  assert.match(terrainSrc, /if\(discovery\?\.upgradedPack\)\{/);
+  assert.doesNotMatch(terrainSrc, /if\(upgradedPack\)\{/);
 });

@@ -3853,7 +3853,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
         proceduralPack.beaches=null;
         proceduralPack.vegetation=null;
       }
-      if(upgradedPack){upgradedPack._cachedForestPlanted=null;upgradedPack._cachedForestGrove=null;upgradedPack=null;}
+      if(discovery?.upgradedPack){discovery.upgradedPack._cachedForestPlanted=null;discovery.upgradedPack._cachedForestGrove=null;discovery.upgradedPack=null;}
       groundPatches=[];groundResident.clear();
       boulderBlockCacheCity=null;boulderBlockCacheFn=null;
       trimTerrariumTileCache(0);

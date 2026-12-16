@@ -6,6 +6,7 @@
 // module holds the roots, strikes and fells them, and keeps the wood a ball meets (js/forest-trunks.js).
 import {continuumGroundView} from './continuum-ground.js';
 import {continuumHiZView,continuumHiZUniform,CONTINUUM_HIZ_TEXTURE_BINDING,CONTINUUM_HIZ_UNIFORM_BINDING} from './continuum-hiz.js';
+import {continuumPixelError,CONTINUUM_BASE_PIXEL_ERROR} from './continuum-core.js';
 import {continuumProfile} from './continuum-profiles.js';
 import {createTaskYieldBudget} from './task-yield.js';
 import {CONTINUUM_RECORD_WORDS,continuumRoom} from './continuum-format.js';
@@ -837,9 +838,15 @@ export async function createForestRenderer({device,shader,frameUBO,resources,clo
     let seasonPhase=.5,seasonClimateKey=null;
     standFloats.set(forestSeasonTable(speciesOfType,null),12);
     const writeStand=capacity=>{
-      const fp=continuumProfile('forest'),minPx=fp.minPixels,shadowMax=fp.shadowMaxDistance;
+      const fp=continuumProfile('forest');
+      // Yield distant horizon card density smoothly under the ONE shared scene pixel-error scalar (AGENTS.md rule 3.5,
+      // matching js/meadow-grass.js): area-preserving hash thinning inflates surviving cards by minPx/span so horizon
+      // canopies stay solid without stacking tens of thousands of @builtin(frag_depth) cards in 12 TBDR horizon tiles.
+      const coarsening=Math.max(1,continuumPixelError()/CONTINUUM_BASE_PIXEL_ERROR);
+      const minPx=Math.fround(fp.minPixels*coarsening*coarsening),shadowMax=fp.shadowMaxDistance;
       if(!standChanged&&minPx===lastStandMinPx&&shadowMax===lastStandShadowMax)return;
       lastStandMinPx=minPx;lastStandShadowMax=shadowMax;
+      if(scene)scene.setProfile(coarsening>1.001?{...fp,minPixels:minPx}:'forest');
       standWords.set([activeRootCount,capacity,1,skeletonRoom],0);
       standFloats.set([shiftX,0,shiftZ,minPx],4);
       standFloats.set([minPx,shadowMax,seasonPhase,0],8);

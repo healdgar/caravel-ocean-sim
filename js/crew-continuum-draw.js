@@ -544,7 +544,7 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
   const viewGroups = () => (view ??= [device.createBindGroup({ label: `crew continuum ${activeBody.id}`, layout: P.view.pipeline.getBindGroupLayout(0), entries: bodyEntries(activeBody) }), shadows.bind(P.view.pipeline)]);
   const capture = () => (under === undefined ? (under = continuumCaptureDraw(P.capture, bodyEntries(activeBody), shadows)) : under);
 
-  let count = 0, armed = false, destroyed = false;
+  let count = 0, armed = false, destroyed = false, batchCanSubmerge = true;
   let bodyUpgradeTimer = null, hairUpgradeTimer = null;
 
   // Paired algorithmic strand hair & beard scene sharing `scene.poses`.
@@ -562,7 +562,13 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
       poses: scene.poses, frame, shadowUniform: shadows.uniform, samples, label: `hair ${activeBody.id}`, profile: 'hair',
     });
     if (!hairInfo) {
-      const hairShifts = hairContinuumShiftsFor(activeBody.id, activeBody.manifest?.sex === 'female');
+      const bodyIsFemale = HAIR_BODY_ANCHORS[activeBody.id]
+        ? HAIR_BODY_ANCHORS[activeBody.id].sex === 'female'
+        : activeBody.manifest?.sex === 'female';
+      const hairShifts = hairContinuumShiftsFor(activeBody.id, bodyIsFemale);
+      // Preserve physical body mesh sex in beardShift.w (+1 female, -1 male) so crewContinuumHairStand
+      // distinguishes batch grooming sex (scalpShift.w) from the physical skull height for cross-sex lift/drop.
+      hairShifts[7] = bodyIsFemale ? 1 : -1;
       if (sex === 'female') hairShifts[3] = 1;
       else if (sex === 'male') hairShifts[3] = 0;
       hairInfoFloats.set(hairShifts, 0);
@@ -731,7 +737,17 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
     // the GPU says how many there are.
     update(people, orderOf = () => 0, castShadows = true, at = first) {
       count = Math.min(typeof people === 'number' ? people : people.length, capacity);
-      if (!counted) for (let i = 0; i < count; i++) orderWords[i] = orderOf(people[i], i) >>> 0;
+      let anySubmerge = !Array.isArray(people);
+      if (!counted) {
+        for (let i = 0; i < count; i++) {
+          const p = people[i];
+          orderWords[i] = orderOf(p, i) >>> 0;
+          if (!anySubmerge && (!p || typeof p !== 'object' || p.overboard || p.aloftFall || (!p.transform && !p.position))) {
+            anySubmerge = true;
+          }
+        }
+      }
+      batchCanSubmerge = sea && anySubmerge;
       if (count && !counted) device.queue.writeBuffer(orders, 0, orderWords, 0, Math.max(4, count));
       runWords.set([at, count, counted ? counted.offset / 4 : 0, (counted ? 1 : 0) | (sea ? 2 : 0)]);
       device.queue.writeBuffer(run, 0, runWords);
@@ -753,7 +769,9 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
         garmentRunWords[0] = garmentCount; garmentRunFloats[1] = share; garmentRunWords[2] = garmentSeed;
         device.queue.writeBuffer(garmentRun, 0, garmentRunWords);
         garmentScene.setCount(garmentCount);
-        garmentScene.setShadows(castShadows);
+        // The opaque wearer body underneath already casts the full human silhouette into the shadow map;
+        // skipping redundant outer-cloak shadow casting avoids doubling skinned shadow triangles in cold climates.
+        garmentScene.setShadows(false);
       }
       if (skeletonScene) {
         skeletonRunWords[0] = count >>> 0;
@@ -804,16 +822,19 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
       if (!count) return;
       scene.drawShadow(pass);
       if (hairScene) hairScene.drawShadow(pass);
-      if (garmentCount) garmentScene.drawShadow(pass);
       if (skeletonScene) skeletonScene.drawShadow(pass);
     },
-    // Under water, single-sampled, through the water's own capture: the coarse cut the shadow's lists hold.
+    // Under water, single-sampled, through the water's own capture.
+    // Dry-deck crews (none overboard/aloftFall) and ashore batches (!sea) stand clear of submerged refraction (!above),
+    // saving 340k+ skinned triangles & ~95M per-vertex 93-joint loop iterations/frame in Submerged geometry while still
+    // capturing overboard swimmers, sinking/awash hands, and above-water Snell's-window silhouettes (`above = true`).
     drawSubmerged(pass, above = false) {
       if (!count) return;
+      if (!above && !batchCanSubmerge) return;
       capture()?.draw(pass, [scene], above);
-      if (hairScene) hairCapture()?.draw(pass, [hairScene], above);
-      if (garmentCount) garmentCapture()?.draw(pass, [garmentScene], above);
-      if (skeletonScene) skeletonCapture()?.draw(pass, [skeletonScene], above);
+      if (skeletonScene && crewSkeletonMode > HUMAN_SKELETON_MODE.INTERNAL) {
+        skeletonCapture()?.draw(pass, [skeletonScene], above);
+      }
     },
     // For the continuum census: the one cut's triangle counts, with how many people the batch stands (for a counted
     // batch, how many it may hold).
