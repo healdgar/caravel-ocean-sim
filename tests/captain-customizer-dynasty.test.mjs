@@ -90,7 +90,7 @@ test('captain profile defaults, live genome sliders, hex and URL round-trip', ()
     build: 0.61,
     hairColor: 'copper',
     hairCurl: 0.88,
-    hairStyle: 'coif',
+    hairStyle: 'braids',
     facialHair: 'none',
     eyeColor: 'green',
     coatColor: 'crimson',
@@ -105,7 +105,8 @@ test('captain profile defaults, live genome sliders, hex and URL round-trip', ()
   assert.equal(parsed.coatColor, 'crimson');
   assert.equal(parsed.hairColor, 'copper');
   assert.equal(parsed.eyeColor, 'green');
-  assert.equal(parsed.hairStyle, 'coif');
+  assert.equal(parsed.hairStyle, 'braids');
+  assert.equal(normalizeCaptainProfile({ sex: 'female', hairStyle: 'coif' }, EPOCH_1550).hairStyle, 'braids');
   assert.equal(Math.round(captainAgeAt(parsed, EPOCH_1550)), 44);
 
   // Applying profile to an actor populates GPU genome, colors, dress, and identity.

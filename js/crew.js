@@ -3298,6 +3298,12 @@ export async function createFortSoldiers({
               : s.shirt;
           b.actors.set(s.transform, offset);
           b.actors.set(shirt, offset + 16);
+          b.actors.set(s.trousers, offset + 20);
+          b.actors.set(s.skin, offset + 24);
+          b.actors.set(s.hair, offset + 28);
+          b.actors.set(s.face, offset + 32);
+          b.actors[offset + 35] = packCrewFaceW(s.face[3], s.compMask ?? 0, Boolean(s.indigenous));
+          b.actors[offset + 31] = (s.dress ?? 0) / DRESS_MASK_SCALE;
           b.actors[offset + 19] = !s.visible ? 1.0 : (woundAmt * 0.45);
           b.actors[offset + 23] = 1 + scorchAmt * 0.42;
           b.actors[offset + 27] = crewBodyKind(s, own || (b.captainBody?.manifest?.sex === s.sex)) + bandageSeed;

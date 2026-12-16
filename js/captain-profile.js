@@ -48,8 +48,8 @@ export const CAPTAIN_COAT_SWATCHES = Object.freeze([
 export const CAPTAIN_HAIR_SWATCHES = Object.freeze([
   Object.freeze({ id: 'jet', label: 'Jet Black', hex: '#1a1715', eu: 14, red: 1 }),
   Object.freeze({ id: 'chestnut', label: 'Chestnut', hex: '#4b2f1d', eu: 10, red: 4 }),
-  Object.freeze({ id: 'auburn', label: 'Auburn', hex: '#76361c', eu: 7, red: 11 }),
-  Object.freeze({ id: 'copper', label: 'Copper Red', hex: '#a84a20', eu: 4, red: 14 }),
+  Object.freeze({ id: 'auburn', label: 'Auburn', hex: '#6b341e', eu: 9, red: 8 }),
+  Object.freeze({ id: 'copper', label: 'Copper Ginger', hex: '#8d4322', eu: 6, red: 10 }),
   Object.freeze({ id: 'flaxen', label: 'Flaxen', hex: '#be9854', eu: 3, red: 4 }),
   Object.freeze({ id: 'silver', label: 'Silver-White', hex: '#c8c6bf', eu: 8, red: 2, earlySilver: true }),
 ]);
@@ -61,24 +61,31 @@ export const CAPTAIN_EYE_SWATCHES = Object.freeze([
   Object.freeze({ id: 'blue', label: 'Atlantic Blue', hex: '#3b648c', mel: 2, ring: 4 }),
 ]);
 
+// Shared compMask Hair & Beard Contract (verified against js/hair-continuum.js types 0..11):
+//   Bits 0..2 = hairCode (1..5), Bits 6..7 = beardCode (0..3), Bit 8 (256) = explicit beard flag.
+export const COMP_EXPLICIT_BEARD_BIT = 256;
+
 export const CAPTAIN_HAIR_STYLES_FEMALE = Object.freeze([
-  Object.freeze({ id: 'bun', label: 'Mariner Bun' }),
-  Object.freeze({ id: 'wavy', label: 'Wavy Loose' }),
-  Object.freeze({ id: 'coif', label: 'Linen Coif' }),
-  Object.freeze({ id: 'cropped', label: 'Short Cropped' }),
+  Object.freeze({ id: 'bun', label: 'Mariner Bun', code: 1 }),
+  Object.freeze({ id: 'wavy', label: 'Wavy Loose', code: 2 }),
+  Object.freeze({ id: 'braids', label: 'Crown Braids', code: 3 }),
+  Object.freeze({ id: 'long', label: 'Long Flowing', code: 4 }),
+  Object.freeze({ id: 'cropped', label: 'Short Cropped', code: 5 }),
 ]);
 
 export const CAPTAIN_HAIR_STYLES_MALE = Object.freeze([
-  Object.freeze({ id: 'wavy', label: 'Wavy Shoulder' }),
-  Object.freeze({ id: 'cropped', label: 'Cropped Sailor' }),
-  Object.freeze({ id: 'close', label: 'Close Shorn' }),
+  Object.freeze({ id: 'wavy', label: 'Wavy Shoulder', code: 1 }),
+  Object.freeze({ id: 'cropped', label: 'Cropped Sailor', code: 2 }),
+  Object.freeze({ id: 'queue', label: 'Mariner Queue', code: 3 }),
+  Object.freeze({ id: 'long', label: 'Long Locks', code: 4 }),
+  Object.freeze({ id: 'close', label: 'Close Shorn', code: 5 }),
 ]);
 
 export const CAPTAIN_FACIAL_HAIR = Object.freeze([
-  Object.freeze({ id: 'none', label: 'Clean-Shaven' }),
-  Object.freeze({ id: 'pointed', label: 'Pointed Vandyke' }),
-  Object.freeze({ id: 'mariner', label: 'Mariner Beard' }),
-  Object.freeze({ id: 'tercio', label: 'Tercio Mustache' }),
+  Object.freeze({ id: 'none', label: 'Clean-Shaven', code: 0 }),
+  Object.freeze({ id: 'tercio', label: 'Tercio Mustache', code: 1 }),
+  Object.freeze({ id: 'pointed', label: 'Pointed Vandyke', code: 2 }),
+  Object.freeze({ id: 'mariner', label: 'Full Mariner', code: 3 }),
 ]);
 
 const CP_FIRST_NAMES_FEMALE = Object.freeze([
@@ -261,20 +268,37 @@ export function captainGroomMaskForProfile(profile) {
   const female = profile?.sex !== 'male';
   if (female) {
     const st = profile?.hairStyle ?? 'bun';
-    if (st === 'wavy') return CP_FEMALE_WAVY;
-    if (st === 'coif') return CP_FEMALE_COIF;
+    if (st === 'wavy' || st === 'long') return CP_FEMALE_WAVY;
+    if (st === 'braids' || st === 'coif') return CP_FEMALE_COIF;
     if (st === 'cropped') return 0;
     return CP_CAPTAIN_BUN;
   }
   let mask = 0;
   const st = profile?.hairStyle ?? 'wavy';
-  if (st === 'wavy') mask |= CP_HAIR_WAVY;
+  if (st === 'wavy' || st === 'long' || st === 'queue') mask |= CP_HAIR_WAVY;
   else if (st === 'cropped') mask |= CP_HAIR_CROPPED;
   const fh = profile?.facialHair ?? 'pointed';
   if (fh === 'pointed') mask |= CP_BEARD_POINTED;
   else if (fh === 'mariner') mask |= CP_BEARD_MARINER;
   else if (fh === 'tercio') mask |= CP_BEARD_TERCIO;
   return mask;
+}
+
+/**
+ * Encodes live Captain hair & beard choices into the shared 15-bit GPU `compMask`:
+ *   bits 0..2 = hairCode (1..5), bits 6..7 = beardCode (0..3), bit 8 (256) = explicit beard flag.
+ * Matches `crewContinuumHairStand` in `js/wgsl/crew-continuum.js` & `js/hair-continuum.js` types 0..11.
+ */
+export function captainCompMaskForProfile(profile) {
+  const male = profile?.sex === 'male';
+  const styles = male ? CAPTAIN_HAIR_STYLES_MALE : CAPTAIN_HAIR_STYLES_FEMALE;
+  const rawStyle = profile?.hairStyle === 'coif' ? 'braids' : profile?.hairStyle;
+  const hairEntry = styles.find((s) => s.id === rawStyle) ?? styles[0];
+  const hairCode = (hairEntry?.code ?? 1) & 7;
+  if (!male) return hairCode;
+  const fhEntry = CAPTAIN_FACIAL_HAIR.find((f) => f.id === profile?.facialHair) ?? CAPTAIN_FACIAL_HAIR[0];
+  const beardCode = (fhEntry?.code ?? 0) & 3;
+  return (hairCode | (beardCode << 6) | COMP_EXPLICIT_BEARD_BIT) >>> 0;
 }
 
 export function captainCoatColors(coatColorId = 'navy') {
@@ -316,22 +340,46 @@ export function randomizeCaptainProfile({
   dateMs = CAPTAIN_DEFAULT_EPOCH_MS,
   seed = Math.floor(Math.random() * 1e9),
   sex = null,
+  ancestry = null,
 } = {}) {
   const pick = (arr, salt) => arr[cpHash(seed, salt) % arr.length];
   const chosenSex = sex === 'male' || sex === 'female' ? sex : (cpHash(seed, 1) % 2 === 0 ? 'female' : 'male');
-  const anc = pick(CAPTAIN_ANCESTRIES, 2);
+  const anc = (ancestry && CAPTAIN_ANCESTRIES.find((a) => a.id === ancestry)) || pick(CAPTAIN_ANCESTRIES, 2);
   const firstPool = chosenSex === 'male' ? CP_FIRST_NAMES_MALE : CP_FIRST_NAMES_FEMALE;
   const name = `${pick(firstPool, 3)} ${pick(CP_SURNAMES, 4)}`;
   const age = 22 + (cpHash(seed, 5) % 26); // 22..47
   const skinJitter = ((cpHash(seed, 6) % 21) - 10) * 0.014;
   const curlJitter = ((cpHash(seed, 7) % 21) - 10) * 0.018;
   const styles = chosenSex === 'male' ? CAPTAIN_HAIR_STYLES_MALE : CAPTAIN_HAIR_STYLES_FEMALE;
-  const hairSw = anc.id === 'west-african' || anc.id === 'caribbean'
-    ? CAPTAIN_HAIR_SWATCHES[0]
-    : pick(CAPTAIN_HAIR_SWATCHES.slice(0, 5), 8);
-  const eyeSw = anc.id === 'west-african' || anc.id === 'caribbean'
-    ? CAPTAIN_EYE_SWATCHES[0]
-    : pick(CAPTAIN_EYE_SWATCHES, 9);
+  const pickWeighted = (pairs, salt) => {
+    const total = pairs.reduce((s, p) => s + p[1], 0);
+    let r = (cpHash(seed, salt) % total);
+    for (const [id, w] of pairs) {
+      r -= w;
+      if (r < 0) return id;
+    }
+    return pairs[0][0];
+  };
+  const hairPools = {
+    'west-african': [['jet', 92], ['chestnut', 8]],
+    'caribbean': [['jet', 92], ['chestnut', 8]],
+    'north-african': [['jet', 68], ['chestnut', 32]],
+    'mixed-atlantic': [['jet', 56], ['chestnut', 34], ['auburn', 10]],
+    'iberian': [['jet', 42], ['chestnut', 38], ['auburn', 12], ['flaxen', 8]],
+    'atlantic': [['chestnut', 32], ['flaxen', 26], ['auburn', 18], ['jet', 16], ['copper', 8]],
+  };
+  const eyePools = {
+    'west-african': [['dark-brown', 95], ['hazel', 5]],
+    'caribbean': [['dark-brown', 95], ['hazel', 5]],
+    'north-african': [['dark-brown', 74], ['hazel', 22], ['green', 4]],
+    'mixed-atlantic': [['dark-brown', 62], ['hazel', 28], ['green', 10]],
+    'iberian': [['dark-brown', 55], ['hazel', 30], ['green', 11], ['blue', 4]],
+    'atlantic': [['blue', 32], ['hazel', 26], ['green', 22], ['dark-brown', 20]],
+  };
+  const hairId = pickWeighted(hairPools[anc.id] ?? hairPools.iberian, 8);
+  const eyeId = pickWeighted(eyePools[anc.id] ?? eyePools.iberian, 9);
+  const hairSw = CAPTAIN_HAIR_SWATCHES.find((h) => h.id === hairId) ?? CAPTAIN_HAIR_SWATCHES[0];
+  const eyeSw = CAPTAIN_EYE_SWATCHES.find((e) => e.id === eyeId) ?? CAPTAIN_EYE_SWATCHES[0];
   const prof = {
     name,
     sex: chosenSex,
@@ -359,7 +407,8 @@ export function normalizeCaptainProfile(raw, dateMs = CAPTAIN_DEFAULT_EPOCH_MS) 
   const sex = raw.sex === 'male' ? 'male' : 'female';
   const anc = CAPTAIN_ANCESTRIES.some((a) => a.id === raw.ancestry) ? raw.ancestry : def.ancestry;
   const validStyles = sex === 'male' ? CAPTAIN_HAIR_STYLES_MALE : CAPTAIN_HAIR_STYLES_FEMALE;
-  const hairStyle = validStyles.some((s) => s.id === raw.hairStyle) ? raw.hairStyle : validStyles[0].id;
+  const migratedStyle = raw.hairStyle === 'coif' ? 'braids' : raw.hairStyle;
+  const hairStyle = validStyles.some((s) => s.id === migratedStyle) ? migratedStyle : validStyles[0].id;
   const facialHair = sex === 'male' && CAPTAIN_FACIAL_HAIR.some((f) => f.id === raw.facialHair)
     ? raw.facialHair
     : (sex === 'male' ? 'pointed' : 'none');
@@ -541,6 +590,7 @@ export function applyCaptainProfileToActor(actor, profile, dateMs = CAPTAIN_DEFA
   const bio = expressHumanPhenotype(genome, { ageYears: age, activity: 0.72 });
   const coat = captainCoatColors(norm.coatColor);
   const groom = captainGroomMaskForProfile(norm);
+  const compMask = captainCompMaskForProfile(norm);
 
   actor.name = norm.name;
   actor.sex = norm.sex;
@@ -554,6 +604,7 @@ export function applyCaptainProfileToActor(actor, profile, dateMs = CAPTAIN_DEFA
   actor.skin = [...bio.skinRGB];
   actor.hair = [...bio.hairRGB];
   actor.dress = groom;
+  actor.compMask = compMask;
   actor.face = [
     +(1 + 0.04 * bio.cephalicIndex).toFixed(3),
     +(1 + 0.04 * bio.mandibleBreadth).toFixed(3),

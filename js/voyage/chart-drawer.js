@@ -129,16 +129,22 @@ export function chartWrapLonNear(lon, refLon) { return refLon + chartLonDelta(lo
 // Prevents nearby Atlantic/Iberian ports (Lisboa, Cádiz, Sevilla, Sanlúcar, Funchal, Porto) from
 // printing on top of one another or obscuring neighboring port pins at any chart zoom level.
 const CHART_LABEL_SLOTS = Object.freeze([
-  { dx: 7, dy: -1, align: 'left' },
-  { dx: -7, dy: -1, align: 'right' },
-  { dx: 6, dy: -11, align: 'left' },
-  { dx: 6, dy: 11, align: 'left' },
-  { dx: -6, dy: -11, align: 'right' },
-  { dx: -6, dy: 11, align: 'right' },
-  { dx: 0, dy: -12, align: 'center' },
-  { dx: 0, dy: 13, align: 'center' },
-  { dx: 0, dy: -18, align: 'center' },
-  { dx: 0, dy: 19, align: 'center' },
+  { dx: 8, dy: -1, align: 'left' },
+  { dx: -8, dy: -1, align: 'right' },
+  { dx: 8, dy: -13, align: 'left' },
+  { dx: 8, dy: 13, align: 'left' },
+  { dx: -8, dy: -13, align: 'right' },
+  { dx: -8, dy: 13, align: 'right' },
+  { dx: 0, dy: -14, align: 'center' },
+  { dx: 0, dy: 15, align: 'center' },
+  { dx: 10, dy: -21, align: 'left' },
+  { dx: -10, dy: 21, align: 'right' },
+  { dx: -10, dy: -22, align: 'right' },
+  { dx: 10, dy: 22, align: 'left' },
+  { dx: 0, dy: -24, align: 'center' },
+  { dx: 0, dy: 25, align: 'center' },
+  { dx: -12, dy: -32, align: 'right' },
+  { dx: 12, dy: 32, align: 'left' },
 ]);
 
 function chartBoxOverlapArea(a, b) {
@@ -184,7 +190,7 @@ export function pickChartLabelSlot(slots, occupied = [], viewport = null) {
   return best;
 }
 
-export function layoutChartPortLabels(candidates, { pinRadius = 5, padX = 4, padY = 2, viewport = null, occupied = [] } = {}) {
+export function layoutChartPortLabels(candidates, { pinRadius = 7, padX = 7, padY = 4, viewport = null, occupied = [] } = {}) {
   if (!Array.isArray(candidates) || !candidates.length) return [];
   const ordered = candidates.slice().sort((a, b) =>
     (b.priority ?? 0) - (a.priority ?? 0) || String(a.id ?? a.name ?? '').localeCompare(String(b.id ?? b.name ?? '')));
@@ -193,8 +199,9 @@ export function layoutChartPortLabels(candidates, { pinRadius = 5, padX = 4, pad
   const placed = [];
 
   for (const c of ordered) {
-    const w = Math.max(12, Number(c.width) || (String(c.name ?? '').length * (c.size ?? 10) * 0.56));
-    const h = Math.max(10, Number(c.height) || ((c.size ?? 10) * 1.18));
+    const rawW = Number(c.width) || (String(c.name ?? '').length * (c.size ?? 10) * 0.58);
+    const w = Math.max(14, rawW * 1.08 + 4);
+    const h = Math.max(12, Number(c.height) || ((c.size ?? 10) * 1.24));
     let chosen = null;
     let bestFallback = null;
     let bestFallbackPenalty = Infinity;
@@ -1049,29 +1056,32 @@ function chartDrawLatScale(ctx, v) {
   ctx.restore();
 }
 
-/** Cartouche and league scale (top right). On a plane chart this scale is true only along a meridian. */
+/** Cartouche (top right, clear below .chart-toolbar) and league scale (bottom right, zero overlap with title). */
 function chartDrawCartouche(ctx, v) {
   // Narrow (phone) charts skip the cartouche: the wrapped toolbar covers that corner, and the dividers still measure.
   if (v.width < 560) return;
   const right = v.width - 14;
-  chartLabel(ctx, 'Carta universal', right, 20, { size: 17, alpha: 0.8, align: 'right' });
-  chartLabel(ctx, 'en que se contiene todo lo que del mundo se ha descubierto', right, 37, { size: 10.5, alpha: 0.6, align: 'right' });
+  // Sit cleanly below .chart-toolbar (~44 px tall) so Carta universal never collides with buttons or Escala.
+  chartLabel(ctx, 'Carta universal', right, 60, { size: 16, alpha: 0.82, align: 'right', halo: 'rgba(241,227,194,.86)' });
+  chartLabel(ctx, 'en que se contiene todo lo que del mundo se ha descubierto', right, 76, { size: 10.2, alpha: 0.62, align: 'right', halo: 'rgba(241,227,194,.82)' });
   const pxPerLeague = v.scale / LEAGUES_PER_DEGREE;
   const nice = [0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 25, 50, 100, 200, 250, 500, 1000, 2000];
   const leagues = nice.find((n) => n * pxPerLeague >= 70) ?? 2000;
-  const px = Math.min(220, leagues * pxPerLeague), y = 54, x0 = right - px;
+  const px = Math.min(200, leagues * pxPerLeague);
+  const scaleY = v.width >= 720 && v.height >= 260 ? (v.height - 34) : 92;
+  const x0 = right - px;
   ctx.save(); ctx.strokeStyle = CHART_INK; ctx.lineWidth = 0.8;
   for (let i = 0; i < 5; i++) {
-    ctx.fillStyle = i % 2 ? 'rgba(241,227,194,.9)' : 'rgba(58,36,18,.8)';
-    ctx.fillRect(x0 + (px / 5) * i, y, px / 5, 4);
+    ctx.fillStyle = i % 2 ? 'rgba(241,227,194,.92)' : 'rgba(58,36,18,.82)';
+    ctx.fillRect(x0 + (px / 5) * i, scaleY, px / 5, 4);
   }
-  ctx.strokeRect(x0, y, px, 4);
+  ctx.strokeRect(x0, scaleY, px, 4);
   ctx.restore();
   const nm = leaguesToNm(leagues);
   const scaleText = leagues <= 2
     ? `Escala · ${leagues < 1 ? leagues.toFixed(2).replace(/0$/, '') : leagues} legua${leagues === 1 ? '' : 's'} (${nm < 10 ? nm.toFixed(1) : Math.round(nm)} nm)`
     : `Escala de leguas · ${leagues}`;
-  chartLabel(ctx, scaleText, right, y + 15, { size: 10.5, alpha: 0.78, align: 'right', halo: 'rgba(236,220,182,.88)' });
+  chartLabel(ctx, scaleText, right, scaleY + 16, { size: 10.5, alpha: 0.82, align: 'right', halo: 'rgba(236,220,182,.9)' });
 }
 
 function chartDrawBase(ctx, v, coasts, sketches) {
@@ -1844,9 +1854,17 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
       ? `${chartFormatLeagues(rhumbDistanceNm(dr[0], dr[1], dest[0], dest[1]))} · ${compassPointName(rhumbBearing(dr[0], dr[1], dest[0], dest[1]))}`
       : '';
 
-    // Pre-register high-priority overlay footprints (destination reticle/labels, ship pin/name, and heading arrow/label)
-    // BEFORE placing port labels so heading-arrow text and port names never collide on top of one another.
-    const occupiedRects = [];
+    // Pre-register high-priority overlay footprints (top toolbar, cartouche, scale bar, destination reticle/labels, ship pin/name)
+    // BEFORE placing port labels so Cádiz, Sanlúcar, heading text, and cartouche never collide.
+    const occupiedRects = [
+      { x0: 0, y0: 0, x1: view.width, y1: 48 },
+    ];
+    if (view.width >= 560) {
+      occupiedRects.push({ x0: view.width - 320, y0: 46, x1: view.width, y1: 90 });
+      if (view.width >= 720 && view.height >= 260) {
+        occupiedRects.push({ x0: view.width - 230, y0: view.height - 46, x1: view.width, y1: view.height });
+      }
+    }
     if (destPt) {
       occupiedRects.push({ x0: destPt.x - 10, y0: destPt.y - 10, x1: destPt.x + 10, y1: destPt.y + 10 });
       if (!isCorsairDest) {

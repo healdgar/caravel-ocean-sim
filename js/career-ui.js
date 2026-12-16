@@ -265,17 +265,45 @@ export function showPortPanel(parent, port, { getDateLabel = () => '', onClose =
     return section;
   }
 
-  function marketSection(view) {
+  function milestoneBanner(view, jumpTo) {
+    const ms = view.nextMilestone;
+    if (!ms) return null;
+    const money = (n) => careerMoney(view.currency, n);
+    const bar = careerEl('div', { class: 'port-milestone-bar' },
+      careerEl('span', { class: 'port-milestone-fill' }));
+    bar.firstElementChild.style.width = `${ms.progressPct}%`;
+    const statusTxt = ms.ready
+      ? `Ready now! (${money(ms.cost)})`
+      : `${money(ms.purse)} / ${money(ms.cost)} · ${money(ms.remaining)} to go`;
+    const box = careerEl('div', { class: `port-milestone-card${ms.ready ? ' is-ready' : ''}` },
+      careerEl('div', { class: 'port-milestone-top' },
+        careerEl('span', { class: 'port-milestone-kicker', text: 'NEXT SHIP MILESTONE' }),
+        careerEl('strong', { class: 'port-milestone-title', text: ms.title }),
+        careerEl('span', { class: 'port-milestone-meta', text: `${statusTxt}${ms.detail ? ` · ${ms.detail}` : ''}` })),
+      bar);
+    if (jumpTo && ms.sectionId) {
+      box.append(careerButton(ms.ready ? 'Go to Yard →' : 'View goal', 'jump-milestone', false, jumpTo(ms.sectionId), ms.ready ? 'port-primary' : ''));
+    }
+    return box;
+  }
+
+  function marketSection(view, jumpTo) {
     const money = (n) => careerMoney(view.currency, n);
     const room = view.hold.capacity - view.hold.used;
-    const rows = [...view.goods].sort((a, b) => Number(b.held > 0) - Number(a.held > 0) || Number(b.offered) - Number(a.offered) || a.name.localeCompare(b.name));
+    const rows = [...view.goods].sort((a, b) =>
+      Number(b.held > 0) - Number(a.held > 0)
+      || Number(Boolean(b.rumorHint)) - Number(Boolean(a.rumorHint))
+      || Number(b.offered) - Number(a.offered)
+      || a.name.localeCompare(b.name));
     const merchants = view.works?.shops?.length ? ` Dealing here: ${portWorksNamed(view.works.shops, 3)}${view.works.shops.length > 3 ? ` and ${view.works.shops.length - 3} more` : ''}.` : '';
     const rumorsCount = view.tradeRumors?.length ?? 0;
     const rumorNote = rumorsCount > 0
-      ? ` ${rumorsCount} overseas price rumour${rumorsCount === 1 ? '' : 's'} heard ashore marked below.`
-      : ' Tip: ask merchants, taverners, or waterfront folk ashore what nearby ports pay.';
+      ? ` ${rumorsCount} overseas price spread${rumorsCount === 1 ? '' : 's'} heard ashore marked below.`
+      : ' Tip: ask waterfront vendors, taverners, or inspect the Market & Quay ashore to stamp overseas profit spreads.';
     const section = careerEl('section', { class: 'port-section', id: 'port-sec-market' }, careerEl('h3', { text: 'Market' }),
       careerEl('p', { class: 'port-note', text: `Per tonne: what it costs here, and what this market pays. Hold ${view.hold.used} of ${view.hold.capacity} t.${merchants}${rumorNote}` }));
+    const msCard = milestoneBanner(view, jumpTo);
+    if (msCard) section.append(msCard);
     if (view.marketClosed || rows.some((g) => g.closed)) {
       section.append(careerEl('p', { class: 'port-closed-banner', text: view.marketClosedReason || 'Market closed to trade — siege or quarantine in force. No buying or selling until the gates reopen.' }));
     }
@@ -591,17 +619,18 @@ export function showPortPanel(parent, port, { getDateLabel = () => '', onClose =
     const prevAnchorEl = anchorSectionId ? card.querySelector(`#${anchorSectionId}`) : null;
     const prevAnchorTop = prevAnchorEl ? prevAnchorEl.offsetTop - card.scrollTop : null;
     card.replaceChildren(
-      careerEl('header', { class: 'port-header' },
-        careerEl('div', {},
-          careerEl('h2', { id: 'port-panel-title', text: view.port.name }),
-          careerEl('p', { class: 'port-note', text: [view.power ? `${view.power} port` : null, getDateLabel()].filter(Boolean).join(' · ') })),
-        careerEl('p', { class: 'port-purse', role: 'status', text: careerMoney(view.currency, view.purse) }),
-        careerEl('button', { type: 'button', class: 'port-close', 'aria-label': 'Back to the ship', text: '✕', onclick: close })),
-      nav,
+      careerEl('div', { class: 'port-sticky-chrome' },
+        careerEl('header', { class: 'port-header' },
+          careerEl('div', {},
+            careerEl('h2', { id: 'port-panel-title', text: view.port.name }),
+            careerEl('p', { class: 'port-note', text: [view.power ? `${view.power} port` : null, getDateLabel()].filter(Boolean).join(' · ') })),
+          careerEl('p', { class: 'port-purse', role: 'status', text: careerMoney(view.currency, view.purse) }),
+          careerEl('button', { type: 'button', class: 'port-close', 'aria-label': 'Back to the ship', text: '✕', onclick: close })),
+        nav),
       mateBanner(view),
       standingBanner(view) ?? '',
       chartersSection(view),
-      marketSection(view),
+      marketSection(view, jumpTo),
       businessSection(view),
       yardSection(view) ?? '',
       fleetSection(view) ?? '',

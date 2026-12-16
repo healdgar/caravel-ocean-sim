@@ -56,6 +56,9 @@
   #camera-dock[data-tools-open="0"] .dock-tools-group { display:none; }
   #camera-dock[data-tools-open="1"] { max-width:min(410px,calc(100vw - 24px)); }
   #camera-dock[data-tools-open="1"] .dock-tools-group { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:5px; flex-basis:100%; }
+  #camera-dock .dock-tools-group button[data-tip] { position:relative; }
+  #camera-dock .dock-tools-group button[data-tip]::after { content:attr(data-tip); position:absolute; top:calc(100% + 6px); left:50%; transform:translateX(-50%); padding:3px 7px; border-radius:5px; border:1px solid rgba(233,207,154,.45); background:rgba(16,13,9,.94); color:#f4e6c8; font:600 11px/1.2 system-ui,sans-serif; white-space:nowrap; opacity:0; pointer-events:none; transition:opacity .12s ease; z-index:60; box-shadow:0 4px 12px rgba(0,0,0,.5); }
+  #camera-dock .dock-tools-group button[data-tip]:hover::after, #camera-dock .dock-tools-group button[data-tip]:focus-visible::after { opacity:1; }
   @media (max-width:959px) { #camera-dock .dock-core-btn { width:40px; padding:9px; } #camera-dock .dock-core-btn .dock-label { display:none; } }
   #sailing-instruments { position:fixed; top:calc(var(--view-top) + max(12px,env(safe-area-inset-top))); left:max(12px,env(safe-area-inset-left)); z-index:5; display:flex; flex-wrap:wrap; width:344px; max-width:calc(100vw - 16px); box-sizing:border-box; border:1px solid #ffffff26; border-radius:10px; background:var(--glass); pointer-events:none; box-shadow:0 4px 20px #0002; }
   .instrument-heading,.instrument-speed { padding:9px 12px 6px; box-sizing:border-box; }
@@ -356,6 +359,7 @@
 #ashore-hud { position:fixed; left:50%; top:calc(max(var(--view-top,0px) + 56px, var(--voyage-hud-bottom,0px) + 10px)); transform:translateX(-50%); z-index:29; box-sizing:border-box; max-width:min(548px,calc(100vw - 24px)); padding:5px 12px; border:1px solid #c9a46a88; border-radius:9px; background:rgba(20,16,11,.88); backdrop-filter:blur(8px); color:#f1e3c4; font:12px/1.35 Georgia,serif; text-align:center; box-shadow:0 6px 20px rgba(0,0,0,.45); transition:top 120ms ease; }
   #ashore-hud[hidden] { display:none; }
   #ashore-hud .ashore-goal { display:block; margin-top:2px; font-size:12px; font-weight:600; color:#f6d48d; }
+  #ashore-hud .ashore-key-pair { white-space:nowrap; }
 #ashore-interact { position:fixed; left:50%; bottom:calc(var(--port-call-bottom,176px) + 54px + env(safe-area-inset-bottom,0px)); transform:translateX(-50%); z-index:31; max-width:calc(100vw - 32px); min-height:40px; padding:7px 16px; border:1.5px solid #f6d48d; border-radius:9px; background:rgba(201,164,106,.95); color:#1a140c; font:600 13.5px Georgia,serif; cursor:pointer; box-shadow:0 6px 18px rgba(0,0,0,.48); }
   #ashore-interact[hidden] { display:none; }
 /* While walking ashore on foot, hide ship-only helm, wind instruments, and sea hailing/foraging buttons, fold the voyage bar to its date strip, and dock ashore buttons cleanly along the bottom edge so the 3rd-person Captain and street stay completely unobstructed. */
@@ -405,6 +409,7 @@ body.combat-hud-open #voyage-hud:not([data-alert="true"]) > :not(.voyage-clock) 
   #combat-target-hud .cth-actions { display:flex; gap:5px; flex:0 0 auto; }
   #combat-target-hud .cth-btn { min-height:26px; padding:3px 9px; border:1px solid rgba(233,207,154,.55); border-radius:6px; background:rgba(36,28,20,.92); color:#f4e5c8; font:600 11.5px/1.2 system-ui,sans-serif; cursor:pointer; white-space:nowrap; }
   #combat-target-hud .cth-btn:hover { background:#c9a46a; color:#1b150e; }
+  #combat-target-hud .cth-auto.is-on { border-color:#6fe397; color:#c9ffd9; background:rgba(24,72,42,.72); }
   #combat-target-hud .cth-board { background:#b3412b; border-color:#f0a88c; color:#fff5eb; }
   #combat-target-hud .cth-board:hover { background:#d45338; color:#fff; }
   #combat-target-hud .cth-arc { font-size:12px; color:#e9d6b3; font-weight:500; }
@@ -481,14 +486,15 @@ body.combat-hud-open #voyage-hud:not([data-alert="true"]) > :not(.voyage-clock) 
   #port-call:disabled { opacity:.75; cursor:default; }
   #port-panel { position:fixed; inset:0; z-index:55; box-sizing:border-box; display:flex; align-items:flex-start; justify-content:center; padding:max(12px,env(safe-area-inset-top,0px)) 12px 12px; background:rgba(8,12,18,.62); }
   #port-panel .port-card { box-sizing:border-box; width:min(620px,100%); max-height:100%; overflow-y:auto; padding:16px 18px; border:1.5px solid var(--ww-hud-brass,#e9cf9a); border-radius:var(--ww-hud-radius,12px); background:var(--ww-hud-bg,#2a2115); backdrop-filter:blur(var(--ww-hud-glass-blur,12px)); box-shadow:0 18px 48px rgba(0,0,0,.65),inset 0 0 0 1px var(--ww-hud-brass-subtle,rgba(200,155,60,.32)); color:var(--ww-hud-parchment,#f0e4ca); font:15px Georgia,serif; }
-  #port-panel .port-header { position:sticky; top:-16px; z-index:1; display:flex; align-items:flex-start; gap:12px; margin:-16px -18px 10px; padding:14px 18px 10px; background:#2a2115; border-bottom:1px solid rgba(233,207,154,.3); }
+  #port-panel .port-sticky-chrome { position:sticky; top:-16px; z-index:6; margin:-16px -18px 10px; background:rgba(42,33,21,.98); backdrop-filter:blur(8px); border-bottom:1px solid rgba(233,207,154,.3); }
+  #port-panel .port-header { display:flex; align-items:flex-start; gap:12px; margin:0; padding:14px 18px 8px; background:transparent; border-bottom:0; }
   #port-panel .port-header > div { flex:1; min-width:0; }
   #port-panel h2 { margin:0; font-size:21px; font-weight:normal; text-wrap:var(--ww-title-wrap,balance); }
   #port-panel h3 { margin:0 0 4px; font-size:16px; font-weight:normal; color:#f6d48d; text-wrap:var(--ww-title-wrap,balance); }
   #port-panel .port-note { margin:2px 0 6px; font-size:13px; color:var(--ww-hud-body,#cdbb98); text-wrap:var(--ww-body-wrap,pretty); }
   #port-panel .port-purse { margin:2px 0 0; font-size:16px; white-space:nowrap; font-variant-numeric:tabular-nums; }
   #port-panel .port-close { flex:none; width:44px; height:44px; border:1px solid #c9a46a; border-radius:7px; background:#1c1a14; color:#f0e4ca; font-size:16px; cursor:pointer; }
-  #port-panel .port-section { padding:8px 0 12px; border-bottom:1px solid rgba(233,207,154,.18); }
+  #port-panel .port-section { padding:8px 0 12px; border-bottom:1px solid rgba(233,207,154,.18); scroll-margin-top:126px; }
   #port-panel .port-section:last-child { border-bottom:0; }
   #port-panel .port-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 12px; padding:6px 0; border-top:1px solid rgba(233,207,154,.1); }
   #port-panel .port-good { flex:1 1 180px; min-width:0; }
@@ -503,8 +509,15 @@ body.combat-hud-open #voyage-hud:not([data-alert="true"]) > :not(.voyage-clock) 
   #port-panel .port-button:disabled { opacity:.45; cursor:default; }
   #port-panel .port-primary { background:#c9a46a; color:#1c1a14; border-color:#e9cf9a; font-weight:600; }
   #port-panel .port-danger { background:#7c2f22; border-color:#d98b76; }
-  #port-panel .port-nav { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 8px; }
+  #port-panel .port-nav { display:flex; flex-wrap:wrap; gap:6px; margin:0; padding:0 18px 10px; }
   #port-panel .port-nav .port-button { min-height:32px; padding:4px 10px; font-size:12.5px; }
+  #port-panel .port-milestone-card { margin:0 0 10px; padding:9px 11px; border:1px solid rgba(233,207,154,.42); border-radius:9px; background:linear-gradient(135deg,rgba(46,35,20,.82),rgba(24,18,12,.88)); display:grid; gap:4px; }
+  #port-panel .port-milestone-head { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+  #port-panel .port-milestone-kicker { font:700 10px/1.2 system-ui,sans-serif; letter-spacing:.08em; text-transform:uppercase; color:#e9cf9a; }
+  #port-panel .port-milestone-title { font:600 14px/1.25 Georgia,serif; color:#f7e4bc; }
+  #port-panel .port-milestone-meta { font:12px/1.35 system-ui,sans-serif; color:#d7c6a3; font-variant-numeric:tabular-nums; }
+  #port-panel .port-milestone-bar { height:6px; border-radius:4px; background:rgba(255,255,255,.12); overflow:hidden; margin-top:2px; }
+  #port-panel .port-milestone-fill { height:100%; border-radius:4px; background:linear-gradient(90deg,#c9a25e,#86e09a); transition:width .2s ease; }
   #port-panel .port-mate-banner { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 10px; margin:0 0 8px; padding:8px 10px; border:1px solid rgba(233,207,154,.3); border-radius:8px; background:rgba(20,16,11,.55); font-size:13px; color:#e6d6b4; }
   #port-panel .port-mate-empty { border-style:dashed; color:#cdbb98; }
   #port-panel .port-standing-bar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 10px; margin:0 0 8px; padding:8px 10px; border:1px solid rgba(233,207,154,.28); border-radius:8px; background:rgba(20,16,11,.5); }
@@ -901,7 +914,7 @@ body.combat-hud-open #voyage-hud:not([data-alert="true"]) > :not(.voyage-clock) 
   #captain-customizer .cc-summary::after { content:'▾'; font-size:11px; color:#c9a46a; transition:transform .16s; }
   #captain-customizer:not([open]) .cc-summary::after { transform:rotate(-90deg); }
   #captain-customizer .cc-summary-meta { margin-left:auto; font:500 11.5px/1.2 system-ui,sans-serif; color:#cbb997; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:140px; }
-  #captain-customizer .cc-body { display:flex; flex-direction:column; gap:8px; padding:8px 10px 10px; border-top:1px solid rgba(201,164,106,.20); }
+  #captain-customizer .cc-body { display:flex; flex-direction:column; gap:6px; padding:7px 9px 9px; border-top:1px solid rgba(201,164,106,.20); max-height:min(60vh,500px); overflow-y:auto; scrollbar-width:thin; scrollbar-color:#c9a46a66 transparent; }
   #captain-customizer .cc-name-row { display:flex; gap:6px; align-items:center; }
   #captain-customizer .cc-name-input { flex:1; min-width:0; min-height:30px; padding:4px 8px; border-radius:6px; border:1px solid rgba(201,164,106,.42); background:rgba(12,10,7,.84); color:#f3e5c8; font:13px/1.2 Georgia,serif; }
   #captain-customizer .cc-rand-btn { flex:none; min-height:30px; padding:4px 9px; border-radius:6px; border:1px solid rgba(201,164,106,.5); background:rgba(42,32,20,.9); color:#f3dfba; font:600 11.5px/1 system-ui,sans-serif; cursor:pointer; }
@@ -958,6 +971,20 @@ body.combat-hud-open #voyage-hud:not([data-alert="true"]) > :not(.voyage-clock) 
   #emote-tray .emote-lbl { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   #emote-tray .emote-key { flex:none; min-width:16px; padding:1px 4px; border-radius:4px; background:rgba(255,255,255,.10); color:#cbb997; font:600 10px/1.2 ui-monospace,monospace; text-align:center; }
   #emote-tray .emote-btn.is-active .emote-key { background:rgba(24,19,11,.22); color:#18130b; }
+
+  /* Zero-overlap battle quarters, gunnery on-target cue & Prize Taken! modal */
+  body.battle-quarters-open #career-opening-card { display:none !important; }
+  #guns-aim-status.is-on-target { color:#7ef2a6; font-weight:600; }
+  #prize-taken-modal.prize-backdrop { position:fixed; inset:0; z-index:82; display:flex; align-items:center; justify-content:center; padding:16px; background:rgba(8,11,16,.70); backdrop-filter:blur(6px); }
+  #prize-taken-modal .prize-card { width:min(480px,100%); padding:18px 20px; border-radius:13px; border:1.5px solid #e9cf9a; background:linear-gradient(180deg,rgba(36,27,16,.97),rgba(22,17,11,.97)); color:#f4e6c9; font:14.5px/1.45 Georgia,serif; box-shadow:0 22px 54px rgba(0,0,0,.72),inset 0 0 0 1px rgba(233,207,154,.24); display:grid; gap:10px; }
+  #prize-taken-modal .prize-kicker { font:700 10.5px/1.2 system-ui,sans-serif; letter-spacing:.1em; text-transform:uppercase; color:#f2c97d; }
+  #prize-taken-modal .prize-title { margin:0; font:600 21px/1.2 'IM Fell English',Georgia,serif; color:#ffe6ae; }
+  #prize-taken-modal .prize-summary { margin:0; font-size:13.5px; color:#ded0b2; }
+  #prize-taken-modal .prize-actions { display:grid; gap:8px; margin-top:4px; }
+  #prize-taken-modal .prize-btn { min-height:42px; padding:8px 14px; border-radius:8px; border:1px solid rgba(233,207,154,.5); background:rgba(30,24,16,.92); color:#f4e6c9; font:600 13px/1.25 system-ui,sans-serif; text-align:left; cursor:pointer; transition:background .14s,border-color .14s,transform .08s; }
+  #prize-taken-modal .prize-btn:hover { background:rgba(56,44,28,.96); border-color:#f6d99a; }
+  #prize-taken-modal .prize-btn-primary { background:#c9a25e; border-color:#f6da9b; color:#18130b; }
+  #prize-taken-modal .prize-btn-primary:hover { background:#ddba74; color:#141008; }
 
   #err { position:fixed; top:16px; left:16px; right:16px; max-width:680px; max-height:38vh; overflow:auto; display:none; padding:14px 18px; border-radius:8px; border:1px solid rgba(255,120,120,0.45); background:rgba(12,14,18,0.92); color:#ffb4b4; font:14px/1.45 system-ui,sans-serif; white-space:pre-wrap; box-shadow:0 10px 28px rgba(0,0,0,0.55); pointer-events:auto; z-index:20; }
 </style>

@@ -442,6 +442,39 @@ export function createCareerPort({
         capacityOf,
         works,
       });
+      const ships = shipOffers(era, port, { currentId: boat.modelId, currentValue: value(), hullIntegrity: damage?.hullIntegrity ?? 1, cargoTonnes: cargoLoad(current), capacityOf, works });
+      // Compute the player's next aspirational Ship / Refit / Squadron Milestone so Market & Shipyard
+      // always connect today's trade run straight to the next exciting hull or fleet upgrade.
+      const nextMilestone = (() => {
+        const purse = current.purse;
+        const nextRefit = refits.filter((r) => !r.installed && r.available).sort((a, b) => a.cost - b.cost)[0] ?? null;
+        const nextShip = ships.filter((s) => s.fits && s.cost > 0).sort((a, b) => a.cost - b.cost)[0] ?? null;
+        const nextConsort = consorts.length < FLEET_MAX_CONSORTS
+          ? (consortOffers.slice().sort((a, b) => a.price - b.price)[0] ?? null)
+          : null;
+        const nextComm = commissions.filter((s) => s.fits).sort((a, b) => a.cost - b.cost)[0] ?? null;
+        const pick = (kind, title, cost, sectionId, detail) => {
+          const remaining = Math.max(0, Math.round(cost - purse));
+          const progressPct = cost > 0 ? Math.max(0, Math.min(100, Math.round((purse / cost) * 100))) : 100;
+          return { kind, title, cost, purse, remaining, progressPct, ready: purse >= cost, sectionId, detail };
+        };
+        if (nextRefit && Object.keys(current.refits ?? {}).length === 0) {
+          return pick('refit', nextRefit.name, nextRefit.cost, 'port-sec-yard', nextRefit.desc);
+        }
+        if (nextShip) {
+          return pick('ship', `Upgrade hull: ${nextShip.name}`, nextShip.cost, 'port-sec-yard', `${nextShip.capacity} t hold · trade-in included`);
+        }
+        if (nextConsort) {
+          return pick('consort', `Add Squadron Consort: ${nextConsort.name}`, nextConsort.price, 'port-sec-fleet', `+${nextConsort.cargoBonus} t fleet hold & escort broadside`);
+        }
+        if (nextRefit) {
+          return pick('refit', nextRefit.name, nextRefit.cost, 'port-sec-yard', nextRefit.desc);
+        }
+        if (nextComm) {
+          return pick('commission', `Commission ${nextComm.name}`, nextComm.cost, 'port-sec-yard', nextComm.unlocked ? 'Crown commission unlocked' : 'Raise Crown standing & worth');
+        }
+        return null;
+      })();
       return {
         port,
         power: era.powers[port.crown] ?? null,
@@ -450,6 +483,7 @@ export function createCareerPort({
         hold: { used: cargoLoad(current), capacity: capacity() },
         goods,
         tradeRumors: [...rumorByGood.values()],
+        nextMilestone,
         marketClosed,
         marketClosedReason,
         wages,
@@ -459,7 +493,7 @@ export function createCareerPort({
         salvage,
         repair,
         pilotFee: era.costs.pilotFee,
-        ships: shipOffers(era, port, { currentId: boat.modelId, currentValue: value(), hullIntegrity: damage?.hullIntegrity ?? 1, cargoTonnes: cargoLoad(current), capacityOf, works }),
+        ships,
         commissions,
         refits,
         refitBonuses,
