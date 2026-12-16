@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Six Cailloux, LLC. MIT.
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {orbitElevation,orbitDistance,panOrbit,placeOrbitCamera} from '../js/camera.js';
+import {ASHORE_CAMERA_ZOOM,orbitElevation,orbitDistance,panOrbit,placeOrbitCamera,resolveAshoreCameraPullback,stepAshoreCameraZoom} from '../js/camera.js';
 import {createShareLink} from '../js/sharing.js';
 
 test('inspection orbit crosses the waterline and stays well defined at either pole',()=>{
@@ -38,4 +38,37 @@ test('inspection share links retain underwater elevation, close range and panned
   assert.equal(Number(free.searchParams.get('cam').split(',')[1]),-7);
   assert.equal(Number(free.searchParams.get('boatX')),345,'sharing a moved inspection camera must not move the ship to its position');
   assert.equal(Number(free.searchParams.get('boatZ')),-678);
+});
+
+test('ashore walk scroll zoom smoothly zooms in to 1st-person and back out to wide 3rd-person',()=>{
+  let state={thirdPerson:true,distance:ASHORE_CAMERA_ZOOM.defaultDist};
+  // Scroll out repeatedly -> reaches maxDist cleanly
+  for(let i=0;i<20;i++) state=stepAshoreCameraZoom(state,{deltaY:110});
+  assert.equal(state.thirdPerson,true);
+  assert.ok(Math.abs(state.distance-ASHORE_CAMERA_ZOOM.maxDist)<1e-6,'clamps cleanly at max 3rd-person distance');
+
+  // Scroll in smoothly -> crosses into 1st-person eye view once inside firstPersonEnterDist
+  let sawCloseThird=false;
+  for(let i=0;i<30;i++){
+    state=stepAshoreCameraZoom(state,{deltaY:-110});
+    if(state.thirdPerson&&state.distance<2.0)sawCloseThird=true;
+    if(!state.thirdPerson)break;
+  }
+  assert.ok(sawCloseThird,'passes smoothly through tight over-the-shoulder close-up before 1st-person');
+  assert.equal(state.thirdPerson,false,'scrolling all the way in enters 1st-person eye view');
+
+  // Further scroll-in stays safely in 1st-person without error
+  const stillFirst=stepAshoreCameraZoom(state,{deltaY:-110});
+  assert.equal(stillFirst.thirdPerson,false);
+  assert.equal(stillFirst.changedView,false);
+
+  // Scrolling out from 1st-person smoothly pulls back into 3rd-person
+  const pulledOut=stepAshoreCameraZoom(stillFirst,{deltaY:110});
+  assert.equal(pulledOut.thirdPerson,true);
+  assert.equal(pulledOut.changedView,true);
+  assert.ok(pulledOut.distance>=ASHORE_CAMERA_ZOOM.firstPersonExitDist-1e-6);
+
+  // Thin 0.6m wall at 6m behind captain still pulls a wide 12m zoomed-out camera safely in front of it
+  const frac=resolveAshoreCameraPullback(0,1.7,0,0,1.7,12,(x,z)=>!(z>=5.8&&z<=6.4));
+  assert.ok(frac*12<5.85,`dynamic pullback steps catch thin wall at 6m (landed at ${(frac*12).toFixed(2)}m)`);
 });

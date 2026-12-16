@@ -4,6 +4,52 @@ export const ORBIT_LIMIT = Math.PI * .5 - .02;
 export function orbitElevation(value) { return Math.max(-ORBIT_LIMIT,Math.min(ORBIT_LIMIT,value)); }
 export function orbitDistance(value) { return Math.max(1,Math.min(600,value)); }
 
+export const ASHORE_CAMERA_ZOOM = Object.freeze({
+  defaultDist: 3.65,
+  minDist: 1.05,
+  maxDist: 14.0,
+  firstPersonEnterDist: 0.92,
+  firstPersonExitDist: 1.30,
+});
+
+// Applies a wheel or pinch zoom step to the ashore walk camera, smoothly zooming between wide 3rd-person
+// street view (maxDist), tight over-the-shoulder close-up (minDist), and seamless 1st-person eye view.
+export function stepAshoreCameraZoom(state, { deltaY = 0, deltaMode = 0, scale = null } = {}) {
+  const limits = ASHORE_CAMERA_ZOOM;
+  let factor = scale;
+  if (!(Number.isFinite(factor) && factor > 0)) {
+    const px = deltaMode === 1 ? deltaY * 18 : deltaMode === 2 ? deltaY * 180 : deltaY;
+    if (!Number.isFinite(px) || Math.abs(px) < 1e-4) {
+      return {
+        thirdPerson: Boolean(state?.thirdPerson ?? true),
+        distance: Math.max(limits.minDist, Math.min(limits.maxDist, state?.distance ?? limits.defaultDist)),
+        changedView: false,
+      };
+    }
+    const ticks = Math.max(-1.8, Math.min(1.8, px / 110));
+    factor = Math.pow(1.16, ticks);
+  }
+  const wasThird = Boolean(state?.thirdPerson ?? true);
+  const curDist = Number.isFinite(state?.distance) ? state.distance : limits.defaultDist;
+  if (!wasThird) {
+    // In 1st-person: scrolling/pinching out pulls smoothly back into 3rd-person over the shoulder.
+    if (factor > 1.001) {
+      const nextDist = Math.max(limits.firstPersonExitDist, Math.min(limits.maxDist, limits.firstPersonExitDist * Math.max(1, factor * 0.92)));
+      return { thirdPerson: true, distance: nextDist, changedView: true };
+    }
+    return { thirdPerson: false, distance: curDist, changedView: false };
+  }
+  const rawNext = curDist * factor;
+  if (factor < 0.999 && rawNext < limits.firstPersonEnterDist) {
+    return { thirdPerson: false, distance: limits.firstPersonExitDist, changedView: true };
+  }
+  return {
+    thirdPerson: true,
+    distance: Math.max(limits.firstPersonEnterDist, Math.min(limits.maxDist, rawNext)),
+    changedView: false,
+  };
+}
+
 // Pan the focus in the camera's screen plane. Distances are world metres;
 // using CSS height keeps a touch gesture independent of the rendering scale.
 export function panOrbit(orbit,dx,dy,radius,fovY,height) {
@@ -136,10 +182,11 @@ export function resolveAshoreCameraPullback(
   let safeFrac = 1;
   const dx = goalX - x, dy = goalY - y, dz = goalZ - z;
   if (typeof open === 'function') {
-    for (let step = 1; step <= 8; step++) {
-      const f = step / 8;
+    const steps = Math.max(8, Math.min(32, Math.ceil(Math.hypot(dx, dz) / 0.45)));
+    for (let step = 1; step <= steps; step++) {
+      const f = step / steps;
       if (!open(x + dx * f, z + dz * f)) {
-        safeFrac = Math.max(minFrac, (step - 1) / 8);
+        safeFrac = Math.max(minFrac, (step - 1) / steps);
         break;
       }
     }

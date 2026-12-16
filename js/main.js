@@ -181,7 +181,7 @@ import { writeVesselDetailState, vesselDetailReach, VESSEL_DETAIL_STATE_FLOATS }
 import { createFreeCannon } from './free-cannon.js';
 import { createCastleDuelController, CASTLE_DUEL_PLACE } from './castle-duel.js';
 import { cameraModeFromLink, propulsionFromLink, createShareLink, encodeGameStateParam, decodeGameStateParam, ROUGH_SEAS } from './sharing.js';
-import { ORBIT_LIMIT, orbitElevation, orbitDistance, panOrbit, placeOrbitCamera, resolveAshoreCameraPullback } from './camera.js';
+import { ORBIT_LIMIT, ASHORE_CAMERA_ZOOM, orbitElevation, orbitDistance, panOrbit, placeOrbitCamera, resolveAshoreCameraPullback, stepAshoreCameraZoom } from './camera.js';
 import { createFreeCamMobileControls, installViewportZoomGuard } from './free-cam-mobile.js';
 import { createPhotoMode } from './photo-mode.js';
 // WebGPU ocean — custom renderer.
@@ -1714,8 +1714,24 @@ async function main() {
   // The captain ashore: physical GTA-grade on-land locomotion (stroll, walk, athletic sprint, jump,
   // wall sliding, and slope adaptation) over dry ground, with 3rd-person over-the-shoulder & FPS-ready 1st-person cameras.
   const ASHORE_EYE_M=1.68,ASHORE_DRY_M=0.35,ASHORE_BODY_M=0.35;
-  const ASHORE_3P_DIST_M=3.65,ASHORE_3P_SIDE_M=0.52,ASHORE_3P_PIVOT_M=1.68;
-  const ashore={on:false,x:0,y:0,z:0,thirdPerson:true,solids:null,solidsOf:null,solidsCity:null,prevX:NaN,prevZ:NaN,loco:createAshoreLocomotion(),landMotion:null,jumpQueued:false,camSmoothY:0};
+  const ASHORE_3P_DIST_M=ASHORE_CAMERA_ZOOM.defaultDist,ASHORE_3P_SIDE_M=0.52,ASHORE_3P_PIVOT_M=1.68;
+  const ashore={on:false,x:0,y:0,z:0,thirdPerson:true,camDist:ASHORE_3P_DIST_M,camDistTarget:ASHORE_3P_DIST_M,solids:null,solidsOf:null,solidsCity:null,prevX:NaN,prevZ:NaN,loco:createAshoreLocomotion(),landMotion:null,jumpQueued:false,camSmoothY:0};
+  function zoomAshoreCamera(opts){
+    if(!ashore.on||spyglassActive)return false;
+    const next=stepAshoreCameraZoom({thirdPerson:ashore.thirdPerson,distance:ashore.camDistTarget},opts);
+    ashore.camDistTarget=next.distance;
+    if(next.changedView){
+      ashore.thirdPerson=next.thirdPerson;
+      if(ashore.thirdPerson){
+        ashore.camDist=Math.min(ashore.camDist,next.distance);
+        cam.pitch=Math.max(-0.65,Math.min(0.45,cam.pitch));
+      }else{
+        placeAshoreCamera(0,true);
+      }
+      if(typeof updateAshoreHud==='function')updateAshoreHud();
+    }
+    return true;
+  }
   function ashoreOpen(x,z){
     if(!terrain||!(terrain.groundSample(x,z)>=(liveTide?.heightM??0)+ASHORE_DRY_M))return false;
     const port=terrain.port,offset=terrain.getWorldOffset(),lx=x-offset.x,lz=z-offset.z;
@@ -1740,9 +1756,14 @@ async function main() {
     }
     const cy=Math.cos(cam.yaw),sy=Math.sin(cam.yaw);
     const pitchClamped=Math.max(-0.65,Math.min(0.45,cam.pitch));
-    const dist=ASHORE_3P_DIST_M+(loco?.camLagDist??0);
-    const goalX=ashore.x-sy*dist+cy*ASHORE_3P_SIDE_M;
-    const goalZ=ashore.z+cy*dist+sy*ASHORE_3P_SIDE_M;
+    const goalDist=Math.max(ASHORE_CAMERA_ZOOM.minDist,Math.min(ASHORE_CAMERA_ZOOM.maxDist,ashore.camDistTarget));
+    ashore.camDist=snap?goalDist:ashore.camDist+(goalDist-ashore.camDist)*Math.min(1,dt*14);
+    const dist=ashore.camDist+(loco?.camLagDist??0);
+    const sideM=dist<=ASHORE_3P_DIST_M
+      ?(0.34+(ASHORE_3P_SIDE_M-0.34)*Math.max(0,Math.min(1,(dist-ASHORE_CAMERA_ZOOM.minDist)/(ASHORE_3P_DIST_M-ASHORE_CAMERA_ZOOM.minDist))))
+      :(ASHORE_3P_SIDE_M*(1-0.72*Math.max(0,Math.min(1,(dist-ASHORE_3P_DIST_M)/(ASHORE_CAMERA_ZOOM.maxDist-ASHORE_3P_DIST_M)))));
+    const goalX=ashore.x-sy*dist+cy*sideM;
+    const goalZ=ashore.z+cy*dist+sy*sideM;
     // Pull the 3rd-person camera forward along the sight ray if a wall, building, or tree canopy lies behind the captain.
     let safeFrac=1;
     if(typeof resolveAshoreCameraPullback==='function'){
@@ -1757,11 +1778,13 @@ async function main() {
       }
     }
     const cx=ashore.x+(goalX-ashore.x)*safeFrac,cz=ashore.z+(goalZ-ashore.z)*safeFrac;
-    const pitchLift=Math.max(-0.45,Math.min(2.2,-Math.sin(pitchClamped)*dist*safeFrac));
+    const farLift=Math.max(0,dist-4.2)*0.14*safeFrac;
+    const maxPitchLift=Math.max(2.2,dist*0.72);
+    const pitchLift=Math.max(-0.45,Math.min(maxPitchLift,-Math.sin(pitchClamped)*dist*safeFrac));
     const camGround=terrain.groundSample(cx,cz);
     const pivotBaseY=snap?gy:ashore.camSmoothY+(gy-ashore.camSmoothY)*Math.min(1,dt*(loco?.grounded?14:11));
     ashore.camSmoothY=pivotBaseY;
-    const targetY=Math.max((Number.isFinite(camGround)?camGround:gy)+0.55,pivotBaseY+ASHORE_3P_PIVOT_M-(loco?.camLandDip??0)*0.85+pitchLift);
+    const targetY=Math.max((Number.isFinite(camGround)?camGround:gy)+0.55,pivotBaseY+ASHORE_3P_PIVOT_M+farLift-(loco?.camLandDip??0)*0.85+pitchLift);
     const blend=snap?1:Math.min(1,dt*14);
     cam.x=snap?cx:cam.x+(cx-cam.x)*blend;
     cam.z=snap?cz:cam.z+(cz-cam.z)*blend;
@@ -2610,10 +2633,14 @@ async function main() {
     if (e.code === 'KeyV' && !e.repeat) {
       if (ashore.on) {
         ashore.thirdPerson = !ashore.thirdPerson;
+        if (ashore.thirdPerson) {
+          ashore.camDistTarget = Math.max(ASHORE_CAMERA_ZOOM.minDist, ashore.camDistTarget);
+          ashore.camDist = ashore.camDistTarget;
+        }
         cam.pitch = ashore.thirdPerson ? -0.14 : 0;
         placeAshoreCamera(0, true);
         if (typeof updateAshoreHud === 'function') updateAshoreHud();
-        voyageCtl?.showToast?.(ashore.thirdPerson ? '3rd-person ashore camera (V to toggle)' : '1st-person eye view (V to toggle)', 3);
+        voyageCtl?.showToast?.(ashore.thirdPerson ? '3rd-person ashore camera (V to toggle · scroll to zoom)' : '1st-person eye view (V to toggle · scroll to zoom out)', 3);
         return;
       }
       const nextSt = (cameraMode === 'boat' && boat.viewStation === 'crows-nest') ? 'deck' : 'crows-nest';
@@ -2716,6 +2743,8 @@ async function main() {
         cam.z+=(-dx*0.5*sy)*panScale;
         cam.y=Math.max(-500,Math.min(3000,cam.y+dy*0.5*panScale));
         if(terrain)cam.y=Math.max(cam.y,terrain.height(cam.x,cam.z)+.35);
+      }else if(before>8&&after>8){
+        zoomAshoreCamera({scale:before/after});
       }
     }else if(cameraMode==='ship'&&(pointer.pan||e.shiftKey))panView(dx,dy);
     else turnView(dx,dy);
@@ -2730,6 +2759,10 @@ async function main() {
     e.preventDefault();
     if (captainPreview.active) {
       captainPreview.distance = Math.max(1.15, Math.min(3.6, captainPreview.distance * (e.deltaY < 0 ? 0.92 : 1 / 0.92)));
+      return;
+    }
+    if (ashore.on && !spyglassActive) {
+      zoomAshoreCamera({ deltaY: e.deltaY, deltaMode: e.deltaMode });
       return;
     }
     if(cameraMode === 'ship'&&(shipOrbit.fleet||shipOrbit.wildlife))shipOrbit.fleetZoom=Math.max(.1,Math.min(6,shipOrbit.fleetZoom*(e.deltaY<0?.9:1/.9)));
@@ -3570,6 +3603,7 @@ async function main() {
     const ensureEmoteVisible=()=>{
       if(ashore.on&&!ashore.thirdPerson){
         ashore.thirdPerson=true;
+        ashore.camDistTarget=Math.max(2.8,ashore.camDistTarget);
         cam.pitch=-0.14;
         placeAshoreCamera(0,true);
         updateAshoreHud?.();
@@ -5359,7 +5393,7 @@ async function main() {
         deliverableChartersCount,
         profitableCargoCount,
       });
-      ashoreHud.innerHTML=`<span>Exploring ${pName} · <b>WASD</b> Move · <b>Shift</b> Run · <b>Space</b> Jump · <b>E / Click</b> Speak · <b>V</b> ${camLabel} · <span class="ashore-key-pair"><b>B</b> Back Aboard</span></span><span class="ashore-goal">${mateHint}</span>`;
+      ashoreHud.innerHTML=`<span>Exploring ${pName} · <b>WASD</b> Move · <b>Shift</b> Run · <b>Space</b> Jump · <b>E / Click</b> Speak · <b>Scroll</b> Zoom · <b>V</b> ${camLabel} · <span class="ashore-key-pair"><b>B</b> Back Aboard</span></span><span class="ashore-goal">${mateHint}</span>`;
       ashoreHud.hidden=false;
       currentAshoreTarget=findNearestAshoreTarget();
       if(currentAshoreTarget?.kind==='person'){
@@ -5698,7 +5732,10 @@ async function main() {
     window.oceanCaptain={
       get ashore(){return ashore.on;},
       get thirdPerson(){return ashore.thirdPerson;},
-      toggleView:()=>{if(ashore.on){ashore.thirdPerson=!ashore.thirdPerson;cam.pitch=ashore.thirdPerson?-0.14:0;placeAshoreCamera(0,true);updateAshoreHud();}},
+      get camDist(){return ashore.camDist;},
+      get camDistTarget(){return ashore.camDistTarget;},
+      zoom:(deltaY)=>zoomAshoreCamera({deltaY}),
+      toggleView:()=>{if(ashore.on){ashore.thirdPerson=!ashore.thirdPerson;if(ashore.thirdPerson){ashore.camDistTarget=Math.max(ASHORE_CAMERA_ZOOM.minDist,ashore.camDistTarget);ashore.camDist=ashore.camDistTarget;}cam.pitch=ashore.thirdPerson?-0.14:0;placeAshoreCamera(0,true);updateAshoreHud();}},
       get feet(){return {x:ashore.x,y:Number.isFinite(ashore.y)?ashore.y:(terrain?terrain.groundSample(ashore.x,ashore.z):0),z:ashore.z,yaw:ashore.loco.yaw,viewYaw:cam.yaw,grounded:ashore.loco.grounded};},
       get eye(){return {x:cam.x,y:cam.y,z:cam.z,yaw:cam.yaw};},
       get locomotion(){const l=ashore.loco,lm=ashore.landMotion;return {speed:l.speed,vy:l.vy,grounded:l.grounded,runBlend:l.runBlend,walkWeight:l.walkWeight,airborne:lm?.airborne??0,landSquash:l.landSquash,leanForward:l.leanForward,bankRoll:l.bankRoll,slopePitch:l.slopePitch,slopeRoll:l.slopeRoll};},
