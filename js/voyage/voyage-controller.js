@@ -1855,8 +1855,9 @@ export function createVoyageController(cfg) {
           return approach.scan?.bowComplete === false;
         };
         let struckInStep = false;
+        let hitKind = 'none'; // 'none' | 'pending' | 'shoal'
         const probeAt = (wx, wz, dX, dZ, checkStructure) => {
-          if (pendingHazardAt(wx, wz)) return true;
+          if (pendingHazardAt(wx, wz)) return 'pending';
           const hKeel = activeTerrain.height(wx, wz);
           const hBow = activeTerrain.height(wx + dX * bowLead, wz + dZ * bowLead);
           let h = Math.max(hKeel, hBow);
@@ -1874,7 +1875,7 @@ export function createVoyageController(cfg) {
             if (Number.isFinite(probeContact.worstBed)) h = Math.max(h, probeContact.worstBed);
             hitStructure = Boolean(probeContact.hitStructure);
           }
-          return hitStructure || shoalAt(h);
+          return (hitStructure || shoalAt(h)) ? 'shoal' : 'none';
         };
         const traceRay = (rx, rz) => {
           const rDist = Math.hypot(rx, rz) || 1;
@@ -1891,16 +1892,21 @@ export function createVoyageController(cfg) {
               activeTerrain.ensureSectionAt?.(wx, wz);
               lastReqDist = distK;
             }
-            if (probeAt(wx, wz, dX, dZ, hasNearbyPort)) {
+            const res = probeAt(wx, wz, dX, dZ, hasNearbyPort);
+            if (res !== 'none') {
               const prevDist = ((k - 1) / coarseSteps) * rDist;
               let hitDist = distK;
+              let fineKind = res;
               for (let fd = prevDist + 6; fd < distK; fd += 6) {
-                if (probeAt(boat.x + dX * fd, boat.z + dZ * fd, dX, dZ, true)) {
+                const fRes = probeAt(boat.x + dX * fd, boat.z + dZ * fd, dX, dZ, true);
+                if (fRes !== 'none') {
                   hitDist = fd;
+                  fineKind = fRes;
                   break;
                 }
               }
               struckInStep = true;
+              hitKind = fineKind;
               const clearDist = Math.max(0, hitDist - 6 - standoffM);
               return clearDist / rDist;
             }
@@ -1914,7 +1920,12 @@ export function createVoyageController(cfg) {
                 activeTerrain.ensureSectionAt?.(wx, wz);
                 lastReqDist = d;
               }
-              if (pendingHazardAt(wx, wz) || shoalAt(activeTerrain.height(wx, wz))) {
+              if (pendingHazardAt(wx, wz)) {
+                hitKind = 'pending';
+                return Math.max(0, d - lookStep - standoffM) / rDist;
+              }
+              if (shoalAt(activeTerrain.height(wx, wz))) {
+                hitKind = 'shoal';
                 return Math.max(0, d - lookStep - standoffM) / rDist;
               }
             }
@@ -1930,13 +1941,16 @@ export function createVoyageController(cfg) {
           voyage.distanceTrueNm = prevDistTrue + (voyage.distanceTrueNm - prevDistTrue) * safeFrac;
           voyage.distanceLoggedNm = prevDistLogged + (voyage.distanceLoggedNm - prevDistLogged) * safeFrac;
           voyage.dateMs = Math.round(prevDateMs + (voyage.dateMs - prevDateMs) * safeFrac);
-          if (struckInStep && safeFrac < 0.08) {
+          if (struckInStep && safeFrac < 0.08 && hitKind === 'shoal') {
             boat.surgeVelocity = Math.min(boat.surgeVelocity ?? 0, 0.6);
           }
-          if (prevRate > 1.05 || voyage.rate > 1.05) {
+          if (hitKind === 'shoal' && (prevRate > 1.05 || voyage.rate > 1.05)) {
             if (!voyage.sketches) voyage.sketches = createChartSketches();
             recordSketchedShoal(voyage.sketches, voyage.true.lat, voyage.true.lon, { depthM: -(boat.hydrodynamics?.draft ?? 2.0), nowMs: voyage.dateMs });
             stopWarpForDanger('Shoal water ahead.');
+          } else if (hitKind === 'pending' && voyage.rate > 1.05) {
+            // Unbuilt coastal section still streaming in: hold gently while ensureSectionAt builds it instead of crying fake shoal.
+            voyage.rate = Math.min(voyage.rate, 1);
           }
         }
       }
@@ -2298,6 +2312,11 @@ export function createVoyageController(cfg) {
     });
 
     // Direct local heightfield probe along the ship's course when terrain is resident.
+    const departingKnown3D = Boolean(
+      isDepartureTerrain &&
+      terrain &&
+      (terrainDistM < (terrain.region?.span ?? 8192) * 1.65 || approach.departureCoastHeld)
+    );
     let localWarpCap = 3600, unbuiltWarpCap = 3600;
     if (terrain && typeof terrain.height === 'function' && terrainDistM < (terrain.region?.span ?? 8192) * COAST_REACH_SPANS) {
       const draft = boat.hydrodynamics?.draft ?? 2.0;
@@ -2308,9 +2327,10 @@ export function createVoyageController(cfg) {
       const curWo = terrain.getWorldOffset?.() ?? approach.offset;
       const rad = (courseDeg * Math.PI) / 180, sinC = Math.sin(rad), cosC = Math.cos(rad);
       const reach = warpStandoffM(ground) + 3500;
-      let hazardM = Infinity, unbuiltM = Infinity;
+      let hazardM = Infinity, centerHazardM = Infinity, unbuiltM = Infinity;
+      const corridorSides = departingKnown3D ? [0, 32, -32] : [0, 60, -60];
       // A corridor as wide as she needs, out past the distance warp must stop at.
-      for (let d = 40; d <= reach && !Number.isFinite(hazardM); d += d < 1000 ? 40 : d < 3000 ? 80 : 160) {
+      for (let d = 40; d <= reach && !Number.isFinite(centerHazardM); d += d < 1000 ? 40 : d < 3000 ? 80 : 160) {
         const px = boat.x + sinC * d, pz = boat.z - cosC * d;
         // Water not built yet reads as deep. Queue asynchronously and brake cleanly before crossing into pending land/shoals.
         const cov = terrain.coverageAt?.(px, pz);
@@ -2332,7 +2352,7 @@ export function createVoyageController(cfg) {
         } else if (d <= Math.min(reach, 6000) && cov === 'mocked') {
           terrain.ensureSectionAt?.(px, pz);
         }
-        for (const side of [0, 60, -60]) {
+        for (const side of corridorSides) {
           let h = terrain.height(px + cosC * side, pz + sinC * side);
           let hitStructure = false;
           if (side === 0 && d <= 600 && terrain.region) {
@@ -2340,10 +2360,28 @@ export function createVoyageController(cfg) {
             if (Number.isFinite(probeContact.worstBed)) h = Math.max(h, probeContact.worstBed);
             hitStructure = Boolean(probeContact.hitStructure);
           }
-          if (hitStructure || h > groundingBed || (h > minBed && (startBed <= minBed || h > startBed + 0.1))) { hazardM = d; break; }
+          if (hitStructure || h > groundingBed || (h > minBed && (startBed <= minBed || h > startBed + 0.1))) {
+            if (!Number.isFinite(hazardM)) hazardM = d;
+            if (side === 0) { centerHazardM = d; break; }
+          }
         }
+        if (!departingKnown3D && Number.isFinite(hazardM)) break;
       }
-      localWarpCap = warpCapForHazard(hazardM, ground);
+      if (departingKnown3D) {
+        // Inside a curving 3D estuary departure (e.g. Lisbon's Tagus gorge), enforce full head-on warpStandoffM
+        // along the centerline while governing speed smoothly on curving side-flanks instead of false hard-stops.
+        const centerCap = warpCapForHazard(centerHazardM, ground);
+        if (centerCap <= 1) {
+          localWarpCap = 1;
+        } else if (Number.isFinite(hazardM) && hazardM < centerHazardM) {
+          const flankCap = Math.max(15, Math.min(3600, Math.round(hazardM / Math.max(1.2, ground * 1.1))));
+          localWarpCap = Math.min(centerCap, flankCap);
+        } else {
+          localWarpCap = centerCap;
+        }
+      } else {
+        localWarpCap = warpCapForHazard(hazardM, ground);
+      }
       // Brake to 1× at standoff before crossing into an unbuilt ('pending') section (never add +standoff back in).
       unbuiltWarpCap = Number.isFinite(unbuiltM)
         ? warpCapForHazard(unbuiltM, ground)
@@ -2351,11 +2389,6 @@ export function createVoyageController(cfg) {
     }
 
     let mapCoastStop = false;
-    const departingKnown3D = Boolean(
-      isDepartureTerrain &&
-      terrain &&
-      (terrainDistM < (terrain.region?.span ?? 8192) * 1.65 || approach.departureCoastHeld)
-    );
     if (departingKnown3D) {
       // While departing inside a high-res 3D coastal pack (e.g. Tagus Gorge), trust the 3D heightfield probe
       // rather than the 2.4 km/px zoom-6 DEM which blurs river mouths.

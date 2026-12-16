@@ -14,6 +14,8 @@ import { resolveBakedBoardYear } from './board-model.js';
 
 export const BOARD_KEEP_DB = 'waterworld-boards', BOARD_KEEP_STORE = 'kept';
 export const BOARD_KEEP_CAREER = 'career';
+// Cap retained frozen world blobs in IndexedDB so multi-region warps never exhaust browser storage quota.
+export const BOARD_KEEP_MAX_ENTRIES = 4;
 
 export const boardKeepCareerKey = (port) => `${port}:career`;
 export const boardKeepKey = (port, year, clock = BOARD_KEEP_CAREER) => {
@@ -48,6 +50,27 @@ export function boardAsKept(baked, kept, dateMs = null) {
   return { ...baked, board: kept.board, lived: { day: kept.day, days: kept.day - baked.world.day, keptAt: kept.keptAt ?? null } };
 }
 
+function isBoardKeepQuotaError(fault) {
+  if (!fault) return false;
+  const name = String(fault.name || '');
+  const msg = String(fault.message || fault || '');
+  return name === 'QuotaExceededError' || name === 'NS_ERROR_DOM_QUOTA_REACHED' || /quota/i.test(msg);
+}
+
+function boardKeepReq(req) {
+  return new Promise((resolve, reject) => {
+    if (!req || typeof req !== 'object') { resolve(null); return; }
+    if ('onsuccess' in req || 'onerror' in req) {
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+      // Synchronous test mocks populate `result` immediately without firing callbacks.
+      if (req.result !== undefined && req.readyState === undefined) resolve(req.result);
+    } else {
+      resolve(req.result ?? null);
+    }
+  });
+}
+
 function boardKeepOpen(idb) {
   return new Promise((resolve, reject) => {
     const asked = idb.open(BOARD_KEEP_DB, 1);
@@ -69,22 +92,106 @@ async function boardKeepDo(idb, mode, work) {
 }
 const boardKeepStore = (idb) => idb ?? (typeof indexedDB === 'undefined' ? null : indexedDB);
 
+// Reads all keys & timestamps from the kept store (when supported by the IDB implementation) and deletes the oldest
+// full world blobs + their career pointers so the store stays within `maxEntries`.
+async function pruneKeptBoards(idb, { keepKeys = [], maxEntries = BOARD_KEEP_MAX_ENTRIES, dropAllOther = false } = {}) {
+  const db = await boardKeepOpen(idb);
+  try {
+    const meta = await new Promise((resolve) => {
+      const tx = db.transaction(BOARD_KEEP_STORE, 'readonly');
+      const rows = tx.objectStore(BOARD_KEEP_STORE);
+      if (typeof rows.openCursor !== 'function' && typeof rows.getAllKeys !== 'function') { resolve(null); return; }
+      const entries = [];
+      if (typeof rows.openCursor === 'function') {
+        const curReq = rows.openCursor();
+        curReq.onsuccess = () => {
+          const cur = curReq.result;
+          if (!cur) { resolve(entries); return; }
+          const v = cur.value;
+          entries.push({ key: cur.key, isRef: Boolean(v?.__ref), ref: v?.__ref ?? null, keptAt: Number(v?.keptAt) || 0 });
+          cur.continue();
+        };
+        curReq.onerror = () => resolve(null);
+      } else {
+        boardKeepReq(rows.getAllKeys()).then((keys) => {
+          if (!Array.isArray(keys)) { resolve(null); return; }
+          const pending = keys.map((key) => boardKeepReq(rows.get(key)).then((v) => ({
+            key, isRef: Boolean(v?.__ref), ref: v?.__ref ?? null, keptAt: Number(v?.keptAt) || 0,
+          })).catch(() => null));
+          Promise.all(pending).then((list) => resolve(list.filter(Boolean)));
+        }).catch(() => resolve(null));
+      }
+    });
+    if (!meta || !meta.length) return 0;
+    const protect = new Set(keepKeys.filter(Boolean));
+    const fullEntries = meta.filter((e) => !e.isRef && !protect.has(e.key)).sort((a, b) => a.keptAt - b.keptAt);
+    const keepOtherBudget = dropAllOther ? 0 : Math.max(0, maxEntries - 1);
+    const evictCount = Math.max(0, fullEntries.length - keepOtherBudget);
+    const toDelete = new Set();
+    for (let i = 0; i < evictCount; i++) toDelete.add(fullEntries[i].key);
+    for (const e of meta) {
+      if (e.isRef && !protect.has(e.key) && (dropAllOther || toDelete.has(e.ref))) toDelete.add(e.key);
+    }
+    if (!toDelete.size) return 0;
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(BOARD_KEEP_STORE, 'readwrite');
+      const rows = tx.objectStore(BOARD_KEEP_STORE);
+      if (typeof rows.delete === 'function') {
+        for (const k of toDelete) rows.delete(k);
+      } else if (dropAllOther && typeof rows.clear === 'function') {
+        rows.clear();
+      }
+      tx.oncomplete = () => resolve(toDelete.size);
+      tx.onerror = tx.onabort = () => reject(tx.error ?? new Error('Could not prune kept boards'));
+    });
+    return toDelete.size;
+  } catch {
+    return 0;
+  } finally {
+    db.close();
+  }
+}
+
 // Keep a world: `{port, year, program, day, board, world, clock}` with `world` the bytes the model froze and `clock`
 // the calendar it belongs to (the career's if none is named). Resolves true when kept, false where nothing can be
-// kept (no store, or it refused).
-export async function keepBoard(record, idb = null) {
+// kept (no store, or it refused). Automatically prunes oldest worlds (LRU) and retries cleanly on QuotaExceededError.
+export async function keepBoard(record, idb = null, { maxEntries = BOARD_KEEP_MAX_ENTRIES } = {}) {
   const store = boardKeepStore(idb);
   if (!store || !record?.board || !record.world) return false;
   const spec = boardKeepDescriptor({ port: record.port, year: record.year, program: record.program, clock: record.clock ?? BOARD_KEEP_CAREER });
-  const entry = { ...record, year: spec.year, clock: spec.clock, shape: boardShape(record.board), keptAt: Date.now() };
+  const now = Date.now();
+  const entry = { ...record, year: spec.year, clock: spec.clock, shape: boardShape(record.board), keptAt: now };
+  // Store a tiny reference pointer under `careerKey` instead of duplicating the multi-megabyte frozen world blob.
+  const careerRef = spec.careerKey
+    ? { __ref: spec.key, port: record.port, year: spec.year, clock: spec.clock, keptAt: now }
+    : null;
+  const writeOnce = () => boardKeepDo(store, 'readwrite', (kept) => {
+    const req = kept.put(entry, spec.key);
+    if (spec.careerKey && careerRef) kept.put(careerRef, spec.careerKey);
+    return req;
+  });
+
+  await pruneKeptBoards(store, { keepKeys: [spec.key, spec.careerKey], maxEntries });
   try {
-    await boardKeepDo(store, 'readwrite', (kept) => {
-      const req = kept.put(entry, spec.key);
-      if (spec.careerKey) kept.put(entry, spec.careerKey);
-      return req;
-    });
+    await writeOnce();
     return true;
-  } catch (fault) { console.warn('The board was not kept:', fault); return false; }
+  } catch (fault) {
+    if (isBoardKeepQuotaError(fault)) {
+      const evicted = await pruneKeptBoards(store, { keepKeys: [spec.key, spec.careerKey], maxEntries: 1, dropAllOther: true });
+      if (evicted === 0) {
+        try { await boardKeepDo(store, 'readwrite', (kept) => kept.clear?.()); } catch {}
+      }
+      try {
+        await writeOnce();
+        return true;
+      } catch (retryFault) {
+        if (!isBoardKeepQuotaError(retryFault)) console.warn('The board was not kept:', retryFault);
+        return false;
+      }
+    }
+    console.warn('The board was not kept:', fault);
+    return false;
+  }
 }
 // The world kept for a port and year by the calendar `clock` (the career's if none is named), or null.
 export async function keptBoard(port, year, { clock = BOARD_KEEP_CAREER, idb = null } = {}) {
@@ -92,9 +199,12 @@ export async function keptBoard(port, year, { clock = BOARD_KEEP_CAREER, idb = n
   if (!store) return null;
   try {
     const kept = await boardKeepDo(store, 'readonly', (rows) => rows.get(boardKeepKey(port, year, clock)));
-    if (kept && (kept.clock ?? BOARD_KEEP_CAREER) === clock) return kept;
+    if (kept && !kept.__ref && (kept.clock ?? BOARD_KEEP_CAREER) === clock) return kept;
     if (clock === BOARD_KEEP_CAREER && resolveBakedBoardYear(port, year) == null) {
-      const career = await boardKeepDo(store, 'readonly', (rows) => rows.get(boardKeepCareerKey(port)));
+      let career = await boardKeepDo(store, 'readonly', (rows) => rows.get(boardKeepCareerKey(port)));
+      if (career?.__ref) {
+        career = await boardKeepDo(store, 'readonly', (rows) => rows.get(career.__ref));
+      }
       const targetYear = year == null || year === '' ? NaN : Number(year);
       if (career && career.port === port && (career.clock ?? BOARD_KEEP_CAREER) === clock && (!Number.isFinite(targetYear) || !(career.year > targetYear))) {
         return career;

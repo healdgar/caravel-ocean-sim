@@ -1532,22 +1532,41 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
 // picture holds against its region's median; the far body wears each triangle's colour so worn; the splat each region's
 // mean, by its share of the outline. Its group 0 is the crew's own (bindings 0 to 14), with the body's picture (15),
 // its sampler (16) and its wear (17); the record's first spare word is the person's slot in the crew's actors.
+// Tames oversaturated neon carrot-orange pheomelanin into natural 16th-century auburn/copper-chestnut while leaving
+// jet-black, dark-brown, chestnut, golden-blonde, and silver pigments untouched (preserves genome CPU/GPU bit parity).
+const CREW_NATURAL_HAIR_PIGMENT_WGSL = /* wgsl */`
+fn crewNaturalHairPigment(rawIn:vec3f)->vec3f {
+  let raw=max(rawIn,vec3f(0.008,0.006,0.005));
+  let rg=raw.r/max(raw.g,0.008);
+  let bg=raw.b/max(raw.g,0.008);
+  let redMask=smoothstep(0.08,0.22,raw.r)*smoothstep(1.95,3.40,rg)*(1.0-smoothstep(0.40,0.75,bg));
+  if(redMask<=0.001){return raw;}
+  let luma=max(dot(raw,vec3f(0.299,0.587,0.114)),0.012);
+  let deepened=raw*mix(1.0,0.68,redMask);
+  let auburnAnchor=vec3f(luma*1.12,luma*0.58,luma*0.28);
+  return max(mix(deepened,auburnAnchor,redMask*0.34),vec3f(0.008,0.006,0.005));
+}
+`;
+
 function crewContinuumMaterialWGSL() {
-  return /* wgsl */`
+  return CREW_NATURAL_HAIR_PIGMENT_WGSL + /* wgsl */`
 // What this person wears where the body is of a region. Skin, hair and paint are worn as the picture has them; cloth
 // takes the person's own shirt and trousers, at the shade the picture holds against that region's median, so folds
 // and stitching survive any colour. Where cloth is the colour of this body's skin on a neck or wrist border, it is
 // worn as skin; where white blouse texels bled onto the anatomical neck cylinder, they wear the body's skin.
 // Mirrors crewContinuumHairStand's deterministic groom roll so the scalp under-coat matches each person's exact 3D groom:
 // 0 = shaved dome (no scalp under-coat), 1 = full hair-bearing scalp under-coat, 2 = tonsure fringe (crown dome left bare).
-fn crewScalpMode(actor:CrewActor,identity:u32,slot:u32)->f32 {
+fn crewScalpMode(actor:CrewActor,identity:u32,slot:u32,spareW:u32)->f32 {
   let female=actor.skin.w>0.5&&actor.skin.w<1.5;
   let indigenous=actor.face.w>1.5;
   if(female||indigenous){return 1.0;}
   let hasComp=actor.face.w<0.0;
   let compMask=select(0u,u32((-actor.face.w)*0.5),hasComp);
   let hairCode=compMask&7u;
-  if(hairCode>=1u&&hairCode<=5u){return 1.0;}
+  if(hairCode==5u){return 0.0;}
+  if(hairCode>=1u&&hairCode<=4u){return 1.0;}
+  let isElder58=((spareW>>8u)&255u)>=92u;
+  if(!isElder58){return 1.0;}
   var h=(identity*131u+1u)*0x9e3779b1u+0x85ebca6bu;
   h=(h^(h>>15u))*0x2c1b3c6du;
   h=h^(h>>13u);
@@ -1617,14 +1636,17 @@ fn crewContinuumWorn(region:u32,picture:vec3f,actor:CrewActor,bodyPos:vec3f,scal
       baseOut=vec4f(baseOut.rgb*mix(vec3f(1.0),vec3f(1.11,0.94,0.91),ckFlush*0.34),baseOut.w);
     }
     // Fibrous hair-root scalp under-coat inside the hair-bearing cranium so bare scalp never flashes through locks.
+    // Female dressed bodies tuck the anterior line cleanly inside the 3D hair cap so no jagged zigzag pokes onto the forehead.
     if(crewWear[3u].w>=0.5&&bodyPos.y>crownY-0.185&&(region==3u||(region==0u&&!has3DEyesW))){
       let ax=abs(bodyPos.x);
       let rz=bodyPos.z-midZ;
-      let wispNoise=sin(bodyPos.x*220.0+bodyPos.z*140.0)*0.0028+sin(bodyPos.x*470.0-bodyPos.y*280.0)*0.0014;
-      let widowDip=0.005*exp(-((bodyPos.x/0.020)*(bodyPos.x/0.020)));
-      let templeRec=(0.011+0.022*recess)*exp(-(((ax-0.044)/0.020)*((ax-0.044)/0.020)));
-      let foreLine=(crownY-0.044+0.014*recess)-widowDip+templeRec+wispNoise;
-      let frontMask=select(1.0,smoothstep(foreLine-0.004,foreLine+0.016,bodyPos.y),rz>0.008);
+      let wispRaw=sin(bodyPos.x*220.0+bodyPos.z*140.0)*0.0028+sin(bodyPos.x*470.0-bodyPos.y*280.0)*0.0014;
+      let wispNoise=wispRaw*select(0.85,0.40,female);
+      let widowDip=select(0.0045,0.0016,female)*exp(-((bodyPos.x/0.020)*(bodyPos.x/0.020)));
+      let templeRec=(select(0.011,0.008,female)+0.022*recess)*exp(-(((ax-0.044)/0.020)*((ax-0.044)/0.020)));
+      let foreBase=select(crownY-0.044,crownY-0.036,female);
+      let foreLine=(foreBase+0.014*recess)-widowDip+templeRec+wispNoise;
+      let frontMask=select(1.0,smoothstep(foreLine-0.003,foreLine+select(0.016,0.020,female),bodyPos.y),rz>0.008);
       let earDy=(bodyPos.y-(crownY-0.128))/0.038;
       let earDz=(rz+0.018)/0.030;
       let earKeep=smoothstep(0.90,1.25,earDy*earDy+earDz*earDz+select(2.0,0.0,ax>0.050));
@@ -1747,7 +1769,8 @@ fn crewContinuumVarying(s:ContinuumSurface,v:ptr<function,ContinuumVarying>) {
   var bioSkin=vec4f(actor.skin.rgb,0.0);
   var bioIrisA=vec4f(0.0);
   var bioIrisB=vec4f(0.0);
-  var bioHairRgb=max(actor.hair.rgb,vec3f(0.010,0.008,0.007));
+  var bioHairRgb=crewNaturalHairPigment(actor.hair.rgb);
+  actor.hair=vec4f(bioHairRgb,actor.hair.w);
   var bioRecess=0.0;
   if(hasPheno){
     let data=continuumKindData(s.record);
@@ -1764,7 +1787,8 @@ fn crewContinuumVarying(s:ContinuumSurface,v:ptr<function,ContinuumVarying>) {
       bioIrisA=p9;
       bioIrisB=vec4f(p10.rgb,p13.w);
       let silverBodyCol=vec3f(0.76,0.75,0.72);
-      bioHairRgb=mix(max(p11.rgb,vec3f(0.008,0.006,0.005)),silverBodyCol,smoothstep(0.0,1.0,clamp(p11.w,0.0,1.0))*0.94);
+      let natHairCol=crewNaturalHairPigment(p11.rgb);
+      bioHairRgb=mix(natHairCol,silverBodyCol,smoothstep(0.0,1.0,clamp(p11.w,0.0,1.0))*0.94);
       bioRecess=p12.w;
       actor.skin=vec4f(p8.rgb,actor.skin.w);
       actor.hair=vec4f(bioHairRgb,actor.hair.w);
@@ -1775,10 +1799,13 @@ fn crewContinuumVarying(s:ContinuumSurface,v:ptr<function,ContinuumVarying>) {
   (*v).bioSkin=bioSkin;
   (*v).bioIrisA=bioIrisA;
   (*v).bioIrisB=bioIrisB;
-  var scalpMode=crewScalpMode(actor,s.record.tag.z,slot);
+  var scalpMode=crewScalpMode(actor,s.record.tag.z,slot,s.record.spare.w);
   let femaleV=actor.skin.w>0.5&&actor.skin.w<1.5;
   let isChildV=(s.record.spare.w&255u)>45u;
-  if(hasPheno&&!femaleV&&!isChildV&&actor.face.w<=1.5&&bioRecess>0.74){
+  let isElder58V=((s.record.spare.w>>8u)&255u)>=92u;
+  let hasCompV=actor.face.w<0.0;
+  let hairCodeV=select(0u,u32((-actor.face.w)*0.5)&7u,hasCompV);
+  if(hasPheno&&!femaleV&&!isChildV&&isElder58V&&hairCodeV==0u&&actor.face.w<=1.5&&bioRecess>0.74){
     var hr=(s.record.tag.z*131u+1u)*0x9e3779b1u+0x85ebca6bu;
     hr=(hr^(hr>>15u))*0x2c1b3c6du;hr=hr^(hr>>13u);
     scalpMode=select(2.0,0.0,bioRecess>0.88&&(hr&3u)==0u);
@@ -1898,8 +1925,8 @@ fn crewContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   let hasBio=v.bioIrisA.w>0.1;
   if(hasBio){
     actor.skin=vec4f(v.bioSkin.rgb,actor.skin.w);
-    if(v.look.x==CONTINUUM_CLUSTER_ENTRY){actor.hair=vec4f(v.tone.rgb,actor.hair.w);}
   }
+  if(v.look.x==CONTINUUM_CLUSTER_ENTRY){actor.hair=vec4f(v.tone.rgb,actor.hair.w);}
   let childSh=clamp(-v.bioIrisB.w,0.0,1.0);
   var surface=v.tone;
   if(v.look.x==CONTINUUM_CLUSTER_ENTRY){surface=crewContinuumWorn(v.look.y,picture,actor,v.bodyPos,v.hurt.w,childSh,v.tone.w);}
@@ -2249,6 +2276,8 @@ fn crewHairHash(v:u32)->u32 {
   let compMask=select(0u,u32((-actor.face.w)*0.5),hasComp);
   let hairCode=compMask&7u;
   let beardCode=(compMask>>6u)&3u;
+  let explicitBeard=(compMask&256u)!=0u;
+  let isElder58=((rec.spare.w>>8u)&255u)>=92u;
 
   let hasPheno=(rec.spare.w&${HUMAN_GENOME_PHENO_BIT >>> 0}u)!=0u;
   let pheno12=select(vec4f(0.35,0.5,0.5,0.0),skinnedPoses[at+1u+${N}u*4u+12u],hasPheno);
@@ -2260,25 +2289,30 @@ fn crewHairHash(v:u32)->u32 {
     if(female){scalpType=select(8u,7u,(h&7u)==0u);}
     else{scalpType=select(3u,0u,(h&7u)==0u);}
   }else if(female){
-    if(hairCode==4u){scalpType=6u;}
-    else if(hairCode==5u){scalpType=7u;}
-    else if(hairCode==3u){scalpType=8u;}
-    else if(hairCode==1u||hairCode==2u){scalpType=5u;}
+    // Female customizer contract (#359): 1=Mariner Bun(6), 2=Wavy Loose(5), 3=Crown Braids(7), 4=Long Flowing(8), 5=Short Cropped(0)
+    if(hairCode==1u){scalpType=6u;}
+    else if(hairCode==2u){scalpType=5u;}
+    else if(hairCode==3u){scalpType=7u;}
+    else if(hairCode==4u){scalpType=8u;}
+    else if(hairCode==5u){scalpType=0u;}
     else if(hasPheno&&pheno12.x>0.65){scalpType=select(5u,7u,(h&3u)==0u);}
     else{scalpType=5u+(h&3u);}
   }else{
-    if(hairCode==1u){scalpType=0u;}
-    else if(hairCode==2u||hairCode==4u||hairCode==5u){scalpType=1u;}
+    // Male customizer contract (#359): 1=Wavy Shoulder(1), 2=Cropped Sailor(0), 3=Mariner Queue(2), 4=Long Locks(3), 5=Close Shorn/Bald(gone)
+    if(hairCode==1u){scalpType=1u;}
+    else if(hairCode==2u){scalpType=0u;}
     else if(hairCode==3u){scalpType=2u;}
+    else if(hairCode==4u){scalpType=3u;}
+    else if(hairCode==5u){scalpGone=true;}
     else{
       let roll=h&63u;
-      if(hasPheno&&pheno12.w>0.74){
+      if(hasPheno&&isElder58&&pheno12.w>0.74){
         if(pheno12.w>0.88&&(roll&3u)==0u){scalpGone=true;}
         else{scalpType=4u;}
       }else if(hasPheno&&pheno12.x>0.62){
         scalpType=0u;
-      }else if(roll==0u){scalpGone=true;}
-      else if(roll==1u){scalpType=4u;}
+      }else if(isElder58&&roll==0u){scalpGone=true;}
+      else if(isElder58&&roll==1u){scalpType=4u;}
       else if(roll<=22u){scalpType=0u;}
       else if(roll<=44u){scalpType=1u;}
       else{scalpType=2u;}
@@ -2288,9 +2322,11 @@ fn crewHairHash(v:u32)->u32 {
   var beardType=9u;
   var beardGone=true;
   if(!female&&!indigenous){
+    // Male beard contract (#359): 1=Mustache(9), 2=Vandyke(10), 3=Full Mariner(11); bit 8 (256) with 0 = explicit Clean-Shaven!
     if(beardCode==1u){beardType=9u;beardGone=false;}
     else if(beardCode==2u){beardType=10u;beardGone=false;}
     else if(beardCode==3u){beardType=11u;beardGone=false;}
+    else if(explicitBeard){beardGone=true;}
     else if(hasPheno){
       // Inherited X-linked AR + Y-linked virilization facial hair zones modulated by period grooming choice.
       let shaveRoll=f32((h>>8u)&255u)*(1.0/255.0);
@@ -2385,7 +2421,7 @@ fn crewGarmentHash(v:u32)->f32 {
 }
 
 function hairContinuumMaterialWGSL() {
-  return /* wgsl */`
+  return CREW_NATURAL_HAIR_PIGMENT_WGSL + /* wgsl */`
 fn hairContinuumDecodeOct(u:f32,v:f32)->vec3f {
   let fx=u*2.0-1.0;let fy=v*2.0-1.0;
   var n=vec3f(fx,fy,1.0-abs(fx)-abs(fy));
@@ -2402,7 +2438,7 @@ fn hairContinuumTouch()->f32 {
 fn hairContinuumVarying(s:ContinuumSurface,v:ptr<function,ContinuumVarying>) {
   let slot=s.record.spare.x;
   let actor=actors[slot];
-  let baseHair=max(actor.hair.rgb,vec3f(0.010,0.008,0.007));
+  let baseHair=crewNaturalHairPigment(actor.hair.rgb);
   let data=continuumKindData(s.record);
   let count=u32(continuumPoses[data].x);
   var tLocal=vec3f(0.0,-1.0,0.0);
@@ -2447,7 +2483,7 @@ fn hairContinuumVarying(s:ContinuumSurface,v:ptr<function,ContinuumVarying>) {
     let p12=continuumPoses[pBase+12u];
     let grayRaw=clamp(p11.w,0.0,1.0);
     let grayZone=clamp(grayRaw*(1.0+0.42*earlyZone)+0.14*earlyZone*smoothstep(0.04,0.30,grayRaw),0.0,1.0);
-    (*v).tone=max(p11.rgb,vec3f(0.008,0.006,0.005));
+    (*v).tone=crewNaturalHairPigment(p11.rgb);
     (*v).bioHair=vec4f(p12.x,p12.y,grayZone,1.0);
   }else{
     let elderness=f32((s.record.spare.w>>8u)&255u)*(1.0/255.0);
@@ -2529,7 +2565,9 @@ fn hairContinuumShade(v:ContinuumVarying,front:bool)->vec4f {
   let pepperMask=smoothstep(clamp(1.0-grayAmt*1.25-0.08,0.0,1.0),clamp(1.0-grayAmt*0.72+0.12,0.0,1.0),strandRoll);
   let silverMix=clamp(mix(grayAmt*0.62,1.0,pepperMask)*smoothstep(0.01,0.14,grayAmt)*0.95+smoothstep(0.72,1.0,grayAmt)*0.18,0.0,0.96);
   let hairBaseRgb=mix(v.tone,silverCol,silverMix);
-  let tipWarm=mix(mix(vec3f(1.0),vec3f(1.18,1.09,0.94),along*along*0.48),vec3f(1.0),silverMix*0.78);
+  let tipRedDamp=1.0-smoothstep(1.80,3.10,hairBaseRgb.r/max(hairBaseRgb.g,0.008))*0.68;
+  let tipTarget=mix(vec3f(1.06,1.04,0.98),vec3f(1.18,1.09,0.94),tipRedDamp);
+  let tipWarm=mix(mix(vec3f(1.0),tipTarget,along*along*0.48),vec3f(1.0),silverMix*0.78);
   let wet=clamp(v.wet,vec2f(0.0),vec2f(1.0));
   let albedo=clamp(hairBaseRgb*lockVar*tipWarm*mix(1.0,0.62,wet.x),vec3f(0.005),vec3f(0.94));
 

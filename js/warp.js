@@ -359,6 +359,7 @@ export function buildWarpGazetteer() {
     if (p.id === 'port-royal') aliases.push('port royal', 'kingston', 'jamaica');
     if (p.id === 'plymouth-colony') aliases.push('plymouth massachusetts', 'plymouth colony');
     if (p.id === 'quebec') aliases.push('quebec', 'quebec city', 'stadacona');
+    if (p.id === 'venice') aliases.push('venice', 'venezia', 'san marco', 'venetian lagoon', 'adriatic');
     addEntry({
       id: p.id,
       name: p.name,

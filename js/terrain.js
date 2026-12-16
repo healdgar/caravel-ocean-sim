@@ -63,6 +63,7 @@ import {
   restitchCoastalSection,
   buildMockCoastalSection,
   generateCoastalNeighborSection,
+  trimTerrariumTileCache,
   smoothCoastlineAndForeshoreBeaches,
   synthesizeCoastalBeaches,
   synthesizeCoastalBiome,
@@ -1190,6 +1191,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   region:explicitRegion=null,placement=null,options={},
   canopyMode=typeof location==='undefined'?'auto':new URLSearchParams(location.search).get('canopy')||'auto',portDamage=null,landShadows=null,boardKept=null,sceneryGate=null}){
   if(!['auto','off'].includes(canopyMode))throw Error('Unknown canopy scenery mode');
+  const disposeAbort=new AbortController();
   const activeLandShadows=landShadows??createLandShadows(device,64);
   const ownsLandShadows=!landShadows;
   // createTerrain is itself deferred until landfall; optional stand downloads
@@ -1319,18 +1321,18 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     assets:useSubtropicalForest?SUBTROPICAL_FOREST_ASSETS:useNorthernForest?NORTHERN_FOREST_ASSETS:usePortugalForest?PORTUGAL_FOREST_ASSETS:FOREST_ASSETS,
     skipRoots:useProcedural,
     deferSurfaces:Boolean(chooseForestSurfaceCodec(device,search.get('forestSurfaces')||'auto')),
-  }).catch(error=>{forestFailure=error.message;return null;});
+    signal:disposeAbort.signal,
+  }).catch(error=>{if(error?.name!=='AbortError')forestFailure=error.message;return null;});
   // A grove is the wood of a generated coast beyond its planted trees, planted as roots of the forest pack
   // (js/forest-groves.js). A coast that cannot load its grove keeps its planted trees alone, and says why.
   let groveFailure=null;
   const groveAssets=useSubtropicalForest?SUBTROPICAL_FOREST_GROVE_ASSETS:useNorthernForest?NORTHERN_FOREST_GROVE_ASSETS:usePortugalForest?PORTUGAL_FOREST_GROVE_ASSETS:null;
-  const startGroveLoad=()=>canopyMode==='off'||!useProcedural||!groveAssets||search.get('forestGroves')==='0'?Promise.resolve(null):loadForestGroves({assets:groveAssets}).catch(error=>{groveFailure=error.message;return null;});
+  const startGroveLoad=()=>canopyMode==='off'||!useProcedural||!groveAssets||search.get('forestGroves')==='0'?Promise.resolve(null):loadForestGroves({assets:groveAssets,signal:disposeAbort.signal}).catch(error=>{if(error?.name!=='AbortError')groveFailure=error.message;return null;});
   let meadowFailure=null;
   // Every coast grows the grass of its climate, as its forest does: the tropical sward where the place's climate is
-  // subtropical (Saba's among them), the Portuguese elsewhere. There is no cold-temperate or boreal sward or forest
-  // yet, so Québec, New England and the north take the Portuguese.
+  // subtropical (Saba's among them), the Portuguese elsewhere. Mediterranean coasts (e.g. Venice at 45.4° N) stay temperate.
   const tropicalSward=forestMixParam?useSubtropicalForest:activeClimate.forestPackKind==='subtropical';
-  const borealSward=!tropicalSward&&(forestMixParam?useNorthernForest:(activeClimate.forestPackKind==='northern'||Math.abs(targetLat??activeClimate?.latitude??38)>=42.5));
+  const borealSward=!tropicalSward&&(forestMixParam?useNorthernForest:(activeClimate.forestPackKind==='northern'||(Number.isFinite(activeClimate.coldestMonthTempC)&&activeClimate.coldestMonthTempC<0.0)));
   // The sward is a table of species (js/meadow-grass.js MEADOW_SWARDS): its blades are made on the GPU, nothing loaded.
   const startMeadowLoad=()=>Promise.resolve({sward:tropicalSward?'tropical':borealSward?'boreal':'portugal'});
   const terrainYieldFrame=()=>typeof requestAnimationFrame==='function'?new Promise(r=>requestAnimationFrame(()=>setTimeout(r,0))):Promise.resolve();
@@ -1913,7 +1915,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       ?await retargetForestPackToProceduralAsync(forestPack,proceduralPack,baseGroundSample,{isMobile,maxRootCapacity:streamMaxRoots,climateProfile:activeClimate,stand:grovePack,rootCapacity,near:forestNear,owner:forestOwner},()=>terrainDisposed)
       :forestPack;
     if(terrainDisposed||!activeForestPack)return null;
-    const made=await createForestRenderer({device,shader,frameUBO,resources,clouds,format,samples,shadowFormat:activeLandShadows.format,shadowUniform:activeLandShadows.uniform,terrainSource:TERRAIN_FINISH_ONLY,pack:activeForestPack,groundSample:proceduralPack?null:groundSample,savedStrikes:portDamage?.forestStrikes?.(forestStrikeKey)??null,strikeOrigin:{x:activeRegion.x??0,z:activeRegion.z??0},focus:forestNear??activeRegion,onStrikesChanged:trees=>portDamage?.setForestStrikes?.(forestStrikeKey,trees),isMobile}).catch(error=>{forestFailure=error.message;console.error('forest continuum',error);return null;});
+    const made=await createForestRenderer({device,shader,frameUBO,resources,clouds,format,samples,shadowFormat:activeLandShadows.format,shadowUniform:activeLandShadows.uniform,terrainSource:TERRAIN_FINISH_ONLY,pack:activeForestPack,groundSample:proceduralPack?null:groundSample,savedStrikes:portDamage?.forestStrikes?.(forestStrikeKey)??null,strikeOrigin:{x:activeRegion.x??0,z:activeRegion.z??0},focus:forestNear??activeRegion,onStrikesChanged:trees=>portDamage?.setForestStrikes?.(forestStrikeKey,trees),isMobile,signal:disposeAbort.signal}).catch(error=>{if(error?.name!=='AbortError'){forestFailure=error.message;console.error('forest continuum',error);}return null;});
     if(terrainDisposed){made?.destroy?.();return null;}
     forest=made;
     if(forest)meadowTrees=meadowTreesOf(activeForestPack);
@@ -2392,13 +2394,23 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     // Unless a grown section has already taken its place.
     if(loadedSections.get(rec.key)===rec||!loadedSections.has(rec.key))landPiece(rec.key,null);
     portDamage?.capture(rec.port);
-    rec.portFractures?.destroy();
+    rec.portFractures?.destroy();rec.portFractures=null;
     rec.meadowGrass?.destroy?.();rec.meadowGrass=null;
     rec.boardStamp?.dispose?.();rec.boardStamp=null;
-    rec.uniform?.destroy?.();
-    rec.albedo?.destroy?.();
-    rec.biomeTexture?.destroy?.();
-    rec.townField?.texture.destroy();rec.townField?.window.destroy();
+    rec.uniform?.destroy?.();rec.uniform=null;
+    rec.albedo?.destroy?.();rec.albedo=null;
+    rec.biomeTexture?.destroy?.();rec.biomeTexture=null;
+    rec.townField?.texture.destroy();rec.townField?.window.destroy();rec.townField=null;
+    // Release heavy CPU height, biome, and cached tree/grove arrays so multi-region warps reclaim JS heap cleanly.
+    rec._cachedForestPlanted=null;
+    rec._cachedForestGrove=null;
+    rec.heights=null;
+    rec.rawHeights=null;
+    rec.biome=null;
+    rec.beaches=null;
+    rec.port=null;
+    rec.vegetation=null;
+    rec.landKind=null;
   }
 
   function buildSectionGPURecord(secPack){
@@ -3800,6 +3812,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     dispose(){
       // Real-terrain upgrades and streamed sections can still arrive after this.
       terrainDisposed=true;
+      disposeAbort.abort();
       continuumHiZReset?.(device);
       if(treeRebuildTimer!==null){clearTimeout(treeRebuildTimer);treeRebuildTimer=null;}
       treeRebuildEpoch++;
@@ -3825,7 +3838,14 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       marineFlora?.destroy?.();marineFlora=null;
       marineFauna?.destroy?.();marineFauna=null;
       tradeVessels?.destroy?.();
-      forest?.destroy?.();
+      forest?.destroy?.();forest=null;
+      forestPack?.releaseSurfaces?.();forestPack=null;
+      grovePack=null;meadowTrees=null;
+      if(proceduralPack){proceduralPack._cachedForestPlanted=null;proceduralPack._cachedForestGrove=null;}
+      if(upgradedPack){upgradedPack._cachedForestPlanted=null;upgradedPack._cachedForestGrove=null;upgradedPack=null;}
+      groundPatches=[];groundResident.clear();
+      boulderBlockCacheCity=null;boulderBlockCacheFn=null;
+      trimTerrariumTileCache(16);
       if(ownsLandShadows)activeLandShadows.destroy();
     },
     updatePortDamage(now=0){

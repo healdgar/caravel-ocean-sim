@@ -209,24 +209,31 @@ export function createBoardLife({ baked, fetchImpl = fetch, open = openBoardWork
   // frozen blob never crosses `postMessage` or blocks the main thread; falls back cleanly to `keep(...)` if needed.
   function keepNow() {
     if (keeping) return keeping;
-    if (life.state !== 'alive' || (!keep && !keepDirect)) return Promise.resolve(false);
+    if (life.state !== 'alive' || !model || (!keep && !keepDirect)) return Promise.resolve(false);
     keeping = (async () => {
-      if (keepDirect && typeof model?.keepInWorker === 'function') {
+      const activeModel = model;
+      if (keepDirect && typeof activeModel?.keepInWorker === 'function') {
         const spec = await keepDirect({ port: baked.port, year: baked.year, program: world.program });
-        if (!spec) return false;
-        const direct = await model.keepInWorker(spec).catch(() => ({ ok: false, fallback: true }));
+        if (!spec || life.state !== 'alive' || model !== activeModel) return false;
+        const direct = await activeModel.keepInWorker(spec).catch(() => ({ ok: false, fallback: true }));
         if (direct?.ok) {
           if (Number.isFinite(direct.day)) life.keptDay = direct.day;
           return true;
         }
-        if (!direct?.fallback || !keep) return false;
+        if (!direct?.fallback || !keep || life.state !== 'alive' || model !== activeModel) return false;
       }
-      if (!keep) return false;
-      const [board, frozen] = await Promise.all([model.hook('board'), model.hook('freeze')]);
+      if (!keep || life.state !== 'alive' || model !== activeModel) return false;
+      const [board, frozen] = await Promise.all([activeModel.hook('board'), activeModel.hook('freeze')]);
+      if (life.state !== 'alive' || model !== activeModel || !board || !frozen) return false;
       const done = await keep({ port: baked.port, year: baked.year, program: world.program, day: board.day, board, world: frozen });
       if (done) life.keptDay = board.day;
       return Boolean(done);
-    })().catch((fault) => { console.warn('The board was not kept:', fault); return false; }).finally(() => { keeping = null; });
+    })().catch((fault) => {
+      const msg = String(fault?.message || fault || '');
+      const benign = life.state !== 'alive' || fault?.name === 'QuotaExceededError' || /quota|closed/i.test(msg);
+      if (!benign) console.warn('The board was not kept:', fault);
+      return false;
+    }).finally(() => { keeping = null; });
     return keeping;
   }
 

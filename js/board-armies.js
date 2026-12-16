@@ -18,15 +18,17 @@ import { CREW_CONTINUUM_IDENTITY_SHIFT, CREW_CONTINUUM_AGE_SHIFT } from './wgsl/
 const MAX_ARMY_SOLDIERS = 256;
 const MAX_ARMY_COMMANDERS = 24;
 const MAX_SOLDIERS_PER_HOST = 36;
+const MAX_GARRISON_SOLDIERS_PER_HOST = 14;
 const BOARD_ARMY_SEED_FLOATS = 12;
 
-// GPU compute pass advancing marching formation stride, sloped ground footing, actor transforms, and clip frames
-// directly in GPU storage buffers with zero per-frame JS soldier loops (AGENTS.md rule 2).
+// GPU compute pass advancing marching formation stride, garrison watch patrols, grounded narrow-stance contrapposto
+// idle weight-shifts, subtle look-around yaw sway, sloped ground footing, and clip frames directly in GPU storage
+// buffers with zero per-frame JS soldier loops (AGENTS.md rule 2).
 const BOARD_ARMY_STEP_WGSL = /* wgsl */`
 struct BoardArmySeed {
-  basePosYaw: vec4f, // x: baseX, y: baseY, z: baseZ, w: yaw
-  motion: vec4f,     // x: scale, y: isMarching (0/1), z: timeOffset, w: walkOffset
-  slope: vec4f,      // x: dydx, y: dydz, z: walkWeight, w: pad
+  basePosYaw: vec4f, // x: baseX, y: baseY, z: baseZ, w: baseYaw
+  motion: vec4f,     // x: scale, y: mode (0=stand watch, 0.5=garrison patrol, 1=march), z: timeOffset, w: walkOffset
+  slope: vec4f,      // x: dydx, y: dydz, z: walkWeight, w: patrolAmp (or contrapposto stance phase 0 / 0.49)
 };
 @group(0) @binding(0) var<uniform> armyCfg: vec4f;     // x: simTime, y: idleRate, z: walkRate, w: count
 @group(0) @binding(1) var<uniform> armyClipDur: vec4f; // x: idleFrames, y: walkFrames, z: 0, w: 0
@@ -40,14 +42,58 @@ struct BoardArmySeed {
   if (i >= count || i >= arrayLength(&armySeeds)) { return; }
   let s = armySeeds[i];
   let t = armyCfg.x + s.motion.z;
-  let walkT = armyCfg.x * s.slope.z + s.motion.w;
-  let yaw = s.basePosYaw.w;
+  let mode = s.motion.y;
+  let baseYaw = s.basePosYaw.w;
   let scale = s.motion.x;
+  let idleFrames = max(armyClipDur.x, 1.0);
+  let walkFrames = max(armyClipDur.y, 1.0);
+
+  var yaw = baseYaw;
+  var dx = 0.0;
+  var dz = 0.0;
+  var walkW = s.slope.z;
+  var walkF = 0.0;
+
+  if (mode > 0.75) {
+    // Active field march: continuous stride along facing axis.
+    let cy = cos(baseYaw);
+    let sy = sin(baseYaw);
+    let stepOff = sin(t * 0.15) * 1.5;
+    dx = sy * stepOff;
+    dz = cy * stepOff;
+    let walkT = armyCfg.x * walkW + s.motion.w;
+    walkF = fract(walkT * armyCfg.z / walkFrames) * walkFrames;
+  } else if (mode > 0.25) {
+    // Garrison sentry on a slow guard beat: paces smoothly back and forth along their post and pauses briefly at turns.
+    let amp = max(s.slope.w, 1.4);
+    let beatPhase = t * 0.22;
+    let beatPos = sin(beatPhase);
+    let beatVel = cos(beatPhase);
+    let cy0 = cos(baseYaw);
+    let sy0 = sin(baseYaw);
+    dx = sy0 * (beatPos * amp);
+    dz = cy0 * (beatPos * amp);
+    let speedNorm = smoothstep(0.10, 0.42, abs(beatVel));
+    let turnFlip = select(3.14159265, 0.0, beatVel >= 0.0);
+    let lookSway = sin(t * 0.31 + s.motion.w * 6.2831853) * 0.08;
+    yaw = baseYaw + turnFlip * smoothstep(0.06, 0.28, abs(beatVel)) + lookSway * (1.0 - speedNorm);
+    walkW = mix(0.46, 0.96, speedNorm);
+    let walkT = t * 0.78 + s.motion.w;
+    let standFrame = select(0.0, walkFrames * 0.49, s.motion.w > 0.5);
+    let paceFrame = fract(walkT * armyCfg.z / walkFrames) * walkFrames;
+    walkF = mix(standFrame, paceFrame, speedNorm);
+  } else {
+    // Stationary watch guard: grounded narrow-stance contrapposto blend (eliminates wide-legged shipboard brace
+    // A-pose) with gentle breathing, weight shift, and slow alert look-around sway.
+    let lookSway = sin(t * 0.29 + s.motion.w * 6.2831853) * 0.11 + cos(t * 0.17 + s.motion.z * 0.7) * 0.05;
+    yaw = baseYaw + lookSway;
+    let shift = 0.045 * sin(t * 0.62 + s.motion.z);
+    walkW = clamp(0.48 + shift, 0.40, 0.56);
+    walkF = clamp(s.slope.w * walkFrames + sin(t * 0.48 + s.motion.z) * 0.55, 0.0, walkFrames - 0.01);
+  }
+
   let cy = cos(yaw);
   let sy = sin(yaw);
-  let stepOff = select(0.0, sin(t * 0.15) * 1.5, s.motion.y > 0.5);
-  let dx = sy * stepOff;
-  let dz = cy * stepOff;
   let px = s.basePosYaw.x + dx;
   let pz = s.basePosYaw.z + dz;
   let py = s.basePosYaw.y + dx * s.slope.x + dz * s.slope.y;
@@ -56,11 +102,8 @@ struct BoardArmySeed {
   armyActors[aBase + 1u] = vec4f(0.0, scale, 0.0, 0.0);
   armyActors[aBase + 2u] = vec4f(sy * scale, 0.0, cy * scale, 0.0);
   armyActors[aBase + 3u] = vec4f(px, py, pz, 1.0);
-  let idleFrames = max(armyClipDur.x, 1.0);
-  let walkFrames = max(armyClipDur.y, 1.0);
   let idleF = fract(t * armyCfg.y / idleFrames) * idleFrames;
-  let walkF = fract(walkT * armyCfg.z / walkFrames) * walkFrames;
-  armyClipStates[i] = vec4f(idleF, walkF, s.slope.z, 1.0);
+  armyClipStates[i] = vec4f(idleF, walkF, walkW, 1.0);
 }
 `;
 
@@ -71,12 +114,19 @@ const BOARD_ARMY_HAIR_TONES = Object.freeze([
   [0.048, 0.025, 0.015], [0.015, 0.012, 0.010], [0.095, 0.048, 0.020], [0.16, 0.085, 0.032], [0.024, 0.018, 0.014],
 ]);
 const BOARD_ARMY_FALLBACK_LIVERY = Object.freeze([
-  [0.44, 0.11, 0.09], // Crown crimson
-  [0.12, 0.20, 0.36], // Royal blue
-  [0.16, 0.28, 0.14], // Forest green
-  [0.48, 0.36, 0.11], // Gold ochre
-  [0.28, 0.14, 0.32], // Plum purple
-  [0.36, 0.22, 0.12], // Russet umber
+  [0.24, 0.068, 0.056], // Muted madder crimson wool
+  [0.075, 0.115, 0.195], // Woad navy doublet
+  [0.095, 0.150, 0.082], // Dark Lincoln wool green
+  [0.235, 0.175, 0.068], // Aged buff / ochre wool
+  [0.155, 0.088, 0.165], // Murrey plum broadcloth
+  [0.195, 0.118, 0.072], // Russet leather/umber
+]);
+const BOARD_ARMY_WOOL_TROUSERS = Object.freeze([
+  [0.056, 0.052, 0.048], // Charcoal broadcloth
+  [0.076, 0.058, 0.042], // Weathered umber wool
+  [0.048, 0.058, 0.072], // Slate iron hose
+  [0.068, 0.062, 0.050], // Dark taupe wool
+  [0.086, 0.056, 0.040], // Russet homespun
 ]);
 
 function boardArmyHashU32(a, b = 0) {
@@ -93,17 +143,98 @@ function boardArmyHexToLinearRGB(hex) {
   const b = (hex & 255) / 255;
   const toLin = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
   return [
-    Math.max(0.03, Math.min(0.65, toLin(r))),
-    Math.max(0.03, Math.min(0.65, toLin(g))),
-    Math.max(0.03, Math.min(0.65, toLin(b))),
+    Math.max(0.025, Math.min(0.65, toLin(r))),
+    Math.max(0.025, Math.min(0.65, toLin(g))),
+    Math.max(0.025, Math.min(0.65, toLin(b))),
   ];
 }
 
-function boardArmyLiveryForHost(host) {
-  const hues = Array.isArray(host.sigilHue) ? host.sigilHue : null;
-  const primary = boardArmyHexToLinearRGB(hues?.[0]) ?? BOARD_ARMY_FALLBACK_LIVERY[Math.abs(host.house | 0) % BOARD_ARMY_FALLBACK_LIVERY.length];
-  const secondary = boardArmyHexToLinearRGB(hues?.[1]) ?? [primary[0] * 0.45, primary[1] * 0.45, primary[2] * 0.45];
-  return { shirt: primary, trousers: secondary };
+// Mutes raw heraldic house sigil colors into historically grounded 1550s dyed broadcloth & iron/leather wool,
+// preventing glowing neon banana-yellow or oversaturated uniform clones across standing garrisons.
+function boardArmyMuteCloth(rgb, woolBase, woolBlend, desat, maxCh) {
+  const luma = rgb[0] * 0.299 + rgb[1] * 0.587 + rgb[2] * 0.114;
+  return [0, 1, 2].map((k) => {
+    const soft = rgb[k] * (1 - desat) + luma * desat;
+    const dyed = soft * (1 - woolBlend) + woolBase[k] * woolBlend;
+    return Number(Math.max(0.024, Math.min(maxCh, dyed)).toFixed(4));
+  });
+}
+
+export function boardArmyLiveryForHost(host) {
+  const hues = Array.isArray(host?.sigilHue) ? host.sigilHue : null;
+  const rawPrimary = boardArmyHexToLinearRGB(hues?.[0]) ?? BOARD_ARMY_FALLBACK_LIVERY[Math.abs(host?.house | 0) % BOARD_ARMY_FALLBACK_LIVERY.length];
+  const rawSecondary = boardArmyHexToLinearRGB(hues?.[1]) ?? [rawPrimary[0] * 0.45, rawPrimary[1] * 0.45, rawPrimary[2] * 0.45];
+  const shirt = boardArmyMuteCloth(rawPrimary, [0.078, 0.066, 0.056], 0.34, 0.30, 0.30);
+  const trousers = boardArmyMuteCloth(rawSecondary, [0.062, 0.056, 0.049], 0.72, 0.42, 0.16);
+  return { shirt, trousers };
+}
+
+export function boardArmySoldierAttire(livery, seed, isCommander = false) {
+  const h = boardArmyHashU32(seed, isCommander ? 73 : 41);
+  const shade = isCommander ? 1.06 : (0.80 + ((h & 63) / 63) * 0.34);
+  const warm = (((h >>> 6) & 31) / 31 - 0.5) * 0.030;
+  const wool = BOARD_ARMY_WOOL_TROUSERS[(h >>> 11) % BOARD_ARMY_WOOL_TROUSERS.length];
+  const hoseMix = isCommander ? 0.35 : (0.45 + (((h >>> 14) & 15) / 15) * 0.40);
+  const shirt = [
+    Math.max(0.024, Math.min(0.32, livery.shirt[0] * shade + warm)),
+    Math.max(0.024, Math.min(0.30, livery.shirt[1] * shade)),
+    Math.max(0.022, Math.min(0.28, livery.shirt[2] * shade - warm * 0.7)),
+  ];
+  const trousers = [
+    Math.max(0.022, Math.min(0.17, (livery.trousers[0] * (1 - hoseMix) + wool[0] * hoseMix) * (0.86 + (((h >>> 18) & 15) / 15) * 0.28))),
+    Math.max(0.022, Math.min(0.16, (livery.trousers[1] * (1 - hoseMix) + wool[1] * hoseMix) * (0.86 + (((h >>> 18) & 15) / 15) * 0.28))),
+    Math.max(0.020, Math.min(0.15, (livery.trousers[2] * (1 - hoseMix) + wool[2] * hoseMix) * (0.86 + (((h >>> 18) & 15) / 15) * 0.28))),
+  ];
+  // Varied 1550s hair (1..4) and beard (0..3, with explicit clean-shaven bit 8 = 256) so guards are individuals.
+  const hairCode = 1 + ((h >>> 22) % 4);
+  const beardRoll = (h >>> 25) & 7;
+  const beardCode = isCommander ? (1 + (beardRoll % 3)) : (beardRoll < 3 ? 0 : beardRoll < 5 ? 1 : beardRoll < 7 ? 2 : 3);
+  const compMask = hairCode | (beardCode << 6) | 256;
+  return { shirt, trousers, compMask };
+}
+
+// Relocates idle garrisoned standing hosts clear of the central civic market plaza onto an outer citadel,
+// rampart green, or gatehouse muster yard (>= 38 m from plaza center, favoring elevated defensible ground).
+export function selectGarrisonMusterSite({
+  cx, cz, px, pz, placeRadius = 55, hostSeed = 1, sampleGround, clearOfObstacles,
+}) {
+  const minPlazaClear = Math.max(38, (placeRadius || 55) * 0.52);
+  if (Math.hypot(cx - px, cz - pz) >= minPlazaClear && clearOfObstacles(cx, cz, 8.5)) {
+    return { x: cx, z: cz, relocated: false };
+  }
+  const baseAng = (boardArmyHashU32(hostSeed, 19) % 360) * (Math.PI / 180);
+  const r = Math.max(48, placeRadius || 55);
+  const radii = [
+    Math.max(44, r * 0.68),
+    Math.max(58, r * 0.88),
+    Math.max(76, r * 1.10),
+    Math.max(98, r * 1.32),
+  ];
+  let best = null;
+  for (const rad of radii) {
+    for (let tryK = 0; tryK < 16; tryK++) {
+      const ta = baseAng + tryK * (Math.PI / 8);
+      const tx = px + Math.cos(ta) * rad;
+      const tz = pz + Math.sin(ta) * rad;
+      const gy = sampleGround(tx, tz);
+      if (!(gy > 1.4)) continue;
+      if (!clearOfObstacles(tx, tz, 6.2)) continue;
+      // Favor elevated citadel / uphill rampart muster yards at natural town perimeter distance.
+      const score = gy * 1.35 - Math.abs(rad - Math.max(54, r * 0.78)) * 0.14;
+      if (!best || score > best.score) best = { x: tx, z: tz, score };
+    }
+    if (best) return { x: best.x, z: best.z, relocated: true };
+  }
+  // Last-resort outer perimeter ring clear of the market monument.
+  for (let tryK = 0; tryK < 16; tryK++) {
+    const ta = baseAng + tryK * (Math.PI / 8);
+    const tx = px + Math.cos(ta) * Math.max(44, minPlazaClear + 6);
+    const tz = pz + Math.sin(ta) * Math.max(44, minPlazaClear + 6);
+    if (sampleGround(tx, tz) > 1.0 && clearOfObstacles(tx, tz, 3.0)) {
+      return { x: tx, z: tz, relocated: true };
+    }
+  }
+  return { x: cx, z: cz, relocated: false };
 }
 
 function boardArmyWriteTransform(out, offset, x, y, z, yaw, scale = 1) {
@@ -348,11 +479,14 @@ export async function createBoardArmies({
       if (!home?.earthen) return null;
       return { cultureId: indigenousCulture, archetype: indigenousArchetypeForCulture(indigenousCulture) };
     };
-    // How a man of a host looks: in its livery, or in his people's own dress, skin and hair.
+    // How a man of a host looks: in subdued individual military broadcloth/livery, or in his people's own dress, skin and hair.
     const lookOf = (people, livery, seed, elite, colonial) => {
-      if (!people) return { ...colonial, shirt: livery.shirt, trousers: livery.trousers, mask: 0, indigenous: false };
+      if (!people) {
+        const attire = boardArmySoldierAttire(livery, seed, elite);
+        return { ...colonial, shirt: attire.shirt, trousers: attire.trousers, mask: 0, compMask: attire.compMask, indigenous: false };
+      }
       const d = indigenousDress(people.cultureId, 'male', seed % 997, { elite });
-      return { shirt: d.shirt, trousers: d.trousers, skin: d.skin, hair: d.hair, face: d.face, mask: d.mask, indigenous: true };
+      return { shirt: d.shirt, trousers: d.trousers, skin: d.skin, hair: d.hair, face: d.face, mask: d.mask, compMask: 0, indigenous: true };
     };
     const enlist = (people, person, commander) => {
       if (!people) { (commander ? commanders : soldiers).push(person); return; }
@@ -384,28 +518,16 @@ export async function createBoardArmies({
 
       let cx = ox + ax;
       let cz = oz + az;
-      // When a standing host is garrisoned at its home settlement (idle), muster cleanly on clear ground beside the
-      // town gate/plaza rather than stacking inside the settlement's central building footprint.
+      // When a standing host is garrisoned at its home settlement (idle), muster on an outer citadel, rampart green,
+      // or gatehouse muster yard well clear of the central civic market plaza so townsfolk and the player have the square.
       if (!isMarching && !isCombat && Array.isArray(places) && a.at != null && places[a.at]) {
         const pl = places[a.at];
         const px = ox + (pl.x ?? 0), pz = oz + (pl.z ?? 0);
-        const dFromCenter = Math.hypot(cx - px, cz - pz);
-        if (dFromCenter < Math.max(24, (pl.radius || 45) * 0.45) || !clearOfObstacles(cx, cz, 8.5)) {
-          const ang = (boardArmyHashU32(a.id || hi, 19) % 360) * (Math.PI / 180);
-          // Try a nearby clear plaza offset first (10..18 m beside monument, clear of buildings), then wider muster radius
-          let foundClear = false;
-          for (const rad of [11, 16, 22, Math.max(38, Math.min(95, (pl.radius || 55) * 0.75))]) {
-            for (let tryK = 0; tryK < 12; tryK++) {
-              const ta = ang + tryK * (Math.PI / 6);
-              const tx = cx + Math.cos(ta) * rad;
-              const tz = cz + Math.sin(ta) * rad;
-              if (sampleGround(tx, tz) > 1.2 && clearOfObstacles(tx, tz, 6.0)) {
-                cx = tx; cz = tz; foundClear = true; break;
-              }
-            }
-            if (foundClear) break;
-          }
-        }
+        const site = selectGarrisonMusterSite({
+          cx, cz, px, pz, placeRadius: pl.radius || 55, hostSeed: a.id || hi, sampleGround, clearOfObstacles,
+        });
+        cx = site.x;
+        cz = site.z;
       }
 
       const rawTx = a.target?.tx ?? a.tx, rawTz = a.target?.tz ?? a.tz;
@@ -418,13 +540,14 @@ export async function createBoardArmies({
       const fwdX = Math.sin(yaw), fwdZ = Math.cos(yaw);
       const rightX = Math.cos(yaw), rightZ = -Math.sin(yaw);
 
-      // Visible formation count scales logarithmically/proportionally to real sim strength
+      // Idle town garrisons show a natural realistic watch contingent (<= 14 guards); active field/combat hosts muster full ranks.
       const roomLeft = MAX_ARMY_SOLDIERS - drawnSoldiers;
-      const desiredCount = Math.min(MAX_SOLDIERS_PER_HOST, Math.max(4, Math.round(strength / 4)));
+      const hostCap = (isMarching || isCombat) ? MAX_SOLDIERS_PER_HOST : MAX_GARRISON_SOLDIERS_PER_HOST;
+      const desiredCount = Math.min(hostCap, Math.max(4, Math.round(strength / (isMarching || isCombat ? 4 : 6))));
       const rankCount = Math.min(roomLeft, desiredCount);
 
       // Commander in front of the formation
-      const [cmdX, cmdZ] = pushClearOfObstacles(cx + fwdX * 2.4, cz + fwdZ * 2.4, 1.4);
+      const [cmdX, cmdZ] = pushClearOfObstacles(cx + fwdX * 2.6, cz + fwdZ * 2.6, 1.4);
       const cmdY = sampleGround(cmdX, cmdZ);
       if (drawnCommanders < MAX_ARMY_COMMANDERS && cmdY > 0.35) {
         drawnCommanders++;
@@ -452,10 +575,12 @@ export async function createBoardArmies({
           x: cmdX, y: cmdY, z: cmdZ, yaw,
           baseX: cmdX, baseZ: cmdZ,
           isMarching,
-          walk: isMarching ? 1.0 : 0.0,
+          motionMode: isMarching ? 1.0 : 0.0,
+          patrolOrStance: (cSeed & 1) ? 0.49 : 0.0,
+          walk: isMarching ? 1.0 : 0.48,
           walkSpeed: isMarching ? 1.38 : 0.0,
-          time: (cSeed % 1000) * 0.01,
-          walkTime: (cSeed % 1000) * 0.005,
+          time: (cSeed % 1000) * 0.017,
+          walkTime: (cSeed % 1000) * 0.001,
           identity: (a.commander?.id ?? (a.id * 97 + 1)) & 0x3fff,
           age: Math.max(20, Math.min(65, Math.round(a.commander?.age ?? 38))),
           ...cmdLook,
@@ -468,10 +593,11 @@ export async function createBoardArmies({
         }, true);
       }
 
-      // Rank-and-file soldiers in formation
-      const cols = isMarching ? 4 : isCombat ? Math.min(12, Math.max(6, Math.ceil(rankCount / 2))) : Math.min(8, Math.max(4, Math.ceil(Math.sqrt(rankCount * 1.4))));
-      const colSpacing = isMarching ? 1.35 : 1.45;
-      const rowSpacing = isMarching ? 1.55 : 1.70;
+      // Rank-and-file soldiers: tight files while marching/in battle, relaxed organic watch knots when garrisoned.
+      const cols = isMarching ? 4 : isCombat ? Math.min(12, Math.max(6, Math.ceil(rankCount / 2))) : Math.min(5, Math.max(3, Math.ceil(Math.sqrt(rankCount * 1.1))));
+      const colSpacing = isMarching ? 1.35 : isCombat ? 1.45 : 2.05;
+      const rowSpacing = isMarching ? 1.55 : isCombat ? 1.70 : 2.25;
+      const posJitter = (isMarching || isCombat) ? 0.24 : 0.72;
       const namedMen = Array.isArray(a.men) ? a.men : [];
 
       for (let si = 0; si < rankCount; si++) {
@@ -480,8 +606,8 @@ export async function createBoardArmies({
         const lateral = (col - (cols - 1) * 0.5) * colSpacing;
         const back = -row * rowSpacing;
         const sSeed = boardArmyHashU32(a.id * 1009 + si, 53);
-        const jitterX = (((sSeed & 255) / 255) - 0.5) * 0.24;
-        const jitterZ = ((((sSeed >>> 8) & 255) / 255) - 0.5) * 0.24;
+        const jitterX = (((sSeed & 255) / 255) - 0.5) * posJitter;
+        const jitterZ = ((((sSeed >>> 8) & 255) / 255) - 0.5) * posJitter;
         const rawSx = cx + rightX * (lateral + jitterX) + fwdX * (back + jitterZ);
         const rawSz = cz + rightZ * (lateral + jitterX) + fwdZ * (back + jitterZ);
         const [sx, sz] = pushClearOfObstacles(rawSx, rawSz, 2.0);
@@ -508,18 +634,29 @@ export async function createBoardArmies({
           hair: BOARD_ARMY_HAIR_TONES[(sSeed >>> 7) % BOARD_ARMY_HAIR_TONES.length],
           face: [0.98 + ((sSeed & 15) / 15) * 0.06, 0.98 + (((sSeed >>> 4) & 15) / 15) * 0.06, 0.001, 0.98],
         });
+        // Organic per-soldier heading variation & ~30% slow garrison sentries pacing short beats so no clone grid freezes.
+        const yawJitter = (isMarching || isCombat)
+          ? ((((sSeed >>> 20) & 31) / 31) - 0.5) * 0.14
+          : ((((sSeed >>> 20) & 63) / 63) - 0.5) * 0.58;
+        const isPatrolSentry = !isMarching && !isCombat && ((sSeed >>> 17) % 3 === 0)
+          && clearOfObstacles(sx + fwdX * 2.4, sz + fwdZ * 2.4, 1.4)
+          && clearOfObstacles(sx - fwdX * 2.4, sz - fwdZ * 2.4, 1.4);
+        const patrolAmp = isPatrolSentry ? (1.6 + (((sSeed >>> 10) & 15) / 15) * 1.4) : ((sSeed & 1) ? 0.49 : 0.0);
+        const soldierYaw = yaw + yawJitter;
         enlist(people, {
           hostId: a.id,
           hostName: a.name,
           houseName: a.houseName || '',
           state: a.state,
-          x: sx, y: sy, z: sz, yaw,
+          x: sx, y: sy, z: sz, yaw: soldierYaw,
           baseX: sx, baseZ: sz,
           isMarching,
-          walk: isMarching ? 1.0 : 0.0,
+          motionMode: isMarching ? 1.0 : (isPatrolSentry ? 0.5 : 0.0),
+          patrolOrStance: patrolAmp,
+          walk: isMarching ? 1.0 : 0.48,
           walkSpeed: isMarching ? 1.38 : 0.0,
-          time: (sSeed % 1000) * 0.01,
-          walkTime: ((row * 0.14) + ((sSeed >>> 16) % 100) * 0.002),
+          time: (sSeed % 1000) * 0.023,
+          walkTime: isMarching ? ((row * 0.14) + ((sSeed >>> 16) % 100) * 0.002) : (((sSeed >>> 16) & 255) / 255),
           identity: personId & 0x3fff,
           age,
           ...look,
@@ -597,24 +734,25 @@ export async function createBoardArmies({
       batch.actors[off + 32] = p.face[0];
       batch.actors[off + 33] = p.face[1];
       batch.actors[off + 34] = p.face[2];
-      batch.actors[off + 35] = packCrewFaceW(p.face[3], 0, Boolean(p.indigenous));
+      batch.actors[off + 35] = packCrewFaceW(p.face[3], p.compMask ?? 0, Boolean(p.indigenous));
 
-      // Upload immutable GPU seed record once per formation rebuild (slope pre-sampled for exact stride footing).
+      // Upload immutable GPU seed record once per formation rebuild (slope pre-sampled for exact stride/patrol footing).
       const sOff = i * BOARD_ARMY_SEED_FLOATS;
-      const dydx = p.isMarching ? (sampleGround(p.baseX + 1.0, p.baseZ) - sampleGround(p.baseX - 1.0, p.baseZ)) * 0.5 : 0;
-      const dydz = p.isMarching ? (sampleGround(p.baseX, p.baseZ + 1.0) - sampleGround(p.baseX, p.baseZ - 1.0)) * 0.5 : 0;
+      const moves = p.isMarching || (p.motionMode ?? 0) > 0.25;
+      const dydx = moves ? (sampleGround(p.baseX + 1.0, p.baseZ) - sampleGround(p.baseX - 1.0, p.baseZ)) * 0.5 : 0;
+      const dydz = moves ? (sampleGround(p.baseX, p.baseZ + 1.0) - sampleGround(p.baseX, p.baseZ - 1.0)) * 0.5 : 0;
       batch.seeds[sOff + 0] = p.baseX;
       batch.seeds[sOff + 1] = p.y;
       batch.seeds[sOff + 2] = p.baseZ;
       batch.seeds[sOff + 3] = p.yaw;
       batch.seeds[sOff + 4] = p.scale;
-      batch.seeds[sOff + 5] = p.isMarching ? 1 : 0;
+      batch.seeds[sOff + 5] = p.motionMode ?? (p.isMarching ? 1 : 0);
       batch.seeds[sOff + 6] = p.time;
       batch.seeds[sOff + 7] = p.walkTime;
       batch.seeds[sOff + 8] = dydx;
       batch.seeds[sOff + 9] = dydz;
       batch.seeds[sOff + 10] = p.walk;
-      batch.seeds[sOff + 11] = 0;
+      batch.seeds[sOff + 11] = p.patrolOrStance ?? 0;
       batch.orderWords[i] = (((p.identity + 1) << CREW_CONTINUUM_IDENTITY_SHIFT)
         | ((p.age & 127) << CREW_CONTINUUM_AGE_SHIFT)
         | (p.hostId === 0 ? CREW_CONTINUUM_ORDER_IMPORTANT : 0)) >>> 0;

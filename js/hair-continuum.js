@@ -67,6 +67,13 @@ export const HAIR_BODY_ANCHORS = Object.freeze({
     scalpFit: [0.02, 0.01, 0.004],
     beardFit: [0.18, 0.002, -0.10],
   }),
+  // Measured against villager-female reference skull (+4.1 mm crown, wider/deeper cranium, flush anterior hairline).
+  'captain-female': Object.freeze({
+    sex: 'female',
+    scalp: [0, 0.0041, -0.0055],
+    beard: [0, 0, 0],
+    scalpFit: [0.07, 0.08, 0.006],
+  }),
   'soldier': Object.freeze({ sex: 'male', scalp: [0, -0.0003, -0.0022], beard: [0, -0.0039, -0.0040] }),
   'algonquian-male': Object.freeze({ sex: 'male', scalp: [0, -0.0117, 0.0039], beard: [0, 0.0010, 0.0007] }),
   'algonquian-female': Object.freeze({ sex: 'female', scalp: [0, -0.0009, 0.0011], beard: [0, 0, 0] }),

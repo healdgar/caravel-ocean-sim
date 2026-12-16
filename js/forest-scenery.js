@@ -392,19 +392,19 @@ const CERTIFIED_FOREST_ROOT_SHAS=new Set([
 // A pack as the game holds it: its manifest and its roots, verified, and its maps, which a device with
 // block-compressed surfaces never needs (deferSurfaces leaves them to loadSurfaces). Procedural coasts plant
 // their own roots (js/terrain.js) and skip the pack's.
-export async function loadForestScenery({fetchAsset=fetch,assets=FOREST_ASSETS,skipRoots=false,deferSurfaces=false}={}){
-  const load=async(n,signal)=>{forestLoadAbort(signal);if(typeof assets[n]!=='string')throw Error('Unregistered forest asset: '+n);const r=await fetchAsset(assets[n],signal?{signal}:undefined);if(!r.ok)throw Error('Forest scenery unavailable ('+r.status+'): '+n);return r;};
-  const manifest=validateForestScenery(await(await load('manifest.json')).json());
+export async function loadForestScenery({fetchAsset=fetch,assets=FOREST_ASSETS,skipRoots=false,deferSurfaces=false,signal=null}={}){
+  const load=async(n,reqSignal=signal)=>{forestLoadAbort(reqSignal);if(typeof assets[n]!=='string')throw Error('Unregistered forest asset: '+n);const r=await fetchAsset(assets[n],reqSignal?{signal:reqSignal}:undefined);if(!r.ok)throw Error('Forest scenery unavailable ('+r.status+'): '+n);return r;};
+  const manifest=validateForestScenery(await(await load('manifest.json',signal)).json());
   if(!globalThis.crypto?.subtle)throw Error('Forest receipt verification requires Web Crypto');
   const digest=async raw=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',raw)),v=>v.toString(16).padStart(2,'0')).join('');
-  const stream=async(name,signal)=>{
-    const receipt=manifest.files[name];let raw=await(await load(name,signal)).arrayBuffer();
+  const stream=async(name,reqSignal=signal)=>{
+    const receipt=manifest.files[name];let raw=await(await load(name,reqSignal)).arrayBuffer();
     if(receipt.gzip){
       if(raw.byteLength!==receipt.gzip.bytes||await digest(raw)!==receipt.gzip.sha256)throw Error('Forest encoded digest mismatch: '+name);
       if(typeof DecompressionStream!=='function')throw Error('Forest roots require gzip decoding');
       raw=await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
     }
-    forestLoadAbort(signal);if(raw.byteLength!==receipt.bytes||await digest(raw)!==receipt.sha256)throw Error('Forest digest mismatch: '+name);return raw;
+    forestLoadAbort(reqSignal);if(raw.byteLength!==receipt.bytes||await digest(raw)!==receipt.sha256)throw Error('Forest digest mismatch: '+name);return raw;
   };
   // Old 42-tree stand packs use their separate loader. A regional production
   // forest must never silently borrow that stand's generic foliage image.
@@ -563,7 +563,16 @@ export async function createForestLeafSurfaces({device,shader,pack}){
 const MOBILE_FOREST_ROOT_CAPACITY=600000;
 const DESKTOP_FOREST_ROOT_BYTES=256*1024*1024;
 const FOREST_MAX_STOOD_MOBILE=131072;
-const FOREST_MAX_STOOD_DESKTOP=1048576;
+const FOREST_MAX_STOOD_DESKTOP=262144;
+// Keeps progressive multi-hundred-MiB/GiB full-atlas decompression from pushing browser JS heap into a 2.5+ GB GC wall
+// across multi-region warps: stays smoothly on the physical 12-species compact continuum tier when headroom is tight.
+export function hasForestFullUpgradeHeadroom(fullAtlasBytes, memory = typeof performance !== 'undefined' ? performance.memory : null) {
+  if (!(fullAtlasBytes > 0)) return true;
+  const limit = Number(memory?.jsHeapSizeLimit);
+  const used = Number(memory?.usedJSHeapSize);
+  if (!(limit > 0) || !Number.isFinite(used)) return true;
+  return (used + fullAtlasBytes * 1.45) <= limit * 0.58;
+}
 // CPU trunk collision grids stay resident only for slabs within reach of the player/camera focus
 // (covering full cannonball ballistics <= 2.5 km + ashore canopy pullback while GPU draws all distant sections).
 const TRUNK_GRID_BUILD_RADIUS_M=4200;
@@ -658,11 +667,17 @@ export async function selectForestContinuumPlan(device, packManifest, { isMobile
 }
 
 export async function createForestRenderer({device,shader,frameUBO,resources,clouds,format,samples,shadowFormat,shadowUniform:casterShadowUniform=null,terrainSource,pack,groundSample,
-  savedStrikes=null,strikeOrigin={x:0,z:0},focus=null,onStrikesChanged=null,isMobile=false,fetchAsset=fetch}){
+  savedStrikes=null,strikeOrigin={x:0,z:0},focus=null,onStrikesChanged=null,isMobile=false,fetchAsset=fetch,signal=null}){
   if(samples<2)throw Error('Forest leaf coverage requires MSAA');
   const m=pack.manifest,allocated=[],B=GPUBufferUsage,P=m.prototypes.length;
   const make=(data,usage,label)=>{if(data.byteLength>device.limits.maxBufferSize)throw Error(label+' exceeds GPU maxBufferSize');const b=device.createBuffer({size:Math.max(4,data.byteLength),usage:usage|B.COPY_DST,label});allocated.push(b);if(data.byteLength)device.queue.writeBuffer(b,0,data);return b;};
   const abort=new AbortController();
+  const onExternalAbort=()=>abort.abort();
+  if(signal){
+    if(signal.aborted)abort.abort();
+    else signal.addEventListener('abort',onExternalAbort,{once:true});
+  }
+  forestLoadAbort(abort.signal);
   let destroyed=false,surfaces=null,roots=null,scene=null,standGroup=null,blockGroup=null,blocksBuf=null,blockListBuf=null,blockCapacity=0,blocksDirty=true,ownedAtlas=null;
   const query=typeof location==='undefined'?new URLSearchParams():new URLSearchParams(location.search);
   // Use the active per-cascade caster uniform (landShadows.uniform, swapped between nearUniform and farUniform by
@@ -1020,10 +1035,15 @@ export async function createForestRenderer({device,shader,frameUBO,resources,clo
     stats.continuumTimings=atlas.timings??null;
     stats.continuum={types:continuumStats.types,clusters:continuumStats.clusters,vertices:continuumStats.vertices,atlasBytes:atlas.atlasBytes??atlas.words.byteLength,firstLayers};
     let upgradeTimer=null;
+    const fullAtlasBytes=continuumPlan.preflight?.manifest?.atlas?.bytes??0;
     if(progressiveForest){
       upgradeTimer=setTimeout(async()=>{
         upgradeTimer=null;
         if(destroyed||abort.signal.aborted)return;
+        if(!hasForestFullUpgradeHeadroom(fullAtlasBytes)){
+          stats.fallbackReason='js-heap-headroom';
+          return;
+        }
         let fullBundle=null,nextCards=null;
         try{
           fullBundle=await loadContinuumBundle(fullAssets);
@@ -1140,7 +1160,22 @@ export async function createForestRenderer({device,shader,frameUBO,resources,clo
       return null;
     };
     const saveStrikes=()=>{onStrikesChanged?.(forestStrikesToSave(strikes,strikeOrigin));};
-    const release=()=>{destroyed=true;trunkBuild++;if(upgradeTimer!==null){clearTimeout(upgradeTimer);upgradeTimer=null;}abort.abort();slabs.clear();grids.clear();order=[];trunkGrid=null;const c=forestCards;forestCards=null;const oa=ownedAtlas;ownedAtlas=null;oa?.release?.();retire([c?.atlas,...allocated,blocksBuf,blockListBuf,roots,scene,surfaces]);};
+    const release=()=>{
+      destroyed=true;trunkBuild++;
+      if(upgradeTimer!==null){clearTimeout(upgradeTimer);upgradeTimer=null;}
+      if(signal)signal.removeEventListener('abort',onExternalAbort);
+      abort.abort();
+      slabs.clear();grids.clear();order=[];trunkGrid=null;
+      forces.length=0;fallCapsules.length=0;falling.length=0;
+      for(const list of pushers.values())list.length=0;
+      const c=forestCards;forestCards=null;
+      const oa=ownedAtlas;ownedAtlas=null;oa?.release?.();
+      const drop=[c?.atlas,...allocated,blocksBuf,blockListBuf,roots,scene,surfaces];
+      allocated.length=0;
+      blocksBuf=null;blockListBuf=null;roots=null;scene=null;surfaces=null;
+      standGroup=null;blockGroup=null;windGroup=null;
+      retire(drop);
+    };
     return {stats,trunksReady,
       get trunks(){return trunkGrid;},
       setFocus(x,z){
@@ -1263,5 +1298,5 @@ export async function createForestRenderer({device,shader,frameUBO,resources,clo
       // The indirect draws the view submits, for the continuum census (js/continuum-census.js).
       continuumDraws(){return destroyed?[]:scene.continuumDraws();},
       destroy:release};
-  }catch(error){destroyed=true;abort.abort();ownedAtlas?.release?.();ownedAtlas=null;for(const b of allocated)b.destroy();blocksBuf?.destroy();blockListBuf?.destroy();roots?.destroy();scene?.destroy();surfaces?.destroy();throw error;}
+  }catch(error){destroyed=true;if(signal)signal.removeEventListener('abort',onExternalAbort);abort.abort();ownedAtlas?.release?.();ownedAtlas=null;for(const b of allocated)b.destroy();allocated.length=0;blocksBuf?.destroy();blockListBuf?.destroy();roots?.destroy();scene?.destroy();surfaces?.destroy();throw error;}
 }

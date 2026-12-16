@@ -120,11 +120,11 @@ export function planPortDepartureRoute({
 
   const offsets = [0, 5, -5, 10, -10, 15, -15, 22, -22, 30, -30, 40, -40, 52, -52, 65, -65, 80, -80, 100, -100, 125, -125, 150, -150, 180];
   const startInCoarseLand = Boolean(coastIndex?.isLand?.(fromPos.lat, fromPos.lon));
-  const distsKm = (isEnclosedPort || startInCoarseLand) ? [18, 28, 38, 52] : [12, 20, 30, 42];
+  const distsKm = (isEnclosedPort || startInCoarseLand) ? [10, 16, 24, 34, 48] : [10, 18, 28, 42];
   for (const off of offsets) {
     const brg = vpWrap360(anchorSeaward + off);
     for (const dKm of distsKm) {
-      if (dKm >= directKm * 0.75) continue;
+      if (dKm >= directKm * 0.82) continue;
       const p = destinationPoint(fromPos.lat, fromPos.lon, brg, dKm);
       candidates.push({ lat: p.lat, lon: p.lon, brg, dKm, isPilotDrop: false });
     }
@@ -190,15 +190,18 @@ export function planPortDepartureRoute({
   };
 
   // When a curving 3D estuary/harbour blocks a single straight line from the berth to the offing bar,
-  // prepend an intermediate deep-water channel reach waypoint down the clearest 3D estuary axis.
+  // prepend an intermediate deep-water channel reach waypoint down the widest, clearest 3D fairway axis.
   let channelWaypoint = null;
   if (!bestStraight && terrain && boat && typeof terrain.height === 'function') {
     let bestReach = null;
     for (let off = -65; off <= 65; off += 5) {
       const brg = vpWrap360(anchorSeaward + off);
-      const clearM = vpTerrainRayClearM(boat, terrain, brg, 9000, 4.4, 180, 240);
+      const clearM = vpTerrainRayClearM(boat, terrain, brg, 9000, 4.4, 160, 200);
+      const left8 = vpTerrainRayClearM(boat, terrain, vpWrap360(brg - 8), 3200, 4.2, 160, 200);
+      const right8 = vpTerrainRayClearM(boat, terrain, vpWrap360(brg + 8), 3200, 4.2, 160, 200);
+      const corridorWidth = Math.min(left8, right8);
       const alignBonus = Math.cos(vpAngleDiff(brg, best.brg) * VP_RAD) * 900;
-      const reachScore = clearM + alignBonus;
+      const reachScore = clearM + corridorWidth * 0.65 + alignBonus;
       if (clearM >= 1400 && (!bestReach || reachScore > bestReach.reachScore)) {
         bestReach = { brg, clearM, reachScore };
       }
@@ -232,8 +235,8 @@ export function planPortDepartureRoute({
 }
 
 /**
- * Scans 16+ bearings around the ship using live 3D terrain depths and/or coastline index
- * to recommend an immediate safe open-water offing course when shoal water or coast halts warp.
+ * Scans 48 fine 7.5° bearings around the ship using live 3D terrain depths and/or coastline index
+ * to lock onto the deepest, widest open-water fairway without oscillating between opposite estuary banks.
  */
 export function suggestSeaRoomHeading({
   boat = null,
@@ -248,17 +251,17 @@ export function suggestSeaRoomHeading({
     ? initialBearing(fromPos.lat, fromPos.lon, destination.lat, destination.lon)
     : null;
   const candidateBearings = [];
-  for (let k = 0; k < 16; k++) candidateBearings.push(k * 22.5);
+  for (let k = 0; k < 48; k++) candidateBearings.push(k * 7.5);
   if (Number.isFinite(destBrg)) candidateBearings.push(vpWrap360(destBrg));
 
   let best = null;
   let bestScore = -Infinity;
-  const max3DM = 3200;
-  const maxCoastKm = 22;
+  const max3DM = 6000;
+  const maxCoastKm = 24;
 
   const startInCoarseLand = Boolean(coastIndex && fromPos && Number.isFinite(fromPos.lat) && coastIndex.isLand?.(fromPos.lat, fromPos.lon));
   for (const brg of candidateBearings) {
-    const clear3DM = vpTerrainRayClearM(boat, terrain, brg, max3DM, 5.2, 120);
+    const clear3DM = vpTerrainRayClearM(boat, terrain, brg, max3DM, 5.0, 140, 140);
     let clearCoastKm = maxCoastKm;
     if (coastIndex && typeof coastIndex.isLand === 'function' && fromPos && Number.isFinite(fromPos.lat) && Number.isFinite(fromPos.lon)) {
       if (startInCoarseLand) {
@@ -278,14 +281,27 @@ export function suggestSeaRoomHeading({
         }
       }
     }
-    // Check flank breathing room (±22°) so we steer into open water rather than skimming a narrow spit.
-    const left3D = vpTerrainRayClearM(boat, terrain, vpWrap360(brg - 22), 1400, 4.5, 180);
-    const right3D = vpTerrainRayClearM(boat, terrain, vpWrap360(brg + 22), 1400, 4.5, 180);
+    // Check both tight fairway shoulders (±8°, finding deep narrow estuary channels like the Tagus gorge)
+    // and wider open-sea flanks (±22°, favoring open sea over narrow dead-end coves).
+    const shoulderL = vpTerrainRayClearM(boat, terrain, vpWrap360(brg - 8), 2200, 4.5, 160, 160);
+    const shoulderR = vpTerrainRayClearM(boat, terrain, vpWrap360(brg + 8), 2200, 4.5, 160, 160);
+    const shoulderMin = Math.min(shoulderL, shoulderR);
+    const left3D = vpTerrainRayClearM(boat, terrain, vpWrap360(brg - 22), 1400, 4.5, 180, 180);
+    const right3D = vpTerrainRayClearM(boat, terrain, vpWrap360(brg + 22), 1400, 4.5, 180, 180);
     const flankMin = Math.min(left3D, right3D);
 
-    const destAlign = Number.isFinite(destBrg) ? Math.cos(vpAngleDiff(brg, destBrg) * VP_RAD) * 18 : 0;
-    const currentPenalty = Math.abs(vpAngleDiff(brg, headingDeg)) < 18 && clear3DM < 1400 ? -60 : 0;
-    const score = (clear3DM / max3DM) * 110 + (flankMin / 1400) * 32 + (clearCoastKm / maxCoastKm) * 65 + destAlign + currentPenalty;
+    const destAlign = Number.isFinite(destBrg) ? Math.cos(vpAngleDiff(brg, destBrg) * VP_RAD) * 20 : 0;
+    // Only penalize the current heading when it is genuinely blocked close ahead (< 900 m), preventing 217° <-> 262° bank ping-pong!
+    const currentPenalty = Math.abs(vpAngleDiff(brg, headingDeg)) < 14 && clear3DM < 900 ? -75 : 0;
+    // Gently reward smooth channel continuity when a bearing already has deep fairway clearance ahead.
+    const smoothBonus = clear3DM >= 2000 ? Math.cos(vpAngleDiff(brg, headingDeg) * VP_RAD) * 8 : 0;
+    const score = (clear3DM / max3DM) * 130
+      + (shoulderMin / 2200) * 48
+      + (flankMin / 1400) * 24
+      + (clearCoastKm / maxCoastKm) * 68
+      + destAlign
+      + smoothBonus
+      + currentPenalty;
     if (score > bestScore) {
       bestScore = score;
       best = { courseTrue: vpWrap360(brg), clear3DM, clearCoastKm };

@@ -497,6 +497,8 @@ export function resolveColonialEra(yearOrId = 1550) {
 export const OLD_WORLD_SEA_BEARINGS = Object.freeze({
   lisbon: 245,
   lisboa: 245,
+  venice: 155,
+  venezia: 155,
   seville: 215,
   sevilla: 215,
   'cadiz-sanlucar': 265,
@@ -567,6 +569,7 @@ export const HISTORICAL_1550_PORTS = Object.freeze([
   Object.freeze({ id: 'seville', name: 'Sevilla · Arenal', latitude: 37.3826, longitude: -5.9963, shoreBearing: 100, seawardBearing: 215, coastalArchetype: 'river-mouth', foundedYear: 1248, crown: 'spain', baseTier: 4 }),
   Object.freeze({ id: 'porto', name: 'Porto · Ribeira', latitude: 41.1406, longitude: -8.6110, shoreBearing: 0, seawardBearing: 265, coastalArchetype: 'river-mouth', foundedYear: 868, crown: 'portugal', baseTier: 3 }),
   Object.freeze({ id: 'lisbon', name: 'Lisbon · Tagus Estuary', latitude: 38.707, longitude: -9.136, shoreBearing: 355, seawardBearing: 245, coastalArchetype: 'estuary-bay', foundedYear: 1147, fortProgramYear: 1515, crown: 'portugal', baseTier: 4 }),
+  Object.freeze({ id: 'venice', name: 'Venezia · Bacino di San Marco', latitude: 45.432, longitude: 12.340, shoreBearing: 345, seawardBearing: 155, coastalArchetype: 'sheltered-bay', foundedYear: 697, fortProgramYear: 1500, crown: 'venice', baseTier: 4 }),
   Object.freeze({ id: 'la-coruna', name: 'La Coruña', latitude: 43.371, longitude: -8.396, shoreBearing: 220, seawardBearing: 25, coastalArchetype: 'headland-bay', foundedYear: 1208, fortProgramYear: 1589, crown: 'spain', baseTier: 3 }),
   Object.freeze({ id: 'las-palmas', name: 'Las Palmas de Gran Canaria', latitude: 28.124, longitude: -15.43, shoreBearing: 260, seawardBearing: 80, coastalArchetype: 'headland-bay', foundedYear: 1478, crown: 'spain', baseTier: 2 }),
   Object.freeze({ id: 'tenerife', name: 'Santa Cruz de Tenerife', latitude: 28.463, longitude: -16.251, shoreBearing: 300, seawardBearing: 120, coastalArchetype: 'volcanic-island', foundedYear: 1494, crown: 'spain', baseTier: 2 }),
@@ -800,11 +803,13 @@ export function computeColonyGrowthProfile(specOrPort = {}, year = 1550) {
   const pierCount =
     matchedAnyYear?.id === 'lisbon'
       ? 3 + (simYear >= 1620 ? 1 : 0)
-      : stage === 'outpost'
-        ? 1
-        : stage === 'citadel-metropolis' && simYear >= 1610
-          ? 2
-          : 1;
+      : matchedAnyYear?.id === 'venice'
+        ? 3
+        : stage === 'outpost'
+          ? 1
+          : stage === 'citadel-metropolis' && simYear >= 1610
+            ? 2
+            : 1;
 
   const targetBuildingCount =
     stage === 'outpost'
@@ -1659,7 +1664,7 @@ export function estimateLocalClimateProfile(latitude = 10.423, longitude = -75.5
   const isCaribbean = lat >= 7 && lat <= 25 && lon >= -92 && lon <= -58;
   const isPanamaIsthmus = lat >= 7 && lat <= 10.1 && lon >= -83 && lon <= -77;
   const isSubtropicalWestAtlantic = lat > 25 && lat < 33.2 && lon >= -85 && lon <= -74;
-  const isMediterranean = lat >= 30 && lat <= 45 && lon >= -10 && lon <= 36;
+  const isMediterranean = lat >= 30 && lat <= 45.8 && lon >= -10 && lon <= 36;
   const isSubtropicalAridBelt =
     absLat >= 18 &&
     absLat <= 31 &&
@@ -6881,6 +6886,15 @@ export async function findNearestCoastlineInRealDEM(lat, lon, fetchFn = null, _t
 }
 
 const _terrariumTileRgbaCache = new Map();
+const TERRARIUM_TILE_CACHE_MAX = 40;
+
+export function trimTerrariumTileCache(maxKeep = 16) {
+  const limit = Math.max(0, Math.floor(maxKeep));
+  while (_terrariumTileRgbaCache.size > limit) {
+    const oldestKey = _terrariumTileRgbaCache.keys().next().value;
+    _terrariumTileRgbaCache.delete(oldestKey);
+  }
+}
 
 function fetchCachedTerrariumTileRgba(demUrl, signal) {
   let cached = _terrariumTileRgbaCache.get(demUrl);
@@ -6912,7 +6926,7 @@ function fetchCachedTerrariumTileRgba(demUrl, signal) {
       _terrariumTileRgbaCache.delete(demUrl);
       throw err;
     });
-  if (_terrariumTileRgbaCache.size >= 96) {
+  if (_terrariumTileRgbaCache.size >= TERRARIUM_TILE_CACHE_MAX) {
     const oldestKey = _terrariumTileRgbaCache.keys().next().value;
     _terrariumTileRgbaCache.delete(oldestKey);
   }
