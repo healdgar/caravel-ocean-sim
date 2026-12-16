@@ -240,6 +240,56 @@ test('auto-aim RK2 solver has zero feedback oscillation and scores volley #1 hul
   }
 });
 
+test('sterncastle parallax & depression headroom lock green ship/hull arcs and hit stern-on turning targets at 150 m, 184 m, 215 m', () => {
+  const model = getShipModel('nina');
+  for (const rangeM of [150, 184, 215]) {
+    for (const rollRad of [-0.08, 0, 0.08]) {
+      const player = {
+        id: 'player', modelId: 'nina', model,
+        length: model.runtime.length, beam: model.runtime.beam,
+        heading: 342, x: 0, z: 0, heave: 0, pitch: 0.02, roll: rollRad,
+        surgeVelocity: 2.06, yawRate: 0.06, showProw: true,
+      };
+      player.hydrodynamics = boatHydrodynamics(player.length, player.beam, 12, 0, 'nina');
+      const brg = (74 * Math.PI) / 180;
+      const enemy = {
+        id: 'santa-cruz', modelId: 'nina', model, faction: 'enemy',
+        length: model.runtime.length, beam: model.runtime.beam,
+        heading: 74, // stern-on narrow 6 m target (exact p4v2_02 geometry!)
+        x: Math.sin(brg) * rangeM, z: -Math.cos(brg) * rangeM,
+        heave: 0, pitch: 0, roll: 0, surgeVelocity: 2.0, showProw: true,
+      };
+      enemy.hydrodynamics = boatHydrodynamics(enemy.length, enemy.beam, 12, 0, 'nina');
+
+      const company = createCompany(undefined, 'nina');
+      const events = [];
+      const guns = createShipGunnery(player, { getVessels: () => [enemy], onEvent: (e) => events.push(e) });
+      assert.ok(guns.elevationRange.min <= -7, 'swivel depression headroom allows >= 7° below horizontal');
+      assert.equal(guns.readyAtQuarters('starboard'), true);
+      assert.equal(manGunStationsImmediate(company, player), true);
+      assert.ok(guns.elevation > guns.elevationRange.min + 1, `${rangeM}m roll=${rollRad}: elevation (${guns.elevation}°) must not slam floor`);
+
+      guns.computeAimTrajectories({ wind: [3, 0, -2] });
+      assert.equal(guns.aimSummary?.hitKind, 'ship', `${rangeM}m roll=${rollRad}: stern-on preview arc must lock onto ship`);
+
+      assert.equal(guns.fire('starboard'), true);
+      for (let i = 0; i < 360; i++) {
+        const dt = 1 / 60;
+        player.heading = (player.heading + (player.yawRate * 180) / Math.PI * dt) % 360;
+        player.x += Math.sin((player.heading * Math.PI) / 180) * player.surgeVelocity * dt;
+        player.z += -Math.cos((player.heading * Math.PI) / 180) * player.surgeVelocity * dt;
+        enemy.x += Math.sin((enemy.heading * Math.PI) / 180) * enemy.surgeVelocity * dt;
+        enemy.z += -Math.cos((enemy.heading * Math.PI) / 180) * enemy.surgeVelocity * dt;
+        stepCompany(company, player, dt, 0);
+        guns.update(dt, [3, 0, -2]);
+      }
+      const shipHits = events.filter((e) => e.type === 'impact' && e.kind === 'ship');
+      assert.ok(shipHits.length >= 1, `${rangeM}m roll=${rollRad}: stern-on turning volley #1 must hit hull`);
+      assert.ok((enemy.damage?.hullIntegrity ?? 1) < 1, `${rangeM}m roll=${rollRad}: enemy hull integrity must drop below 100%`);
+    }
+  }
+});
+
 test('computeCombatBroadsideOrbit aims camera forward directly toward enemy across all 4 cardinal bearings', () => {
   const targets = [
     { label: 'East (+X)', x: 220, z: 0 },
