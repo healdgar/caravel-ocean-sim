@@ -2219,7 +2219,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     }).catch(error=>{console.error('vineyard continuum',error);return null;});
   };
   if(!isMobile&&!isLateSpawn)startVineyards();
-  let meadowGrass=null,loadedMeadowPack=null;
+  let meadowGrass=null,loadedMeadowPack=null,simDrought=0;
   const meadowGrassStats={loaded:false,error:meadowFailure};
   const attachSectionMeadow=(rec)=>{
     if(isMobile||!rec||rec.meadowGrass||rec._meadowPending||!loadedMeadowPack||terrainDisposed)return;
@@ -2233,6 +2233,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       rec._meadowPending=false;
       if(terrainDisposed||loadedSections.get(rec.key)!==rec){m?.destroy?.();return;}
       rec.meadowGrass=m;
+      if(simDrought>0)m?.setDrought?.(simDrought);
       if(craters)m?.bindCraters?.(craters);
     }).catch(()=>{rec._meadowPending=false;});
   };
@@ -2247,6 +2248,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       loadedMeadowPack=meadowPack;
       if(terrainDisposed){made?.destroy?.();return null;}
       meadowGrass=made;
+      if(simDrought>0)meadowGrass?.setDrought?.(simDrought);
       if(craters)meadowGrass.bindCraters?.(craters);
       if(meadowGrass?.stats)Object.assign(meadowGrassStats,meadowGrass.stats);
       for(const sec of loadedSections.values())attachSectionMeadow(sec);
@@ -3577,6 +3579,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     // Regional climate anomalies from the living simulation (e.g. prolonged drought parching meadows & flora).
     setSimEnvironment({drought=0}={}){
       const d=Math.max(0,Math.min(1,Number.isFinite(drought)?drought:0));
+      simDrought=d;
       meadowGrass?.setDrought?.(d);
       for(const sec of loadedSections.values())sec.meadowGrass?.setDrought?.(d);
     },

@@ -7448,12 +7448,26 @@ async function main() {
   let boardLife=null,boardToldAt=-Infinity,missedQuayNews=[],wasInPortContact=true;
   let econTimeScale=1,econStepTargetDay=null,econLastFabricDay=-1,econFabricBusy=false,econDiagBusy=false,econLastDiagAt=-Infinity,econLastDiag=null;
   // Live 1x-pace simulation visual pulse fed by boardLife.caravans().worldPulse (zero full town rebuild needed).
+  const initialVisualOverride=(()=>{
+    const ov={};
+    const num=(k)=>{const v=Number(qs.get(k));return qs.has(k)&&Number.isFinite(v)?v:null;};
+    const e=num('eclipse'),cm=num('comet'),dr=num('drought'),fl=num('flood'),sw=num('seaWear'),pq=num('plagueQuiet');
+    if(e!=null)ov.eclipse=e;
+    if(cm!=null)ov.comet=cm;
+    if(qs.get('cometTeeth')==='1')ov.cometTeeth=true;
+    if(dr!=null)ov.drought=dr;
+    if(fl!=null)ov.flood=fl;
+    if(qs.get('quarantineFleet')==='1'||qs.get('quarantine')==='1')ov.quarantineFleet=true;
+    if(sw!=null)ov.seaWear=sw;
+    if(pq!=null)ov.plagueQuiet=pq;
+    return Object.keys(ov).length?ov:null;
+  })();
   const simWorldPulse={
     eclipse:0,comet:0,cometTeeth:false,drought:0,flood:0,snowpack:0,
     windRad:NaN,plagueShare:0,quarantined:false,unrest:0,famine:false,storeFill:0.55,
     fires:[],pyres:[],festivals:[],
     curEclipse:0,curComet:0,curDrought:0,curFlood:0,
-    lastEclipseStarOn:false,lastDroughtPushed:-1,override:null,
+    lastEclipseStarOn:false,lastDroughtPushed:-1,lastTerrainEnv:null,lastTradeVesselsOv:null,override:initialVisualOverride,
   };
   function updateSimWorldPulse(answer){
     const wp=answer?.worldPulse;
@@ -7490,9 +7504,15 @@ async function main() {
       simWorldPulse.lastEclipseStarOn=starOn;
       if(astronomy)astronomy.revision=(astronomy.revision??0)+1;
     }
-    if(Math.abs(simWorldPulse.curDrought-simWorldPulse.lastDroughtPushed)>=0.025){
+    if(terrain&&(terrain!==simWorldPulse.lastTerrainEnv||Math.abs(simWorldPulse.curDrought-simWorldPulse.lastDroughtPushed)>=0.025)){
+      simWorldPulse.lastTerrainEnv=terrain;
       simWorldPulse.lastDroughtPushed=simWorldPulse.curDrought;
-      terrain?.setSimEnvironment?.({drought:simWorldPulse.curDrought});
+      terrain.setSimEnvironment?.({drought:simWorldPulse.curDrought});
+    }
+    const tv=terrain?.tradeVessels??null;
+    if(tv&&tv!==simWorldPulse.lastTradeVesselsOv){
+      simWorldPulse.lastTradeVesselsOv=tv;
+      if(ov)tv.setVisualOverride?.(ov);
     }
   }
   window.oceanSimVisuals={
