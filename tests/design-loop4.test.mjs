@@ -190,6 +190,56 @@ test('broadside gunnery auto-ranges with RK2 solver onto enemy hull at 180 m and
   assert.ok(solvedElevs[1] > solvedElevs[0], `longer range requires higher elevation (${solvedElevs[0]}° -> ${solvedElevs[1]}°)`);
 });
 
+test('auto-aim RK2 solver has zero feedback oscillation and scores volley #1 hull hits on heeling ships at 184 m and 350 m', () => {
+  const model = getShipModel('nina');
+  for (const rangeM of [184, 350]) {
+    for (const rollRad of [-0.08, 0, 0.08]) {
+      const player = {
+        id: 'player', modelId: 'nina', model,
+        length: model.runtime.length, beam: model.runtime.beam,
+        heading: 299, x: 0, z: 0, heave: 0, pitch: 0.03, roll: rollRad, surgeVelocity: 2.7, showProw: true,
+      };
+      player.hydrodynamics = boatHydrodynamics(player.length, player.beam, 12, 0, 'nina');
+      const enemy = {
+        id: 'corsair', modelId: 'nina', model, faction: 'enemy',
+        length: model.runtime.length, beam: model.runtime.beam,
+        heading: 280,
+        x: Math.sin((165 * Math.PI) / 180) * rangeM,
+        z: -Math.cos((165 * Math.PI) / 180) * rangeM,
+        heave: 0, pitch: 0, roll: 0, surgeVelocity: 2.5, showProw: true,
+      };
+      enemy.hydrodynamics = boatHydrodynamics(enemy.length, enemy.beam, 12, 0, 'nina');
+
+      const company = createCompany(undefined, 'nina');
+      const events = [];
+      const guns = createShipGunnery(player, { getVessels: () => [enemy], onEvent: (e) => events.push(e) });
+      assert.equal(guns.readyAtQuarters('port'), true);
+      assert.equal(manGunStationsImmediate(company, player), true);
+
+      // Repeated auto-range updates must converge to a rock-steady elevation (zero -2.7° <-> 0.0° flip-flop!).
+      const elevSamples = [];
+      for (let k = 0; k < 5; k++) {
+        guns.update(0.3, [3, 0, -2]);
+        elevSamples.push(guns.elevation);
+      }
+      const spread = Math.max(...elevSamples) - Math.min(...elevSamples);
+      assert.ok(spread <= 0.11, `${rangeM}m roll=${rollRad}: auto-range must not oscillate (samples=${elevSamples.join(',')})`);
+
+      guns.computeAimTrajectories({ wind: [3, 0, -2] });
+      assert.equal(guns.aimSummary?.hitKind, 'ship', `${rangeM}m roll=${rollRad}: green arc must lock onto ship`);
+
+      assert.equal(guns.fire('port'), true);
+      for (let i = 0; i < 360; i++) {
+        stepCompany(company, player, 1 / 60, 0);
+        guns.update(1 / 60, [3, 0, -2]);
+      }
+      const shipHits = events.filter((e) => e.type === 'impact' && e.kind === 'ship');
+      assert.ok(shipHits.length >= 1, `${rangeM}m roll=${rollRad}: volley #1 must score direct hit on enemy`);
+      assert.ok((enemy.damage?.hullIntegrity ?? 1) < 1, `${rangeM}m roll=${rollRad}: enemy hull integrity must drop below 100% on volley #1`);
+    }
+  }
+});
+
 test('computeCombatBroadsideOrbit aims camera forward directly toward enemy across all 4 cardinal bearings', () => {
   const targets = [
     { label: 'East (+X)', x: 220, z: 0 },

@@ -1068,7 +1068,7 @@ function chartDrawCartouche(ctx, v) {
   const nice = [0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 25, 50, 100, 200, 250, 500, 1000, 2000];
   const leagues = nice.find((n) => n * pxPerLeague >= 70) ?? 2000;
   const px = Math.min(200, leagues * pxPerLeague);
-  const scaleY = v.width >= 720 && v.height >= 260 ? (v.height - 34) : 92;
+  const scaleY = v.width >= 720 && v.height >= 260 ? (v.height - 58) : 92;
   const x0 = right - px;
   ctx.save(); ctx.strokeStyle = CHART_INK; ctx.lineWidth = 0.8;
   for (let i = 0; i < 5; i++) {
@@ -1862,7 +1862,7 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
     if (view.width >= 560) {
       occupiedRects.push({ x0: view.width - 320, y0: 46, x1: view.width, y1: 90 });
       if (view.width >= 720 && view.height >= 260) {
-        occupiedRects.push({ x0: view.width - 230, y0: view.height - 46, x1: view.width, y1: view.height });
+        occupiedRects.push({ x0: view.width - 260, y0: view.height - 68, x1: view.width, y1: view.height });
       }
     }
     if (destPt) {
