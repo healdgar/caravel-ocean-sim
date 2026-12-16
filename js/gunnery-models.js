@@ -111,7 +111,7 @@ export function createNavalBattleGunDefinitions(boatOrModelId='nina'){
   return NAVAL_BATTLE_FALLBACK_GUNS[id]??GUNNERY_MODEL_GUNS.nina;
 }
 export function gunElevationRange(gun){
-  return gun?.kind==='bow'?{min:-10,max:42}:gun?.kind==='swivel'?{min:-6,max:14}:{min:-4,max:10};
+  return gun?.kind==='bow'?{min:-10,max:42}:gun?.kind==='swivel'?{min:-10,max:14}:{min:-7,max:10};
 }
 export function gunTraverseRange(gun){
   return gun?.kind==='bow'?{min:-70,max:70}:gun?.kind==='swivel'?{min:-45,max:45}:{min:-8,max:8};

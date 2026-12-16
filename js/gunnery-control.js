@@ -4916,6 +4916,23 @@ export function createShipGunnery(boat,{onEvent=()=>{},onOrder=()=>{},muzzleBloc
     const activeSideGuns=state.guns.filter(g=>g.side===side&&!gunneryOffline(g));
     const repGun=activeSideGuns[0]??state.guns[0];
     const repSpeed=Math.max(30,(repGun?.muzzleSpeed??350)*gunneryAmmoFlight(state.ammo??'round').speed);
+    // Measure the active battery's true mean local muzzle position & velocity so stern/fore-mounted guns
+    // (like La Niña's sterncastle swivels at z = +6.8 m) converge dead-center on end-on hulls with zero parallax!
+    const zeroBoat={...boat,roll:0,gunneryElevation:0,gunneryTraverse:0};
+    let avgLocalX=0,avgLocalZ=0,avgVelX=0,avgVelZ=0;
+    if(activeSideGuns.length){
+      for(const g of activeSideGuns){
+        const p=gunMuzzlePose({...g,elevation:0,traverse:0},zeroBoat);
+        avgLocalX+=p.localPosition[0];
+        avgLocalZ+=p.localPosition[2];
+        avgVelX+=p.velocity?.[0]??0;
+        avgVelZ+=p.velocity?.[2]??0;
+      }
+      avgLocalX/=activeSideGuns.length;
+      avgLocalZ/=activeSideGuns.length;
+      avgVelX/=activeSideGuns.length;
+      avgVelZ/=activeSideGuns.length;
+    }
     let bestEnemy=null,bestEnemyDist=Infinity;
     let bestAny=null,bestAnyDist=Infinity;
     const vessels=getVessels()??[];
@@ -4926,9 +4943,10 @@ export function createShipGunnery(boat,{onEvent=()=>{},onOrder=()=>{},muzzleBloc
       const aimHeight=Math.max(1.15,rail*0.50);
       const targetWorldY=(tb.heave??0)+aimHeight;
       const rawLoc=vesselWorldToLocal(boat,[tb.x??0,targetWorldY,tb.z??0]);
-      if(rawLoc[0]*sideSign<=0.5)continue;
-      const d=Math.hypot(rawLoc[0],rawLoc[2]);
-      // Lead moving enemy vessels during projectile flight time so shots strike hull midships.
+      if((rawLoc[0]-avgLocalX)*sideSign<=0.5)continue;
+      const d=Math.hypot(rawLoc[0]-avgLocalX,rawLoc[2]-avgLocalZ);
+      // Compensate for own-ship inherited muzzle velocity (100%) and enemy motion lead (65%) so
+      // both preview arcs and live projectiles strike moving, end-on hulls dead-center.
       const tLead=Math.min(2.2,Math.max(0,d/(repSpeed*0.88)));
       const thRad=(tb.heading??0)*Math.PI/180;
       const tSurge=Number.isFinite(tb.surgeVelocity)?tb.surgeVelocity:0;
@@ -4936,13 +4954,13 @@ export function createShipGunnery(boat,{onEvent=()=>{},onOrder=()=>{},muzzleBloc
       const evx=Math.sin(thRad)*tSurge+Math.cos(thRad)*tLeeway;
       const evz=-Math.cos(thRad)*tSurge+Math.sin(thRad)*tLeeway;
       const leadWorld=[
-        (tb.x??0)+evx*tLead,
+        (tb.x??0)+(evx*0.65-avgVelX)*tLead,
         targetWorldY,
-        (tb.z??0)+evz*tLead,
+        (tb.z??0)+(evz*0.65-avgVelZ)*tLead,
       ];
-      // Aim slightly inward toward target's near hull plating (beam*0.35) along the line of sight.
+      // Aim slightly inward toward target's near hull plating (beam*0.30) along the line of sight.
       const toX=leadWorld[0]-(boat.x??0),toZ=leadWorld[2]-(boat.z??0),toL=Math.max(1,Math.hypot(toX,toZ));
-      const hullInset=Math.min(toL*0.25,(tb.beam??5)*0.35);
+      const hullInset=Math.min(toL*0.25,(tb.beam??5)*0.30);
       leadWorld[0]-=(toX/toL)*hullInset;
       leadWorld[2]-=(toZ/toL)*hullInset;
       const leadLoc=vesselWorldToLocal(boat,leadWorld);
@@ -4964,8 +4982,8 @@ export function createShipGunnery(boat,{onEvent=()=>{},onOrder=()=>{},muzzleBloc
           const targetY=groundY+(inst.height??8.0)*0.72;
           const world=[inst.x??0,targetY,inst.z??0];
           const loc=vesselWorldToLocal(boat,world);
-          if(loc[0]*sideSign<=1.0)continue;
-          const d=Math.hypot(loc[0],loc[2]);
+          if((loc[0]-avgLocalX)*sideSign<=1.0)continue;
+          const d=Math.hypot(loc[0]-avgLocalX,loc[2]-avgLocalZ);
           const cand={loc,world,dist:d};
           const isRuined=inst.damageState?.state==='ruined';
           const isFort=Boolean(inst.gunnery?.guns?.length);
@@ -4978,7 +4996,7 @@ export function createShipGunnery(boat,{onEvent=()=>{},onOrder=()=>{},muzzleBloc
       else if(bestIntactBldg&&bestIntactBldgDist<=bestDist*2.2){best=bestIntactBldg;bestDist=bestIntactBldgDist;}
     }
     if(!best)return null;
-    const rawTravDeg=Math.atan2(-best.loc[2],Math.abs(best.loc[0]))*180/Math.PI;
+    const rawTravDeg=Math.atan2(-(best.loc[2]-avgLocalZ),Math.max(1,Math.abs(best.loc[0]-avgLocalX)))*180/Math.PI;
     const clampedTrav=+(Math.max(tRange.min,Math.min(tRange.max,rawTravDeg))).toFixed(1);
     const clampedElev=solveBallisticElevationDeg(activeSideGuns,best.world,clampedTrav,lastWindVec);
     applyAimTraverse(clampedTrav);
@@ -5143,7 +5161,18 @@ export function createShipGunnery(boat,{onEvent=()=>{},onOrder=()=>{},muzzleBloc
             }
           }
           if(pending&&pending.stage==='firing'&&state.time+1e-8>=pending.fireAt){
-            for(const g of state.guns)if(g.side===pending.side)g.elevation=pending.effectiveQuoin;
+            if(autoRangeMode){
+              computeTrainSolution(pending.side);
+              const range=gunElevationRange(state.guns[0]);
+              const liveTravCos=Math.cos((boat.gunneryTraverse??0)*Math.PI/180);
+              const liveRollDeg=sideSign*(boat.roll??0)*180/Math.PI*liveTravCos;
+              pending.targetElevation=Number.isFinite(boat.gunneryElevation)?boat.gunneryElevation:pending.targetElevation;
+              pending.effectiveQuoin=Math.max(range.min,Math.min(range.max,pending.targetElevation-liveRollDeg));
+            }
+            for(const g of state.guns)if(g.side===pending.side){
+              g.elevation=pending.effectiveQuoin;
+              if(autoRangeMode)g.traverse=boat.gunneryTraverse??g.traverse??0;
+            }
             fireGunnery(state,pending.side,{interval:pending.interval,ammo:state.ammo});
             pending=null;
           }
