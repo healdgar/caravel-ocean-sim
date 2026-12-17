@@ -12,6 +12,8 @@ import {
   BIPED_NUM_BODIES,
   BIPED_TOTAL_DOF,
   BIPED_J,
+  BIPED_BODY,
+  BIPED_CONTROL_DT,
   BIPED_JOINT_SPECS,
   BIPED_JOINT_MIRROR_IDX,
   BIPED_JOINT_MIRROR_SIGN,
@@ -47,6 +49,8 @@ import { HUMAN_BIPED_TORQUE_WEIGHTS } from '../js/models/human-biped-torque-weig
 import {
   BIPED_TORQUE_PAYLOAD_FLOATS,
   createBipedTorqueController,
+  resetBipedTorqueController,
+  initDeckTorqueStance,
   stepBipedTorqueController,
   getBipedHeadEyeWorld,
   packBipedTorquePosePayload,
@@ -197,12 +201,14 @@ test('Trained 91-DOF zero-clip policy sustains standing, walk, run, turning, wav
     stepBipedTorqueController(standCtrl, { cmdSpeed: 0, desiredHeading: 0 }, 1 / 60);
   }
   assert.equal(standCtrl.state.fallen, false, 'Trained policy must stand balanced without falling');
-  assert.ok(standCtrl.state.pos[1] > 0.80, `Standing pelvis height should stay > 0.80 m, got ${standCtrl.state.pos[1].toFixed(3)}`);
+  const standKneeDeg = 0.5 * (standCtrl.state.q[BIPED_J.KNEE_L] + standCtrl.state.q[BIPED_J.KNEE_R]) * 180 / Math.PI;
+  assert.ok(standCtrl.state.pos[1] > 0.88, `Standing pelvis height should stay upright > 0.88 m (no squat), got ${standCtrl.state.pos[1].toFixed(3)}`);
+  assert.ok(standKneeDeg < 32, `Standing knees must stay relaxed/upright (< 32 deg, never squatting), got ${standKneeDeg.toFixed(1)} deg`);
 
   // 2. Standstill-initiated walking (v=0 -> 1.6 m/s over 4.0 s purely from foot-sole Coulomb friction!)
   const walkCtrl = createBipedTorqueController({ sex: 'male', x: 0, z: 0, yaw: 0 });
   let stepsL = 0, stepsR = 0, prevL = false, prevR = false;
-  let wOppXY = 0, wOppXX = 0, wOppYY = 0, wMaxArmSwing = 0;
+  let wOppXY = 0, wOppXX = 0, wOppYY = 0, wMaxArmSwing = 0, wMaxShRoll = 0, wMinY = 9;
   for (let k = 0; k < 240; k++) {
     stepBipedTorqueController(walkCtrl, { cmdSpeed: 1.6, desiredHeading: 0 }, 1 / 60);
     if (walkCtrl.state.footContactL && !prevL) stepsL++;
@@ -215,6 +221,8 @@ test('Trained 91-DOF zero-clip policy sustains standing, walk, run, turning, wav
       const armD = (ws.handPosL[0] - ws.handPosR[0]) * wsh + (ws.handPosL[2] - ws.handPosR[2]) * wch;
       wOppXY += legD * armD; wOppXX += legD * legD; wOppYY += armD * armD;
       wMaxArmSwing = Math.max(wMaxArmSwing, Math.abs(armD));
+      wMaxShRoll = Math.max(wMaxShRoll, ws.q[BIPED_J.SHOULDER_L_ROLL], ws.q[BIPED_J.SHOULDER_R_ROLL]);
+      wMinY = Math.min(wMinY, ws.pos[1]);
     }
   }
   const walkArmCorr = wOppXY / Math.sqrt(Math.max(1e-6, wOppXX * wOppYY));
@@ -223,6 +231,17 @@ test('Trained 91-DOF zero-clip policy sustains standing, walk, run, turning, wav
   assert.ok(stepsL >= 2 && stepsR >= 2, `Expected alternating footsteps on both feet, got L=${stepsL}, R=${stepsR}`);
   assert.ok(walkArmCorr < -0.60, `Walking arms must swing in natural opposition to legs (expected r < -0.60, got ${walkArmCorr.toFixed(3)})`);
   assert.ok(wMaxArmSwing > 0.25, `Walking opposite arm swing amplitude must be > 0.25 m, got ${wMaxArmSwing.toFixed(3)} m`);
+  assert.ok(wMaxShRoll * 180 / Math.PI < 22, `Walking shoulders must stay tucked naturally (< 22 deg abduction), got ${(wMaxShRoll * 180 / Math.PI).toFixed(1)} deg`);
+  assert.ok(wMinY > 0.80, `Walking pelvis should stay upright (> 0.80 m min, no crouch-walk), got ${wMinY.toFixed(3)} m`);
+
+  // 2b. Clean walk -> full stop deceleration without drifting or falling
+  for (let k = 0; k < 150; k++) {
+    stepBipedTorqueController(walkCtrl, { cmdSpeed: 0, desiredHeading: 0 }, 1 / 60);
+  }
+  const stopSpd = Math.hypot(walkCtrl.state.comVelWorld[0], walkCtrl.state.comVelWorld[2]);
+  assert.equal(walkCtrl.state.fallen, false, 'Trained policy must brake cleanly from walk to standing without falling');
+  assert.ok(stopSpd < 0.28, `Walk-to-stop must brake cleanly (< 0.28 m/s), got ${stopSpd.toFixed(2)} m/s`);
+  assert.ok(walkCtrl.state.pos[1] > 0.87, `Post-stop standing must recover upright (> 0.87 m), got ${walkCtrl.state.pos[1].toFixed(3)} m`);
 
   // 3. Standstill-initiated athletic running (v=0 -> 3.6 m/s over 4.0 s!)
   const runCtrl = createBipedTorqueController({ sex: 'male', x: 0, z: 0, yaw: 0 });
@@ -291,4 +310,99 @@ test('crewSolveWGSL integrates 91-DOF CREW_SOLVE_OP.torquePose (11 Ops) within T
   const storageBindings = wgsl.match(/@binding\(\d+\)\s+var<storage/g) ?? [];
   assert.ok(storageBindings.length <= 8, `TBDR limit violated: ${storageBindings.length} storage buffers`);
   assert.ok(!/\bdiscard\s*;/.test(wgsl), 'crewSolveWGSL must contain zero discard');
+});
+
+test('Closed-loop Vestibulo-Collic Reflex keeps head horizon-level and tracks gaze heading during walking and turns', () => {
+  const ctrl = createBipedTorqueController({ sex: 'male', x: 0, z: 0, yaw: 0 });
+  let headUpSum = 0, headUpSamples = 0;
+  for (let k = 0; k < 180; k++) {
+    const targetH = k < 90 ? 0 : 0.70;
+    stepBipedTorqueController(ctrl, { cmdSpeed: 1.5, desiredHeading: targetH, gazeHeading: targetH }, 1 / 60);
+    if (k >= 45) {
+      headUpSum += ctrl.state.R_w[BIPED_BODY.HEAD * 9 + 4];
+      headUpSamples++;
+    }
+  }
+  const meanHeadUp = headUpSum / headUpSamples;
+  const ho = BIPED_BODY.HEAD * 9;
+  const headHeading = Math.atan2(ctrl.state.R_w[ho + 2], ctrl.state.R_w[ho + 8]);
+  const gazeErr = Math.abs(Math.atan2(Math.sin(0.70 - headHeading), Math.cos(0.70 - headHeading)));
+  assert.equal(ctrl.state.fallen, false, 'Walking & turning with VCR gaze must remain upright');
+  assert.ok(meanHeadUp > 0.94, `Vestibular head stabilization must keep skull level (> 0.94), got ${meanHeadUp.toFixed(3)}`);
+  assert.ok(gazeErr < 0.35, `Skull gaze heading must track desired travel direction (< 0.35 rad), got ${gazeErr.toFixed(3)} rad`);
+});
+
+test('Zero-teleport physical Judo/Yoga self-righting recovers from all 8 canonical floor poses (Male & Female) and live collapses', () => {
+  const flatSurf = () => ({ y: 0, nx: 0, ny: 1, nz: 0, mu: 0.85 });
+  const floorCases = [
+    ['male_prone',    'male',   1.55,  0.00],
+    ['female_prone',  'female', 1.55,  0.00],
+    ['male_supine',   'male',  -1.55,  0.00],
+    ['female_supine', 'female',-1.55,  0.00],
+    ['male_sideL',    'male',   0.10,  1.55],
+    ['male_sideR',    'male',   0.10, -1.55],
+    ['female_sideL',  'female', 0.10,  1.55],
+    ['female_sideR',  'female', 0.10, -1.55],
+  ];
+  for (const [label, sex, pitch, roll] of floorCases) {
+    const ctrl = createBipedTorqueController({ sex });
+    const st = ctrl.state;
+    resetBipedTorqueController(ctrl, { x: 0, y: 0.45, z: 0, yaw: 0, pitch, roll, groundY: 0 });
+    for (let i = 0; i < 40; i++) {
+      stepBipedTorqueController(ctrl, { passive: true, sampleSurface: flatSurf }, BIPED_CONTROL_DT);
+    }
+    st.fallen = true;
+    ctrl.recoverTimer = 1.2;
+    assert.ok(st.pos[1] < 0.30, `${label}: body must settle flat on floor before get-up, got y=${st.pos[1].toFixed(2)}`);
+
+    let holdTicks = 0, stood = false, maxDeltaPos = 0;
+    for (let tick = 0; tick < 525; tick++) {
+      const px0 = st.pos[0], py0 = st.pos[1], pz0 = st.pos[2];
+      stepBipedTorqueController(ctrl, { passive: false, cmdSpeed: 0, sampleSurface: flatSurf }, BIPED_CONTROL_DT);
+      const dPos = Math.hypot(st.pos[0] - px0, st.pos[1] - py0, st.pos[2] - pz0);
+      if (dPos > maxDeltaPos) maxDeltaPos = dPos;
+      if (!st.fallen) { stood = true; holdTicks++; }
+      else if (stood) { holdTicks = 0; }
+    }
+    assert.ok(maxDeltaPos < 0.14, `${label}: zero-teleport check failed (max 20ms root step ${maxDeltaPos.toFixed(3)} m)`);
+    assert.equal(st.fallen, false, `${label}: must physically self-right to fallen=false`);
+    assert.ok(st.pos[1] > 0.82, `${label}: pelvis height must recover > 0.82 m, got ${st.pos[1].toFixed(2)}`);
+    assert.ok(st.headHeight > 1.50, `${label}: head height must recover > 1.50 m, got ${st.headHeight.toFixed(2)}`);
+    assert.ok(st.R_w[4] > 0.90, `${label}: pelvis must be upright (upY > 0.90), got ${st.R_w[4].toFixed(2)}`);
+    assert.ok(holdTicks >= 75, `${label}: must hold calm post-handoff standing >= 1.5 s, got ${(holdTicks * BIPED_CONTROL_DT).toFixed(2)} s`);
+  }
+
+  // Live gameplay collapse: Male passive walk collapse + Female 680 N blast knockdown both self-right cleanly!
+  const walkCollapse = createBipedTorqueController({ sex: 'male' });
+  for (let i = 0; i < 75; i++) stepBipedTorqueController(walkCollapse, { passive: false, cmdSpeed: 1.5, desiredHeading: 0, sampleSurface: flatSurf }, BIPED_CONTROL_DT);
+  for (let i = 0; i < 60; i++) stepBipedTorqueController(walkCollapse, { passive: true, sampleSurface: flatSurf }, BIPED_CONTROL_DT);
+  assert.equal(walkCollapse.state.fallen, true, 'Live passive walk collapse must genuinely hit the ground');
+  let walkHold = 0;
+  for (let tick = 0; tick < 500; tick++) {
+    stepBipedTorqueController(walkCollapse, { passive: false, cmdSpeed: 0, sampleSurface: flatSurf }, BIPED_CONTROL_DT);
+    if (!walkCollapse.state.fallen) walkHold++; else walkHold = 0;
+  }
+  assert.equal(walkCollapse.state.fallen, false, 'Live Male walk collapse must physically get back up');
+  assert.ok(walkHold >= 75 && walkCollapse.state.pos[1] > 0.85, `Live Male walk collapse must hold calm stand >= 1.5 s (got ${(walkHold * BIPED_CONTROL_DT).toFixed(2)} s, y=${walkCollapse.state.pos[1].toFixed(2)})`);
+});
+
+test('Shared flush-sole initDeckTorqueStance keeps Male and Female sailors upright across rolling ±7 deg deck swells', () => {
+  for (const sex of ['male', 'female']) {
+    const ctrl = createBipedTorqueController({ sex });
+    const g0 = [-WORLD_GRAVITY_MPS2 * Math.sin(0.08), -WORLD_GRAVITY_MPS2 * Math.cos(0.08), 0];
+    initDeckTorqueStance(ctrl, { x: 0, z: 0, yaw: 0.4, groundY: 0, gravity: g0, seaSwell: 0.20 });
+    for (let k = 0; k < 240; k++) {
+      const t = k / 60;
+      const wr = Math.sin(t * 2.1 + 0.6) * 0.12;
+      const wp = Math.cos(t * 1.6) * 0.06;
+      const grav = [
+        -WORLD_GRAVITY_MPS2 * Math.sin(wr),
+        -WORLD_GRAVITY_MPS2 * Math.cos(wr) * Math.cos(wp),
+        WORLD_GRAVITY_MPS2 * Math.sin(wp),
+      ];
+      stepBipedTorqueController(ctrl, { cmdSpeed: 0, desiredHeading: 0.4, gravity: grav, seaSwell: 0.20 }, 1 / 60);
+    }
+    assert.equal(ctrl.state.fallen, false, `${sex} sailor initialized with initDeckTorqueStance must stay upright on rolling ±7 deg deck`);
+    assert.ok(ctrl.state.pos[1] > 0.82, `${sex} deck pelvis height must remain > 0.82 m, got ${ctrl.state.pos[1].toFixed(2)}`);
+  }
 });

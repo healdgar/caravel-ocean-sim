@@ -52,6 +52,7 @@ import {
   bipedPelvisHeading,
   bipedGaitFrequencyHz,
   bipedSpinalCpgQ,
+  applyBipedVestibularNeckQ,
   packBipedObservations,
 } from '../js/biped-torque-policy.js';
 import { WORLD_GRAVITY_MPS2, COBBLE_FRICTION } from '../js/world-physics-core.js';
@@ -204,10 +205,11 @@ function computeBipedReward(st, cmd, act, prevAct) {
   const sigmaV = moving ? 0.52 : 0.22;
   const rVel = Math.exp(-(spdErr * spdErr) / (2 * sigmaV * sigmaV)) * (moving ? 7.2 : 9.2);
   const velRatio = moving ? Math.max(0, Math.min(1.12, vFwd / Math.max(0.5, cmdSpeed))) : 1.0;
-  const rProgress = moving ? (velRatio * 2.2) : 0.0;
-  const moveGate = moving ? (0.38 + 0.62 * Math.min(1.0, velRatio)) : 1.0;
-  const rLat = Math.exp(-3.8 * vLat * vLat) * (moving ? 1.45 : 2.20);
-  const rYaw = Math.exp(-3.0 * (yawRate - cmdYawRate) ** 2) * 3.80;
+  const rProgress = moving ? (velRatio * 4.5) : 0.0;
+  // Strict progress gate: standing still when commanded to walk/run earns ZERO positive survival/posture/yaw reward!
+  const moveGate = moving ? Math.max(0.0, Math.min(1.0, vFwd / Math.max(0.45, cmdSpeed * 0.65))) : 1.0;
+  const rLat = Math.exp(-3.8 * vLat * vLat) * (moving ? 1.45 : 2.20) * moveGate;
+  const rYaw = Math.exp(-3.0 * (yawRate - cmdYawRate) ** 2) * 3.80 * moveGate;
 
   // 2. Upright posture aligned to REAL FELT GRAVITY uGrav (so on a 16-deg heeled ship deck,
   //    the human leans 16 deg uphill into gravity instead of tipping perpendicular to the slanted plank!)
@@ -226,16 +228,32 @@ function computeBipedReward(st, cmd, act, prevAct) {
   const torsoLatLean = dTx * ch - dTz * sh;
   // Subtle forward lean when walking (~4-5 deg), deepening into an athletic sprint drive (~14-16 deg) + uphill compensation
   const targetLean = Math.min(0.27, 0.03 + (moving ? 0.025 : 0) + 0.0145 * cmdSpeed * cmdSpeed) + Math.max(0, cmd.slopePitch) * 0.25;
+  const dPx = R0[1] - ugx, dPz = R0[7] - ugz;
+  const pelvFwdLean = dPx * sh + dPz * ch;
+  const pelvLatLean = dPx * ch - dPz * sh;
   const rPosture = (
     Math.exp(-8.0 * (torsoFwdLean - targetLean) ** 2 - 12.0 * torsoLatLean ** 2) * 1.15
-    + Math.exp(-12.0 * (1.0 - pelvUpGrav) ** 2) * 0.85
+    + Math.exp(-18.0 * (pelvFwdLean - targetLean * 0.45) ** 2 - 14.0 * pelvLatLean ** 2) * 1.10
     + Math.exp(-9.0 * (1.0 - torsoUpGrav) ** 2) * 0.55
   ) * moveGate;
 
-  // 3. Natural pelvis clearance height (tall proud standing ~0.92-0.94 m, athletic slight drop on sprint — never a deep squat!)
+  // 3. Natural pelvis clearance height (proud upright standing ~0.94 m on flat land, athletic crouched sea-legs ~0.89 m on rolling decks!)
   const pelvClear = st.pos[1] - cmd.groundY;
-  const hTarget = st.model.standPelvisY - (moving ? 0.035 : 0.022) - 0.030 * Math.min(1.0, cmdSpeed / 4.2);
-  const rHeight = Math.exp(-34.0 * (pelvClear - hTarget) ** 2) * (moving ? 1.65 : 2.65) * moveGate;
+  const runFracH = Math.max(0, Math.min(1, (cmdSpeed - 2.0) / 1.8));
+  const seaCrouchH = Math.min(0.065, Math.max(0, Math.abs(cmd.slopeRoll) - 0.04) * 0.24);
+  const hTarget = st.model.standPelvisY - (moving ? (0.048 + 0.040 * runFracH) : (0.015 + seaCrouchH));
+  const rHeight = Math.exp(-(moving ? 20.0 : 42.0) * (pelvClear - hTarget) ** 2) * (moving ? 1.45 : 3.40) * moveGate;
+  const flatGround = Math.abs(cmd.slopeRoll) < 0.08 && Math.abs(cmd.slopePitch) < 0.08;
+  let penSquat = 0;
+  if (flatGround && !moving) {
+    const kExL = Math.max(0, st.q[BIPED_J.KNEE_L] - 0.22);
+    const kExR = Math.max(0, st.q[BIPED_J.KNEE_R] - 0.22);
+    const hExL = Math.max(0, st.q[BIPED_J.HIP_L_PITCH] - 0.16);
+    const hExR = Math.max(0, st.q[BIPED_J.HIP_R_PITCH] - 0.16);
+    penSquat = Math.max(0, 0.90 - pelvClear) * 14.0 + (kExL * kExL + kExR * kExR) * 5.0 + (hExL * hExL + hExR * hExR) * 3.5;
+  } else if (flatGround && moving && cmdSpeed < 2.2) {
+    penSquat = Math.max(0, 0.87 - pelvClear) * 14.0;
+  }
 
   // 4. Head upright steadiness & calm gaze alignment relative to felt vertical
   const headRo = BIPED_BODY.HEAD * 9;
@@ -250,9 +268,11 @@ function computeBipedReward(st, cmd, act, prevAct) {
   const cR = st.footContactR ? 1 : 0;
   let rGait = 0;
   if (!moving) {
-    rGait = (cL && cR ? 2.4 : 0.0)
-      + Math.exp(-8.0 * (st.q[BIPED_J.KNEE_L] - 0.14) ** 2 - 8.0 * (st.q[BIPED_J.KNEE_R] - 0.14) ** 2) * 2.00
-      + Math.exp(-8.0 * (st.q[BIPED_J.HIP_L_PITCH] - 0.10) ** 2 - 8.0 * (st.q[BIPED_J.HIP_R_PITCH] - 0.10) ** 2) * 1.15
+    const seaKnee = 0.14 + Math.min(0.24, Math.max(0, Math.abs(cmd.slopeRoll) - 0.04) * 0.75);
+    const seaHip  = 0.10 + Math.min(0.14, Math.max(0, Math.abs(cmd.slopeRoll) - 0.04) * 0.42);
+    rGait = (cL && cR ? 2.6 : 0.0)
+      + Math.exp(-8.0 * (st.q[BIPED_J.KNEE_L] - seaKnee) ** 2 - 8.0 * (st.q[BIPED_J.KNEE_R] - seaKnee) ** 2) * 2.00
+      + Math.exp(-8.0 * (st.q[BIPED_J.HIP_L_PITCH] - seaHip) ** 2 - 8.0 * (st.q[BIPED_J.HIP_R_PITCH] - seaHip) ** 2) * 1.15
       + Math.exp(-10.0 * (st.footPosL[2] - st.footPosR[2]) ** 2) * 0.45;
   } else {
     const runFrac = Math.max(0, Math.min(1, (cmdSpeed - 2.3) / 1.5));
@@ -280,16 +300,18 @@ function computeBipedReward(st, cmd, act, prevAct) {
     const strideDiff = (fLz - fRz) * Math.cos(st.gaitPhase);
     const rStride = Math.max(-0.4, Math.min(1.0, strideDiff / Math.max(0.15, strideWant))) * 0.85;
 
-    const stanceKneeL = cL ? Math.exp(-5.0 * Math.max(0, st.q[BIPED_J.KNEE_L] - 0.35) ** 2) * 0.22 : 0;
-    const stanceKneeR = cR ? Math.exp(-5.0 * Math.max(0, st.q[BIPED_J.KNEE_R] - 0.35) ** 2) * 0.22 : 0;
+    const stanceKneeL = cL ? Math.exp(-8.0 * Math.max(0, st.q[BIPED_J.KNEE_L] - 0.24) ** 2) * 0.58 : 0;
+    const stanceKneeR = cR ? Math.exp(-8.0 * Math.max(0, st.q[BIPED_J.KNEE_R] - 0.24) ** 2) * 0.58 : 0;
     rGait = contactMatch + swingLiftL + swingLiftR + rStride + stanceKneeL + stanceKneeR;
   }
 
-  // 6. Natural foot width spacing & forward toe alignment
+  // 6. Natural foot width spacing & forward toe alignment (expands organically on heeled/rolling decks for wide sea-legs!)
   const fLx = (st.footPosL[0] - st.pos[0]) * ch - (st.footPosL[2] - st.pos[2]) * sh;
   const fRx = (st.footPosR[0] - st.pos[0]) * ch - (st.footPosR[2] - st.pos[2]) * sh;
   const footSep = fLx - fRx;
-  const crossPen = footSep < 0.09 ? (0.09 - footSep) * 4.5 : (footSep > 0.44 ? (footSep - 0.44) * 2.5 : 0);
+  const maxFootSep = 0.44 + Math.max(Math.abs(cmd.slopeRoll), cmd.seaSwell || 0) * 1.40;
+  const minFootSep = 0.09 + Math.max(0, Math.abs(cmd.slopeRoll) - 0.06) * 0.85;
+  const crossPen = footSep < minFootSep ? (minFootSep - footSep) * 4.5 : (footSep > maxFootSep ? (footSep - maxFootSep) * 2.5 : 0);
   const alignL = st.R_w[BIPED_BODY.FOOT_L * 9 + 2] * sh + st.R_w[BIPED_BODY.FOOT_L * 9 + 8] * ch;
   const alignR = st.R_w[BIPED_BODY.FOOT_R * 9 + 2] * sh + st.R_w[BIPED_BODY.FOOT_R * 9 + 8] * ch;
   const rFootAlign = (Math.max(0, alignL) + Math.max(0, alignR)) * 0.25;
@@ -310,19 +332,20 @@ function computeBipedReward(st, cmd, act, prevAct) {
     : Math.exp(-8.0 * armDiffZ * armDiffZ) * 0.55;
 
   const hipSwingDiff = st.q[BIPED_J.HIP_L_PITCH] - st.q[BIPED_J.HIP_R_PITCH];
-  const armTargetL = 0.05 - hipSwingDiff * 0.62;
-  const armTargetR = 0.05 + hipSwingDiff * 0.62;
-  const elbowBase = 0.28 + Math.min(1.08, cmdSpeed * 0.25);
-  const elbowTargetL = Math.max(0.10, elbowBase - hipSwingDiff * 0.24);
-  const elbowTargetR = Math.max(0.10, elbowBase + hipSwingDiff * 0.24);
+  const armSlope = 0.42 + 0.24 * runFracH;
+  const armTargetL = 0.04 - hipSwingDiff * armSlope;
+  const armTargetR = 0.04 + hipSwingDiff * armSlope;
+  const elbowBase = 0.20 + (moving ? (0.10 + 0.88 * runFracH) : 0);
+  const elbowTargetL = Math.max(0.10, elbowBase - hipSwingDiff * (0.15 + 0.12 * runFracH));
+  const elbowTargetR = Math.max(0.10, elbowBase + hipSwingDiff * (0.15 + 0.12 * runFracH));
+  const shRollErr = (st.q[BIPED_J.SHOULDER_L_ROLL] - 0.10) ** 2 + (st.q[BIPED_J.SHOULDER_R_ROLL] - 0.10) ** 2;
   const armErr =
     (st.q[BIPED_J.SHOULDER_L_PITCH] - armTargetL) ** 2
     + (st.q[BIPED_J.SHOULDER_R_PITCH] - armTargetR) ** 2
-    + (st.q[BIPED_J.SHOULDER_L_ROLL] - 0.12) ** 2
-    + (st.q[BIPED_J.SHOULDER_R_ROLL] - 0.12) ** 2
+    + shRollErr * 2.5
     + (st.q[BIPED_J.ELBOW_L] - elbowTargetL) ** 2
     + (st.q[BIPED_J.ELBOW_R] - elbowTargetR) ** 2;
-  const rArms = Math.exp(-1.4 * armErr) * 1.05 + rOppose;
+  const rArms = (Math.exp(-1.5 * armErr) * 1.15 + rOppose) * moveGate - shRollErr * 3.5;
 
   // 8. Biological energy efficiency, smoothness & gentle distal joint regularization (fluid cinematic wrists/clavicles/toes!)
   let tauSq = 0, power = 0, actDiffSq = 0, actMagSq = 0;
@@ -345,11 +368,11 @@ function computeBipedReward(st, cmd, act, prevAct) {
   const hipYawSq = st.q[BIPED_J.HIP_L_YAW] ** 2 + st.q[BIPED_J.HIP_R_YAW] ** 2 + st.q[BIPED_J.LUMBAR_YAW] ** 2 * 0.4 + st.q[BIPED_J.THORAX_YAW] ** 2 * 0.4;
   const penEnergy = 0.018 * tauSq + 0.00024 * power + 0.12 * actDiffSq + 0.012 * actMagSq + yawPenScale * hipYawSq + crossPen;
   // Rock-solid planted boots when standing still (zero micro-hopping or forward creep!)
-  const penBounce = !moving ? (1.45 * vwy * vwy + 1.85 * (vFwd * vFwd + vLat * vLat)) : (Math.abs(vwy) > 1.8 ? 0.25 : 0);
+  const penBounce = !moving ? (1.60 * vwy * vwy + 3.80 * (vFwd * vFwd + vLat * vLat)) : (Math.abs(vwy) > 1.8 ? 0.25 : 0);
 
   const alive = 1.0 * moveGate;
   return {
-    reward: alive + rVel + rProgress + rLat + rYaw + rPosture + rHeight + rHead + rGait + rFootAlign + rArms - penEnergy - penBounce,
+    reward: alive + rVel + rProgress + rLat + rYaw + rPosture + rHeight + (rHead + rGait + rFootAlign) * moveGate + rArms - penEnergy - penBounce - penSquat,
     vFwd,
   };
 }
@@ -412,82 +435,105 @@ if (!isMainThread) {
   const pushForce = [0, 0, 0];
 
   function startEpisode(stage) {
-    st = rng.rand() < 0.85 ? stM : stF;
+    st = rng.rand() < 0.70 ? stM : stF;
     epStep = 0;
     epMaxSteps = 260 + Math.floor(rng.rand() * 140);
     pushTimer = 0;
-    let cmdSpeed = 0, cmdYawRate = 0, slopePitch = 0, slopeRoll = 0, waveRollAmp = 0, wavePitchAmp = 0, epStaticHeel = false, mu = COBBLE_FRICTION;
+    let cmdSpeed = 0, cmdYawRate = 0, slopePitch = 0, slopeRoll = 0, waveRollAmp = 0, waveRollBias = 0, wavePitchAmp = 0, epStaticHeel = false, mu = COBBLE_FRICTION;
     const r = rng.rand();
     if (stage < 0.15) {
-      // Stage 0: Quiet stand + comfortable walk (0.0 .. 1.8 m/s) on flat cobbles
-      cmdSpeed = r < 0.30 ? 0.0 : (0.7 + rng.rand() * 1.1);
+      // Stage 0: Primarily full-speed walk (82%) + proud tall stand (18%) so walker nails real stride FIRST!
+      cmdSpeed = r < 0.18 ? 0.0 : (1.1 + rng.rand() * 0.9);
       cmdYawRate = 0;
       mu = 0.85;
     } else if (stage < 0.45) {
-      // Stage 1: Stand + full walk + brisk walk (0.0 .. 2.6 m/s) + gentle turns & mild slopes
+      // Stage 1: Stand + full walk + brisk walk (0.0 .. 2.6 m/s) + gentle turns & mild slopes/waves
       if (r < 0.18) cmdSpeed = 0.0;
-      else cmdSpeed = 0.8 + rng.rand() * 1.8;
+      else cmdSpeed = 1.0 + rng.rand() * 1.6;
       cmdYawRate = rng.rand() < 0.50 ? 0 : (rng.rand() - 0.5) * 1.1;
       const sc = (stage - 0.15) / 0.30;
       slopePitch = (rng.rand() - 0.5) * 0.14 * sc;
       slopeRoll = (rng.rand() - 0.5) * 0.08 * sc;
+      if (rng.rand() < 0.28) { waveRollAmp = 0.06 + rng.rand() * 0.10 * sc; wavePitchAmp = 0.02 + rng.rand() * 0.03 * sc; }
       mu = 0.72 + rng.rand() * 0.22;
     } else if (stage < 0.75) {
       // Stage 2: Stand + Walk + Brisk + Jog/Run (0.0 .. 4.0 m/s) + turns + hills + rolling deck waves
-      if (r < 0.14) cmdSpeed = 0.0;
-      else if (r < 0.56) cmdSpeed = 1.0 + rng.rand() * 1.5;
+      if (r < 0.22) cmdSpeed = 0.0;
+      else if (r < 0.58) cmdSpeed = 1.0 + rng.rand() * 1.5;
       else cmdSpeed = 2.5 + rng.rand() * 1.5;
       cmdYawRate = rng.rand() < 0.45 ? 0 : (rng.rand() - 0.5) * 1.5;
       slopePitch = (rng.rand() - 0.5) * 0.24;
       slopeRoll = (rng.rand() - 0.5) * 0.14;
-      if (rng.rand() < 0.32) { waveRollAmp = 0.05 + rng.rand() * 0.09; wavePitchAmp = 0.02 + rng.rand() * 0.04; }
+      if (rng.rand() < 0.45) {
+        waveRollAmp = 0.08 + rng.rand() * 0.14;
+        waveRollBias = (rng.rand() - 0.5) * 0.18;
+        wavePitchAmp = 0.03 + rng.rand() * 0.05;
+      }
       mu = 0.58 + rng.rand() * 0.36;
     } else {
-      // Stage 3: Full Waterworld spectrum — rock-solid stand (flat + sudden 16-deg heel!), walk, 4.6 m/s sprint, turns, hills, waves & 17-deg static heel!
-      if (r < 0.25) cmdSpeed = 0.0;
-      else if (r < 0.54) cmdSpeed = 1.0 + rng.rand() * 1.4;
+      // Stage 3: Full Waterworld spectrum — proud flat stand, ±16-deg rolling ship deck stand/walk, 4.6 m/s sprint, turns, hills & 17-deg static heel!
+      if (r < 0.28) cmdSpeed = 0.0;
+      else if (r < 0.58) cmdSpeed = 1.0 + rng.rand() * 1.4;
       else cmdSpeed = 2.4 + rng.rand() * 2.2;
       cmdYawRate = rng.rand() < 0.40 ? 0 : (rng.rand() - 0.5) * 1.7;
       slopePitch = (rng.rand() - 0.5) * 0.26;
       slopeRoll = (rng.rand() - 0.5) * 0.16;
-      if (rng.rand() < 0.56) {
-        // Dynamic ocean wave swell + static ship heel (up to 18 deg roll + 5 deg bow pitch, symmetric +/-!)
-        const staticHeel = rng.rand() < 0.65;
-        waveRollAmp = 0.08 + rng.rand() * 0.23;
-        wavePitchAmp = 0.02 + rng.rand() * 0.07;
+      if (rng.rand() < 0.62) {
+        // Real ocean sailing: rolling swell + steady wind heel OR pure 17-deg static heel (symmetric +/-!)
+        const staticHeel = rng.rand() < 0.45;
         if (staticHeel) {
           epStaticHeel = true;
-          waveRollAmp *= (rng.rand() < 0.5 ? 1 : -1);
-          wavePitchAmp *= (rng.rand() < 0.5 ? 1 : -1);
+          waveRollAmp = (0.12 + rng.rand() * 0.19) * (rng.rand() < 0.5 ? 1 : -1);
+          wavePitchAmp = (0.02 + rng.rand() * 0.06) * (rng.rand() < 0.5 ? 1 : -1);
+        } else {
+          waveRollAmp = 0.08 + rng.rand() * 0.16;
+          waveRollBias = (rng.rand() - 0.5) * 0.22;
+          wavePitchAmp = 0.04 + rng.rand() * 0.08;
         }
       }
-      mu = 0.52 + rng.rand() * 0.42;
+      mu = 0.55 + rng.rand() * 0.38;
     }
     // Stage 0-1: start smoothly mid-stride so the 47-DOF walker nails balanced rhythmic gait in ~150 updates,
     // then ramp cold-standstill launches up to 58% once walking is mastered so standstill starts are rock-solid!
-    const standProb = stage < 0.25 ? 0.12 : (stage < 0.55 ? 0.38 : 0.58);
+    const standProb = stage < 0.25 ? 0.15 : (stage < 0.55 ? 0.40 : 0.60);
     const fromStandstill = cmdSpeed < 0.12 || rng.rand() < standProb;
     const initPhase = fromStandstill ? 0 : rng.rand() * Math.PI * 2;
     const initEffSpeed = fromStandstill ? 0 : cmdSpeed;
     const initSpeed = fromStandstill ? 0 : cmdSpeed * (0.45 + rng.rand() * 0.45);
     const initYaw = (rng.rand() - 0.5) * Math.PI * 2;
-    const tiltNoise = stage < 0.15 ? 0.025 : 0.055;
-    // Match exact runtime sea-legs braced initial pose on static-heeled decks (plus 35% unbraced sudden-gust starts so sudden broach stays upright!)
-    let initSlopeR = 0;
-    if (epStaticHeel && rng.rand() < 0.65) {
+    const tiltNoise = stage < 0.15 ? 0.025 : 0.050;
+    // Match exact runtime gravity-aligned braced pose on heeled decks (with ankles flush to oak planks!)
+    let initSlopeR = 0, initSlopeP = 0;
+    const initWaveR = epStaticHeel ? waveRollAmp : waveRollBias;
+    const initWaveP = epStaticHeel ? wavePitchAmp : 0;
+    if ((Math.abs(initWaveR) > 0.03 || Math.abs(initWaveP) > 0.02) && rng.rand() < 0.80) {
       const chI = Math.cos(initYaw), shI = Math.sin(initYaw);
-      const gxI = -Math.sin(waveRollAmp);
-      const gyI = -Math.cos(waveRollAmp) * Math.cos(wavePitchAmp);
-      const gzI = Math.cos(waveRollAmp) * Math.sin(wavePitchAmp);
+      const gxI = -Math.sin(initWaveR);
+      const gyI = -Math.cos(initWaveR) * Math.cos(initWaveP);
+      const gzI = Math.cos(initWaveR) * Math.sin(initWaveP);
       const ugxI = -gxI, ugyI = Math.max(0.25, -gyI), ugzI = -gzI;
       const effSxI = slopeRoll + ugxI / ugyI, effSzI = slopePitch + ugzI / ugyI;
       initSlopeR = Math.max(-0.36, Math.min(0.36, Math.atan(effSxI * chI - effSzI * shI)));
+      initSlopeP = Math.max(-0.36, Math.min(0.36, Math.atan(effSxI * shI + effSzI * chI)));
     }
-    bipedSpinalCpgQ(initPhase, initEffSpeed, baseQ, cmdYawRate, initSlopeR);
+    const epSeaSwell = (waveRollAmp !== 0 || waveRollBias !== 0) ? (0.18 + rng.rand() * 0.08) : 0;
+    bipedSpinalCpgQ(initPhase, initEffSpeed, baseQ, cmdYawRate, initSlopeR, fromStandstill && epSeaSwell > 0 ? 0 : initSlopeP, epSeaSwell);
+    let initPelvP = (rng.rand() - 0.5) * tiltNoise + Math.min(0.11, initEffSpeed * 0.024);
+    let initPelvR = (rng.rand() - 0.5) * tiltNoise;
+    if (fromStandstill && epSeaSwell > 0.04) {
+      const cL = baseQ[BIPED_J.KNEE_L] - BIPED_JOINT_SPECS[BIPED_J.KNEE_L].def;
+      const cR = baseQ[BIPED_J.KNEE_R] - BIPED_JOINT_SPECS[BIPED_J.KNEE_R].def;
+      baseQ[BIPED_J.HIP_L_PITCH] = BIPED_JOINT_SPECS[BIPED_J.HIP_L_PITCH].def + cL * 0.50;
+      baseQ[BIPED_J.HIP_R_PITCH] = BIPED_JOINT_SPECS[BIPED_J.HIP_R_PITCH].def + cR * 0.50;
+      initPelvP = Math.max(-0.14, Math.min(0.22, initSlopeP * 0.85 + 0.08)) + (rng.rand() - 0.5) * tiltNoise;
+      initPelvR = Math.max(-0.18, Math.min(0.18, -initSlopeR * 0.35)) + (rng.rand() - 0.5) * tiltNoise;
+      baseQ[BIPED_J.ANKLE_L_PITCH] = Math.max(-0.82, Math.min(0.65, baseQ[BIPED_J.KNEE_L] - baseQ[BIPED_J.HIP_L_PITCH] + initPelvP));
+      baseQ[BIPED_J.ANKLE_R_PITCH] = Math.max(-0.82, Math.min(0.65, baseQ[BIPED_J.KNEE_R] - baseQ[BIPED_J.HIP_R_PITCH] + initPelvP));
+    }
     resetBipedTorqueState(st, {
       x: 0, z: 0, yaw: initYaw,
-      pitch: (rng.rand() - 0.5) * tiltNoise + Math.min(0.11, initEffSpeed * 0.024),
-      roll: (rng.rand() - 0.5) * tiltNoise,
+      pitch: initPelvP,
+      roll: initPelvR,
       vx: Math.sin(initYaw) * initSpeed, vy: 0, vz: Math.cos(initYaw) * initSpeed,
       qInit: baseQ,
       gaitPhase: initPhase,
@@ -505,8 +551,8 @@ if (!isMainThread) {
     filtAct.fill(0);
     prevAct.fill(0);
     epCfg = {
-      targetSpeed: cmdSpeed, cmdSpeed: initEffSpeed, cmdYawRate, slopePitch, slopeRoll,
-      waveRollAmp, wavePitchAmp, staticHeel: epStaticHeel, waveFreq: 0.7 + rng.rand() * 0.6, wavePhase: rng.rand() * Math.PI * 2, mu,
+      targetSpeed: cmdSpeed, cmdSpeed: initEffSpeed, cmdYawRate, slopePitch, slopeRoll, seaSwell: epSeaSwell,
+      waveRollAmp, waveRollBias, wavePitchAmp, staticHeel: epStaticHeel, waveFreq: 0.16 + rng.rand() * 0.65, wavePhase: rng.rand() * Math.PI * 2, mu,
       nextCmdSwitch: stage < 0.22 ? 9999 : (85 + Math.floor(rng.rand() * 95)),
       nextPushStep: stage > 0.35 ? (60 + Math.floor(rng.rand() * 110)) : 9999,
     };
@@ -598,10 +644,10 @@ if (!isMainThread) {
         if (epStep === epCfg.nextCmdSwitch) {
           epCfg.nextCmdSwitch += 80 + Math.floor(rng.rand() * 100);
           const r = rng.rand();
-          if (stage > 0.35 && r < 0.20) epCfg.targetSpeed = 0.0;
-          else if (stage > 0.45 && r > 0.52) epCfg.targetSpeed = 2.6 + rng.rand() * 2.0;
+          if (stage > 0.30 && r < 0.42) epCfg.targetSpeed = 0.0;
+          else if (stage > 0.45 && r > 0.72) epCfg.targetSpeed = 2.6 + rng.rand() * 2.0;
           else epCfg.targetSpeed = 0.9 + rng.rand() * 1.6;
-          epCfg.cmdYawRate = rng.rand() < 0.5 ? 0 : (rng.rand() - 0.5) * 1.4;
+          epCfg.cmdYawRate = epCfg.targetSpeed < 0.05 ? 0 : (rng.rand() < 0.5 ? 0 : (rng.rand() - 0.5) * 1.4);
         }
         // Exact match to js/biped-torque-controller.js biomechanical command ramp (3.2 m/s^2 up, 4.5 m/s^2 down)!
         const maxDv = (epCfg.targetSpeed > epCfg.cmdSpeed ? 3.2 : 4.5) * BIPED_CONTROL_DT;
@@ -621,9 +667,9 @@ if (!isMainThread) {
         };
         const localGroundY = sx * st.pos[0] + sz * st.pos[2];
 
-        if (epCfg.waveRollAmp !== 0) {
+        if (epCfg.waveRollAmp !== 0 || epCfg.waveRollBias !== 0) {
           const wT = st.time * epCfg.waveFreq * 2 * Math.PI + epCfg.wavePhase;
-          const heelRoll = epCfg.staticHeel ? epCfg.waveRollAmp : Math.sin(wT) * Math.abs(epCfg.waveRollAmp);
+          const heelRoll = epCfg.staticHeel ? epCfg.waveRollAmp : (epCfg.waveRollBias + Math.sin(wT) * Math.abs(epCfg.waveRollAmp));
           const heelPitch = epCfg.staticHeel ? epCfg.wavePitchAmp : Math.cos(wT * 0.78 + 1.1) * Math.abs(epCfg.wavePitchAmp);
           grav[0] = -WORLD_GRAVITY_MPS2 * Math.sin(heelRoll);
           grav[1] = -WORLD_GRAVITY_MPS2 * Math.cos(heelRoll) * Math.cos(heelPitch);
@@ -646,7 +692,7 @@ if (!isMainThread) {
         const ugx = -grav[0] / gNorm, ugy = Math.max(0.25, -grav[1] / gNorm), ugz = -grav[2] / gNorm;
         const effSx = sx + ugx / ugy, effSz = sz + ugz / ugy;
         const cmd = {
-          groundY: localGroundY, cmdSpeed: epCfg.cmdSpeed, cmdYawRate: epCfg.cmdYawRate,
+          groundY: localGroundY, cmdSpeed: epCfg.cmdSpeed, cmdYawRate: epCfg.cmdYawRate, seaSwell: epCfg.seaSwell,
           slopePitch: Math.max(-0.45, Math.min(0.45, Math.atan(effSx * sh + effSz * ch))),
           slopeRoll: Math.max(-0.38, Math.min(0.38, Math.atan(effSx * ch - effSz * sh))),
           gravity: grav,
@@ -662,7 +708,7 @@ if (!isMainThread) {
         symActorFwd(normObs, xM, P, h1a, h2a, m1, h1b, h2b, m2, actMean);
         valBuf[t] = symCriticFwd(normObs, xM, P, vh1a, vh2a, vh1b, vh2b);
 
-        bipedSpinalCpgQ(st.gaitPhase, epCfg.cmdSpeed, baseQ, epCfg.cmdYawRate, cmd.slopeRoll);
+        bipedSpinalCpgQ(st.gaitPhase, epCfg.cmdSpeed, baseQ, epCfg.cmdYawRate, cmd.slopeRoll, cmd.slopePitch, epCfg.seaSwell);
         let lp = -logStdSum;
         for (let k = 0; k < BIPED_ACT_DIM; k++) {
           const sp = BIPED_JOINT_SPECS[k];
@@ -684,6 +730,9 @@ if (!isMainThread) {
         }
         actBuf.set(actSample, t * BIPED_ACT_DIM);
         logpBuf[t] = lp;
+        // Identical closed-loop Vestibulo-Collic Reflex + optokinetic gaze in training & runtime (zero OOD neck skew!)
+        const gazeOffset = Math.sin(st.time * 0.9 + epCfg.wavePhase) * 0.35 + epCfg.cmdYawRate * 0.25;
+        applyBipedVestibularNeckQ(st, ugx, ugy, ugz, heading + gazeOffset, 0, targetQ);
 
         st.gaitPhase = (st.gaitPhase + bipedGaitFrequencyHz(epCfg.cmdSpeed) * 2 * Math.PI * BIPED_CONTROL_DT) % (Math.PI * 2);
         stepBipedTorqueControl(st, targetQ, { gravity: grav, sampleSurface, externalForcePelvis: extPush }, BIPED_CONTROL_DT);
@@ -953,28 +1002,27 @@ if (isMainThread) {
     // Every scenario starts from v = 0, neutral standing defQ, smooth 3.2 m/s^2 speed ramp,
     // closed-loop heading control, and exact heading-rotated slope observations!
     const scenarios = [
-      { name: 'stand',  spd: 0.0, slopeP: 0,    waveR: 0,     waveP: 0,     initYaw: 0.00, initRoll: 0.00, initPitch: 0.00, cmdYawR: null, mu: COBBLE_FRICTION },
-      { name: 'standP', spd: 0.0, slopeP: 0,    waveR: 0,     waveP: 0,     initYaw: 0.04, initRoll: 0.03, initPitch: 0.03, cmdYawR: null, mu: COBBLE_FRICTION },
-      { name: 'stHeel', spd: 0.0, slopeP: 0,    waveR: -0.28, waveP: -0.07, initYaw: 0.00, initRoll: 0.00, initPitch: 0.00, cmdYawR: null, mu: 0.78, unbraced: true },
-      { name: 'walk',   spd: 1.6, slopeP: 0,    waveR: 0,     waveP: 0,     initYaw: 0.00, initRoll: 0.00, initPitch: 0.00, cmdYawR: null, mu: COBBLE_FRICTION },
-      { name: 'walkP',  spd: 1.6, slopeP: 0,    waveR: 0,     waveP: 0,     initYaw: 0.09, initRoll: 0.025,initPitch: 0.00, cmdYawR: null, mu: COBBLE_FRICTION },
-      { name: 'turnL',  spd: 1.6, slopeP: 0,    waveR: 0,     waveP: 0,     initYaw: 0.00, initRoll: 0.00, initPitch: 0.00, cmdYawR: 0.75, mu: COBBLE_FRICTION },
-      { name: 'brisk',  spd: 2.4, slopeP: 0,    waveR: 0,     waveP: 0,     initYaw: 0.00, initRoll: 0.00, initPitch: 0.00, cmdYawR: null, mu: COBBLE_FRICTION },
-      { name: 'run',    spd: 3.6, slopeP: 0,    waveR: 0,     waveP: 0,     initYaw: 0.00, initRoll: 0.00, initPitch: 0.00, cmdYawR: null, mu: COBBLE_FRICTION },
-      { name: 'hill',   spd: 1.8, slopeP: 0.14, waveR: 0,     waveP: 0,     initYaw: 0.00, initRoll: 0.00, initPitch: 0.00, cmdYawR: null, mu: COBBLE_FRICTION },
-      { name: 'wave',   spd: 1.5, slopeP: 0,    waveR: 0.12,  waveP: 0,     initYaw: 0.00, initRoll: 0.00, initPitch: 0.00, cmdYawR: null, mu: COBBLE_FRICTION },
-      { name: 'heel',   spd: 2.4, slopeP: 0,    waveR: -0.28, waveP: -0.07, initYaw: 0.00, initRoll: 0.00, initPitch: 0.00, cmdYawR: null, mu: 0.78 },
+      { name: 'stand',  spd: 0.0, slopeP: 0,    waveR: 0,     waveB: 0,    waveP: 0,     initYaw: 0.00, initRoll: 0.00, initPitch: 0.00, cmdYawR: null, mu: COBBLE_FRICTION },
+      { name: 'standP', spd: 0.0, slopeP: 0,    waveR: 0,     waveB: 0,    waveP: 0,     initYaw: 0.04, initRoll: 0.03, initPitch: 0.03, cmdYawR: null, mu: COBBLE_FRICTION },
+      { name: 'standW', spd: 0.0, slopeP: 0,    waveR: 0.18,  waveB: 0.06, waveP: 0.06,  initYaw: 0.00, initRoll: 0.00, initPitch: 0.00, cmdYawR: null, mu: 0.78, seaSwell: 0.20, slowWave: true },
+      { name: 'walk',   spd: 1.6, slopeP: 0,    waveR: 0,     waveB: 0,    waveP: 0,     initYaw: 0.00, initRoll: 0.00, initPitch: 0.00, cmdYawR: null, mu: COBBLE_FRICTION },
+      { name: 'wStop',  spd: 1.6, slopeP: 0,    waveR: 0,     waveB: 0,    waveP: 0,     initYaw: 0.00, initRoll: 0.00, initPitch: 0.00, cmdYawR: null, mu: COBBLE_FRICTION, stopAt: 140 },
+      { name: 'turnL',  spd: 1.6, slopeP: 0,    waveR: 0,     waveB: 0,    waveP: 0,     initYaw: 0.00, initRoll: 0.00, initPitch: 0.00, cmdYawR: 0.75, mu: COBBLE_FRICTION },
+      { name: 'brisk',  spd: 2.4, slopeP: 0,    waveR: 0,     waveB: 0,    waveP: 0,     initYaw: 0.00, initRoll: 0.00, initPitch: 0.00, cmdYawR: null, mu: COBBLE_FRICTION },
+      { name: 'run',    spd: 3.6, slopeP: 0,    waveR: 0,     waveB: 0,    waveP: 0,     initYaw: 0.00, initRoll: 0.00, initPitch: 0.00, cmdYawR: null, mu: COBBLE_FRICTION },
+      { name: 'hill',   spd: 1.8, slopeP: 0.14, waveR: 0,     waveB: 0,    waveP: 0,     initYaw: 0.00, initRoll: 0.00, initPitch: 0.00, cmdYawR: null, mu: COBBLE_FRICTION },
+      { name: 'wave',   spd: 1.5, slopeP: 0,    waveR: 0.12,  waveB: 0,    waveP: 0,     initYaw: 0.00, initRoll: 0.00, initPitch: 0.00, cmdYawR: null, mu: COBBLE_FRICTION },
+      { name: 'heel',   spd: 2.4, slopeP: 0,    waveR: -0.28, waveB: 0,    waveP: -0.07, initYaw: 0.00, initRoll: 0.00, initPitch: 0.00, cmdYawR: null, mu: 0.78 },
     ];
     let score = 0;
     const report = {};
     for (const sc of scenarios) {
-      const initHeelSlopeR = (!sc.unbraced && sc.waveR < 0) ? sc.waveR : 0;
-      const initHeelSlopeP = (!sc.unbraced && sc.waveP < 0) ? -sc.waveP : 0;
-      if (initHeelSlopeR !== 0) {
-        bipedSpinalCpgQ(0, 0, evalBaseQ, 0, initHeelSlopeR);
-        evalBaseQ[BIPED_J.ANKLE_L_PITCH] = Math.max(-0.80, Math.min(0.65, evalBaseQ[BIPED_J.ANKLE_L_PITCH] + initHeelSlopeP));
-        evalBaseQ[BIPED_J.ANKLE_R_PITCH] = Math.max(-0.80, Math.min(0.65, evalBaseQ[BIPED_J.ANKLE_R_PITCH] + initHeelSlopeP));
-        resetBipedTorqueState(evalSt, { x: 0, z: 0, yaw: sc.initYaw, pitch: initHeelSlopeP, roll: sc.initRoll, vx: 0, vz: 0, qInit: evalBaseQ, gaitPhase: 0 });
+      const initHeelSlopeR = sc.waveR < 0 ? sc.waveR : (sc.waveB || 0);
+      const initHeelSlopeP = -(sc.waveP || 0);
+      const scSeaSwell = sc.seaSwell || ((sc.waveR !== 0 || sc.waveB !== 0) ? 0.20 : 0);
+      if (initHeelSlopeR !== 0 || initHeelSlopeP !== 0 || scSeaSwell > 0) {
+        bipedSpinalCpgQ(0, 0, evalBaseQ, 0, initHeelSlopeR, initHeelSlopeP, scSeaSwell);
+        resetBipedTorqueState(evalSt, { x: 0, z: 0, yaw: sc.initYaw, pitch: 0, roll: sc.initRoll, vx: 0, vz: 0, qInit: evalBaseQ, gaitPhase: 0 });
       } else {
         resetBipedTorqueState(evalSt, { x: 0, z: 0, yaw: sc.initYaw, pitch: sc.initPitch || 0, roll: sc.initRoll, vx: 0, vz: 0, qInit: null, gaitPhase: 0 });
       }
@@ -983,20 +1031,24 @@ if (isMainThread) {
       const grav = [0, -WORLD_GRAVITY_MPS2, 0];
       const nLen = Math.hypot(0, 1, sc.slopeP);
       const surf = { y: 0, nx: 0, ny: 1 / nLen, nz: -sc.slopeP / nLen, mu: sc.mu };
-      let alive = 0, spdSum = 0, yawRateSum = 0, heelEarlyZ = 0;
-      let oppXY = 0, oppXX = 0, oppYY = 0;
+      let alive = 0, spdSum = 0, yawRateSum = 0, heelEarlyZ = 0, endSpdSum = 0, endSpdN = 0;
+      let oppXY = 0, oppXX = 0, oppYY = 0, maxShRoll = 0, minWalkY = 9;
       const maxSteps = 240; // 4.8 full seconds from true standstill!
       for (let k = 0; k < maxSteps; k++) {
-        const dvMax = 3.2 * BIPED_CONTROL_DT;
-        effSpd = Math.min(sc.spd, effSpd + dvMax);
+        const wantSpdNow = (sc.stopAt != null && k >= sc.stopAt) ? 0.0 : sc.spd;
+        const dvMax = (wantSpdNow > effSpd ? 3.2 : 4.5) * BIPED_CONTROL_DT;
+        const dv = wantSpdNow - effSpd;
+        effSpd += dv < -dvMax ? -dvMax : (dv > dvMax ? dvMax : dv);
+        if (wantSpdNow < 0.05 && effSpd < 0.08) effSpd = 0;
         const gy = sc.slopeP * evalSt.pos[2];
         const h = bipedPelvisHeading(evalSt);
         const ch = Math.cos(h), sh = Math.sin(h);
         const errYaw = Math.atan2(Math.sin(-h), Math.cos(-h));
         const cmdYawRate = sc.cmdYawR != null ? sc.cmdYawR : Math.max(-1.7, Math.min(1.7, errYaw * 3.4));
-        if (sc.waveR !== 0) {
-          const wr = sc.waveR < 0 ? sc.waveR : Math.sin(evalSt.time * 4.2) * sc.waveR;
-          const wp = sc.waveP || 0;
+        if (sc.waveR !== 0 || sc.waveB !== 0) {
+          const wFreq = sc.slowWave ? 1.05 : (sc.waveB ? 3.0 : 4.2);
+          const wr = sc.waveR < 0 ? sc.waveR : ((sc.waveB || 0) + Math.sin(evalSt.time * wFreq) * sc.waveR);
+          const wp = sc.waveP < 0 ? sc.waveP : (Math.cos(evalSt.time * (sc.slowWave ? 0.85 : 2.22)) * (sc.waveP || 0));
           grav[0] = -WORLD_GRAVITY_MPS2 * Math.sin(wr);
           grav[1] = -WORLD_GRAVITY_MPS2 * Math.cos(wr) * Math.cos(wp);
           grav[2] = WORLD_GRAVITY_MPS2 * Math.cos(wr) * Math.sin(wp);
@@ -1017,13 +1069,15 @@ if (isMainThread) {
           evalNormO[i] = nv < -5 ? -5 : (nv > 5 ? 5 : nv);
         }
         symActorFwd(evalNormO, evalXM, P, evalH1a, evalH2a, evalM1, evalH1b, evalH2b, evalM2, evalM);
-        bipedSpinalCpgQ(evalSt.gaitPhase, effSpd, evalBaseQ, cmdYawRate, evalSlopeR);
+        bipedSpinalCpgQ(evalSt.gaitPhase, effSpd, evalBaseQ, cmdYawRate, evalSlopeR, evalSlopeP, scSeaSwell);
         for (let j = 0; j < BIPED_ACT_DIM; j++) {
           evalFA[j] = 0.65 * evalM[j] + 0.35 * evalFA[j];
           const sp = BIPED_JOINT_SPECS[j];
           const q = evalBaseQ[j] + evalFA[j] * BIPED_ACT_SCALE[j];
           evalTQ[j] = q < sp.min ? sp.min : (q > sp.max ? sp.max : q);
         }
+        const evalGazeH = sc.cmdYawR != null ? (h + sc.cmdYawR * 0.30) : 0;
+        applyBipedVestibularNeckQ(evalSt, ugxE, ugyE, ugzE, evalGazeH, 0, evalTQ);
         evalSt.gaitPhase = (evalSt.gaitPhase + bipedGaitFrequencyHz(effSpd) * 2 * Math.PI * BIPED_CONTROL_DT) % (Math.PI * 2);
         stepBipedTorqueControl(evalSt, evalTQ, {
           gravity: grav,
@@ -1038,36 +1092,50 @@ if (isMainThread) {
           const vwz = evalSt.R_w[6] * evalSt.v0[3] + evalSt.R_w[7] * evalSt.v0[4] + evalSt.R_w[8] * evalSt.v0[5];
           spdSum += sc.cmdYawR != null ? (vwx * sh + vwz * ch) : vwz;
           yawRateSum += evalSt.v0[1];
-          if (sc.spd >= 1.2) {
+          if (sc.stopAt != null && k >= sc.stopAt + 60) { endSpdSum += Math.hypot(vwx, vwz); endSpdN++; }
+          if (sc.spd >= 1.2 && sc.stopAt == null) {
             const legD = ((evalSt.footPosL[0] - evalSt.footPosR[0]) * sh + (evalSt.footPosL[2] - evalSt.footPosR[2]) * ch);
             const armD = ((evalSt.handPosL[0] - evalSt.handPosR[0]) * sh + (evalSt.handPosL[2] - evalSt.handPosR[2]) * ch);
             oppXY += legD * armD; oppXX += legD * legD; oppYY += armD * armD;
+            maxShRoll = Math.max(maxShRoll, evalSt.q[BIPED_J.SHOULDER_L_ROLL], evalSt.q[BIPED_J.SHOULDER_R_ROLL]);
+            minWalkY = Math.min(minWalkY, evalSt.pos[1] - gy);
           }
         }
       }
       const meanSpd = alive > 65 ? spdSum / (alive - 65) : 0;
       const meanYawR = alive > 65 ? yawRateSum / (alive - 65) : 0;
+      const endStopSpd = endSpdN > 0 ? endSpdSum / endSpdN : 2.0;
       const armCorr = (oppXX > 1e-4 && oppYY > 1e-4) ? (oppXY / Math.sqrt(oppXX * oppYY)) : 0;
       const frac = alive / maxSteps;
-      const err = Math.abs(meanSpd - sc.spd);
+      const err = sc.stopAt != null ? endStopSpd : Math.abs(meanSpd - sc.spd);
       const yawBonus = sc.cmdYawR != null ? Math.exp(-3.0 * (meanYawR - sc.cmdYawR) ** 2) * 1.4 : 0;
       const heelFwdBonus = sc.name === 'heel' ? (heelEarlyZ > 1.15 ? 4.2 : (heelEarlyZ > 0.95 ? 2.6 : Math.max(0, heelEarlyZ) * 1.4)) : 0;
+      const kneeDegEnd = Math.round(0.5 * (evalSt.q[BIPED_J.KNEE_L] + evalSt.q[BIPED_J.KNEE_R]) * 180 / Math.PI);
       const standTallBonus = sc.name === 'stand' && alive >= maxSteps
-        ? (evalSt.pos[1] > 0.87 ? 3.5 : (evalSt.pos[1] > 0.82 ? 1.2 : -3.5))
+        ? (evalSt.pos[1] > 0.91 && kneeDegEnd < 28 ? 5.0 : (evalSt.pos[1] > 0.88 && kneeDegEnd < 35 ? 2.5 : -4.5))
         : 0;
-      const stHeelBonus = (sc.name === 'stHeel' && alive >= 55) ? 2.5 : 0;
-      const armOppBonus = (sc.name === 'walk' || sc.name === 'run') ? Math.max(-0.5, -armCorr) * 1.5 : 0;
-      // Strongly reward full survival across ALL regimes + tall proud standing + crisp opposite arm-leg swing!
-      score += (frac * frac) * (1.2 + 2.6 * Math.exp(-1.1 * err * err) + yawBonus + heelFwdBonus + armOppBonus) + standTallBonus + stHeelBonus;
+      const stopBonus = sc.name === 'wStop' && alive >= maxSteps
+        ? (endStopSpd < 0.18 && evalSt.pos[1] > 0.89 ? 4.0 : Math.exp(-6 * endStopSpd * endStopSpd) * 1.5)
+        : 0;
+      const stHeelBonus = (sc.name === 'standW' && alive >= maxSteps) ? 4.5 : 0;
+      const shRollDeg = Math.round(maxShRoll * 180 / Math.PI);
+      const walkPostureBonus = (sc.name === 'walk' || sc.name === 'run')
+        ? (Math.max(-0.5, -armCorr) * 1.5 + (maxShRoll < 0.32 ? 1.0 : -1.5) + (minWalkY > 0.82 ? 1.0 : -1.0)
+          + (sc.name === 'walk' && meanSpd > 1.30 ? 1.5 : 0) + (sc.name === 'run' && meanSpd > 2.15 ? 1.5 : 0))
+        : 0;
+      // Strongly reward full survival across ALL regimes + tall proud standing + crisp braking + natural tucked opposite arms!
+      score += (frac * frac) * (1.2 + 2.6 * Math.exp(-1.1 * err * err) + yawBonus + heelFwdBonus + walkPostureBonus) + standTallBonus + stopBonus + stHeelBonus;
       report[sc.name] = sc.cmdYawR != null
         ? `${(frac * 100).toFixed(0)}%@${meanSpd.toFixed(2)}/y${meanYawR.toFixed(2)}`
         : ((sc.name === 'walk' || sc.name === 'run')
-          ? `${(frac * 100).toFixed(0)}%@${meanSpd.toFixed(2)}/r${armCorr.toFixed(2)}`
+          ? `${(frac * 100).toFixed(0)}%@${meanSpd.toFixed(2)}/r${armCorr.toFixed(2)}/sr${shRollDeg}`
           : (sc.name === 'stand'
-            ? `${(frac * 100).toFixed(0)}%@${meanSpd.toFixed(2)}/h${evalSt.pos[1].toFixed(2)}`
-            : (sc.name === 'heel'
-              ? `${(frac * 100).toFixed(0)}%@${meanSpd.toFixed(2)}/z${heelEarlyZ.toFixed(2)}`
-              : `${(frac * 100).toFixed(0)}%@${meanSpd.toFixed(2)}`)));
+            ? `${(frac * 100).toFixed(0)}%@${meanSpd.toFixed(2)}/h${evalSt.pos[1].toFixed(2)}/k${kneeDegEnd}`
+            : (sc.name === 'wStop'
+              ? `${(frac * 100).toFixed(0)}%@${endStopSpd.toFixed(2)}/h${evalSt.pos[1].toFixed(2)}`
+              : (sc.name === 'heel'
+                ? `${(frac * 100).toFixed(0)}%@${meanSpd.toFixed(2)}/z${heelEarlyZ.toFixed(2)}`
+                : `${(frac * 100).toFixed(0)}%@${meanSpd.toFixed(2)}`))));
     }
     return { score, report };
   }

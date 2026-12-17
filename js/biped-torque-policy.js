@@ -31,9 +31,9 @@ export const BIPED_ACT_SCALE = new Float32Array([
   // 16..22: right leg
   1.10, 0.55, 0.45, 1.30, 0.70, 0.42, 0.28,
   // 23..31: left arm (clav elev/protr, sh p/r/y, elbow, forearm twist, wrist p/r)
-  0.14, 0.14, 0.48, 0.45, 0.35, 0.42, 0.35, 0.32, 0.22,
+  0.14, 0.14, 0.36, 0.18, 0.28, 0.32, 0.30, 0.28, 0.20,
   // 32..40: right arm
-  0.14, 0.14, 0.48, 0.45, 0.35, 0.42, 0.35, 0.32, 0.22,
+  0.14, 0.14, 0.36, 0.18, 0.28, 0.32, 0.30, 0.28, 0.20,
 ]);
 
 // Weight layout in flat Float32Array:
@@ -102,42 +102,52 @@ export function bipedGaitFrequencyHz(cmdSpeed) {
  * Alone (open-loop without the trained neural balance policy), this 47-DOF floating-base body immediately
  * collapses under gravity; the trained neural policy adds closed-loop 3D balance & capture-point torques.
  */
-export function bipedSpinalCpgQ(gaitPhase, cmdSpeed, outQ, cmdYawRate = 0, slopeRoll = 0) {
+export function bipedSpinalCpgQ(gaitPhase, cmdSpeed, outQ, cmdYawRate = 0, slopeRoll = 0, slopePitch = 0, seaSwell = 0) {
   const specs = BIPED_JOINT_SPECS;
   for (let j = 0; j < BIPED_NUM_JOINTS; j++) outQ[j] = specs[j].def;
   const steer = pClamp(cmdYawRate, -1.7, 1.7);
 
-  // 1. Vestibular sea-legs & cross-slope reflex (plumb-line-centered 50/50 weight distribution on 16-deg ship heel!):
-  //    On a deck heeled by sRoll, felt gravity pulls sideways by tan(sRoll) (~0.28 m at CoM height 1.0 m).
-  //    Shifting BOTH legs downhill by ~0.85*sRoll (with flat-sole ankle counter-roll -hipDelta*0.95) while
-  //    counter-leaning lumbar+thorax uphill keeps the gravity plumb line DEAD CENTER between both boots!
+  // 1. Vestibular sea-legs & cross-slope reflex (wide athletic sailor base + persistent swell memory!):
+  //    On flat land (seaSwell = 0, absRoll < 0.03), stance stays narrow, tall, and proud (0.94 m).
+  //    On a rolling ship deck (seaSwell > 0), boots stay planted in a wide athletic sailor stance right
+  //    through wave zero-crossings (no fighting deck friction!) while hips & spine counter-shift into felt gravity!
   const sRoll = pClamp(slopeRoll, -0.36, 0.36);
+  const sPitch = pClamp(slopePitch, -0.32, 0.32);
   const absRoll = Math.abs(sRoll);
-  const wideSea = Math.max(0, absRoll - 0.05) * 0.45;
-  const crouchSea = Math.max(0, absRoll - 0.05) * 0.55;
-  const hipLDelta = wideSea - sRoll * 0.85;
-  const hipRDelta = wideSea + sRoll * 0.85;
-  // Equalize vertical foot reach when legs are splayed asymmetrically (cos(hipL) vs cos(hipR)) so BOTH boots sit flush!
+  const absPitch = Math.abs(sPitch);
+  const standing = cmdSpeed < 0.12;
+  const swellFloor = standing ? pClamp((seaSwell - 0.04) * 1.05, 0, 0.22) : pClamp((seaSwell - 0.06) * 0.45, 0, 0.10);
+  const wideSea = Math.max(swellFloor, Math.min(0.26, Math.max(0, absRoll - 0.025) * (standing ? 1.05 : 0.72)));
+  const crouchSea = Math.min(standing ? 0.28 : 0.26, Math.max(swellFloor * 0.40, Math.max(0, absRoll - 0.03) * 0.55) + (standing ? Math.max(0, absPitch - 0.04) * 0.50 : Math.max(0, absPitch - 0.05) * 0.30));
+  const hipLDelta = Math.max((absRoll > 0.04 || swellFloor > 0.04) ? 0.03 : -0.10, wideSea - sRoll * 0.45);
+  const hipRDelta = Math.max((absRoll > 0.04 || swellFloor > 0.04) ? 0.03 : -0.10, wideSea + sRoll * 0.45);
   const hipLAbs = Math.abs(specs[BIPED_J.HIP_L_ROLL].def + hipLDelta);
   const hipRAbs = Math.abs(specs[BIPED_J.HIP_R_ROLL].def + hipRDelta);
-  const lenDiff = Math.cos(hipRAbs) - Math.cos(hipLAbs); // >0 if R leg reaches lower than L leg
-  const kneeBiasL = Math.max(0, -lenDiff * 2.0);
-  const kneeBiasR = Math.max(0,  lenDiff * 2.0);
+  const lenDiff = Math.cos(hipRAbs) - Math.cos(hipLAbs); // <0 when R splayed wider (L reaches lower)
+  const kneeBiasL = Math.min(0.18, Math.max(0, -lenDiff * 2.5));
+  const kneeBiasR = Math.min(0.18, Math.max(0,  lenDiff * 2.5));
 
   outQ[BIPED_J.HIP_L_ROLL]    = pClamp(specs[BIPED_J.HIP_L_ROLL].def + hipLDelta, -0.34, 0.78);
   outQ[BIPED_J.HIP_R_ROLL]    = pClamp(specs[BIPED_J.HIP_R_ROLL].def + hipRDelta, -0.34, 0.78);
-  outQ[BIPED_J.ANKLE_L_ROLL]  = pClamp(-hipLDelta * 0.95, -0.44, 0.44);
-  outQ[BIPED_J.ANKLE_R_ROLL]  = pClamp(-hipRDelta * 0.95, -0.44, 0.44);
+  outQ[BIPED_J.ANKLE_L_ROLL]  = pClamp(-hipLDelta * 0.96, -0.44, 0.44);
+  outQ[BIPED_J.ANKLE_R_ROLL]  = pClamp(-hipRDelta * 0.96, -0.44, 0.44);
   outQ[BIPED_J.KNEE_L]        = pClamp(specs[BIPED_J.KNEE_L].def + crouchSea + kneeBiasL, 0, 2.3);
   outQ[BIPED_J.KNEE_R]        = pClamp(specs[BIPED_J.KNEE_R].def + crouchSea + kneeBiasR, 0, 2.3);
-  outQ[BIPED_J.HIP_L_PITCH]   = specs[BIPED_J.HIP_L_PITCH].def + (crouchSea + kneeBiasL) * 0.50;
-  outQ[BIPED_J.HIP_R_PITCH]   = specs[BIPED_J.HIP_R_PITCH].def + (crouchSea + kneeBiasR) * 0.50;
-  outQ[BIPED_J.ANKLE_L_PITCH] = specs[BIPED_J.ANKLE_L_PITCH].def + (crouchSea + kneeBiasL) * 0.45;
-  outQ[BIPED_J.ANKLE_R_PITCH] = specs[BIPED_J.ANKLE_R_PITCH].def + (crouchSea + kneeBiasR) * 0.45;
-  // Distribute counter-lean gracefully across lumbar (45%) and thoracic (55%) spine + head horizon level
-  outQ[BIPED_J.LUMBAR_ROLL]   = pClamp(sRoll * 0.34, -0.38, 0.38);
-  outQ[BIPED_J.THORAX_ROLL]   = pClamp(sRoll * 0.40, -0.38, 0.38);
-  outQ[BIPED_J.NECK_ROLL]     = pClamp(-sRoll * 0.16, -0.35, 0.35);
+  const seaFwd = (standing && swellFloor > 0.04) ? 0.055 : 0;
+  // Total pitch lean ~1.12 * sPitch across ankle + hip + spine (never over-lean 2.25x off the heels on 10-12 deg swells!)
+  const pitchAnk = standing ? (seaFwd + sPitch * 0.88) : 0;
+  const pitchHip = standing ? (seaFwd * 0.6 + sPitch * 0.24) : 0;
+  outQ[BIPED_J.HIP_L_PITCH]   = pClamp(specs[BIPED_J.HIP_L_PITCH].def + (crouchSea + kneeBiasL) * 0.50 + pitchHip, -0.70, 1.85);
+  outQ[BIPED_J.HIP_R_PITCH]   = pClamp(specs[BIPED_J.HIP_R_PITCH].def + (crouchSea + kneeBiasR) * 0.50 + pitchHip, -0.70, 1.85);
+  outQ[BIPED_J.ANKLE_L_PITCH] = pClamp(specs[BIPED_J.ANKLE_L_PITCH].def + (crouchSea + kneeBiasL) * 0.46 + pitchAnk, -0.82, 0.65);
+  outQ[BIPED_J.ANKLE_R_PITCH] = pClamp(specs[BIPED_J.ANKLE_R_PITCH].def + (crouchSea + kneeBiasR) * 0.46 + pitchAnk, -0.82, 0.65);
+  // Distribute counter-lean gracefully across lumbar and thoracic spine + head horizon level
+  const spSpine = standing ? (seaFwd * 0.7 + sPitch * 0.24) : 0;
+  outQ[BIPED_J.LUMBAR_PITCH]  = pClamp(specs[BIPED_J.LUMBAR_PITCH].def + spSpine, -0.40, 0.72);
+  outQ[BIPED_J.THORAX_PITCH]  = pClamp(specs[BIPED_J.THORAX_PITCH].def + spSpine, -0.36, 0.60);
+  outQ[BIPED_J.LUMBAR_ROLL]   = pClamp(sRoll * 0.42, -0.40, 0.40);
+  outQ[BIPED_J.THORAX_ROLL]   = pClamp(sRoll * 0.48, -0.40, 0.40);
+  outQ[BIPED_J.NECK_ROLL]     = pClamp(-sRoll * 0.18, -0.38, 0.38);
 
   if (cmdSpeed < 0.12) {
     outQ[BIPED_J.THORAX_YAW] = pClamp(steer * 0.08, -0.32, 0.32);
@@ -155,15 +165,18 @@ export function bipedSpinalCpgQ(gaitPhase, cmdSpeed, outQ, cmdYawRate = 0, slope
   const cPh = Math.cos(gaitPhase);
 
   const hipAmp   = ramp * (0.20 + 0.115 * spd);
-  const kneeSw   = ramp * (0.50 + 0.140 * spd);
-  const kneeSt   = 0.14 + ramp * (0.04 + 0.03 * spd) + crouchSea;
+  const kneeSw   = ramp * (0.48 + 0.140 * spd);
+  const kneeSt   = 0.11 + ramp * (0.03 + 0.025 * spd) + crouchSea;
   const ankleSw  = ramp * 0.16;
   const anklePo  = ramp * (0.20 + 0.065 * spd);
-  const armAmp   = ramp * (0.34 + 0.175 * spd);
-  const elbowDef = 0.28 + ramp * Math.min(1.12, spd * 0.26);
+  // Natural human arm-swing arc (Murray 1967 / Winter 2009):
+  //   - Relaxed walk (~1.6 m/s): ~22 deg fore/aft shoulder swing, 16-30 deg soft elbow bend, arms tucked cleanly by ribs!
+  //   - Athletic sprint (~3.6 m/s): ~50 deg opposite shoulder pump, 65-95 deg athletic elbow bend!
+  const armAmp   = ramp * (0.18 + 0.12 * spd + 0.28 * runFrac);
+  const elbowDef = 0.20 + ramp * (0.10 + 0.88 * runFrac);
   // Speed-dependent mechanical phase lead compensates for the 3.5 kg arm's damped pendulum + filter lag
-  // (~150 ms on walk, ~50 ms on run) so the opposite hand peaks forward AT exact contralateral heel-strike!
-  const armLead = 1.25 - 0.40 * runFrac;
+  // (~140 ms on walk, ~50 ms on run) so the opposite hand peaks forward AT exact contralateral heel-strike!
+  const armLead = 1.18 - 0.36 * runFrac;
   const cArm = Math.cos(gaitPhase + armLead);
   const sArm = Math.sin(gaitPhase + armLead);
 
@@ -216,17 +229,18 @@ export function bipedSpinalCpgQ(gaitPhase, cmdSpeed, outQ, cmdYawRate = 0, slope
   outQ[BIPED_J.CLAVICLE_L_PROTRACT] = pClamp(0.02 - clavPro * cArm, -0.24, 0.30);
   outQ[BIPED_J.CLAVICLE_R_PROTRACT] = pClamp(0.02 + clavPro * cArm, -0.24, 0.30);
 
-  outQ[BIPED_J.SHOULDER_L_PITCH] = 0.06 - armAmp * cArm;
-  outQ[BIPED_J.SHOULDER_R_PITCH] = 0.06 + armAmp * cArm;
-  outQ[BIPED_J.SHOULDER_L_ROLL]  = 0.10 + ramp * (0.03 + 0.06 * runFrac) + 0.04 * swR * ramp;
-  outQ[BIPED_J.SHOULDER_R_ROLL]  = 0.10 + ramp * (0.03 + 0.06 * runFrac) + 0.04 * swL * ramp;
+  outQ[BIPED_J.SHOULDER_L_PITCH] = 0.04 - armAmp * cArm;
+  outQ[BIPED_J.SHOULDER_R_PITCH] = 0.04 + armAmp * cArm;
+  outQ[BIPED_J.SHOULDER_L_ROLL]  = 0.08 + ramp * (0.02 + 0.04 * runFrac);
+  outQ[BIPED_J.SHOULDER_R_ROLL]  = 0.08 + ramp * (0.02 + 0.04 * runFrac);
   // Natural humerus internal rotation on forward arm swing (hands arc gently toward chest midline instead of stiff robot planes!)
-  outQ[BIPED_J.SHOULDER_L_YAW]   = -0.10 - ramp * (0.10 + 0.14 * runFrac) * Math.max(0, -cArm);
-  outQ[BIPED_J.SHOULDER_R_YAW]   = -0.10 - ramp * (0.10 + 0.14 * runFrac) * Math.max(0,  cArm);
+  outQ[BIPED_J.SHOULDER_L_YAW]   = -0.08 - ramp * (0.08 + 0.14 * runFrac) * Math.max(0, -cArm);
+  outQ[BIPED_J.SHOULDER_R_YAW]   = -0.08 - ramp * (0.08 + 0.14 * runFrac) * Math.max(0,  cArm);
 
-  // Dynamic anti-phase elbow bend (forward-swinging arm bends deeper, back-swinging arm opens slightly!)
-  outQ[BIPED_J.ELBOW_L]          = pClamp(elbowDef + ramp * 0.28 * (-cArm), 0.10, 2.20);
-  outQ[BIPED_J.ELBOW_R]          = pClamp(elbowDef + ramp * 0.28 * ( cArm), 0.10, 2.20);
+  // Dynamic anti-phase elbow bend (forward-swinging arm bends slightly deeper, back-swinging arm opens smoothly!)
+  const elbowSwing = 0.15 + 0.14 * runFrac;
+  outQ[BIPED_J.ELBOW_L]          = pClamp(elbowDef + ramp * elbowSwing * (-cArm), 0.10, 2.20);
+  outQ[BIPED_J.ELBOW_R]          = pClamp(elbowDef + ramp * elbowSwing * ( cArm), 0.10, 2.20);
   // Radioulnar pronation/supination: soft semi-pronation on walk, thumbs-up athletic neutral on sprint!
   outQ[BIPED_J.FOREARM_L_TWIST]  = -0.20 + 0.16 * runFrac + 0.09 * ramp * (-cArm);
   outQ[BIPED_J.FOREARM_R_TWIST]  = -0.20 + 0.16 * runFrac + 0.09 * ramp * ( cArm);
@@ -236,6 +250,38 @@ export function bipedSpinalCpgQ(gaitPhase, cmdSpeed, outQ, cmdYawRate = 0, slope
   outQ[BIPED_J.WRIST_L_ROLL]     = -0.04 * ramp * cArm;
   outQ[BIPED_J.WRIST_R_ROLL]     =  0.04 * ramp * cArm;
   return outQ;
+}
+
+/**
+ * Shared Closed-Loop Vestibulo-Collic Reflex (VCR) + Optokinetic Gaze Stabilizer (One Shared Core:
+ * executed identically in BOTH PPO training and live runtime so cervical kinematics never go OOD!):
+ * Computes biological cervical muscle target angles (NECK_PITCH, NECK_ROLL, NECK_YAW) from live thorax
+ * orientation R_w[THORAX] vs felt gravity uGrav and desired travel/gaze heading, driving the 5.3 kg skull
+ * through real cervical PD torques so the head stays horizon-level and looks where the human walks/runs/gazes!
+ */
+export function applyBipedVestibularNeckQ(st, ugx, ugy, ugz, gazeHeading, gazePitch, outTargetQ) {
+  const R = st.R_w;
+  const to = 6 * 9; // BIPED_BODY.THORAX = 6
+  const c0x = R[to + 0], c0y = R[to + 3], c0z = R[to + 6]; // thorax +X (left)
+  const c1x = R[to + 1], c1y = R[to + 4], c1z = R[to + 7]; // thorax +Y (up)
+  const c2x = R[to + 2], c2y = R[to + 5], c2z = R[to + 8]; // thorax +Z (forward)
+
+  const uTx = c0x * ugx + c0y * ugy + c0z * ugz;
+  const uTy = Math.max(0.25, c1x * ugx + c1y * ugy + c1z * ugz);
+  const uTz = c2x * ugx + c2y * ugy + c2z * ugz;
+
+  const gWx = Math.sin(gazeHeading), gWz = Math.cos(gazeHeading);
+  const gTx = c0x * gWx + c0z * gWz;
+  const gTz = c2x * gWx + c2z * gWz;
+
+  const spP = BIPED_JOINT_SPECS[BIPED_J.NECK_PITCH];
+  const spR = BIPED_JOINT_SPECS[BIPED_J.NECK_ROLL];
+  const spY = BIPED_JOINT_SPECS[BIPED_J.NECK_YAW];
+
+  outTargetQ[BIPED_J.NECK_PITCH] = pClamp(Math.atan2(uTz, uTy) * 0.90 - pClamp(gazePitch || 0, -0.45, 0.45) * 0.72, spP.min * 0.90, spP.max * 0.90);
+  outTargetQ[BIPED_J.NECK_ROLL]  = pClamp(Math.atan2(uTx, uTy) * 0.88, spR.min * 0.90, spR.max * 0.90);
+  outTargetQ[BIPED_J.NECK_YAW]   = pClamp(Math.atan2(gTx, Math.max(0.15, gTz)) * 0.92, spY.min * 0.88, spY.max * 0.88);
+  return outTargetQ;
 }
 
 /**
@@ -342,7 +388,7 @@ function rawActorMlp(normObs, weights, outAct) {
  * and combine with the 41-joint spinal-cord CPG baseline to produce clamped biological PD
  * joint target angles `outTargetQ[41]`. Zero heap allocations per call.
  */
-export function evaluateBipedTorquePolicy(obs, weights, outTargetQ, outRawAct = null, gaitPhase = 0, cmdSpeed = 0, cmdYawRate = 0, slopeRoll = 0) {
+export function evaluateBipedTorquePolicy(obs, weights, outTargetQ, outRawAct = null, gaitPhase = 0, cmdSpeed = 0, cmdYawRate = 0, slopeRoll = 0, slopePitch = 0, seaSwell = 0) {
   for (let i = 0; i < BIPED_OBS_DIM; i++) {
     const v = (obs[i] - weights[BIPED_OFF_MEAN + i]) * weights[BIPED_OFF_INVSTD + i];
     evalNorm[i] = v < -5 ? -5 : (v > 5 ? 5 : v);
@@ -353,7 +399,7 @@ export function evaluateBipedTorquePolicy(obs, weights, outTargetQ, outRawAct = 
   rawActorMlp(evalNorm, weights, evalM1);
   rawActorMlp(evalNormM, weights, evalM2);
 
-  bipedSpinalCpgQ(gaitPhase, cmdSpeed, evalBaseQ, cmdYawRate, slopeRoll);
+  bipedSpinalCpgQ(gaitPhase, cmdSpeed, evalBaseQ, cmdYawRate, slopeRoll, slopePitch, seaSwell);
   const specs = BIPED_JOINT_SPECS;
   for (let k = 0; k < BIPED_ACT_DIM; k++) {
     const a = 0.5 * (evalM1[k] + BIPED_JOINT_MIRROR_SIGN[k] * evalM2[BIPED_JOINT_MIRROR_IDX[k]]);

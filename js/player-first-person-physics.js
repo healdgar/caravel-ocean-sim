@@ -32,6 +32,7 @@ import { HUMAN_MOTOR_WEIGHTS } from './models/human-motor-weights.js';
 import {
   createBipedTorqueController,
   resetBipedTorqueController,
+  initDeckTorqueStance,
   stepBipedTorqueController,
   getBipedHeadEyeWorld,
   createDeckTorqueSamplers,
@@ -225,18 +226,8 @@ export function stepPlayerDeckPhysics(st, boat, input = {}, rawDt = 1 / 60) {
     const samplers = createDeckTorqueSamplers(boat, { modelDeck, modelDeckWidth, vesselHull, vesselVerticalScale, masts, wetDeck });
     const vScale = vesselVerticalScale(boat);
     const curDeckY = modelDeck(boat, curZ, curX) * vScale;
-    if (!st.torquePlaced || Math.hypot(tc.state.pos[0] - rx, tc.state.pos[2] - rz) > 2.5) {
-      const gE = inertial.gEffHull;
-      const gNorm0 = Math.hypot(gE[0], gE[1], gE[2]) || WORLD_GRAVITY_MPS2;
-      const ugx0 = -gE[0] / gNorm0, ugy0 = Math.max(0.25, -gE[1] / gNorm0), ugz0 = -gE[2] / gNorm0;
-      const ch0 = Math.cos(actorYaw), sh0 = Math.sin(actorYaw);
-      const initSlopeP = fpClamp(Math.atan((ugx0 / ugy0) * sh0 + (ugz0 / ugy0) * ch0), -0.36, 0.36);
-      const initSlopeR = fpClamp(Math.atan((ugx0 / ugy0) * ch0 - (ugz0 / ugy0) * sh0), -0.36, 0.36);
-      // Place both boot soles flush on the pitched/heeled oak deck while standing vertical to felt gravity!
-      bipedSpinalCpgQ(0, 0, tc.baseQ, 0, initSlopeR);
-      tc.baseQ[BIPED_J.ANKLE_L_PITCH] = fpClamp(tc.baseQ[BIPED_J.ANKLE_L_PITCH] + initSlopeP, -0.80, 0.65);
-      tc.baseQ[BIPED_J.ANKLE_R_PITCH] = fpClamp(tc.baseQ[BIPED_J.ANKLE_R_PITCH] + initSlopeP, -0.80, 0.65);
-      resetBipedTorqueController(tc, { x: rx, z: rz, yaw: actorYaw, pitch: initSlopeP, roll: 0, qInit: tc.baseQ, groundY: curDeckY });
+    if (!st.torquePlaced || (!tc.getUpActive && Math.hypot(tc.state.pos[0] - rx, tc.state.pos[2] - rz) > 2.8)) {
+      initDeckTorqueStance(tc, { x: rx, z: rz, yaw: actorYaw, groundY: curDeckY, gravity: inertial.gEffHull, seaSwell: 0.20 });
       st.torquePlaced = true;
     }
     const mag = Math.hypot(fwdRaw, strRaw);
@@ -256,7 +247,10 @@ export function stepPlayerDeckPhysics(st, boat, input = {}, rawDt = 1 / 60) {
     stepBipedTorqueController(tc, {
       cmdSpeed: wantSpd,
       desiredHeading,
+      gazeHeading: wantSpd > 0.08 ? desiredHeading : actorYaw,
+      gazePitch: Number.isFinite(input.viewPitch) ? input.viewPitch : 0,
       gravity: inertial.gEffHull,
+      seaSwell: 0.20,
       sampleSurface: samplers.sampleSurface,
       sampleObstacle: samplers.sampleObstacle,
       externalForcePelvis: extForce,

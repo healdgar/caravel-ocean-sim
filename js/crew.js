@@ -33,9 +33,10 @@ import { CREW_CONTINUUM_AGE_SHIFT, CREW_CONTINUUM_IDENTITY_SHIFT, CREW_CONTINUUM
 import { CREW_CONTINUUM_BODIES } from './crew-continuum.js';
 import { HUMAN_GENOME_WORDS, HUMAN_LOCUS_INDEX, expressHumanPhenotype, packHumanGenome, sampleFounderHumanGenome } from './human-genome.js';
 import { CAPTAIN_DEFAULT_EPOCH_MS, PLAYER_CAPTAIN_FACE_IDENTITY, ageFromBirthDate, applyCaptainProfileToActor, birthDateForAge } from './captain-profile.js';
-import { computeShipInertialAcceleration } from './world-physics-core.js';
-import { createBipedTorqueController, resetBipedTorqueController, stepBipedTorqueController, createDeckTorqueSamplers } from './biped-torque-controller.js';
-import { bipedPelvisHeading } from './biped-torque-policy.js';
+import { computeShipInertialAcceleration, WORLD_GRAVITY_MPS2 } from './world-physics-core.js';
+import { BIPED_J } from './biped-torque-sim.js';
+import { createBipedTorqueController, initDeckTorqueStance, stepBipedTorqueController, createDeckTorqueSamplers } from './biped-torque-controller.js';
+import { bipedPelvisHeading, bipedSpinalCpgQ } from './biped-torque-policy.js';
 import { VICTORY_MASTS } from './models/victory.js';
 import { PROCEDURAL_DESIGNS } from './models/procedural.js';
 import { RIG_MASTS } from './rigging.js';
@@ -775,30 +776,47 @@ function stepDeckhandTorque(s,boat,dt,company){
   }
   const sx=Math.max(0.25,(boat.beam||3.6)/3.6);
   const sz=Math.max(0.5,(boat.length||12)/12);
-  const vScale=vesselVerticalScale(boat);
-  const wantHx=s.x*sx, wantHz=s.z*sz;
-  const wantDeckY=(s.navigationY??crewDeckHeight(boat,s.z,s.x))*vScale;
+  const wantHx=s.x*sx;
+  let wantHz=s.z*sz;
+  const masts=boat.modelId==='victory'?VICTORY_MASTS:Object.hasOwn(PROCEDURAL_DESIGNS,boat.modelId)?(PROCEDURAL_DESIGNS[boat.modelId]?.masts??[]):RIG_MASTS;
+  const samplers=createDeckTorqueSamplers(boat,{modelDeck,modelDeckWidth,vesselHull,vesselVerticalScale,masts,wetDeck:0.15});
+  let deckSurf=samplers.sampleSurface(wantHx,wantHz);
+  let wantDeckY=Number.isFinite(deckSurf?.y)?deckSurf.y:0;
+  // Keep standing watch stations cleanly back from >0.45 m vertical quarterdeck/forecastle break cliffs!
+  if(wantDeckY-samplers.sampleSurface(wantHx,wantHz-0.40).y>0.45){
+    wantHz+=0.42;
+    deckSurf=samplers.sampleSurface(wantHx,wantHz);
+    wantDeckY=Number.isFinite(deckSurf?.y)?deckSurf.y:wantDeckY;
+  }else if(wantDeckY-samplers.sampleSurface(wantHx,wantHz+0.40).y>0.45){
+    wantHz-=0.42;
+    deckSurf=samplers.sampleSurface(wantHx,wantHz);
+    wantDeckY=Number.isFinite(deckSurf?.y)?deckSurf.y:wantDeckY;
+  }
   if(!s.torqueCtrl){
+    const inertial0=computeShipInertialAcceleration(boat,[wantHx,wantDeckY+0.95,wantHz],null,dt);
     s.torqueCtrl=s._savedTorqueCtrl??createBipedTorqueController({sex:s.sex==='female'?'female':'male',x:wantHx,z:wantHz,yaw:s.yaw??0});
-    resetBipedTorqueController(s.torqueCtrl,{x:wantHx,z:wantHz,yaw:s.yaw??0,groundY:wantDeckY});
-    s._torquePrevRates=null;
+    initDeckTorqueStance(s.torqueCtrl,{x:wantHx,z:wantHz,yaw:s.yaw??0,groundY:wantDeckY,gravity:inertial0.gEffHull,seaSwell:0.20});
+    s._torquePrevRates={rollRate:inertial0.rollRate,pitchRate:inertial0.pitchRate,heaveVel:inertial0.heaveVel};
   }
   const tc=s.torqueCtrl;
   const tst=tc.state;
-  const dx=wantHx-tst.pos[0], dz=wantHz-tst.pos[2], dist=Math.hypot(dx,dz);
-  if(dist>2.4){
-    resetBipedTorqueController(tc,{x:wantHx,z:wantHz,yaw:s.yaw??0,groundY:wantDeckY});
-  }
   const inertial=computeShipInertialAcceleration(boat,[tst.pos[0],tst.pos[1],tst.pos[2]],s._torquePrevRates,dt);
   s._torquePrevRates={rollRate:inertial.rollRate,pitchRate:inertial.pitchRate,heaveVel:inertial.heaveVel};
-  const masts=boat.modelId==='victory'?VICTORY_MASTS:Object.hasOwn(PROCEDURAL_DESIGNS,boat.modelId)?(PROCEDURAL_DESIGNS[boat.modelId]?.masts??[]):RIG_MASTS;
-  const samplers=createDeckTorqueSamplers(boat,{modelDeck,modelDeckWidth,vesselHull,vesselVerticalScale,masts,wetDeck:0.15});
-  const cmdSpeed=dist>0.18?Math.min(2.0,dist*1.8):0;
-  const desiredHeading=dist>0.22?Math.atan2(dx,dz):(s.yaw??0);
+  const dx=wantHx-tst.pos[0], dz=wantHz-tst.pos[2], dist=Math.hypot(dx,dz);
+  if(dist>3.8&&!tc.getUpActive){
+    initDeckTorqueStance(tc,{x:wantHx,z:wantHz,yaw:s.yaw??0,groundY:wantDeckY,gravity:inertial.gEffHull,seaSwell:0.20});
+  }
+  const stationYaw=s.yaw??0;
+  // Hold braced sea-legs cleanly at station on rolling waves; only walk when genuinely patrolling or shifted far (>1.35 m)!
+  const shouldWalk=((s.walk??0)>0.25&&dist>0.28)||dist>1.35;
+  const cmdSpeed=shouldWalk?Math.min(1.25,Math.max(0.55,dist*0.95)):0;
+  const desiredHeading=shouldWalk&&dist>0.35?Math.atan2(dx,dz):stationYaw;
   stepBipedTorqueController(tc,{
     cmdSpeed,
     desiredHeading,
+    gazeHeading:desiredHeading,
     gravity:inertial.gEffHull,
+    seaSwell:0.20,
     sampleSurface:samplers.sampleSurface,
     sampleObstacle:samplers.sampleObstacle,
   },dt);

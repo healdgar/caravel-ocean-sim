@@ -139,7 +139,7 @@ export const BIPED_JOINT_SPECS = Object.freeze([
   { name: 'neck_roll',     min: -0.48, max: 0.48, kp: 42,  kd: 4.2, maxTau: 34,  arm: 0.012, def: 0.00 },
   { name: 'neck_yaw',      min: -1.15, max: 1.15, kp: 38,  kd: 3.8, maxTau: 30,  arm: 0.010, def: 0.00 },
   // 9..15: Left leg (3-DOF hip, knee, 2-DOF ankle, MTP toe-break)
-  { name: 'hip_l_pitch',   min: -0.78, max: 1.90, kp: 215, kd: 18,  maxTau: 195, arm: 0.030, def: 0.08 },
+  { name: 'hip_l_pitch',   min: -0.78, max: 2.25, kp: 215, kd: 18,  maxTau: 195, arm: 0.030, def: 0.08 },
   { name: 'hip_l_roll',    min: -0.36, max: 0.88, kp: 170, kd: 14,  maxTau: 140, arm: 0.025, def: 0.02 },
   { name: 'hip_l_yaw',     min: -0.52, max: 0.52, kp: 88,  kd: 8.8, maxTau: 78,  arm: 0.018, def: 0.00 },
   { name: 'knee_l',        min: 0.00,  max: 2.40, kp: 200, kd: 16,  maxTau: 175, arm: 0.025, def: 0.16 },
@@ -147,7 +147,7 @@ export const BIPED_JOINT_SPECS = Object.freeze([
   { name: 'ankle_l_r',     min: -0.46, max: 0.46, kp: 78,  kd: 7.8, maxTau: 68,  arm: 0.015, def: 0.00 },
   { name: 'toe_l_pitch',   min: -0.22, max: 0.96, kp: 58,  kd: 5.2, maxTau: 48,  arm: 0.014, def: 0.00 },
   // 16..22: Right leg
-  { name: 'hip_r_pitch',   min: -0.78, max: 1.90, kp: 215, kd: 18,  maxTau: 195, arm: 0.030, def: 0.08 },
+  { name: 'hip_r_pitch',   min: -0.78, max: 2.25, kp: 215, kd: 18,  maxTau: 195, arm: 0.030, def: 0.08 },
   { name: 'hip_r_roll',    min: -0.36, max: 0.88, kp: 170, kd: 14,  maxTau: 140, arm: 0.025, def: 0.02 },
   { name: 'hip_r_yaw',     min: -0.52, max: 0.52, kp: 88,  kd: 8.8, maxTau: 78,  arm: 0.018, def: 0.00 },
   { name: 'knee_r',        min: 0.00,  max: 2.40, kp: 200, kd: 16,  maxTau: 175, arm: 0.025, def: 0.16 },
@@ -157,7 +157,7 @@ export const BIPED_JOINT_SPECS = Object.freeze([
   // 23..31: Left arm (clavicle 2 + shoulder 3 + elbow 1 + forearm twist 1 + wrist 2)
   { name: 'clav_l_elev',   min: -0.18, max: 0.42, kp: 68,  kd: 6.5, maxTau: 55,  arm: 0.014, def: 0.00 },
   { name: 'clav_l_protr',  min: -0.28, max: 0.34, kp: 62,  kd: 6.0, maxTau: 50,  arm: 0.014, def: 0.02 },
-  { name: 'sh_l_pitch',    min: -1.30, max: 2.10, kp: 62,  kd: 5.8, maxTau: 62,  arm: 0.015, def: 0.04 },
+  { name: 'sh_l_pitch',    min: -1.30, max: 2.85, kp: 62,  kd: 5.8, maxTau: 62,  arm: 0.015, def: 0.04 },
   { name: 'sh_l_roll',     min: -0.22, max: 2.25, kp: 56,  kd: 5.4, maxTau: 56,  arm: 0.015, def: 0.10 },
   { name: 'sh_l_yaw',      min: -1.35, max: 1.35, kp: 42,  kd: 4.2, maxTau: 40,  arm: 0.012, def: -0.10 },
   { name: 'elbow_l',       min: 0.00,  max: 2.45, kp: 48,  kd: 4.6, maxTau: 48,  arm: 0.012, def: 0.24 },
@@ -167,7 +167,7 @@ export const BIPED_JOINT_SPECS = Object.freeze([
   // 32..40: Right arm (exact bilateral mirror)
   { name: 'clav_r_elev',   min: -0.18, max: 0.42, kp: 68,  kd: 6.5, maxTau: 55,  arm: 0.014, def: 0.00 },
   { name: 'clav_r_protr',  min: -0.28, max: 0.34, kp: 62,  kd: 6.0, maxTau: 50,  arm: 0.014, def: 0.02 },
-  { name: 'sh_r_pitch',    min: -1.30, max: 2.10, kp: 62,  kd: 5.8, maxTau: 62,  arm: 0.015, def: 0.04 },
+  { name: 'sh_r_pitch',    min: -1.30, max: 2.85, kp: 62,  kd: 5.8, maxTau: 62,  arm: 0.015, def: 0.04 },
   { name: 'sh_r_roll',     min: -0.22, max: 2.25, kp: 56,  kd: 5.4, maxTau: 56,  arm: 0.015, def: 0.10 },
   { name: 'sh_r_yaw',      min: -1.35, max: 1.35, kp: 42,  kd: 4.2, maxTau: 40,  arm: 0.012, def: -0.10 },
   { name: 'elbow_r',       min: 0.00,  max: 2.45, kp: 48,  kd: 4.6, maxTau: 48,  arm: 0.012, def: 0.24 },
@@ -350,7 +350,10 @@ export function buildBipedTorqueModel({ sex = 'male', massKg = null } = {}) {
   addBody(12, 11, [0, 0, 0], [0, 1, 0], BIPED_J.HIP_L_YAW, mThigh, [0, -thighLen * 0.433, 0], capsuleInertia(mThigh, thighLen, 0.082), [
     { name: 'knee_l', local: [0, -thighLen, 0.02], radius: 0.065, isFoot: false, side: 1 },
   ]);
-  addBody(13, 12, [0, -thighLen, 0], [1, 0, 0], BIPED_J.KNEE_L, mShin, [0, -shinLen * 0.433, 0], capsuleInertia(mShin, shinLen, 0.056));
+  addBody(13, 12, [0, -thighLen, 0], [1, 0, 0], BIPED_J.KNEE_L, mShin, [0, -shinLen * 0.433, 0], capsuleInertia(mShin, shinLen, 0.056), [
+    { name: 'shin_l_mid', local: [0, -shinLen * 0.52, 0.030], radius: 0.048, isFoot: false, side: 1 },
+    { name: 'shin_l_low', local: [0, -shinLen * 0.92, 0.028], radius: 0.042, isFoot: false, side: 1 },
+  ]);
   addBody(14, 13, [0, -shinLen, 0], [-1, 0, 0], BIPED_J.ANKLE_L_PITCH, 0, [0, 0, 0], null);
   addBody(15, 14, [0, 0, 0], [0, 0, 1], BIPED_J.ANKLE_L_ROLL, mFoot * 0.78, [0, -ankleH * 0.55, footFwd * 0.25], boxInertia(mFoot * 0.78, 0.095, 0.065, 0.18), makeHeelContacts(1));
   addBody(16, 15, [0, toeOffY, toeOffZ], [-1, 0, 0], BIPED_J.TOE_L_PITCH, mFoot * 0.22, [0, -0.008, 0.032], boxInertia(mFoot * 0.22, 0.090, 0.028, 0.075), makeToeContacts(1));
@@ -361,7 +364,10 @@ export function buildBipedTorqueModel({ sex = 'male', massKg = null } = {}) {
   addBody(19, 18, [0, 0, 0], [0, -1, 0], BIPED_J.HIP_R_YAW, mThigh, [0, -thighLen * 0.433, 0], capsuleInertia(mThigh, thighLen, 0.082), [
     { name: 'knee_r', local: [0, -thighLen, 0.02], radius: 0.065, isFoot: false, side: -1 },
   ]);
-  addBody(20, 19, [0, -thighLen, 0], [1, 0, 0], BIPED_J.KNEE_R, mShin, [0, -shinLen * 0.433, 0], capsuleInertia(mShin, shinLen, 0.056));
+  addBody(20, 19, [0, -thighLen, 0], [1, 0, 0], BIPED_J.KNEE_R, mShin, [0, -shinLen * 0.433, 0], capsuleInertia(mShin, shinLen, 0.056), [
+    { name: 'shin_r_mid', local: [0, -shinLen * 0.52, 0.030], radius: 0.048, isFoot: false, side: -1 },
+    { name: 'shin_r_low', local: [0, -shinLen * 0.92, 0.028], radius: 0.042, isFoot: false, side: -1 },
+  ]);
   addBody(21, 20, [0, -shinLen, 0], [-1, 0, 0], BIPED_J.ANKLE_R_PITCH, 0, [0, 0, 0], null);
   addBody(22, 21, [0, 0, 0], [0, 0, -1], BIPED_J.ANKLE_R_ROLL, mFoot * 0.78, [0, -ankleH * 0.55, footFwd * 0.25], boxInertia(mFoot * 0.78, 0.095, 0.065, 0.18), makeHeelContacts(-1));
   addBody(23, 22, [0, toeOffY, toeOffZ], [-1, 0, 0], BIPED_J.TOE_R_PITCH, mFoot * 0.22, [0, -0.008, 0.032], boxInertia(mFoot * 0.22, 0.090, 0.028, 0.075), makeToeContacts(-1));
@@ -402,7 +408,10 @@ export function buildBipedTorqueModel({ sex = 'male', massKg = null } = {}) {
   const contacts = [];
   for (let i = 0; i < BIPED_NUM_BODIES; i++) {
     for (const c of bodies[i].contacts) {
-      contacts.push({ ...c, bodyIdx: i, lx: c.local[0], ly: c.local[1], lz: c.local[2] });
+      const isBrace = c.name === 'palm_l' || c.name === 'palm_r' || c.name === 'elbow_l' || c.name === 'elbow_r'
+        || c.name === 'knee_l' || c.name === 'knee_r'
+        || c.name === 'shin_l_mid' || c.name === 'shin_l_low' || c.name === 'shin_r_mid' || c.name === 'shin_r_low';
+      contacts.push({ ...c, isBrace, bodyIdx: i, lx: c.local[0], ly: c.local[1], lz: c.local[2] });
     }
   }
 
@@ -475,6 +484,8 @@ export function createBipedTorqueState(model, { x = 0, y = null, z = 0, yaw = 0 
     footForceR: 0,
     footContactL: false,
     footContactR: false,
+    palmContactL: false,
+    palmContactR: false,
     nonFootContactForce: 0,
     headHeight: 0,
     comWorld: new Float64Array(3),
@@ -819,6 +830,10 @@ export function stepBipedTorqueSubstep(st, targetQ, env = null) {
     const ef = env.externalForcePelvis;
     addWorldForceToBody(R_w, f_ext, BIPED_BODY.PELVIS, ef[0], ef[1], ef[2], 0, 0, 0);
   }
+  if (env?.externalForceThorax) {
+    const ef = env.externalForceThorax;
+    addWorldForceToBody(R_w, f_ext, BIPED_BODY.THORAX, ef[0], ef[1], ef[2], 0, m.thoraxLen * 0.55, 0);
+  }
   if (env?.externalForceHandL) {
     const ef = env.externalForceHandL;
     addWorldForceToBody(R_w, f_ext, BIPED_BODY.HAND_L, ef[0], ef[1], ef[2], 0, -m.handLen * 0.55, 0);
@@ -829,7 +844,7 @@ export function stepBipedTorqueSubstep(st, targetQ, env = null) {
   }
 
   // 3D Ground & Obstacle Contact Solver (stick-slip Coulomb friction cone + Hunt-Crossley normal force)
-  let footFL = 0, footFR = 0, nonFootF = 0;
+  let footFL = 0, footFR = 0, nonFootF = 0, palmFL = 0, palmFR = 0;
   const contacts = m.contacts;
   // Stiffness calibrated to each segment's effective inertia at 200 Hz (omega * dt < 0.5 -> zero bounce instability!):
   //   - Main foot heel+ball pads (8 total): kFootN = 12,500 N/m, cFootN = 640
@@ -846,7 +861,9 @@ export function stepBipedTorqueSubstep(st, targetQ, env = null) {
   const cBodyN = 520 * (m.totalMass / 76);
   const cBodyT = 260 * (m.totalMass / 76);
 
-  const limp = passive || st.fallen;
+  const recovering = Boolean(env?.recovering) && !passive;
+  const recoverFeet = recovering && Boolean(env?.recoverFeet);
+  const limp = passive || (st.fallen && !recovering);
   for (let ci = 0; ci < contacts.length; ci++) {
     const ct = contacts[ci];
     const bi = ct.bodyIdx;
@@ -875,27 +892,28 @@ export function stepBipedTorqueSubstep(st, targetQ, env = null) {
     let fwx = 0, fwy = 0, fwz = 0;
     if (pen > 0) {
       const vn = vwx * nx + vwy * ny + vwz * nz;
-      // Mass-scaled overdamped contact for ragdoll / limp limbs (zeta ~ 1.19, omega*dt ~ 0.11)
-      // so decoupled light 0.23 kg toes, 1.1 kg feet & 0.46 kg hands settle cleanly atop stone with zero bounce!
-      const useStiffFoot = ct.isFoot && !limp;
-      const kn = useStiffFoot ? (ct.isToe ? kToeN : kFootN) : (segMass * 480);
-      const cn = useStiffFoot ? (ct.isToe ? cToeN : cFootN) : (segMass * 52);
+      // Mass-scaled overdamped contact for limp ragdoll limbs; weight-bearing brace stiffness for active palms/knees
+      // during torque-driven get-up recovery; full plantar stiffness for active standing/walking/pushing feet!
+      const useStiffFoot = ct.isFoot && (!st.fallen || recoverFeet) && !passive;
+      const useBrace = recovering && ct.isBrace;
+      const kn = useStiffFoot ? (ct.isToe ? kToeN : kFootN) : (useBrace ? 4800 : (segMass * 480));
+      const cn = useStiffFoot ? (ct.isToe ? cToeN : cFootN) : (useBrace ? 340 : (segMass * 52));
       const penEff = Math.min(pen, 0.085);
-      const maxFn = useStiffFoot ? (ct.isToe ? 700 : 2600) : (segMass * 60);
+      const maxFn = useStiffFoot ? (ct.isToe ? 700 : 2600) : (useBrace ? 750 : (segMass * 60));
       const dampScale = Math.min(1.0, penEff / 0.008);
       const fn = Math.min(maxFn, Math.max(0, kn * penEff - cn * dampScale * vn));
       if (fn > 0) {
         const vtx = vwx - vn * nx;
         const vty = vwy - vn * ny;
         const vtz = vwz - vn * nz;
-        const mu = surf.mu ?? COBBLE_FRICTION;
+        const mu = useBrace ? Math.max(0.95, surf.mu ?? COBBLE_FRICTION) : (surf.mu ?? COBBLE_FRICTION);
         const maxFt = mu * fn;
         let ftx = 0, fty = 0, ftz = 0;
 
-        if (useStiffFoot) {
+        if (useStiffFoot || useBrace) {
           const ao = ci * 3;
-          const kt = ct.isToe ? kToeT : kFootT;
-          const ctD = ct.isToe ? cToeT : cFootT;
+          const kt = useStiffFoot ? (ct.isToe ? kToeT : kFootT) : (2800 * (m.totalMass / 76));
+          const ctD = useStiffFoot ? (ct.isToe ? cToeT : cFootT) : (180 * (m.totalMass / 76));
           if (!st.contactStuck[ci]) {
             st.contactStuck[ci] = 1;
             st.contactAnchor[ao + 0] = wx;
@@ -919,9 +937,14 @@ export function stepBipedTorqueSubstep(st, targetQ, env = null) {
             st.contactAnchor[ao + 1] = wy + (fty / kt);
             st.contactAnchor[ao + 2] = wz + (ftz / kt);
           }
-          if (ct.side > 0) footFL += fn; else footFR += fn;
+          if (ct.isFoot) { if (ct.side > 0) footFL += fn; else footFR += fn; }
+          else {
+            nonFootF += fn;
+            if (bi === BIPED_BODY.HAND_L) palmFL += fn;
+            else if (bi === BIPED_BODY.HAND_R) palmFR += fn;
+          }
         } else {
-          if (ct.isFoot) st.contactStuck[ci] = 0;
+          st.contactStuck[ci] = 0;
           const cT = segMass * 26;
           ftx = -cT * vtx; fty = -cT * vty; ftz = -cT * vtz;
           const ftMag = Math.hypot(ftx, fty, ftz);
@@ -930,13 +953,17 @@ export function stepBipedTorqueSubstep(st, targetQ, env = null) {
             ftx *= sc; fty *= sc; ftz *= sc;
           }
           if (ct.isFoot) { if (ct.side > 0) footFL += fn; else footFR += fn; }
-          else nonFootF += fn;
+          else {
+            nonFootF += fn;
+            if (bi === BIPED_BODY.HAND_L) palmFL += fn;
+            else if (bi === BIPED_BODY.HAND_R) palmFR += fn;
+          }
         }
         fwx += fn * nx + ftx;
         fwy += fn * ny + fty;
         fwz += fn * nz + ftz;
       }
-    } else if (ct.isFoot) {
+    } else {
       st.contactStuck[ci] = 0;
     }
 
@@ -982,6 +1009,8 @@ export function stepBipedTorqueSubstep(st, targetQ, env = null) {
   st.footForceR = footFR;
   st.footContactL = footFL > 15;
   st.footContactR = footFR > 15;
+  st.palmContactL = palmFL > 8;
+  st.palmContactR = palmFR > 8;
   st.nonFootContactForce = nonFootF;
 
   // 3. Biological Muscle PD Torques (Semi-Implicit MuJoCo/Featherstone Formulation) + Anatomical ROM Hard Stops.
@@ -991,15 +1020,24 @@ export function stepBipedTorqueSubstep(st, targetQ, env = null) {
   //    with ZERO Nyquist chatter, while preserving exact internal action-reaction momentum conservation!
   let powerSum = 0;
   const kLimLimp = 240, cLimLimp = 14;
+  // Scale active recovery muscle strength & impedance proportionally to body mass (normalized at 62.5 kg)
+  // so 76 kg males and heavier/lighter physiques share identical strength-to-weight dynamics during get-up
+  // while leaving normal locomotion & shipboard balance (recovering === false) 100% untouched.
+  const massBurst = recovering ? Math.max(0.55, Math.min(1.85, m.totalMass / 62.5)) : 1.0;
   for (let j = 0; j < BIPED_NUM_JOINTS; j++) {
     const sp = specs[j];
     const qj = st.q[j], qdj = st.qd[j];
+    // During active floor push-up recovery, adult shoulder girdle (clavicle/scapula + shoulder + elbow)
+    // exerts peak burst push-up torque (~125-140 N*m) so straight arms lock cleanly under upper-body weight!
+    const armBurst = recovering && ((j >= 23 && j <= 28) || (j >= 32 && j <= 37)) ? 2.25 : 1.0;
+    const gainMul = massBurst * armBurst;
     let tau = 0;
     if (!passive) {
       const qDes = Math.max(sp.min, Math.min(sp.max, targetQ[j]));
-      tau = sp.kp * (qDes - qj - dt * qdj) - sp.kd * qdj;
-      if (tau > sp.maxTau) tau = sp.maxTau;
-      else if (tau < -sp.maxTau) tau = -sp.maxTau;
+      const kpJ = sp.kp * gainMul, kdJ = sp.kd * gainMul, maxT = sp.maxTau * gainMul;
+      tau = kpJ * (qDes - qj - dt * qdj) - kdJ * qdj;
+      if (tau > maxT) tau = maxT;
+      else if (tau < -maxT) tau = -maxT;
       powerSum += Math.abs(tau * qdj);
     } else {
       const kdPass = Math.max(0.22, sp.kd * 0.08);
@@ -1008,7 +1046,7 @@ export function stepBipedTorqueSubstep(st, targetQ, env = null) {
     // Active locomotion keeps exact trained anatomical ROM stops; passive/fallen ragdoll uses
     // unconditionally stable semi-implicit ROM stops (paired with dt*cLim + dt^2*kLim in ABA Pass 2)
     // so decoupled 0.23 kg toes & 0.46 kg wrists NEVER launch or chatter during falls!
-    if (limp) {
+    if (limp || recovering) {
       if (qj < sp.min) tau += kLimLimp * (sp.min - qj - dt * qdj) - cLimLimp * qdj;
       else if (qj > sp.max) tau += kLimLimp * (sp.max - qj - dt * qdj) - cLimLimp * qdj;
     } else {
@@ -1063,9 +1101,11 @@ export function stepBipedTorqueSubstep(st, targetQ, env = null) {
 
     const spJ = specs[jIdx];
     const qJ = st.q[jIdx];
-    const atLimLimp = limp && (qJ < spJ.min || qJ > spJ.max);
+    const armBurstJ = recovering && ((jIdx >= 23 && jIdx <= 28) || (jIdx >= 32 && jIdx <= 37)) ? 2.25 : 1.0;
+    const gainMulJ = massBurst * armBurstJ;
+    const atLimLimp = (limp || recovering) && (qJ < spJ.min || qJ > spJ.max);
     const kdPass = Math.max(0.22, spJ.kd * 0.08);
-    const impDiag = (!passive ? (dt * spJ.kd + dt * dt * spJ.kp) : (dt * kdPass))
+    const impDiag = (!passive ? (dt * spJ.kd * gainMulJ + dt * dt * spJ.kp * gainMulJ) : (dt * kdPass))
       + (atLimLimp ? (dt * cLimLimp + dt * dt * kLimLimp) : 0);
     const Di = ax * u0 + ay * u1 + az * u2 + spJ.arm + impDiag;
     D[i] = Di;
@@ -1226,7 +1266,7 @@ export function stepBipedTorqueSubstep(st, targetQ, env = null) {
   if (isDown) {
     st.fallen = true;
     st.fallTime += dt;
-  } else if (st.fallen && pelvClear > 0.72 && upY > 0.75) {
+  } else if (!recovering && st.fallen && pelvClear > 0.72 && upY > 0.78) {
     st.fallen = false;
     st.fallTime = 0;
   }

@@ -35,10 +35,23 @@ import {
   bipedPelvisHeading,
   bipedGaitFrequencyHz,
   bipedSpinalCpgQ,
+  applyBipedVestibularNeckQ,
   packBipedObservations,
   evaluateBipedTorquePolicy,
 } from './biped-torque-policy.js';
 import { HUMAN_BIPED_TORQUE_WEIGHTS } from './models/human-biped-torque-weights.js';
+import {
+  GETUP_OBS_DIM,
+  GETUP_ACT_DIM,
+  GETUP_ACT_ALPHA,
+  createBipedRightingState,
+  resetBipedRightingState,
+  stepBipedRightingReflexQ,
+  packBipedGetUpObservations,
+  mapGetUpActionToTargetQ,
+  evaluateBipedGetUpPolicy,
+} from './biped-getup-policy.js';
+import { HUMAN_BIPED_GETUP_WEIGHTS } from './models/human-biped-getup-weights.js';
 import { WORLD_GRAVITY_MPS2, COBBLE_FRICTION, DECK_FRICTION_DRY, DECK_FRICTION_WET } from './world-physics-core.js';
 
 export const BIPED_TORQUE_PAYLOAD_FLOATS = 87; // 1 opcode + 87 floats = 88 floats = 11 Op entries!
@@ -89,22 +102,38 @@ export function createBipedTorqueController({ sex = 'male', x = 0, y = null, z =
     state,
     hands,
     weights: weights ?? HUMAN_BIPED_TORQUE_WEIGHTS,
+    getUpWeights: HUMAN_BIPED_GETUP_WEIGHTS,
     obs: new Float32Array(BIPED_OBS_DIM),
     rawAct: new Float32Array(BIPED_ACT_DIM),
     filtAct: new Float32Array(BIPED_ACT_DIM),
     baseQ: new Float32Array(BIPED_ACT_DIM),
     targetQ,
+    getUpObs: new Float32Array(GETUP_OBS_DIM),
+    getUpRawAct: new Float32Array(GETUP_ACT_DIM),
+    getUpFiltAct: new Float32Array(GETUP_ACT_DIM),
+    getUpBaseQ: new Float32Array(BIPED_NUM_JOINTS),
+    rightingState: createBipedRightingState(),
     accumDt: 0,
     policyAccumDt: BIPED_CONTROL_DT,
     passive: false,
     jumpTimer: 0,
     recoverTimer: 0,
+    getUpActive: false,
+    getUpTime: 0,
+    getUpStoodStreak: 0,
+    postStandCalmTimer: 0,
+    neckFiltP: 0,
+    neckFiltR: 0,
+    neckFiltY: 0,
     cmdSpeed: 0,
     effCmdSpeed: 0,
     cmdYawRate: 0,
     lastGroundY: y != null ? y - model.standPelvisY : 0,
     lastSlopePitch: 0,
     lastSlopeRoll: 0,
+    seaSwell: 0,
+    filtGravity: [0, -WORLD_GRAVITY_MPS2, 0],
+    filtGravityInit: false,
     handPresetL: null,
     handPresetR: null,
     // Pre-allocated scratch for 11-Op GPU pose emission (88 floats including opcode at [0])
@@ -127,11 +156,60 @@ export function resetBipedTorqueController(ctrl, opts = {}) {
   ctrl.policyAccumDt = BIPED_CONTROL_DT;
   ctrl.jumpTimer = 0;
   ctrl.recoverTimer = 0;
+  ctrl.getUpActive = false;
+  ctrl.getUpTime = 0;
+  ctrl.getUpStoodStreak = 0;
+  ctrl.postStandCalmTimer = 0;
+  ctrl.getUpFiltAct.fill(0);
+  ctrl.getUpRawAct.fill(0);
+  resetBipedRightingState(ctrl.rightingState, ctrl.state);
+  ctrl.neckFiltP = 0;
+  ctrl.neckFiltR = 0;
+  ctrl.neckFiltY = 0;
   ctrl.cmdSpeed = 0;
   ctrl.effCmdSpeed = 0;
   ctrl.cmdYawRate = 0;
+  ctrl.seaSwell = opts.seaSwell ?? 0;
+  ctrl.filtGravity[0] = 0; ctrl.filtGravity[1] = -WORLD_GRAVITY_MPS2; ctrl.filtGravity[2] = 0;
+  ctrl.filtGravityInit = false;
   ctrl.lastGroundY = opts.groundY ?? 0;
   return ctrl;
+}
+
+/**
+ * Shared flush-sole athletic sea-legs deck initializer (One Shared Core for both Captain & Deck Crew!).
+ * Aligns pelvis gently into felt gravity over the balls of the feet while matching ankle angles so both
+ * boot soles land 100% flat on the curved/rolling oak deck (zero heel-tipping on spawn!).
+ */
+export function initDeckTorqueStance(ctrl, { x = 0, z = 0, yaw = 0, groundY = 0, gravity = null, seaSwell = 0.20 } = {}) {
+  if (!ctrl) return ctrl;
+  const gE = gravity ?? [0, -WORLD_GRAVITY_MPS2, 0];
+  const gNorm = Math.hypot(gE[0], gE[1], gE[2]) || WORLD_GRAVITY_MPS2;
+  const ugx = -gE[0] / gNorm, ugy = Math.max(0.25, -gE[1] / gNorm), ugz = -gE[2] / gNorm;
+  const ch = Math.cos(yaw), sh = Math.sin(yaw);
+  const sp = ctrlClamp(Math.atan((ugx / ugy) * sh + (ugz / ugy) * ch), -0.36, 0.36);
+  const sr = ctrlClamp(Math.atan((ugx / ugy) * ch - (ugz / ugy) * sh), -0.36, 0.36);
+  bipedSpinalCpgQ(0, 0, ctrl.baseQ, 0, sr, 0, seaSwell);
+  const cL = ctrl.baseQ[BIPED_J.KNEE_L] - BIPED_JOINT_SPECS[BIPED_J.KNEE_L].def;
+  const cR = ctrl.baseQ[BIPED_J.KNEE_R] - BIPED_JOINT_SPECS[BIPED_J.KNEE_R].def;
+  ctrl.baseQ[BIPED_J.HIP_L_PITCH] = BIPED_JOINT_SPECS[BIPED_J.HIP_L_PITCH].def + cL * 0.50;
+  ctrl.baseQ[BIPED_J.HIP_R_PITCH] = BIPED_JOINT_SPECS[BIPED_J.HIP_R_PITCH].def + cR * 0.50;
+  const pelvPitch = ctrlClamp(sp * 0.85 + 0.08, -0.14, 0.22);
+  const pelvRoll = ctrlClamp(-sr * 0.35, -0.18, 0.18);
+  ctrl.baseQ[BIPED_J.ANKLE_L_PITCH] = ctrlClamp(ctrl.baseQ[BIPED_J.KNEE_L] - ctrl.baseQ[BIPED_J.HIP_L_PITCH] + pelvPitch, -0.82, 0.65);
+  ctrl.baseQ[BIPED_J.ANKLE_R_PITCH] = ctrlClamp(ctrl.baseQ[BIPED_J.KNEE_R] - ctrl.baseQ[BIPED_J.HIP_R_PITCH] + pelvPitch, -0.82, 0.65);
+  return resetBipedTorqueController(ctrl, { x, z, yaw, pitch: pelvPitch, roll: pelvRoll, qInit: ctrl.baseQ, groundY, seaSwell });
+}
+
+/**
+ * Closed-loop Vestibulo-Collic Reflex (VCR) + Optokinetic Gaze Stabilizer:
+ * Computes biological cervical muscle target angles (NECK_PITCH, NECK_ROLL, NECK_YAW) directly from
+ * live thorax orientation R_w[THORAX] vs felt gravity uGrav and desired travel/gaze heading, so the
+ * skull stays level with the horizon and tracks where the human is walking, running, or looking —
+ * driven 100% by real cervical PD torques through Featherstone ABA!
+ */
+function applyVestibularHeadGaze(ctrl, st, ugx, ugy, ugz, gazeHeading, gazePitch = 0) {
+  applyBipedVestibularNeckQ(st, ugx, ugy, ugz, gazeHeading, gazePitch, ctrl.targetQ);
 }
 
 /**
@@ -145,7 +223,16 @@ export function stepBipedTorqueController(ctrl, input = {}, rawDt = 1 / 60) {
   const st = ctrl.state;
   const sampleSurface = input.sampleSurface ?? null;
   const sampleObstacle = input.sampleObstacle ?? null;
-  const gravity = input.gravity ?? [0, -WORLD_GRAVITY_MPS2, 0];
+  const rawGravity = input.gravity ?? [0, -WORLD_GRAVITY_MPS2, 0];
+  let gravity = rawGravity;
+  if (input.gravity) {
+    const gA = ctrl.filtGravityInit ? (1 - Math.exp(-dt / 0.08)) : 1;
+    ctrl.filtGravity[0] += (rawGravity[0] - ctrl.filtGravity[0]) * gA;
+    ctrl.filtGravity[1] += (ctrlClamp(rawGravity[1], -12.8, -6.8) - ctrl.filtGravity[1]) * gA;
+    ctrl.filtGravity[2] += (rawGravity[2] - ctrl.filtGravity[2]) * gA;
+    ctrl.filtGravityInit = true;
+    gravity = ctrl.filtGravity;
+  }
   const passive = input.passive != null ? Boolean(input.passive) : ctrl.passive;
   ctrl.passive = passive;
 
@@ -170,7 +257,11 @@ export function stepBipedTorqueController(ctrl, input = {}, rawDt = 1 / 60) {
   let cmdYawRate = Number.isFinite(input.cmdYawRate) ? input.cmdYawRate : 0;
   if (Number.isFinite(input.desiredHeading)) {
     const errYaw = ctrlWrap(input.desiredHeading - heading);
-    cmdYawRate = ctrlClamp(errYaw * 3.4, -1.7, 1.7);
+    // On a rolling ship deck (seaSwell > 0.05) while genuinely standing still, suppress tiny wave-yaw drift;
+    // on flat land or while walking/braking, keep exact heading guidance!
+    cmdYawRate = (cmdSpeed >= 0.12 || ctrl.effCmdSpeed >= 0.12 || ctrl.seaSwell <= 0.05)
+      ? ctrlClamp(errYaw * 3.4, -1.7, 1.7)
+      : (Math.abs(errYaw) > 0.55 ? ctrlClamp(errYaw * 0.8, -0.45, 0.45) : 0);
   }
   ctrl.cmdSpeed = cmdSpeed;
   ctrl.cmdYawRate = cmdYawRate;
@@ -181,14 +272,21 @@ export function stepBipedTorqueController(ctrl, input = {}, rawDt = 1 / 60) {
 
   if (st.fallen && !passive) {
     ctrl.recoverTimer += dt;
-    if (ctrl.recoverTimer > 2.2 && (cmdSpeed > 0.2 || input.jumpPressed)) {
-      resetBipedTorqueController(ctrl, {
-        x: st.pos[0], z: st.pos[2], yaw: heading, groundY,
-      });
-      return ctrl;
+    const fallSpd = Math.hypot(st.comVelWorld[0], st.comVelWorld[1], st.comVelWorld[2]);
+    if (!ctrl.getUpActive && ((ctrl.recoverTimer > 0.45 && fallSpd < 1.1) || ctrl.recoverTimer > 1.15)) {
+      ctrl.getUpActive = true;
+      ctrl.getUpTime = 0;
+      ctrl.getUpStoodStreak = 0;
+      ctrl.getUpFiltAct.fill(0);
+      resetBipedRightingState(ctrl.rightingState, st);
+    } else if (ctrl.getUpActive) {
+      ctrl.getUpTime += dt;
     }
   } else {
     ctrl.recoverTimer = 0;
+    ctrl.getUpActive = false;
+    ctrl.getUpTime = 0;
+    ctrl.getUpStoodStreak = 0;
   }
 
   // Exact frame-rate-independent 50 Hz control lockstep (1 policy tick + 4 x 200 Hz ABA substeps)
@@ -202,6 +300,8 @@ export function stepBipedTorqueController(ctrl, input = {}, rawDt = 1 / 60) {
     externalForceHandL: input.externalForceHandL ?? null,
     externalForceHandR: input.externalForceHandR ?? null,
     passive,
+    recovering: false,
+    recoverFeet: false,
   };
 
   let guard = 4;
@@ -220,10 +320,21 @@ export function stepBipedTorqueController(ctrl, input = {}, rawDt = 1 / 60) {
     const tickSlopeR = ctrlClamp(Math.atan(tgx * tch - tgz * tsh), -0.38, 0.38);
     ctrl.lastSlopePitch = tickSlopeP;
     ctrl.lastSlopeRoll = tickSlopeR;
+    // Vestibular sea-swell memory: opens sea-legs promptly on rolling waves & holds wide stance across wave zero-crossings!
+    const instTilt = Math.hypot(tickSlopeR, tickSlopeP);
+    if (instTilt > ctrl.seaSwell) ctrl.seaSwell += (instTilt - ctrl.seaSwell) * 0.35;
+    else ctrl.seaSwell *= Math.exp(-BIPED_CONTROL_DT / 8.0);
+    if (input.seaSwell != null) ctrl.seaSwell = Math.max(ctrl.seaSwell, input.seaSwell);
 
+    if (ctrl.postStandCalmTimer > 0) ctrl.postStandCalmTimer = Math.max(0, ctrl.postStandCalmTimer - BIPED_CONTROL_DT);
     let tickYawRate = cmdYawRate;
     if (Number.isFinite(input.desiredHeading)) {
-      tickYawRate = ctrlClamp(ctrlWrap(input.desiredHeading - tickHeading) * 3.4, -1.7, 1.7);
+      const errYaw = ctrlWrap(input.desiredHeading - tickHeading);
+      // On flat land during normal locomotion/braking keep exact heading guidance; while standing still on
+      // rolling decks or right after standing up from a fall, avoid sudden 1.7 rad/s spin-in-place torque!
+      tickYawRate = (cmdSpeed >= 0.12 || ctrl.effCmdSpeed >= 0.12 || (ctrl.seaSwell <= 0.05 && ctrl.postStandCalmTimer <= 0))
+        ? ctrlClamp(errYaw * 3.4, -1.7, 1.7)
+        : (Math.abs(errYaw) > 0.45 ? ctrlClamp(errYaw * 0.55, -0.35, 0.35) : 0);
     }
 
     const maxDv = (cmdSpeed > ctrl.effCmdSpeed ? 3.2 : 4.5) * BIPED_CONTROL_DT;
@@ -231,6 +342,10 @@ export function stepBipedTorqueController(ctrl, input = {}, rawDt = 1 / 60) {
     ctrl.effCmdSpeed += ctrlClamp(dvCmd, -maxDv, maxDv);
     if (cmdSpeed < 0.05 && ctrl.effCmdSpeed < 0.08) ctrl.effCmdSpeed = 0;
     const effSpd = ctrl.effCmdSpeed;
+
+    const isRecovering = Boolean(st.fallen && !passive && ctrl.getUpActive);
+    subEnv.recovering = isRecovering;
+    subEnv.recoverFeet = false;
 
     if (!passive && !st.fallen) {
       packBipedObservations(st, {
@@ -241,8 +356,8 @@ export function stepBipedTorqueController(ctrl, input = {}, rawDt = 1 / 60) {
         slopeRoll: tickSlopeR,
         gravity,
       }, ctrl.obs);
-      evaluateBipedTorquePolicy(ctrl.obs, ctrl.weights, ctrl.targetQ, ctrl.rawAct, st.gaitPhase, effSpd, tickYawRate, tickSlopeR);
-      bipedSpinalCpgQ(st.gaitPhase, effSpd, ctrl.baseQ, tickYawRate, tickSlopeR);
+      evaluateBipedTorquePolicy(ctrl.obs, ctrl.weights, ctrl.targetQ, ctrl.rawAct, st.gaitPhase, effSpd, tickYawRate, tickSlopeR, tickSlopeP, ctrl.seaSwell);
+      bipedSpinalCpgQ(st.gaitPhase, effSpd, ctrl.baseQ, tickYawRate, tickSlopeR, tickSlopeP, ctrl.seaSwell);
       for (let k = 0; k < BIPED_ACT_DIM; k++) {
         const aC = ctrlClamp(ctrl.rawAct[k], -1.15, 1.15);
         ctrl.filtAct[k] = 0.65 * aC + 0.35 * ctrl.filtAct[k];
@@ -250,10 +365,80 @@ export function stepBipedTorqueController(ctrl, input = {}, rawDt = 1 / 60) {
         const qT = ctrl.baseQ[k] + ctrl.filtAct[k] * BIPED_ACT_SCALE[k];
         ctrl.targetQ[k] = ctrlClamp(qT, sp.min, sp.max);
       }
+      // Closed-loop Vestibular Nashner Ankle+Hip Sea-Legs Pitch Reflex (One Shared Core for Captain & Deck Crew!):
+      // Active ONLY while standing on rolling/pitching ship decks (seaSwell > 0.05; zero effect on flat land or walking).
+      // Keeps CoM over the midfoot arch relative to felt gravity so stern-facing pitch swells never tip over the 5.5 cm heels!
+      if (cmdSpeed < 0.08 && effSpd < 0.08 && ctrl.seaSwell > 0.05 && (st.footContactL || st.footContactR)) {
+        const fx = 0.5 * (st.footPosL[0] + st.footPosR[0]);
+        const fz = 0.5 * (st.footPosL[2] + st.footPosR[2]);
+        const dx = st.comWorld[0] - fx, dz = st.comWorld[2] - fz;
+        const comFwd = dx * tsh + dz * tch;
+        const vFwd = st.comVelWorld[0] * tsh + st.comVelWorld[2] * tch;
+        const hPend = 0.78 * Math.max(0.5, st.pos[1] - tickGroundY);
+        const gFwd = tgx * tsh + tgz * tch;
+        const errFwd = (comFwd - 0.032 - gFwd * hPend) + 0.30 * vFwd;
+        const dAnk = ctrlClamp(-4.0 * errFwd, -0.36, 0.36);
+        const dHip = ctrlClamp(-1.5 * errFwd, -0.30, 0.38);
+        ctrl.targetQ[BIPED_J.ANKLE_L_PITCH] = ctrlClamp(ctrl.targetQ[BIPED_J.ANKLE_L_PITCH] + dAnk, -0.82, 0.65);
+        ctrl.targetQ[BIPED_J.ANKLE_R_PITCH] = ctrlClamp(ctrl.targetQ[BIPED_J.ANKLE_R_PITCH] + dAnk, -0.82, 0.65);
+        ctrl.targetQ[BIPED_J.HIP_L_PITCH]   = ctrlClamp(ctrl.targetQ[BIPED_J.HIP_L_PITCH]   + dHip, -0.70, 1.85);
+        ctrl.targetQ[BIPED_J.HIP_R_PITCH]   = ctrlClamp(ctrl.targetQ[BIPED_J.HIP_R_PITCH]   + dHip, -0.70, 1.85);
+      }
+      // Closed-loop Vestibulo-Collic Reflex + Optokinetic Gaze: keep head horizon-level and looking where moving!
+      const gazeH = Number.isFinite(input.gazeHeading)
+        ? input.gazeHeading
+        : (Number.isFinite(input.desiredHeading) ? input.desiredHeading : tickHeading);
+      applyVestibularHeadGaze(ctrl, st, ugx, ugy, ugz, gazeH, input.gazePitch ?? 0);
+    } else if (isRecovering) {
+      // Closed-Loop Brainstem Righting Reflex + 116 -> 128 -> 128 -> 28 Neural Residual Policy
+      // (100% pure 200 Hz Featherstone contact torques — ZERO clips, ZERO timers, ZERO teleports, ZERO skyhooks!)
+      const rStage = stepBipedRightingReflexQ(st, ctrl.rightingState, tickGroundY, gravity, ctrl.getUpBaseQ);
+      packBipedGetUpObservations(st, {
+        groundY: tickGroundY,
+        gravity,
+        stage: rStage,
+      }, ctrl.getUpObs);
+      evaluateBipedGetUpPolicy(ctrl.getUpObs, ctrl.getUpWeights, ctrl.getUpRawAct);
+      for (let k = 0; k < GETUP_ACT_DIM; k++) {
+        const aC = ctrlClamp(ctrl.getUpRawAct[k], -1.0, 1.0);
+        ctrl.getUpFiltAct[k] = GETUP_ACT_ALPHA * aC + (1 - GETUP_ACT_ALPHA) * ctrl.getUpFiltAct[k];
+      }
+      mapGetUpActionToTargetQ(st, tickGroundY, ctrl.getUpBaseQ, rStage, ctrl.getUpFiltAct, ctrl.targetQ);
+      subEnv.recoverFeet = true;
+      ctrl.effCmdSpeed = 0;
+      ctrl.filtAct.fill(0);
+      // Seamless physical handoff to bipedal locomotion policy once risen solidly onto BOTH planted boots!
+      const standY = st.model.standPelvisY;
+      const pelvH = st.pos[1] - tickGroundY;
+      const headH = st.headHeight - tickGroundY;
+      const pelvUp = st.R_w[1] * ugx + st.R_w[4] * ugy + st.R_w[7] * ugz;
+      const thUp = st.R_w[BIPED_BODY.THORAX * 9 + 1] * ugx + st.R_w[BIPED_BODY.THORAX * 9 + 4] * ugy + st.R_w[BIPED_BODY.THORAX * 9 + 7] * ugz;
+      const comSpd = Math.hypot(st.comVelWorld[0], st.comVelWorld[2]);
+      const vy = Math.abs(st.comVelWorld[1]);
+      const fx = 0.5 * (st.footPosL[0] + st.footPosR[0]);
+      const fz = 0.5 * (st.footPosL[2] + st.footPosR[2]);
+      const gSlopeX = ugx / Math.max(0.25, ugy), gSlopeZ = ugz / Math.max(0.25, ugy);
+      const waveTilt = Math.hypot(gSlopeX, gSlopeZ);
+      const cD = Math.hypot(st.comWorld[0] - (fx + gSlopeX * pelvH * 0.72), st.comWorld[2] - (fz + gSlopeZ * pelvH * 0.72));
+      if (pelvH > standY * 0.88 && pelvH < standY * 1.02 && headH > standY * 1.56 && pelvUp > 0.92 && thUp > 0.90
+        && cD < (0.12 + waveTilt * 0.35) && comSpd < (0.28 + waveTilt * 0.9) && vy < 0.24 && st.footContactL && st.footContactR) {
+        ctrl.getUpStoodStreak++;
+        if (ctrl.getUpStoodStreak >= 10) {
+          st.fallen = false;
+          st.fallTime = 0;
+          ctrl.getUpActive = false;
+          ctrl.getUpStoodStreak = 0;
+          ctrl.postStandCalmTimer = 1.5;
+          ctrl.filtAct.fill(0);
+        }
+      } else {
+        ctrl.getUpStoodStreak = 0;
+      }
     }
     const freq = bipedGaitFrequencyHz(effSpd);
     st.gaitPhase = (st.gaitPhase + freq * 2 * Math.PI * BIPED_CONTROL_DT) % (Math.PI * 2);
 
+    const activeTargetQ = (!passive && (!st.fallen || isRecovering)) ? ctrl.targetQ : null;
     for (let sIdx = 0; sIdx < 4; sIdx++) {
       if (ctrl.jumpTimer > 0 && !passive && !st.fallen) {
         ctrl.jumpTimer = Math.max(0, ctrl.jumpTimer - BIPED_SUBSTEP_DT);
@@ -273,7 +458,7 @@ export function stepBipedTorqueController(ctrl, input = {}, rawDt = 1 / 60) {
       } else {
         subEnv.externalForcePelvis = input.externalForcePelvis ?? null;
       }
-      stepBipedTorqueSubstep(st, (passive || st.fallen) ? null : ctrl.targetQ, subEnv);
+      stepBipedTorqueSubstep(st, activeTargetQ, subEnv);
     }
 
     // Step the coupled 44-DOF dexterous hand & finger tendon physics module!
@@ -503,6 +688,27 @@ export function createDeckTorqueSamplers(boat, { modelDeck, modelDeckWidth, vess
     const maxHalfXM = Math.max(0.35, modelDeckWidth(boat, hz / scaleZ) * scaleX - radius * 0.4);
     if (hx > maxHalfXM) { obsOut.nx = -1; obsOut.ny = 0; obsOut.nz = 0; obsOut.pen = hx - maxHalfXM; return obsOut; }
     if (hx < -maxHalfXM) { obsOut.nx = 1; obsOut.ny = 0; obsOut.nz = 0; obsOut.pen = -maxHalfXM - hx; return obsOut; }
+    // Physical quarterdeck / forecastle break breastwork railing: stop crew & player from stepping off vertical >0.45m deck cliffs!
+    const deckHere = deckAtM(hx, hz);
+    if (_hy >= deckHere - 0.15) {
+      const margin = 0.08 + radius;
+      if (deckHere - deckAtM(hx, hz - margin) > 0.45) {
+        let lo = 0, hi = margin;
+        for (let bi = 0; bi < 4; bi++) {
+          const mid = 0.5 * (lo + hi);
+          if (deckHere - deckAtM(hx, hz - mid) > 0.45) hi = mid; else lo = mid;
+        }
+        obsOut.nx = 0; obsOut.ny = 0; obsOut.nz = 1; obsOut.pen = Math.max(0.005, margin - hi); return obsOut;
+      }
+      if (deckHere - deckAtM(hx, hz + margin) > 0.45) {
+        let lo = 0, hi = margin;
+        for (let bi = 0; bi < 4; bi++) {
+          const mid = 0.5 * (lo + hi);
+          if (deckHere - deckAtM(hx, hz + mid) > 0.45) hi = mid; else lo = mid;
+        }
+        obsOut.nx = 0; obsOut.ny = 0; obsOut.nz = -1; obsOut.pen = Math.max(0.005, margin - hi); return obsOut;
+      }
+    }
     for (let mi = 0; mi < masts.length; mi++) {
       const mast = masts[mi];
       const mzM = mast.z * scaleZ;

@@ -3002,7 +3002,9 @@ async function main() {
       const walkStrafe=(keys.KeyE?1:0)-(keys.KeyQ?1:0);
       const deckSprint=Boolean(keys.ShiftLeft||keys.ShiftRight||shiftHeld);
       const deckWet=Math.min(1,(P.rain||0)*0.85+Math.max(0,(P.swellHs||0)-0.8)*0.18);
-      stepPlayerDeckPhysics(playerDeckPhys,boat,{fwd:walkFwd,str:walkStrafe,viewYaw:cam.yaw+boatViewYawOffset(),sprint:deckSprint,wetDeck:deckWet},dt);
+      if(!simPaused){
+        stepPlayerDeckPhysics(playerDeckPhys,boat,{fwd:walkFwd,str:walkStrafe,viewYaw:cam.yaw+boatViewYawOffset(),viewPitch:cam.pitch,sprint:deckSprint,wetDeck:deckWet},dt);
+      }
       stepBoatView(boat,dt);
       syncPlayerCaptain();
       boatEyePosition(eyePosition,boat);
@@ -3025,8 +3027,9 @@ async function main() {
       const walkFwd=(keys.KeyW?1:0)-(keys.KeyS?1:0);
       const walkStrafe=(keys.KeyE?1:0)-(keys.KeyQ?1:0);
       const deckSprint=Boolean(keys.ShiftLeft||keys.ShiftRight||shiftHeld);
-      if(walkFwd||walkStrafe||playerDeckPhys.speed>0.02){
-        stepPlayerDeckPhysics(playerDeckPhys,boat,{fwd:walkFwd,str:walkStrafe,viewYaw:cam.yaw-(boat.heading||0)*D2R,sprint:deckSprint},dt);
+      const deckWet=Math.min(1,(P.rain||0)*0.85+Math.max(0,(P.swellHs||0)-0.8)*0.18);
+      if(!simPaused){
+        stepPlayerDeckPhysics(playerDeckPhys,boat,{fwd:walkFwd,str:walkStrafe,viewYaw:cam.yaw-(boat.heading||0)*D2R,viewPitch:0,sprint:deckSprint,wetDeck:deckWet},dt);
       }
       if(!photoMode?.active)cam.roll=0;
       syncPlayerCaptain();
@@ -3077,6 +3080,8 @@ async function main() {
         stepBipedTorqueController(captainTorqueCtrl,{
           cmdSpeed,
           desiredHeading,
+          gazeHeading:moveMag>0.05?desiredHeading:(!ashore.thirdPerson?Math.atan2(sy,-cy):curHeading),
+          gazePitch:!ashore.thirdPerson?cam.pitch:0,
           jumpPressed:ashore.jumpQueued,
           sampleSurface:ashoreTorqueSamplers.sampleSurface,
           sampleObstacle:ashoreTorqueSamplers.sampleObstacle,
