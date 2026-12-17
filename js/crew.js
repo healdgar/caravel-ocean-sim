@@ -33,6 +33,12 @@ import { CREW_CONTINUUM_AGE_SHIFT, CREW_CONTINUUM_IDENTITY_SHIFT, CREW_CONTINUUM
 import { CREW_CONTINUUM_BODIES } from './crew-continuum.js';
 import { HUMAN_GENOME_WORDS, HUMAN_LOCUS_INDEX, expressHumanPhenotype, packHumanGenome, sampleFounderHumanGenome } from './human-genome.js';
 import { CAPTAIN_DEFAULT_EPOCH_MS, PLAYER_CAPTAIN_FACE_IDENTITY, ageFromBirthDate, applyCaptainProfileToActor, birthDateForAge } from './captain-profile.js';
+import { computeShipInertialAcceleration } from './world-physics-core.js';
+import { createBipedTorqueController, resetBipedTorqueController, stepBipedTorqueController, createDeckTorqueSamplers } from './biped-torque-controller.js';
+import { bipedPelvisHeading } from './biped-torque-policy.js';
+import { VICTORY_MASTS } from './models/victory.js';
+import { PROCEDURAL_DESIGNS } from './models/procedural.js';
+import { RIG_MASTS } from './rigging.js';
 
 // Authored, disjoint stations keep a full company clear of stairs and masts.
 // Policies choose intent. The executor alone changes position and animation.
@@ -401,6 +407,7 @@ export function stepCompany(company,boat,dt,wind) {
       gltfTRS(s.transform,s.position,s.rotation,s.scale);
     }
     s._cameraSpawnSettled=true;
+    stepDeckhandTorque(s,boat,sailorDt,company);
     stepCrewPhysicsState(s,boat,sailorDt,company);
   }
   crewTrafficAfterStep(company,boat,dt);
@@ -759,6 +766,45 @@ export function stepDeckhand(s,boat,dt,wind=0,company=null,skipCameraKeepOut=fal
   return s;
 }
 
+function stepDeckhandTorque(s,boat,dt,company){
+  if(!s||!boat)return;
+  const eligible=!s.job&&!s.seatedPose&&!s.activeCommand&&!s.overboard?.inWater&&s.role!=='Helmsman'&&s.casualtyState!=='fallen'&&s.casualtyState!=='wounded'&&!((s.knockdownTimer??0)>0)&&!((s.firePanic??0)>0.25)&&!Object.hasOwn(ROWING_DESIGNS,boat.modelId)&&dt>1e-5;
+  if(!eligible){
+    if(s.torqueCtrl){s._savedTorqueCtrl=s.torqueCtrl;s.torqueCtrl=null;}
+    return;
+  }
+  const sx=Math.max(0.25,(boat.beam||3.6)/3.6);
+  const sz=Math.max(0.5,(boat.length||12)/12);
+  const vScale=vesselVerticalScale(boat);
+  const wantHx=s.x*sx, wantHz=s.z*sz;
+  const wantDeckY=(s.navigationY??crewDeckHeight(boat,s.z,s.x))*vScale;
+  if(!s.torqueCtrl){
+    s.torqueCtrl=s._savedTorqueCtrl??createBipedTorqueController({sex:s.sex==='female'?'female':'male',x:wantHx,z:wantHz,yaw:s.yaw??0});
+    resetBipedTorqueController(s.torqueCtrl,{x:wantHx,z:wantHz,yaw:s.yaw??0,groundY:wantDeckY});
+    s._torquePrevRates=null;
+  }
+  const tc=s.torqueCtrl;
+  const tst=tc.state;
+  const dx=wantHx-tst.pos[0], dz=wantHz-tst.pos[2], dist=Math.hypot(dx,dz);
+  if(dist>2.4){
+    resetBipedTorqueController(tc,{x:wantHx,z:wantHz,yaw:s.yaw??0,groundY:wantDeckY});
+  }
+  const inertial=computeShipInertialAcceleration(boat,[tst.pos[0],tst.pos[1],tst.pos[2]],s._torquePrevRates,dt);
+  s._torquePrevRates={rollRate:inertial.rollRate,pitchRate:inertial.pitchRate,heaveVel:inertial.heaveVel};
+  const masts=boat.modelId==='victory'?VICTORY_MASTS:Object.hasOwn(PROCEDURAL_DESIGNS,boat.modelId)?(PROCEDURAL_DESIGNS[boat.modelId]?.masts??[]):RIG_MASTS;
+  const samplers=createDeckTorqueSamplers(boat,{modelDeck,modelDeckWidth,vesselHull,vesselVerticalScale,masts,wetDeck:0.15});
+  const cmdSpeed=dist>0.18?Math.min(2.0,dist*1.8):0;
+  const desiredHeading=dist>0.22?Math.atan2(dx,dz):(s.yaw??0);
+  stepBipedTorqueController(tc,{
+    cmdSpeed,
+    desiredHeading,
+    gravity:inertial.gEffHull,
+    sampleSurface:samplers.sampleSurface,
+    sampleObstacle:samplers.sampleObstacle,
+  },dt);
+  void company;
+}
+
 function stepPlayerCaptainOnDeck(s,boat,dt){
   const pc=boat.playerCaptain;
   s.time=(s.time??0)+dt;
@@ -767,10 +813,30 @@ function stepPlayerCaptainOnDeck(s,boat,dt){
   if(pc.ashore){
     s.visible=false;
     s.walk=0;
+    s.torqueCtrl=null;
     return s;
   }
   const sx=Math.max(0.25,(boat.beam||3.6)/3.6);
   const sz=Math.max(0.5,(boat.length||12)/12);
+  if(pc.torqueCtrl?.state){
+    s.torqueCtrl=pc.torqueCtrl;
+    const tst=pc.torqueCtrl.state;
+    const vScale=vesselVerticalScale(boat);
+    s.x=tst.pos[0]/sx;
+    s.z=tst.pos[2]/sz;
+    const deckY=Number.isFinite(pc.y)?pc.y:crewDeckHeight(boat,s.z,s.x);
+    s.navigationY=deckY;
+    s._cachedDeckY=deckY;
+    s.yaw=bipedPelvisHeading(tst);
+    s.walk=Math.min(1,Math.hypot(tst.comVelWorld[0],tst.comVelWorld[2])/1.4);
+    s.visible=!s.obliterated&&!pc.firstPerson;
+    s.position.set([tst.pos[0],deckY*vScale+.028,tst.pos[2]]);
+    const sy=Math.sin(s.yaw/2),cy=Math.cos(s.yaw/2);
+    s.rotation.set([0,sy,0,cy]);
+    gltfTRS(s.transform,s.position,s.rotation,s.scale);
+    return s;
+  }
+  s.torqueCtrl=null;
   const prevX=Number.isFinite(s.x)?s.x:pc.x;
   const prevZ=Number.isFinite(s.z)?s.z:pc.z;
   const dxM=(pc.x-prevX)*sx;

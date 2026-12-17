@@ -29,6 +29,15 @@ import {
   evaluateHumanMotorPolicy,
 } from './human-motor-policy.js';
 import { HUMAN_MOTOR_WEIGHTS } from './models/human-motor-weights.js';
+import {
+  createBipedTorqueController,
+  resetBipedTorqueController,
+  stepBipedTorqueController,
+  getBipedHeadEyeWorld,
+  createDeckTorqueSamplers,
+} from './biped-torque-controller.js';
+import { bipedPelvisHeading, bipedSpinalCpgQ } from './biped-torque-policy.js';
+import { BIPED_BODY, BIPED_J } from './biped-torque-sim.js';
 
 const fpClamp = (v, lo, hi) => (v < lo ? lo : (v > hi ? hi : v));
 const fpWrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -65,6 +74,11 @@ export function createPlayerDeckPhysics() {
     obs: new Float32Array(MOTOR_OBS_DIM),
     act: new Float32Array(MOTOR_ACT_DIM),
     eyeOffsetHull: [0, 0, 0],
+    torqueCtrl: createBipedTorqueController({ sex: 'male' }),
+    torquePlaced: false,
+    _torqueBlastForce: [0, 0, 0],
+    _torqueBlastTimer: 0,
+    _eyeScratch: { x: 0, y: 0, z: 0, upX: 0, upY: 1, upZ: 0, fwdX: 0, fwdY: 0, fwdZ: 1 },
   };
 }
 
@@ -83,6 +97,13 @@ export function resetPlayerDeckPhysics(st) {
   st.obs.fill(0);
   st.act.fill(0);
   st.eyeOffsetHull[0] = 0; st.eyeOffsetHull[1] = 0; st.eyeOffsetHull[2] = 0;
+  st.torquePlaced = false;
+  if (st._torqueBlastForce) { st._torqueBlastForce[0] = 0; st._torqueBlastForce[1] = 0; st._torqueBlastForce[2] = 0; }
+  st._torqueBlastTimer = 0;
+  if (st.torqueCtrl) {
+    st.torqueCtrl.passive = false;
+    resetBipedTorqueController(st.torqueCtrl, { x: 0, z: 0, yaw: Math.PI, groundY: 0 });
+  }
   return st;
 }
 
@@ -185,10 +206,113 @@ export function stepPlayerDeckPhysics(st, boat, input = {}, rawDt = 1 / 60) {
           st.blastFlinchY = Math.min(0.11, st.blastFlinchY + Math.hypot(impA[0], impA[2]) * 0.0045);
           st.blastRoll = fpClamp(st.blastRoll + impA[0] * 0.0028, -0.065, 0.065);
           st.exertion = fpClamp(st.exertion + 0.35, 0, 1.6);
+          if (st._torqueBlastForce) {
+            st._torqueBlastForce[0] = fpClamp(blast.impulse[0] * 8.0, -520, 520);
+            st._torqueBlastForce[1] = fpClamp(blast.impulse[1] * 4.0, -240, 240);
+            st._torqueBlastForce[2] = fpClamp(blast.impulse[2] * 8.0, -520, 520);
+            st._torqueBlastTimer = 0.14;
+          }
         }
       }
     }
     st.prevGunFires = fireCount;
+  }
+
+  // 2b. Full 29-DOF Floating-Base Featherstone Zero-Clip Torque Physics on the Rolling Ship Deck!
+  if (!inCrowsNest && st.torqueCtrl && dt > 1e-6) {
+    const tc = st.torqueCtrl;
+    const masts = shipMastsFor(boat);
+    const samplers = createDeckTorqueSamplers(boat, { modelDeck, modelDeckWidth, vesselHull, vesselVerticalScale, masts, wetDeck });
+    const vScale = vesselVerticalScale(boat);
+    const curDeckY = modelDeck(boat, curZ, curX) * vScale;
+    if (!st.torquePlaced || Math.hypot(tc.state.pos[0] - rx, tc.state.pos[2] - rz) > 2.5) {
+      const gE = inertial.gEffHull;
+      const gNorm0 = Math.hypot(gE[0], gE[1], gE[2]) || WORLD_GRAVITY_MPS2;
+      const ugx0 = -gE[0] / gNorm0, ugy0 = Math.max(0.25, -gE[1] / gNorm0), ugz0 = -gE[2] / gNorm0;
+      const ch0 = Math.cos(actorYaw), sh0 = Math.sin(actorYaw);
+      const initSlopeP = fpClamp(Math.atan((ugx0 / ugy0) * sh0 + (ugz0 / ugy0) * ch0), -0.36, 0.36);
+      const initSlopeR = fpClamp(Math.atan((ugx0 / ugy0) * ch0 - (ugz0 / ugy0) * sh0), -0.36, 0.36);
+      // Place both boot soles flush on the pitched/heeled oak deck while standing vertical to felt gravity!
+      bipedSpinalCpgQ(0, 0, tc.baseQ, 0, initSlopeR);
+      tc.baseQ[BIPED_J.ANKLE_L_PITCH] = fpClamp(tc.baseQ[BIPED_J.ANKLE_L_PITCH] + initSlopeP, -0.80, 0.65);
+      tc.baseQ[BIPED_J.ANKLE_R_PITCH] = fpClamp(tc.baseQ[BIPED_J.ANKLE_R_PITCH] + initSlopeP, -0.80, 0.65);
+      resetBipedTorqueController(tc, { x: rx, z: rz, yaw: actorYaw, pitch: initSlopeP, roll: 0, qInit: tc.baseQ, groundY: curDeckY });
+      st.torquePlaced = true;
+    }
+    const mag = Math.hypot(fwdRaw, strRaw);
+    const fwd = mag > 1 ? fwdRaw / mag : fwdRaw;
+    const str = mag > 1 ? strRaw / mag : strRaw;
+    const baseMaxSpeed = Math.max(2.3, Math.min(3.8, (boat.length || 20) * 0.12));
+    const speedMps = baseMaxSpeed * (sprint ? 1.45 : 1.0);
+    const wantVx = (fwd * sy + str * cy) * speedMps;
+    const wantVz = (-fwd * cy + str * sy) * speedMps;
+    const wantSpd = Math.hypot(wantVx, wantVz);
+    const desiredHeading = wantSpd > 0.08 ? Math.atan2(wantVx, wantVz) : actorYaw;
+    let extForce = null;
+    if ((st._torqueBlastTimer ?? 0) > 0) {
+      st._torqueBlastTimer = Math.max(0, st._torqueBlastTimer - dt);
+      extForce = st._torqueBlastForce;
+    }
+    stepBipedTorqueController(tc, {
+      cmdSpeed: wantSpd,
+      desiredHeading,
+      gravity: inertial.gEffHull,
+      sampleSurface: samplers.sampleSurface,
+      sampleObstacle: samplers.sampleObstacle,
+      externalForcePelvis: extForce,
+    }, dt);
+
+    const tst = tc.state;
+    // Sync hull deckWalk directly from real Featherstone floating-base pelvis position!
+    curX = tst.pos[0] / scaleX;
+    curZ = tst.pos[2] / scaleZ;
+    const [zMin, zMax] = vesselHull(boat).bounds;
+    curZ = fpClamp(curZ, zMin + 0.52, zMax - 0.36);
+    const maxHalfX = Math.max(0.18, modelDeckWidth(boat, curZ) - 0.14);
+    curX = fpClamp(curX, -maxHalfX, maxHalfX);
+    walkX = boat.deckWalkX = curX - baseX;
+    walkZ = boat.deckWalkZ = curZ - baseZ;
+    const targetY = (modelDeck(boat, curZ, curX) - modelDeck(boat, helmZ, helmX)) * vScale;
+    boat.deckWalkY = targetY;
+
+    st.vx = tst.comVelWorld[0];
+    st.vz = tst.comVelWorld[2];
+    st.speed = Math.hypot(st.vx, st.vz);
+    st.walkWeight = fpClamp(st.speed / 0.85, 0, 1);
+    st.stridePhase = tst.gaitPhase;
+
+    // Extract real 3D skull eye displacement relative to standing nominal eye (rx, curDeckY + 1.66, rz)
+    const eyeW = getBipedHeadEyeWorld(tc, st._eyeScratch);
+    const nominalDeckY = modelDeck(boat, curZ, curX) * vScale;
+    const nominalEyeY = nominalDeckY + 1.66;
+    const rawOffX = eyeW.x - curX * scaleX;
+    const rawOffY = eyeW.y - nominalEyeY;
+    const rawOffZ = eyeW.z - curZ * scaleZ;
+    const fell = tst.fallen || tc.passive;
+    st.eyeOffsetHull[0] = fpClamp(rawOffX, -0.45, 0.45);
+    st.eyeOffsetHull[1] = fpClamp(rawOffY, fell ? -1.48 : -0.35, 0.25);
+    st.eyeOffsetHull[2] = fpClamp(rawOffZ, -0.45, 0.45);
+
+    const uBalActor = hullVecToActorLocal(inertial.uBalanceHull, actorYaw);
+    st.comX = fpClamp(tst.comWorld[0] - curX * scaleX, -0.25, 0.25);
+    st.comZ = fpClamp(tst.comWorld[2] - curZ * scaleZ, -0.25, 0.25);
+    st.comDropY = Math.max(0, tc.model.standPelvisY - (tst.pos[1] - nominalDeckY));
+    st.trunkRoll = fpClamp(Math.asin(fpClamp(-tst.R_w[BIPED_BODY.THORAX * 9 + 1], -1, 1)), -0.6, 0.6);
+    st.trunkPitch = fpClamp(Math.asin(fpClamp(tst.R_w[BIPED_BODY.THORAX * 9 + 7], -1, 1)), -0.6, 0.6);
+    st.exertion = fpClamp(0.14 + st.speed * 0.18 + Math.hypot(uBalActor[0], uBalActor[2]) * 0.65, 0.12, 1.5);
+    st.blastFlinchY *= Math.exp(-dt * 7.5);
+    st.blastRoll *= Math.exp(-dt * 8.5);
+
+    // Physical vestibulo-ocular horizon roll driven by ship roll + Featherstone skull trim
+    const horizonLevelRoll = computeDeckHorizonLevelRoll(boat, viewYaw);
+    const skullRightUp = Math.cos(viewYaw) * eyeW.upX + Math.sin(viewYaw) * eyeW.upZ;
+    const skullRoll = fpClamp(-Math.atan2(skullRightUp, Math.max(0.25, eyeW.upY)), -0.65, 0.65);
+    const headTrim = fpClamp((skullRoll - horizonLevelRoll) * 0.14, -0.05, 0.05);
+    const targetRoll = fell
+      ? fpClamp(skullRoll, -0.85, 0.85)
+      : fpClamp(horizonLevelRoll * PLAYER_FP_VESTIBULO_GAIN + headTrim + st.blastRoll, -PLAYER_FP_MAX_DECK_ROLL_RAD, PLAYER_FP_MAX_DECK_ROLL_RAD);
+    st.camRollRad += (targetRoll - st.camRollRad) * (1 - Math.exp(-dt * 12));
+    return st;
   }
 
   // 3. Policy-driven deck locomotion: player issues desired velocity; hull gravity & deck friction solve real momentum.
@@ -401,10 +525,30 @@ export function createAshoreFirstPersonState() {
  * trained 206-bone neural motor policy (`evaluateHumanMotorPolicy`) directly over `ashore.loco`
  * (weighted gait, uphill/downhill terrain slope, cornering bank, and ballistic landing squash).
  */
-export function stepAshoreFirstPersonCamera(fp, loco, captainPhys, camYaw, rawDt = 1 / 60) {
+export function stepAshoreFirstPersonCamera(fp, loco, captainPhys, camYaw, rawDt = 1 / 60, captainTorqueCtrl = null) {
   if (!fp) return fp;
   const dt = fpClamp(Number.isFinite(rawDt) ? rawDt : 1 / 60, 0, 0.06);
   const cy = Math.cos(camYaw || 0), sy = Math.sin(camYaw || 0);
+
+  // When the 29-DOF Floating-Base Featherstone Torque Humanoid is live ashore, derive the 1st-person
+  // eye position and subtle vestibulo-ocular horizon roll directly from the real physical skull!
+  if (captainTorqueCtrl?.state) {
+    fp._eyeScratch ??= { x: 0, y: 0, z: 0, upX: 0, upY: 1, upZ: 0, fwdX: 0, fwdY: 0, fwdZ: 1 };
+    const eyeW = getBipedHeadEyeWorld(captainTorqueCtrl, fp._eyeScratch);
+    const st = captainTorqueCtrl.state;
+    const gy = captainTorqueCtrl.lastGroundY ?? (loco?.y ?? 0);
+    const fell = st.fallen || captainTorqueCtrl.passive;
+    fp.eyeOffsetWorld[0] = fpClamp(eyeW.x - st.pos[0], -0.65, 0.65);
+    fp.eyeOffsetWorld[1] = fpClamp(eyeW.y - (gy + 1.65), fell ? -1.48 : -0.45, 0.55);
+    fp.eyeOffsetWorld[2] = fpClamp(eyeW.z - st.pos[2], -0.65, 0.65);
+    const skullRightUp = cy * eyeW.upX + sy * eyeW.upZ;
+    const skullRoll = Math.atan2(skullRightUp, Math.max(0.20, eyeW.upY));
+    const targetRoll = fell
+      ? fpClamp(skullRoll * 0.75, -0.85, 0.85)
+      : fpClamp(skullRoll * 0.28, -PLAYER_FP_MAX_ASHORE_ROLL_RAD, PLAYER_FP_MAX_ASHORE_ROLL_RAD);
+    fp.camRollRad += (targetRoll - fp.camRollRad) * (1 - Math.exp(-dt * 12));
+    return fp;
+  }
 
   const speed = loco?.speed ?? 0;
   const slopePitch = loco?.slopePitch ?? 0;

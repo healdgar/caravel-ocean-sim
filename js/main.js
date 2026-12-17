@@ -161,6 +161,8 @@ import { buildNpcLiveTools, classifyNpcVoiceAuthority, createGeminiLiveControlle
 import { createLiveChatDock } from './live-chat-dock.js';
 import { createAshoreLocomotion, resetAshoreLocomotion, stepAshoreLocomotion } from './ashore-locomotion.js';
 import { createPlayerDeckPhysics, resetPlayerDeckPhysics, stepPlayerDeckPhysics, createAshoreFirstPersonState, stepAshoreFirstPersonCamera } from './player-first-person-physics.js';
+import { createBipedTorqueController, resetBipedTorqueController, stepBipedTorqueController, createAshoreTorqueSamplers } from './biped-torque-controller.js';
+import { bipedPelvisHeading } from './biped-torque-policy.js';
 import { createMateFigure, mateDoing, stepMateFigure, firstMateBonuses, formatFirstMateBonuses, syncMateFigureAppearance } from './first-mate.js';
 import { portFolkCulture } from './indigenous-dress.js';
 import { mateAbout, mateCandidateAccount, mateCandidateLine, mateCounsel, mateReply, mateTopics } from './mate-counsel.js';
@@ -1772,6 +1774,10 @@ async function main() {
   const playerDeckPhys=createPlayerDeckPhysics();
   const playerDeckEyeWorld=[0,0,0];
   const ashoreFP=createAshoreFirstPersonState();
+  const captainTorqueCtrl=createBipedTorqueController({sex:'male'});
+  const captainTorquePush=[0,0,0];
+  let captainTorquePushTimer=0;
+  let ashoreTorqueSamplers=null;
   function zoomAshoreCamera(opts){
     if(!ashore.on||spyglassActive)return false;
     const next=stepAshoreCameraZoom({thirdPerson:ashore.thirdPerson,distance:ashore.camDistTarget},opts);
@@ -1811,7 +1817,7 @@ async function main() {
     const gy=Number.isFinite(ashore.y)?ashore.y:terrain.groundSample(ashore.x,ashore.z);
     if(!spyglassActive)cam.fovY=BASE_FOV_Y+(loco?.camFovAdd??0);
     if(!ashore.thirdPerson){
-      stepAshoreFirstPersonCamera(ashoreFP,loco,mateAshore?.captainFigure?.phys,cam.yaw,snap?0.016:dt);
+      stepAshoreFirstPersonCamera(ashoreFP,loco,mateAshore?.captainFigure?.phys,cam.yaw,snap?0.016:dt,captainTorqueCtrl);
       cam.x=ashore.x+ashoreFP.eyeOffsetWorld[0];
       cam.z=ashore.z+ashoreFP.eyeOffsetWorld[2];
       const targetY=gy+ASHORE_EYE_M+ashoreFP.eyeOffsetWorld[1];
@@ -2953,6 +2959,7 @@ async function main() {
       viewYaw: captainPreview.active ? captainPreview.lockedViewYaw : localViewYaw,
       ashore: Boolean(ashore.on),
       firstPerson: Boolean(boat.enabled) && !captainPreview.active,
+      torqueCtrl: cn ? null : playerDeckPhys.torqueCtrl,
     };
   }
   function updateCamera(dt) {
@@ -2966,17 +2973,20 @@ async function main() {
       if (ashore.on && terrain) {
         if (keys.KeyW || keys.KeyS || keys.KeyA || keys.KeyD) {
           captainCustomizer?.close?.();
-        } else {
-          const lm = stepAshoreLocomotion(ashore.loco, dt, {
-            fwd: 0, str: 0, sprint: false, stroll: false, jumpPressed: false, jumpHeld: false,
-            camYaw: cam.yaw, camPitch: cam.pitch, firstPerson: false,
-          }, {
-            ground: ashoreGround,
-            open: ashoreOpen,
-            walkClipDuration: mateAshore?.captainFigure?.walkClipDuration,
-          });
-          ashore.x = ashore.loco.x; ashore.y = ashore.loco.y; ashore.z = ashore.loco.z;
-          ashore.landMotion = lm;
+        } else if (!simPaused) {
+          if (!ashoreTorqueSamplers) ashoreTorqueSamplers = createAshoreTorqueSamplers(ashoreGround, ashoreOpen);
+          stepBipedTorqueController(captainTorqueCtrl, {
+            cmdSpeed: 0,
+            desiredHeading: bipedPelvisHeading(captainTorqueCtrl.state),
+            sampleSurface: ashoreTorqueSamplers.sampleSurface,
+            sampleObstacle: ashoreTorqueSamplers.sampleObstacle,
+          }, dt);
+          const tst = captainTorqueCtrl.state;
+          ashore.x = tst.pos[0]; ashore.z = tst.pos[2]; ashore.y = ashoreGround(ashore.x, ashore.z);
+          ashore.loco.x = ashore.x; ashore.loco.y = ashore.y; ashore.loco.z = ashore.z;
+          ashore.loco.yaw = bipedPelvisHeading(tst); ashore.loco.speed = Math.hypot(tst.comVelWorld[0], tst.comVelWorld[2]);
+          ashore.loco.grounded = tst.footContactL || tst.footContactR;
+          ashore.landMotion = null;
           placeCaptainPreviewCamera?.(false);
           syncPlayerCaptain();
           return;
@@ -3047,29 +3057,50 @@ async function main() {
     const str = Math.max(-1, Math.min(1, ((keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0)) + (mob ? mob.strafe : 0)));
     const fast = Boolean(keys.ShiftLeft || keys.ShiftRight || shiftHeld || mob?.boost);
     if(ashore.on&&terrain){
-      // Physical GTA-grade on-foot locomotion: weighted acceleration, sprint, stroll, ballistic jump,
-      // coyote time, multi-angle wall sliding, landing squash, and dynamic 3rd/1st-person camera feedback.
-      const lm=stepAshoreLocomotion(ashore.loco,dt,{
-        fwd,
-        str,
-        sprint:fast,
-        stroll:Boolean(keys.AltLeft||keys.AltRight),
-        jumpPressed:ashore.jumpQueued,
-        jumpHeld:Boolean(keys.Space||(mob?.up??0)>0.35),
-        camYaw:cam.yaw,
-        camPitch:cam.pitch,
-        firstPerson:!ashore.thirdPerson,
-      },{
-        ground:ashoreGround,
-        open:ashoreOpen,
-        walkClipDuration:mateAshore?.captainFigure?.walkClipDuration,
-      });
+      // Full 29-DOF Floating-Base Featherstone Zero-Clip Torque-Driven Locomotion ashore!
+      // Zero baked walk/run clips: player WASD/Shift/Space issues high-level speed & heading intent;
+      // biological PD joint torques + foot-sole Coulomb friction push the 206-bone skeleton forward!
+      if(!ashoreTorqueSamplers)ashoreTorqueSamplers=createAshoreTorqueSamplers(ashoreGround,ashoreOpen);
+      const stroll=Boolean(keys.AltLeft||keys.AltRight);
+      const moveX=fwd*sy+str*cy, moveZ=-fwd*cy+str*sy;
+      const moveMag=Math.hypot(moveX,moveZ);
+      const maxSpd=fast?3.85:(stroll?1.15:1.80);
+      const cmdSpeed=moveMag>0.05?Math.min(1,moveMag)*maxSpd:0;
+      const curHeading=bipedPelvisHeading(captainTorqueCtrl.state);
+      const desiredHeading=moveMag>0.05?Math.atan2(moveX,moveZ):(!ashore.thirdPerson?Math.atan2(sy,-cy):curHeading);
+      let extPush=null;
+      if (!simPaused) {
+        if(captainTorquePushTimer>0){
+          captainTorquePushTimer=Math.max(0,captainTorquePushTimer-dt);
+          extPush=captainTorquePush;
+        }
+        stepBipedTorqueController(captainTorqueCtrl,{
+          cmdSpeed,
+          desiredHeading,
+          jumpPressed:ashore.jumpQueued,
+          sampleSurface:ashoreTorqueSamplers.sampleSurface,
+          sampleObstacle:ashoreTorqueSamplers.sampleObstacle,
+          externalForcePelvis:extPush,
+        },dt);
+      }
       ashore.jumpQueued=false;
-      ashore.x=ashore.loco.x;
-      ashore.y=ashore.loco.y;
-      ashore.z=ashore.loco.z;
-      ashore.landMotion=lm;
-      if(ashore.loco.speed>0.45&&playerEmotes?.isActive?.())playerEmotes.cancel();
+      const tst=captainTorqueCtrl.state;
+      ashore.x=tst.pos[0];
+      ashore.z=tst.pos[2];
+      const gyA=ashoreGround(ashore.x,ashore.z);
+      ashore.y=Number.isFinite(gyA)?gyA:0;
+      const spdA=Math.hypot(tst.comVelWorld[0],tst.comVelWorld[2]);
+      ashore.loco.x=ashore.x; ashore.loco.y=ashore.y; ashore.loco.z=ashore.z;
+      ashore.loco.vx=tst.comVelWorld[0]; ashore.loco.vy=tst.comVelWorld[1]; ashore.loco.vz=tst.comVelWorld[2];
+      ashore.loco.speed=spdA;
+      ashore.loco.yaw=bipedPelvisHeading(tst);
+      ashore.loco.grounded=tst.footContactL||tst.footContactR;
+      ashore.loco.walkWeight=Math.min(1,spdA/1.3);
+      ashore.loco.runBlend=Math.max(0,Math.min(1,(spdA-2.2)/1.4));
+      ashore.loco.slopePitch=captainTorqueCtrl.lastSlopePitch;
+      ashore.loco.slopeRoll=captainTorqueCtrl.lastSlopeRoll;
+      ashore.landMotion=null;
+      if(spdA>0.45&&playerEmotes?.isActive?.())playerEmotes.cancel();
       placeAshoreCamera(dt,false);
       syncPlayerCaptain();
       return;
@@ -5854,7 +5885,10 @@ async function main() {
       ashore.jumpQueued=false;
       cam.yaw=Math.atan2(landing.towards.x-ashore.x,-(landing.towards.z-ashore.z));
       cam.pitch=ashore.thirdPerson?-0.14:0;
-      resetAshoreLocomotion(ashore.loco,landing.x,landY,landing.z,Math.atan2(Math.sin(cam.yaw),-Math.cos(cam.yaw)));
+      const capInitYaw=Math.atan2(Math.sin(cam.yaw),-Math.cos(cam.yaw));
+      resetAshoreLocomotion(ashore.loco,landing.x,landY,landing.z,capInitYaw);
+      captainTorqueCtrl.passive=false;
+      resetBipedTorqueController(captainTorqueCtrl,{x:landing.x,z:landing.z,yaw:capInitYaw,groundY:landY});
       ashore.landMotion=null;
       ashore.on=true;
       placeAshoreCamera(0,true);
@@ -5882,6 +5916,12 @@ async function main() {
       get eye(){return {x:cam.x,y:cam.y,z:cam.z,yaw:cam.yaw,pitch:cam.pitch,roll:cam.roll||0};},
       get locomotion(){const l=ashore.loco,lm=ashore.landMotion;return {speed:l.speed,vy:l.vy,grounded:l.grounded,runBlend:l.runBlend,walkWeight:l.walkWeight,airborne:lm?.airborne??0,landSquash:l.landSquash,leanForward:l.leanForward,bankRoll:l.bankRoll,slopePitch:l.slopePitch,slopeRoll:l.slopeRoll};},
       get deckPhysics(){return {vx:playerDeckPhys.vx,vz:playerDeckPhys.vz,speed:playerDeckPhys.speed,camRollRad:playerDeckPhys.camRollRad,eyeOffsetHull:[...playerDeckPhys.eyeOffsetHull],comX:playerDeckPhys.comX,comZ:playerDeckPhys.comZ,comDropY:playerDeckPhys.comDropY,trunkRoll:playerDeckPhys.trunkRoll,trunkPitch:playerDeckPhys.trunkPitch,pelvisShiftY:playerDeckPhys.act[1],neckRoll:playerDeckPhys.act[16],gEffHull:playerDeckPhys.lastInertial?[...playerDeckPhys.lastInertial.gEffHull]:null};},
+      get torque(){const c=ashore.on?captainTorqueCtrl:playerDeckPhys.torqueCtrl;const s=c.state;return {mode:ashore.on?'ashore':'deck',passive:Boolean(c.passive),fallen:Boolean(s.fallen),pelvisY:s.pos[1],groundY:c.lastGroundY,clearance:s.pos[1]-c.lastGroundY,headHeight:s.headHeight,speed:Math.hypot(s.comVelWorld[0],s.comVelWorld[2]),vx:s.comVelWorld[0],vy:s.comVelWorld[1],vz:s.comVelWorld[2],yaw:bipedPelvisHeading(s),upY:s.R_w[4],footContactL:s.footContactL,footContactR:s.footContactR,footForceL:s.footForceL,footForceR:s.footForceR,cmdSpeed:c.cmdSpeed,energyUsedJ:s.energyUsedJ};},
+      setTorquePassive:(on)=>{const p=Boolean(on);captainTorqueCtrl.passive=p;if(playerDeckPhys.torqueCtrl)playerDeckPhys.torqueCtrl.passive=p;return p;},
+      setHandPreset:(left=null,right=null)=>{captainTorqueCtrl.handPresetL=left;captainTorqueCtrl.handPresetR=right;if(playerDeckPhys.torqueCtrl){playerDeckPhys.torqueCtrl.handPresetL=left;playerDeckPhys.torqueCtrl.handPresetR=right;}return [left,right];},
+      setPayload:(opts={})=>{if(captainTorqueCtrl?.state){captainTorqueCtrl.state.payloadMassL=Math.max(0,Math.min(45,Number(opts.leftKg)||0));captainTorqueCtrl.state.payloadMassR=Math.max(0,Math.min(45,Number(opts.rightKg)||0));captainTorqueCtrl.state.payloadMassThorax=Math.max(0,Math.min(60,Number(opts.thoraxKg)||0));}return opts;},
+      pushCaptain:(fx=0,fy=0,fz=0,durationS=0.22)=>{if(ashore.on){captainTorquePush[0]=fx;captainTorquePush[1]=fy;captainTorquePush[2]=fz;captainTorquePushTimer=Math.max(0.02,durationS);}else if(playerDeckPhys._torqueBlastForce){playerDeckPhys._torqueBlastForce[0]=fx;playerDeckPhys._torqueBlastForce[1]=fy;playerDeckPhys._torqueBlastForce[2]=fz;playerDeckPhys._torqueBlastTimer=Math.max(0.02,durationS);}return true;},
+      resetTorque:()=>{captainTorqueCtrl.passive=false;if(ashore.on){const gy=ashoreGround(ashore.x,ashore.z);resetBipedTorqueController(captainTorqueCtrl,{x:ashore.x,z:ashore.z,yaw:bipedPelvisHeading(captainTorqueCtrl.state),groundY:Number.isFinite(gy)?gy:0});}else{resetPlayerDeckPhysics(playerDeckPhys);}return true;},
       open:(x,z,footY=NaN)=>ashoreOpen(x,z,footY),
       ground:(x,z,footY=NaN)=>ashoreGround(x,z,footY),
       jump:()=>{if(ashore.on)ashore.jumpQueued=true;},
@@ -10497,7 +10537,7 @@ async function main() {
       if(captainProfile)syncMateFigureAppearance(mateAshore,captainProfile,gameDateMs());
       mateSoldiers.setPort(mateAshore.port);
     }
-    if(stepMateFigure(mateAshore,dt,{ashore:on,captain:on?{x:ashore.x,y:ashore.y,z:ashore.z,yaw:ashore.loco.yaw,viewYaw:cam.yaw,landMotion:ashore.landMotion}:null,ground:ashoreGround,open:ashoreOpen,firstPerson:!ashore.thirdPerson}))mateSoldiers.setPort(mateAshore.port);
+    if(stepMateFigure(mateAshore,dt,{ashore:on,captain:on?{x:ashore.x,y:ashore.y,z:ashore.z,yaw:ashore.loco.yaw,viewYaw:cam.yaw,landMotion:ashore.landMotion}:null,ground:ashoreGround,open:ashoreOpen,firstPerson:!ashore.thirdPerson,captainTorqueCtrl:on?captainTorqueCtrl:null}))mateSoldiers.setPort(mateAshore.port);
     mateSoldiers.update(mateAshore.port,dt,P.windSpeed,cam,false,gameDateMs());
   }
   window.oceanStoryteller={

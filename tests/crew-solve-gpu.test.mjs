@@ -88,7 +88,7 @@ test('the pose pass puts every joint where the JavaScript skeleton has it, for c
         }
         const helm = clone(company.crew.find((s) => s.role === 'Helmsman'));
         add(id + ' helm', helm, boat, { each: (f) => { boat.rudder = [-30, 0, 30, 12][f % 4]; } });
-        const set = (label, n, change, options) => { const s = clone(someone(n)); s.job = null; s.seatedPose = null; change(s); add(id + ' ' + label, s, boat, options); return s; };
+        const set = (label, n, change, options) => { const s = clone(someone(n)); s.job = null; s.seatedPose = null; s.torqueCtrl = null; change(s); add(id + ' ' + label, s, boat, options); return s; };
         set('wounded', 11, (s) => { s.casualtyState = 'wounded'; });
         set('afire', 12, (s) => { s.firePanic = 0.8; });
         set('braced', 13, (s) => { s.brace = 0.8; });
@@ -216,7 +216,7 @@ test('the pose pass puts every joint where the JavaScript skeleton has it, for c
     assert.deepEqual(result.broken, [], 'every joint the pass writes is a number');
     assert.ok(result.people > 100 && result.rows === result.people * 5, 'three companies and every kind of work, over five frames: ' + result.people);
     assert.ok(result.longest <= 24, 'a sailor\'s list of steps stays short: ' + result.longest);
-    for (const kind of ['stance:idle', 'locomotion:walk', 'stance:brace', 'station:helm', 'seated:rowing', 'gunnery:loader', 'gunnery:tackle', 'climb:rig', 'climb:lookout', 'lookout:crows-nest', 'job:haul', 'job:hatch', 'job:mooring', 'job:boarding', 'panic:fire', 'wounded:limp', 'ragdoll:fallen', 'ragdoll:knockdown', 'overboard:swim']) {
+    for (const kind of ['stance:idle', 'locomotion:walk', 'stance:brace', 'station:helm', 'seated:rowing', 'gunnery:loader', 'gunnery:tackle', 'climb:rig', 'climb:lookout', 'lookout:crows-nest', 'job:haul', 'job:hatch', 'job:mooring', 'job:boarding', 'panic:fire', 'wounded:limp', 'ragdoll:fallen', 'ragdoll:knockdown', 'overboard:swim', 'torque:loco']) {
       assert.ok(result.kinds.includes(kind), 'the cast includes ' + kind + ': ' + result.kinds);
     }
     // Single precision on the GPU against double in JavaScript, through a chain of reaches: a millimetre or two.

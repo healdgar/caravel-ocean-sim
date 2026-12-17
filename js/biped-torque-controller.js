@@ -1,0 +1,522 @@
+// Copyright (c) 2026 Six Cailloux, LLC. MIT License; see LICENSE.
+// Live Runtime Controller for Waterworld's 91-DOF Cinematic Zero-Clip Torque-Driven Humanoid
+// (47-DOF Floating-Base Featherstone ABA Body + 44-DOF Modular Dexterous Hand/Finger Tendon Engine).
+// Connects high-level locomotion/grasp/payload intent + real Waterworld surfaces, obstacles, and
+// ship non-inertial gravity to:
+//   1. Exact 200 Hz 47-DOF Featherstone ABA body dynamics (js/biped-torque-sim.js)
+//   2. Exact 200 Hz 44-DOF anatomical hand/finger tendon dynamics (js/hand-torque-sim.js)
+//   3. Trained 50 Hz 108->41 bilaterally-symmetric neural policy (js/biped-torque-policy.js)
+//   4. Compact 11-Op GPU pose emission (CREW_SOLVE_OP.torquePose, 87 floats) + physical 3-DOF skull eye pose.
+
+import {
+  BIPED_NUM_JOINTS,
+  BIPED_J,
+  BIPED_BODY,
+  BIPED_JOINT_SPECS,
+  BIPED_SUBSTEP_DT,
+  BIPED_CONTROL_DT,
+  buildBipedTorqueModel,
+  createBipedTorqueState,
+  resetBipedTorqueState,
+  stepBipedTorqueSubstep,
+  updateBipedKinematics,
+  setBipedPayload,
+} from './biped-torque-sim.js';
+import {
+  createHandsTorqueState,
+  resetHandsTorqueState,
+  stepHandsTorque,
+  packHandSummary,
+} from './hand-torque-sim.js';
+import {
+  BIPED_OBS_DIM,
+  BIPED_ACT_DIM,
+  BIPED_ACT_SCALE,
+  bipedPelvisHeading,
+  bipedGaitFrequencyHz,
+  bipedSpinalCpgQ,
+  packBipedObservations,
+  evaluateBipedTorquePolicy,
+} from './biped-torque-policy.js';
+import { HUMAN_BIPED_TORQUE_WEIGHTS } from './models/human-biped-torque-weights.js';
+import { WORLD_GRAVITY_MPS2, COBBLE_FRICTION, DECK_FRICTION_DRY, DECK_FRICTION_WET } from './world-physics-core.js';
+
+export const BIPED_TORQUE_PAYLOAD_FLOATS = 87; // 1 opcode + 87 floats = 88 floats = 11 Op entries!
+
+const ctrlClamp = (v, lo, hi) => (v < lo ? lo : (v > hi ? hi : v));
+const ctrlWrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+
+function mat3ToQuat(R, off, out, oOff = 0) {
+  const r0 = R[off + 0], r1 = R[off + 1], r2 = R[off + 2];
+  const r3 = R[off + 3], r4 = R[off + 4], r5 = R[off + 5];
+  const r6 = R[off + 6], r7 = R[off + 7], r8 = R[off + 8];
+  const tr = r0 + r4 + r8;
+  let qx, qy, qz, qw;
+  if (tr > 0) {
+    const s = Math.sqrt(tr + 1) * 2;
+    qx = (r7 - r5) / s; qy = (r2 - r6) / s; qz = (r3 - r1) / s; qw = 0.25 * s;
+  } else if (r0 > r4 && r0 > r8) {
+    const s = Math.sqrt(1 + r0 - r4 - r8) * 2;
+    qx = 0.25 * s; qy = (r1 + r3) / s; qz = (r2 + r6) / s; qw = (r7 - r5) / s;
+  } else if (r4 > r8) {
+    const s = Math.sqrt(1 + r4 - r0 - r8) * 2;
+    qx = (r1 + r3) / s; qy = 0.25 * s; qz = (r5 + r7) / s; qw = (r2 - r6) / s;
+  } else {
+    const s = Math.sqrt(1 + r8 - r0 - r4) * 2;
+    qx = (r2 + r6) / s; qy = (r5 + r7) / s; qz = 0.25 * s; qw = (r3 - r1) / s;
+  }
+  const n = Math.hypot(qx, qy, qz, qw) || 1;
+  out[oOff + 0] = qx / n; out[oOff + 1] = qy / n; out[oOff + 2] = qz / n; out[oOff + 3] = qw / n;
+}
+
+function qMul(a, b, out, oOff = 0) {
+  const ax = a[0], ay = a[1], az = a[2], aw = a[3];
+  const bx = b[0], by = b[1], bz = b[2], bw = b[3];
+  out[oOff + 0] = aw * bx + ax * bw + ay * bz - az * by;
+  out[oOff + 1] = aw * by - ax * bz + ay * bw + az * bx;
+  out[oOff + 2] = aw * bz + ax * by - ay * bx + az * bw;
+  out[oOff + 3] = aw * bw - ax * bx - ay * by - az * bz;
+}
+
+export function createBipedTorqueController({ sex = 'male', x = 0, y = null, z = 0, yaw = 0, weights = null } = {}) {
+  const model = buildBipedTorqueModel({ sex });
+  const state = createBipedTorqueState(model, { x, y, z, yaw });
+  const hands = createHandsTorqueState();
+  const targetQ = new Float32Array(BIPED_ACT_DIM);
+  for (let j = 0; j < BIPED_NUM_JOINTS; j++) targetQ[j] = BIPED_JOINT_SPECS[j].def;
+  return {
+    model,
+    state,
+    hands,
+    weights: weights ?? HUMAN_BIPED_TORQUE_WEIGHTS,
+    obs: new Float32Array(BIPED_OBS_DIM),
+    rawAct: new Float32Array(BIPED_ACT_DIM),
+    filtAct: new Float32Array(BIPED_ACT_DIM),
+    baseQ: new Float32Array(BIPED_ACT_DIM),
+    targetQ,
+    accumDt: 0,
+    policyAccumDt: BIPED_CONTROL_DT,
+    passive: false,
+    jumpTimer: 0,
+    recoverTimer: 0,
+    cmdSpeed: 0,
+    effCmdSpeed: 0,
+    cmdYawRate: 0,
+    lastGroundY: y != null ? y - model.standPelvisY : 0,
+    lastSlopePitch: 0,
+    lastSlopeRoll: 0,
+    handPresetL: null,
+    handPresetR: null,
+    // Pre-allocated scratch for 11-Op GPU pose emission (88 floats including opcode at [0])
+    opPayload: new Float32Array(BIPED_TORQUE_PAYLOAD_FLOATS),
+    _qInvY: new Float32Array(4),
+    _qFootL: new Float32Array(4),
+    _qFootR: new Float32Array(4),
+    _qHead: new Float32Array(4),
+  };
+}
+
+export function resetBipedTorqueController(ctrl, opts = {}) {
+  if (!ctrl) return ctrl;
+  resetBipedTorqueState(ctrl.state, opts);
+  resetHandsTorqueState(ctrl.hands);
+  ctrl.filtAct.fill(0);
+  ctrl.rawAct.fill(0);
+  for (let j = 0; j < BIPED_NUM_JOINTS; j++) ctrl.targetQ[j] = BIPED_JOINT_SPECS[j].def;
+  ctrl.accumDt = 0;
+  ctrl.policyAccumDt = BIPED_CONTROL_DT;
+  ctrl.jumpTimer = 0;
+  ctrl.recoverTimer = 0;
+  ctrl.cmdSpeed = 0;
+  ctrl.effCmdSpeed = 0;
+  ctrl.cmdYawRate = 0;
+  ctrl.lastGroundY = opts.groundY ?? 0;
+  return ctrl;
+}
+
+/**
+ * Step the live 91-DOF zero-clip torque-driven humanoid controller (47-DOF body + 44-DOF hands) by `dt` seconds.
+ * Pure Featherstone contact physics: setting `passive: true` zeroes all muscle torques and lets gravity
+ * collapse the skeleton directly onto the ground/deck.
+ */
+export function stepBipedTorqueController(ctrl, input = {}, rawDt = 1 / 60) {
+  if (!ctrl) return ctrl;
+  const dt = ctrlClamp(Number.isFinite(rawDt) ? rawDt : 1 / 60, 0, 0.05);
+  const st = ctrl.state;
+  const sampleSurface = input.sampleSurface ?? null;
+  const sampleObstacle = input.sampleObstacle ?? null;
+  const gravity = input.gravity ?? [0, -WORLD_GRAVITY_MPS2, 0];
+  const passive = input.passive != null ? Boolean(input.passive) : ctrl.passive;
+  ctrl.passive = passive;
+
+  if (input.payload) setBipedPayload(st, input.payload);
+
+  const surf = sampleSurface ? sampleSurface(st.pos[0], st.pos[2]) : { y: 0, nx: 0, ny: 1, nz: 0, mu: COBBLE_FRICTION };
+  const groundY = Number.isFinite(surf?.y) ? surf.y : 0;
+  ctrl.lastGroundY = groundY;
+  const heading = bipedPelvisHeading(st);
+  const ch = Math.cos(heading), sh = Math.sin(heading);
+  const ny = Math.max(0.25, surf?.ny ?? 1);
+  const gNorm = Math.hypot(gravity[0], gravity[1], gravity[2]) || WORLD_GRAVITY_MPS2;
+  const ugx = -gravity[0] / gNorm, ugy = Math.max(0.25, -gravity[1] / gNorm), ugz = -gravity[2] / gNorm;
+  const gradX = -(surf?.nx ?? 0) / ny + ugx / ugy;
+  const gradZ = -(surf?.nz ?? 0) / ny + ugz / ugy;
+  const slopePitch = ctrlClamp(Math.atan(gradX * sh + gradZ * ch), -0.45, 0.45);
+  const slopeRoll = ctrlClamp(Math.atan(gradX * ch - gradZ * sh), -0.38, 0.38);
+  ctrl.lastSlopePitch = slopePitch;
+  ctrl.lastSlopeRoll = slopeRoll;
+
+  const cmdSpeed = ctrlClamp(Number(input.cmdSpeed) || 0, 0, 4.8);
+  let cmdYawRate = Number.isFinite(input.cmdYawRate) ? input.cmdYawRate : 0;
+  if (Number.isFinite(input.desiredHeading)) {
+    const errYaw = ctrlWrap(input.desiredHeading - heading);
+    cmdYawRate = ctrlClamp(errYaw * 3.4, -1.7, 1.7);
+  }
+  ctrl.cmdSpeed = cmdSpeed;
+  ctrl.cmdYawRate = cmdYawRate;
+
+  if (input.jumpPressed && !passive && !st.fallen && (st.footContactL || st.footContactR) && ctrl.jumpTimer <= 0) {
+    ctrl.jumpTimer = 0.16;
+  }
+
+  if (st.fallen && !passive) {
+    ctrl.recoverTimer += dt;
+    if (ctrl.recoverTimer > 2.2 && (cmdSpeed > 0.2 || input.jumpPressed)) {
+      resetBipedTorqueController(ctrl, {
+        x: st.pos[0], z: st.pos[2], yaw: heading, groundY,
+      });
+      return ctrl;
+    }
+  } else {
+    ctrl.recoverTimer = 0;
+  }
+
+  // Exact frame-rate-independent 50 Hz control lockstep (1 policy tick + 4 x 200 Hz ABA substeps)
+  ctrl.accumDt += dt;
+  const subEnv = {
+    dt: BIPED_SUBSTEP_DT,
+    gravity,
+    sampleSurface,
+    sampleObstacle,
+    externalForcePelvis: input.externalForcePelvis ?? null,
+    externalForceHandL: input.externalForceHandL ?? null,
+    externalForceHandR: input.externalForceHandR ?? null,
+    passive,
+  };
+
+  let guard = 4;
+  while (ctrl.accumDt >= BIPED_CONTROL_DT - 1e-9 && guard-- > 0) {
+    ctrl.accumDt -= BIPED_CONTROL_DT;
+
+    const tickSurf = sampleSurface ? sampleSurface(st.pos[0], st.pos[2]) : surf;
+    const tickGroundY = Number.isFinite(tickSurf?.y) ? tickSurf.y : 0;
+    ctrl.lastGroundY = tickGroundY;
+    const tickHeading = bipedPelvisHeading(st);
+    const tch = Math.cos(tickHeading), tsh = Math.sin(tickHeading);
+    const tny = Math.max(0.25, tickSurf?.ny ?? 1);
+    const tgx = -(tickSurf?.nx ?? 0) / tny + ugx / ugy;
+    const tgz = -(tickSurf?.nz ?? 0) / tny + ugz / ugy;
+    const tickSlopeP = ctrlClamp(Math.atan(tgx * tsh + tgz * tch), -0.45, 0.45);
+    const tickSlopeR = ctrlClamp(Math.atan(tgx * tch - tgz * tsh), -0.38, 0.38);
+    ctrl.lastSlopePitch = tickSlopeP;
+    ctrl.lastSlopeRoll = tickSlopeR;
+
+    let tickYawRate = cmdYawRate;
+    if (Number.isFinite(input.desiredHeading)) {
+      tickYawRate = ctrlClamp(ctrlWrap(input.desiredHeading - tickHeading) * 3.4, -1.7, 1.7);
+    }
+
+    const maxDv = (cmdSpeed > ctrl.effCmdSpeed ? 3.2 : 4.5) * BIPED_CONTROL_DT;
+    const dvCmd = cmdSpeed - ctrl.effCmdSpeed;
+    ctrl.effCmdSpeed += ctrlClamp(dvCmd, -maxDv, maxDv);
+    if (cmdSpeed < 0.05 && ctrl.effCmdSpeed < 0.08) ctrl.effCmdSpeed = 0;
+    const effSpd = ctrl.effCmdSpeed;
+
+    if (!passive && !st.fallen) {
+      packBipedObservations(st, {
+        groundY: tickGroundY,
+        cmdSpeed: effSpd,
+        cmdYawRate: tickYawRate,
+        slopePitch: tickSlopeP,
+        slopeRoll: tickSlopeR,
+        gravity,
+      }, ctrl.obs);
+      evaluateBipedTorquePolicy(ctrl.obs, ctrl.weights, ctrl.targetQ, ctrl.rawAct, st.gaitPhase, effSpd, tickYawRate, tickSlopeR);
+      bipedSpinalCpgQ(st.gaitPhase, effSpd, ctrl.baseQ, tickYawRate, tickSlopeR);
+      for (let k = 0; k < BIPED_ACT_DIM; k++) {
+        const aC = ctrlClamp(ctrl.rawAct[k], -1.15, 1.15);
+        ctrl.filtAct[k] = 0.65 * aC + 0.35 * ctrl.filtAct[k];
+        const sp = BIPED_JOINT_SPECS[k];
+        const qT = ctrl.baseQ[k] + ctrl.filtAct[k] * BIPED_ACT_SCALE[k];
+        ctrl.targetQ[k] = ctrlClamp(qT, sp.min, sp.max);
+      }
+    }
+    const freq = bipedGaitFrequencyHz(effSpd);
+    st.gaitPhase = (st.gaitPhase + freq * 2 * Math.PI * BIPED_CONTROL_DT) % (Math.PI * 2);
+
+    for (let sIdx = 0; sIdx < 4; sIdx++) {
+      if (ctrl.jumpTimer > 0 && !passive && !st.fallen) {
+        ctrl.jumpTimer = Math.max(0, ctrl.jumpTimer - BIPED_SUBSTEP_DT);
+        if (st.footContactL || st.footContactR) {
+          ctrl.targetQ[BIPED_J.KNEE_L] = 0.04;
+          ctrl.targetQ[BIPED_J.KNEE_R] = 0.04;
+          ctrl.targetQ[BIPED_J.ANKLE_L_PITCH] = -0.55;
+          ctrl.targetQ[BIPED_J.ANKLE_R_PITCH] = -0.55;
+          subEnv.externalForcePelvis = [
+            (input.externalForcePelvis?.[0] ?? 0),
+            (input.externalForcePelvis?.[1] ?? 0) + st.model.totalMass * 24.0,
+            (input.externalForcePelvis?.[2] ?? 0),
+          ];
+        } else {
+          subEnv.externalForcePelvis = input.externalForcePelvis ?? null;
+        }
+      } else {
+        subEnv.externalForcePelvis = input.externalForcePelvis ?? null;
+      }
+      stepBipedTorqueSubstep(st, (passive || st.fallen) ? null : ctrl.targetQ, subEnv);
+    }
+
+    // Step the coupled 44-DOF dexterous hand & finger tendon physics module!
+    const spdNow = Math.hypot(st.comVelWorld[0], st.comVelWorld[2]);
+    stepHandsTorque(ctrl.hands, {
+      speed: spdNow,
+      fallen: st.fallen,
+      passive,
+      payloadMassL: st.payloadMassL,
+      payloadMassR: st.payloadMassR,
+      presetL: input.handPresetL ?? ctrl.handPresetL,
+      presetR: input.handPresetR ?? ctrl.handPresetR,
+      wristAccelL: st.qdd[BIPED_J.WRIST_L_PITCH] * 0.02 + st.qd[BIPED_J.SHOULDER_L_PITCH],
+      wristAccelR: st.qdd[BIPED_J.WRIST_R_PITCH] * 0.02 + st.qd[BIPED_J.SHOULDER_R_PITCH],
+    }, BIPED_CONTROL_DT);
+  }
+  updateBipedKinematics(st);
+  return ctrl;
+}
+
+/**
+ * Extract world-space physical 3-DOF skull eye position & up/forward basis for true 1st-person robotics camera.
+ */
+export function getBipedHeadEyeWorld(ctrl, out = { x: 0, y: 0, z: 0, upX: 0, upY: 1, upZ: 0, fwdX: 0, fwdY: 0, fwdZ: 1 }) {
+  const st = ctrl.state;
+  const m = ctrl.model;
+  const ro = BIPED_BODY.HEAD * 9, po = BIPED_BODY.HEAD * 3;
+  const R = st.R_w, P = st.p_w;
+  const ey = m.neckLen + 0.055, ez = 0.075;
+  out.x = P[po + 0] + R[ro + 1] * ey + R[ro + 2] * ez;
+  out.y = P[po + 1] + R[ro + 4] * ey + R[ro + 5] * ez;
+  out.z = P[po + 2] + R[ro + 7] * ey + R[ro + 8] * ez;
+  out.upX = R[ro + 1]; out.upY = R[ro + 4]; out.upZ = R[ro + 7];
+  out.fwdX = R[ro + 2]; out.fwdY = R[ro + 5]; out.fwdZ = R[ro + 8];
+  return out;
+}
+
+/**
+ * Pack the live 91-DOF humanoid state (47-DOF Featherstone body + 44-DOF dexterous hands) into the
+ * compact 87-float actor-local payload consumed by `CREW_SOLVE_OP.torquePose` (11 Op entries in
+ * js/wgsl/crew-solve.js) and exact JS parity `applyBipedTorquePose` (js/crew-physics.js).
+ *
+ * Layout (87 floats after opcode = 88 floats = 11 Ops):
+ *   0..41:  14 anatomical 3D keypoints (pelvis, lumbar, thorax, head, shL, elbL, handL, shR, elbR, handR, kneeL, footL, kneeR, footR)
+ *   42..45: qPelvis (actor-local unit quaternion)
+ *   46..49: qFootL  (actor-local unit quaternion)
+ *   50..53: qFootR  (actor-local unit quaternion)
+ *   54:     flags   (bit 0: contactL, bit 1: contactR, bit 2: fallen)
+ *   55..58: qHead   (actor-local 3-DOF skull unit quaternion)
+ *   59..60: toePitchL, toePitchR (metatarsal ball-of-foot toe-break angles)
+ *   61..62: forearmTwistL, forearmTwistR (radioulnar pronation/supination angles)
+ *   63..66: wristPitchL, wristRollL, wristPitchR, wristRollR (2-DOF wrist angles)
+ *   67..68: shYawL, shYawR (humerus axial rotation angles)
+ *   69..70: lumbarYaw, thoraxYaw (contrapposto spinal twist distribution)
+ *   71..78: Left 22-DOF hand summary [thumbOpp, thumbCurl, idxCurl, midCurl, ringCurl, pnkCurl, splay, palmArch]
+ *   79..86: Right 22-DOF hand summary [thumbOpp, thumbCurl, idxCurl, midCurl, ringCurl, pnkCurl, splay, palmArch]
+ */
+export function packBipedTorquePosePayload(ctrl, actorOrigin, actorYaw, scale = [1, 1, 1]) {
+  const st = ctrl.state;
+  const m = ctrl.model;
+  const R = st.R_w, P = st.p_w;
+  const out = ctrl.opPayload;
+
+  const ox = actorOrigin[0], oy = actorOrigin[1], oz = actorOrigin[2];
+  const c = Math.cos(actorYaw), s = Math.sin(actorYaw);
+  const invSx = 1 / (scale[0] || 1), invSy = 1 / (scale[1] || 1), invSz = 1 / (scale[2] || 1);
+
+  const writePt = (slot, wx, wy, wz) => {
+    const dx = wx - ox, dy = wy - oy, dz = wz - oz;
+    out[slot + 0] = (c * dx - s * dz) * invSx;
+    out[slot + 1] = dy * invSy;
+    out[slot + 2] = (s * dx + c * dz) * invSz;
+  };
+  const bodyLocalPt = (bi, lx, ly, lz, slot) => {
+    const ro = bi * 9, po = bi * 3;
+    const wx = P[po + 0] + R[ro + 0] * lx + R[ro + 1] * ly + R[ro + 2] * lz;
+    const wy = P[po + 1] + R[ro + 3] * lx + R[ro + 4] * ly + R[ro + 5] * lz;
+    const wz = P[po + 2] + R[ro + 6] * lx + R[ro + 7] * ly + R[ro + 8] * lz;
+    writePt(slot, wx, wy, wz);
+  };
+
+  // 14 anatomical keypoints directly from 47-DOF Featherstone ABA rigid bodies
+  bodyLocalPt(BIPED_BODY.PELVIS, 0, 0, 0, 0);                              // 0: pelvis
+  bodyLocalPt(BIPED_BODY.LUMBAR, 0, m.lumbarLen * 0.95, 0, 3);             // 1: lumbar (L1-L5 top)
+  bodyLocalPt(BIPED_BODY.THORAX, 0, m.thoraxLen * 0.92, -0.012, 6);        // 2: thorax (T1-T12 top)
+  bodyLocalPt(BIPED_BODY.HEAD, 0, m.neckLen + 0.05, 0.01, 9);              // 3: head crown
+  bodyLocalPt(BIPED_BODY.UPPERARM_L, 0, 0, 0, 12);                         // 4: shoulder L (post-clavicle!)
+  bodyLocalPt(BIPED_BODY.ELBOW_L, 0, 0, 0, 15);                            // 5: elbow L
+  bodyLocalPt(BIPED_BODY.HAND_L, 0, 0, 0, 18);                             // 6: wrist L
+  bodyLocalPt(BIPED_BODY.UPPERARM_R, 0, 0, 0, 21);                         // 7: shoulder R (post-clavicle!)
+  bodyLocalPt(BIPED_BODY.ELBOW_R, 0, 0, 0, 24);                            // 8: elbow R
+  bodyLocalPt(BIPED_BODY.HAND_R, 0, 0, 0, 27);                             // 9: wrist R
+  bodyLocalPt(BIPED_BODY.SHIN_L, 0, 0, 0, 30);                             // 10: knee L
+  bodyLocalPt(BIPED_BODY.FOOT_L, 0, 0, 0, 33);                             // 11: ankle L
+  bodyLocalPt(BIPED_BODY.SHIN_R, 0, 0, 0, 36);                             // 12: knee R
+  bodyLocalPt(BIPED_BODY.FOOT_R, 0, 0, 0, 39);                             // 13: ankle R
+
+  // Actor-local unit quaternions = qY(-actorYaw) * qWorld
+  const hy = -actorYaw * 0.5;
+  ctrl._qInvY[0] = 0; ctrl._qInvY[1] = Math.sin(hy); ctrl._qInvY[2] = 0; ctrl._qInvY[3] = Math.cos(hy);
+  qMul(ctrl._qInvY, st.quat, out, 42);
+  mat3ToQuat(R, BIPED_BODY.FOOT_L * 9, ctrl._qFootL, 0);
+  qMul(ctrl._qInvY, ctrl._qFootL, out, 46);
+  mat3ToQuat(R, BIPED_BODY.FOOT_R * 9, ctrl._qFootR, 0);
+  qMul(ctrl._qInvY, ctrl._qFootR, out, 50);
+
+  out[54] = (st.footContactL ? 1 : 0) | (st.footContactR ? 2 : 0) | (st.fallen ? 4 : 0);
+
+  mat3ToQuat(R, BIPED_BODY.HEAD * 9, ctrl._qHead, 0);
+  qMul(ctrl._qInvY, ctrl._qHead, out, 55);
+
+  // Full cinematic distal articulation angles (toes, forearm pronation, 2-DOF wrists, humerus twist, spine split)
+  out[59] = st.q[BIPED_J.TOE_L_PITCH];
+  out[60] = st.q[BIPED_J.TOE_R_PITCH];
+  out[61] = st.q[BIPED_J.FOREARM_L_TWIST];
+  out[62] = st.q[BIPED_J.FOREARM_R_TWIST];
+  out[63] = st.q[BIPED_J.WRIST_L_PITCH];
+  out[64] = st.q[BIPED_J.WRIST_L_ROLL];
+  out[65] = st.q[BIPED_J.WRIST_R_PITCH];
+  out[66] = st.q[BIPED_J.WRIST_R_ROLL];
+  out[67] = st.q[BIPED_J.SHOULDER_L_YAW];
+  out[68] = st.q[BIPED_J.SHOULDER_R_YAW];
+  out[69] = st.q[BIPED_J.LUMBAR_YAW];
+  out[70] = st.q[BIPED_J.THORAX_YAW];
+
+  // 44-DOF dexterous hands (8 summary channels per side driving all 30 rendered finger/thumb/metacarpal bones!)
+  packHandSummary(ctrl.hands.left, out, 71);
+  packHandSummary(ctrl.hands.right, out, 79);
+  return out;
+}
+
+/**
+ * Create zero-allocation ground-surface and solid-obstacle samplers for ashore Featherstone torque physics
+ * directly from Waterworld's live `ashoreGround(x, z, footY)` and `ashoreOpen(x, z, footY)` callbacks.
+ */
+export function createAshoreTorqueSamplers(ground, open) {
+  const surf = { y: 0, nx: 0, ny: 1, nz: 0, mu: COBBLE_FRICTION };
+  const obsOut = { nx: 0, ny: 0, nz: 0, pen: 0, mu: 0.48 };
+  const DIRS = [
+    [1, 0], [-1, 0], [0, 1], [0, -1],
+    [0.7071, 0.7071], [-0.7071, 0.7071], [0.7071, -0.7071], [-0.7071, -0.7071],
+  ];
+  const sampleSurface = (wx, wz) => {
+    const c = ground ? ground(wx, wz) : 0;
+    const cy = Number.isFinite(c) ? c : 0;
+    if (!ground) {
+      surf.y = 0; surf.nx = 0; surf.ny = 1; surf.nz = 0; surf.mu = COBBLE_FRICTION;
+      return surf;
+    }
+    const h = 0.14;
+    const safeH = (px, pz) => {
+      const v = ground(px, pz);
+      return (Number.isFinite(v) && Math.abs(v - cy) <= 0.35) ? v : cy;
+    };
+    const sx = (safeH(wx + h, wz) - safeH(wx - h, wz)) / (2 * h);
+    const sz = (safeH(wx, wz + h) - safeH(wx, wz - h)) / (2 * h);
+    const nLen = Math.hypot(sx, 1, sz) || 1;
+    surf.y = cy;
+    surf.nx = -sx / nLen;
+    surf.ny = 1 / nLen;
+    surf.nz = -sz / nLen;
+    surf.mu = COBBLE_FRICTION;
+    return surf;
+  };
+  const sampleObstacle = (wx, wy, wz, radius) => {
+    if (!open) return null;
+    if (open(wx, wz, wy)) return null;
+    for (const dist of [0.12, 0.28, 0.52, 0.85]) {
+      let sx = 0, sz = 0, hits = 0;
+      for (let i = 0; i < DIRS.length; i++) {
+        const dx = DIRS[i][0], dz = DIRS[i][1];
+        if (open(wx + dx * dist, wz + dz * dist, wy)) {
+          sx += dx; sz += dz; hits++;
+        }
+      }
+      if (hits > 0) {
+        const n = Math.hypot(sx, sz) || 1;
+        obsOut.nx = sx / n;
+        obsOut.ny = 0;
+        obsOut.nz = sz / n;
+        obsOut.pen = Math.min(0.25, dist * 0.55 + radius * 0.35);
+        obsOut.mu = 0.45;
+        return obsOut;
+      }
+    }
+    return null;
+  };
+  return { sampleSurface, sampleObstacle };
+}
+
+/**
+ * Create zero-allocation curved oak deck & mast/bulwark obstacle samplers in hull-meter space
+ * for live shipboard Featherstone torque physics (player & deck crew).
+ */
+export function createDeckTorqueSamplers(boat, { modelDeck, modelDeckWidth, vesselHull, vesselVerticalScale, masts = [], wetDeck = 0 }) {
+  const surf = { y: 0, nx: 0, ny: 1, nz: 0, mu: DECK_FRICTION_DRY };
+  const obsOut = { nx: 0, ny: 0, nz: 0, pen: 0, mu: 0.45 };
+  const scaleX = Math.max(0.25, (boat.beam || 3.6) / 3.6);
+  const scaleZ = Math.max(0.5, (boat.length || 12) / 12);
+  const vScale = vesselVerticalScale(boat);
+  const [zMin, zMax] = vesselHull(boat).bounds;
+  const mu = DECK_FRICTION_DRY * (1 - wetDeck) + DECK_FRICTION_WET * wetDeck;
+
+  const deckAtM = (hx, hz) => modelDeck(boat, hz / scaleZ, hx / scaleX) * vScale;
+  const sampleSurface = (hx, hz) => {
+    const cy = deckAtM(hx, hz);
+    const h = 0.14;
+    const safeD = (px, pz) => {
+      const v = deckAtM(px, pz);
+      return (Number.isFinite(v) && Math.abs(v - cy) <= 0.35) ? v : cy;
+    };
+    const sx = (safeD(hx + h, hz) - safeD(hx - h, hz)) / (2 * h);
+    const sz = (safeD(hx, hz + h) - safeD(hx, hz - h)) / (2 * h);
+    const nLen = Math.hypot(sx, 1, sz) || 1;
+    surf.y = cy;
+    surf.nx = -sx / nLen;
+    surf.ny = 1 / nLen;
+    surf.nz = -sz / nLen;
+    surf.mu = mu;
+    return surf;
+  };
+  const sampleObstacle = (hx, _hy, hz, radius) => {
+    const minZM = (zMin + 0.42) * scaleZ + radius * 0.4;
+    const maxZM = (zMax - 0.18) * scaleZ - radius * 0.4;
+    if (hz < minZM) { obsOut.nx = 0; obsOut.ny = 0; obsOut.nz = 1; obsOut.pen = minZM - hz; return obsOut; }
+    if (hz > maxZM) { obsOut.nx = 0; obsOut.ny = 0; obsOut.nz = -1; obsOut.pen = hz - maxZM; return obsOut; }
+    const maxHalfXM = Math.max(0.35, modelDeckWidth(boat, hz / scaleZ) * scaleX - radius * 0.4);
+    if (hx > maxHalfXM) { obsOut.nx = -1; obsOut.ny = 0; obsOut.nz = 0; obsOut.pen = hx - maxHalfXM; return obsOut; }
+    if (hx < -maxHalfXM) { obsOut.nx = 1; obsOut.ny = 0; obsOut.nz = 0; obsOut.pen = -maxHalfXM - hx; return obsOut; }
+    for (let mi = 0; mi < masts.length; mi++) {
+      const mast = masts[mi];
+      const mzM = mast.z * scaleZ;
+      const clearM = ((mast.radius ?? mast.r ?? 0.14) * scaleX) + radius + 0.08;
+      const dx = hx, dz = hz - mzM, d = Math.hypot(dx, dz);
+      if (d < clearM) {
+        obsOut.nx = d > 1e-4 ? dx / d : 1;
+        obsOut.ny = 0;
+        obsOut.nz = d > 1e-4 ? dz / d : 0;
+        obsOut.pen = clearM - d;
+        return obsOut;
+      }
+    }
+    return null;
+  };
+  return { sampleSurface, sampleObstacle };
+}

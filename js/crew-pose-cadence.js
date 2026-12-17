@@ -62,7 +62,7 @@ export function crewApparentDistance(position,boat,camera,zoom=crewLensZoom(came
 const CREW_CLIP_ONLY_M=50;
 export function crewClipOnly(apparentMetres,sailor){
   // A lost limb and a stuck arrow are in his own solved pose, and a baked clip has neither.
-  return apparentMetres>=CREW_CLIP_ONLY_M&&!sailor.seatedPose&&!sailor.pendingWounds?.length&&!sailor.crewInjuries?.length&&!sailor.stuckArrows?.length&&!((sailor.knockdownTimer??0)>0)&&sailor.casualtyState!=='fallen';
+  return apparentMetres>=CREW_CLIP_ONLY_M&&!sailor.seatedPose&&!sailor.torqueCtrl&&!sailor.pendingWounds?.length&&!sailor.crewInjuries?.length&&!sailor.stuckArrows?.length&&!((sailor.knockdownTimer??0)>0)&&sailor.casualtyState!=='fallen';
 }
 
 // A man in the water with no wound to show swims, or floats, as every other does, so a baked loop serves him at
@@ -101,6 +101,6 @@ export function crewPoseSolved(sailor){
 export function fortPoseDue(soldier,onStride,everyone,stirred){
   if(everyone||stirred||soldier.pendingWounds?.length)return true;
   if(crewBodyAtRest(soldier))return (soldier.posedAtRest??0)<1;
-  if(soldier.casualtyState==='fallen'||(soldier.knockdownTimer??0)>0||soldier.garrisonFall)return true;
+  if(soldier.casualtyState==='fallen'||(soldier.knockdownTimer??0)>0||soldier.garrisonFall||soldier.torqueCtrl)return true;
   return onStride;
 }
