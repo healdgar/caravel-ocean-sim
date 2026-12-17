@@ -22,12 +22,20 @@ import {
   createVerletRope3D,
   stepVerletRope3D,
   solveCompliantFootContact3D,
+  ARTICULATED_NODE,
+  createArticulatedBody,
+  computeArticulatedBodyFrame,
+  stepArticulatedBody3D,
 } from './world-physics-core.js';
 import {
   MOTOR_ACT_DIM,
   MOTOR_OBS_DIM,
   packMotorObservations,
   evaluateHumanMotorPolicy,
+  RECOVERY_OBS_DIM,
+  RECOVERY_ACT_DIM,
+  packRecoveryObservations,
+  evaluateHumanRecoveryPolicy,
 } from './human-motor-policy.js';
 import {
   boatWaveAttitude,
@@ -40,6 +48,7 @@ import {
 import { advanceSails, sailForces, sailingState } from './sailing.js';
 import { vesselVerticalScale, modelDeckWidth } from './hull.js';
 import { crewDeckHeight } from './crew-work.js';
+import { crewNavigationObstacles } from './crew-navigation.js';
 import { getShipModel, resolveShipNode } from './ship-models.js';
 
 const clamp = (x, lo, hi) => (x < lo ? lo : (x > hi ? hi : x));
@@ -1076,5 +1085,434 @@ export function stepHuman206Dynamics(model, state, {
     uBalActor,
     headUp: fk.headUp,
     fallen: state.fallen,
+  };
+}
+
+// ============================================================================
+// Real-Waterworld Articulated Contact, Fall-Arrest & Stand-Up Recovery Gym
+// ============================================================================
+export const ARTICULATED_RECOVERY_SCENARIOS = Object.freeze([
+  'cannon_blast_knockdown',
+  'rogue_wave_tumble',
+  'prone_pushup_recovery',
+  'supine_deck_recovery',
+  'land_slope_fall_recovery',
+]);
+
+/**
+ * Build a real world-surface & 3D obstacle contact sampler for Waterworld ships (deck camber,
+ * quarterdeck step risers, bulwark rails, cannons/hatches/masts/capstans) or ashore terrain slopes.
+ */
+export function createWaterworldContactSampler(boat, opts = {}) {
+  const mu = opts.mu ?? (boat ? DECK_FRICTION_DRY : COBBLE_FRICTION);
+  const obstacles = boat ? crewNavigationObstacles(boat) : null;
+  const sx = boat ? (boat.beam || 3.6) / 3.6 : 1;
+  const sz = boat ? (boat.length || 12) / 12 : 1;
+  const sy = boat ? vesselVerticalScale(boat) : 1;
+  const baseFloorY = opts.baseFloorY ?? 0;
+  const slopeX = opts.slopeX ?? 0;
+  const slopeZ = opts.slopeZ ?? 0;
+  const nLen = Math.hypot(-slopeX, 1, -slopeZ) || 1;
+  const landNx = -slopeX / nLen, landNy = 1 / nLen, landNz = -slopeZ / nLen;
+
+  return function sampleWorld(x, y, z, prevY, r) {
+    if (!boat) {
+      return {
+        floorY: baseFloorY + x * slopeX + z * slopeZ,
+        nx: landNx,
+        ny: landNy,
+        nz: landNz,
+        wallPushX: 0,
+        wallPushZ: 0,
+        mu,
+      };
+    }
+    const xD = x / sx;
+    const zD = z / sz;
+    let floorY = crewDeckHeight(boat, zD, xD) * sy;
+    if (!Number.isFinite(floorY)) floorY = baseFloorY;
+    let wallPushX = 0, wallPushZ = 0;
+
+    // Quarterdeck/poopdeck vertical bulkhead riser detection
+    if (floorY > prevY + 0.30 && floorY > baseFloorY + 0.24) {
+      wallPushZ = z > 0 ? -0.06 : 0.06;
+      floorY = baseFloorY;
+    }
+
+    // Starboard/port oak bulwark rail boundaries
+    const halfHullW = Math.max(0.42, modelDeckWidth(boat, zD) * sx - 0.14 - r);
+    if (Math.abs(x) > halfHullW) {
+      wallPushX += Math.sign(x) * (halfHullW - Math.abs(x));
+    }
+    const maxZ = (boat.length || 20) * 0.43 - r;
+    if (Math.abs(z) > maxZ) {
+      wallPushZ += Math.sign(z) * (maxZ - Math.abs(z));
+    }
+
+    // 3D ship deck obstacles (cannons, hatches, masts, capstans, bitts, waist boats)
+    if (obstacles) {
+      for (let i = 0; i < obstacles.length; i++) {
+        const o = obstacles[i];
+        const minX = o.min[0] - r, maxX = o.max[0] + r;
+        const minY = o.min[1] - r, maxY = o.max[1] + r;
+        const minZ = o.min[2] - r, maxZ = o.max[2] + r;
+        if (x > minX && x < maxX && y > minY && y < maxY && z > minZ && z < maxZ) {
+          if (prevY >= o.max[1] - 0.08 && y < maxY) {
+            floorY = Math.max(floorY, o.max[1]);
+          } else {
+            const pL = x - minX, pR = maxX - x, pF = z - minZ, pB = maxZ - z;
+            const mH = Math.min(pL, pR, pF, pB);
+            if (mH === pL) wallPushX -= pL;
+            else if (mH === pR) wallPushX += pR;
+            else if (mH === pF) wallPushZ -= pF;
+            else wallPushZ += pB;
+          }
+        }
+      }
+    }
+
+    // Approximate deck camber normal
+    const eps = 0.25;
+    const hPx = crewDeckHeight(boat, zD, (x + eps) / sx) * sy;
+    const hMx = crewDeckHeight(boat, zD, (x - eps) / sx) * sy;
+    const hPz = crewDeckHeight(boat, (z + eps) / sz, xD) * sy;
+    const hMz = crewDeckHeight(boat, (z - eps) / sz, xD) * sy;
+    const dHx = Number.isFinite(hPx) && Number.isFinite(hMx) ? clamp((hPx - hMx) / (2 * eps), -0.35, 0.35) : 0;
+    const dHz = Number.isFinite(hPz) && Number.isFinite(hMz) ? clamp((hPz - hMz) / (2 * eps), -0.35, 0.35) : 0;
+    const dn = Math.hypot(-dHx, 1, -dHz) || 1;
+    return { floorY, nx: -dHx / dn, ny: 1 / dn, nz: -dHz / dn, wallPushX, wallPushZ, mu };
+  };
+}
+
+/**
+ * Lay a freshly created 14-node articulated body cleanly into a supine, prone, or side-lying pose
+ * right above the surface (zero interpenetration) for recovery training & testing.
+ */
+function orientArticulatedBodyOnSurface(body, floorY, mode = 'supine', yaw = 0, spinVel = 0) {
+  const pos = body.pos, prev = body.prev, vel = body.vel;
+  const cx = pos[0], cz = pos[2];
+  const sc = body.scale ?? 1;
+  const cy = Math.cos(yaw), sy = Math.sin(yaw);
+  const dt0 = 1 / 60;
+
+  for (let i = 0; i < body.nodeCount; i++) {
+    const o = i * 3;
+    const r = body.radii[i];
+    const [rx, ry, rz] = [
+      (pos[o] - cx) * cy - (pos[o + 2] - cz) * sy,
+      pos[o + 1] - floorY - 0.89 * sc,
+      (pos[o] - cx) * sy + (pos[o + 2] - cz) * cy,
+    ];
+    let lx, ly, lz;
+    if (mode === 'supine') {
+      // Lying face-up on back: body +Y (up) lies along -Z, chest +Z faces +Y (sky)
+      lx = rx;
+      ly = Math.max(r + 0.02, 0.14 * sc + rz);
+      lz = -ry;
+    } else if (mode === 'prone') {
+      // Lying face-down on belly: body +Y lies along +Z, chest +Z faces -Y (deck)
+      lx = -rx;
+      ly = Math.max(r + 0.02, 0.15 * sc - rz);
+      lz = ry;
+    } else {
+      // Side-lying: body +Y lies along +Z, body +X (left) faces +Y
+      lx = rz;
+      ly = Math.max(r + 0.02, 0.18 * sc + rx);
+      lz = ry;
+    }
+    const wx = cx + cy * lx + sy * lz;
+    const wy = floorY + ly;
+    const wz = cz - sy * lx + cy * lz;
+    pos[o] = wx; pos[o + 1] = wy; pos[o + 2] = wz;
+    const vx = -sy * spinVel, vz = -cy * spinVel;
+    vel[o] = vx; vel[o + 1] = 0; vel[o + 2] = vz;
+    prev[o] = wx - vx * dt0;
+    prev[o + 1] = wy;
+    prev[o + 2] = wz - vz * dt0;
+  }
+}
+
+/**
+ * Create a deterministic real-Waterworld 206-bone articulated contact & stand-up recovery gym episode.
+ */
+export function createArticulatedRecoveryEnv(scenarioName = 'cannon_blast_knockdown', seed = 1) {
+  let rng = (seed * 1664525 + 1013904223) >>> 0;
+  const rand = () => {
+    rng = (rng * 1664525 + 1013904223) >>> 0;
+    return rng / 4294967296;
+  };
+
+  const isLand = scenarioName === 'land_slope_fall_recovery';
+  const shipEnv = isLand ? null : createWaterworldShipEnv({
+    shipId: 'nina',
+    windSpeed: scenarioName === 'rogue_wave_tumble' ? 18 : 11,
+    windDirDeg: 100 + (rand() - 0.5) * 30,
+    swellHs: scenarioName === 'rogue_wave_tumble' ? 2.8 : (scenarioName === 'cannon_blast_knockdown' ? 1.5 : 1.3),
+    swellDirDeg: 105 + (rand() - 0.5) * 25,
+    swellLength: 48,
+    headingDeg: 195,
+    phaseOffset: rand() * Math.PI * 2,
+  });
+
+  if (shipEnv) {
+    // Advance waves a few seconds so ship starts actively rolling on real Gerstner swells
+    for (let k = 0; k < 25; k++) stepWaterworldShipEnv(shipEnv, 0.08);
+    if (scenarioName === 'rogue_wave_tumble') {
+      shipEnv.boat.roll = (rand() < 0.5 ? 1 : -1) * 0.28;
+      shipEnv.boat.rollVelocity = (rand() < 0.5 ? 1 : -1) * 0.45;
+    }
+  }
+
+  const boat = shipEnv?.boat ?? null;
+  const sx = boat ? (boat.beam || 3.6) / 3.6 : 1;
+  const sz = boat ? (boat.length || 12) / 12 : 1;
+  const sy = boat ? vesselVerticalScale(boat) : 1;
+  // Clear open waist area on Niña's main deck (avoiding spawning directly inside the mainmast)
+  const startX = boat ? (rand() < 0.5 ? 0.65 : -0.65) + (rand() - 0.5) * 0.35 : 0;
+  const startZ = boat ? -1.4 + (rand() - 0.5) * 1.4 : 0;
+  const slopeX = isLand ? (rand() < 0.5 ? 1 : -1) * 0.24 : 0;
+  const slopeZ = isLand ? 0.16 * (rand() - 0.5) : 0;
+  const floorY = boat ? crewDeckHeight(boat, startZ / sz, startX / sx) * sy : 0;
+  const yaw = (rand() - 0.5) * Math.PI * 2;
+  const sex = rand() < 0.35 ? 'female' : 'male';
+
+  let vx0 = 0, vy0 = 0, vz0 = 0, tumbleX = 0, tumbleZ = 0;
+  let stunDurationS = 0.25;
+  if (scenarioName === 'cannon_blast_knockdown') {
+    // Real Hopkinson-Cranz black-powder muzzle blast impulse from nearby broadside gun
+    const blastSrc = [startX + Math.sin(yaw) * 1.05, floorY + 1.05, startZ + Math.cos(yaw) * 1.05];
+    const blast = computeAcousticBlastImpulse(blastSrc, [startX, floorY + 1.0, startZ], 2.2, 0.58);
+    const massKg = sex === 'female' ? 62.5 : 76.0;
+    const scaleBoost = 2.0; // Peak broadside blast + splinter/deck jolt knockdown
+    vx0 = (blast.impulse[0] / massKg) * scaleBoost - Math.sin(yaw) * 2.3;
+    vy0 = 0.65;
+    vz0 = (blast.impulse[2] / massKg) * scaleBoost - Math.cos(yaw) * 2.3;
+    tumbleZ = -3.4;
+    tumbleX = (rand() - 0.5) * 1.1;
+    stunDurationS = 0.85;
+  } else if (scenarioName === 'rogue_wave_tumble') {
+    const dir = Math.sign(shipEnv.boat.roll || 1);
+    vx0 = -dir * 2.6;
+    vy0 = 0.45;
+    vz0 = (rand() - 0.5) * 1.0;
+    tumbleX = -dir * 3.1;
+    tumbleZ = (rand() - 0.5) * 1.4;
+    stunDurationS = 0.80;
+  } else if (scenarioName === 'land_slope_fall_recovery') {
+    vx0 = Math.sin(yaw) * 2.5 - slopeX * 2.3;
+    vy0 = 0.35;
+    vz0 = Math.cos(yaw) * 2.5;
+    tumbleZ = 3.1;
+    tumbleX = (rand() - 0.5) * 1.0;
+    stunDurationS = 0.72;
+  } else {
+    stunDurationS = 0.15;
+  }
+
+  const body = createArticulatedBody({
+    sex,
+    x: startX,
+    y: floorY,
+    z: startZ,
+    yaw,
+    vx: vx0,
+    vy: vy0,
+    vz: vz0,
+    tumbleX,
+    tumbleZ,
+  });
+
+  if (scenarioName === 'supine_deck_recovery') {
+    orientArticulatedBodyOnSurface(body, floorY, 'supine', yaw, (rand() - 0.5) * 0.4);
+  } else if (scenarioName === 'prone_pushup_recovery') {
+    orientArticulatedBodyOnSurface(body, floorY, 'prone', yaw, (rand() - 0.5) * 0.4);
+  }
+
+  const mu = scenarioName === 'rogue_wave_tumble' ? DECK_FRICTION_WET : (boat ? DECK_FRICTION_DRY : COBBLE_FRICTION);
+  const sampleWorld = createWaterworldContactSampler(boat, { mu, baseFloorY: floorY, slopeX, slopeZ });
+  const prevRates = {
+    rollRate: boat?.rollVelocity ?? 0,
+    pitchRate: boat?.pitchVelocity ?? 0,
+    heaveVel: boat?.heaveVelocity ?? 0,
+    leewayVel: boat?.leewayVelocity ?? 0,
+  };
+
+  return {
+    scenarioName,
+    seed,
+    shipEnv,
+    boat,
+    body,
+    sampleWorld,
+    prevRates,
+    slopeX,
+    slopeZ,
+    baseFloorY: floorY,
+    stunDurationS,
+    time: 0,
+    obs: new Float32Array(RECOVERY_OBS_DIM),
+    act: new Float32Array(RECOVERY_ACT_DIM),
+    wasDown: scenarioName === 'supine_deck_recovery' || scenarioName === 'prone_pushup_recovery',
+    recovered: false,
+    timeToStandS: null,
+    standingHoldS: 0,
+    palmContactSteps: 0,
+    footContactSteps: 0,
+    maxPelvisH: 0,
+    minPelvisH: 2.0,
+  };
+}
+
+/**
+ * Step a real-Waterworld articulated contact & stand-up recovery episode one frame (`dt`).
+ */
+export function stepArticulatedRecoveryEnv(env, act, dt = 1 / 30) {
+  if (env.shipEnv) stepWaterworldShipEnv(env.shipEnv, dt);
+  const body = env.body;
+  const pos = body.pos;
+  const inertial = computeShipInertialAcceleration(
+    env.boat,
+    [pos[0], pos[1], pos[2]],
+    env.prevRates,
+    dt,
+  );
+  const gEff = inertial.gEffHull;
+
+  const readiness = env.time < env.stunDurationS
+    ? 0.22
+    : clamp(0.35 + 0.65 * ((env.time - env.stunDurationS) / 0.40), 0.35, 1.0);
+
+  const stepRes = stepArticulatedBody3D(body, gEff, env.sampleWorld, dt, {
+    substeps: 4,
+    constraintIters: 4,
+    damping: 0.990,
+    restitution: 0.08,
+    motorAct: act,
+    motorStrength: readiness,
+  });
+
+  env.time += dt;
+  const frame = computeArticulatedBodyFrame(body);
+  const floorSample = env.sampleWorld(pos[0], pos[1], pos[2], pos[1], body.radii[0]);
+  const floorY = floorSample.floorY;
+  const sc = body.scale ?? 1;
+  const pelvisH = (pos[1] - floorY) / sc;
+  const thoraxH = (pos[7] - floorY) / sc;
+  const headH = (pos[10] - floorY) / sc;
+  if (pelvisH > env.maxPelvisH) env.maxPelvisH = pelvisH;
+  if (pelvisH < env.minPelvisH) env.minPelvisH = pelvisH;
+  if (pelvisH < 0.56 || thoraxH < 0.72) env.wasDown = true;
+  if (body.inContact[ARTICULATED_NODE.HAND_L] || body.inContact[ARTICULATED_NODE.HAND_R]) env.palmContactSteps++;
+  if (body.inContact[ARTICULATED_NODE.FOOT_L] || body.inContact[ARTICULATED_NODE.FOOT_R]) env.footContactSteps++;
+
+  const gMag = Math.hypot(gEff[0], gEff[1], gEff[2]) || WORLD_GRAVITY_MPS2;
+  const wux = -gEff[0] / gMag, wuy = -gEff[1] / gMag, wuz = -gEff[2] / gMag;
+  const upDot = frame.up[0] * wux + frame.up[1] * wuy + frame.up[2] * wuz;
+  const fwdDot = frame.forward[0] * wux + frame.forward[1] * wuy + frame.forward[2] * wuz;
+  const comSpeed = Math.hypot(frame.comVel[0], frame.comVel[1], frame.comVel[2]);
+  const feetOnDeck = (body.inContact[ARTICULATED_NODE.FOOT_L] || (pos[34] - floorY) < 0.16 * sc)
+    && (body.inContact[ARTICULATED_NODE.FOOT_R] || (pos[40] - floorY) < 0.16 * sc);
+
+  const isStandingNow = env.time >= env.stunDurationS && pelvisH >= 0.68 && thoraxH >= 1.08 && upDot >= 0.80 && feetOnDeck && comSpeed < 1.35;
+  if (isStandingNow) {
+    env.standingHoldS += dt;
+    if (!env.recovered && env.standingHoldS >= 0.30) {
+      env.recovered = true;
+      env.timeToStandS = env.time;
+    }
+  } else {
+    env.standingHoldS = Math.max(0, env.standingHoldS - dt * 0.5);
+  }
+
+  packRecoveryObservations(body, frame, gEff, floorY, readiness, env.obs);
+  return {
+    obs: env.obs,
+    frame,
+    pelvisH,
+    thoraxH,
+    headH,
+    upDot,
+    fwdDot,
+    comSpeed,
+    feetOnDeck,
+    isStandingNow,
+    recovered: env.recovered,
+    headImpactNs: stepRes.headImpactNs,
+    peakPushN: stepRes.peakPushN,
+  };
+}
+
+/**
+ * Evaluate a full articulated knockdown -> fall-arrest -> stand-up recovery episode and return
+ * fitness + biomechanics metrics (used directly by multi-core ES trainer & automated unit tests).
+ */
+export function evaluateRecoveryEpisode(weights, scenarioName = 'cannon_blast_knockdown', seed = 1, { durationS = 4.6, dt = 1 / 30 } = {}) {
+  const env = createArticulatedRecoveryEnv(scenarioName, seed);
+  const steps = Math.round(durationS / dt);
+  const frame0 = computeArticulatedBodyFrame(env.body);
+  const f0 = env.sampleWorld(env.body.pos[0], env.body.pos[1], env.body.pos[2], env.body.pos[1], env.body.radii[0]);
+  packRecoveryObservations(env.body, frame0, [0, -WORLD_GRAVITY_MPS2, 0], f0.floorY, 0.25, env.obs);
+
+  let sumReward = 0;
+  let lastInfo = null;
+  let actSmoothPen = 0;
+  const prevAct = new Float32Array(RECOVERY_ACT_DIM);
+  const h1 = new Float32Array(40);
+  const h2 = new Float32Array(40);
+
+  for (let t = 0; t < steps; t++) {
+    if (weights) {
+      evaluateHumanRecoveryPolicy(env.obs, weights, env.act, h1, h2);
+    } else {
+      env.act.fill(0);
+    }
+    if (t > 0) {
+      let d2 = 0;
+      for (let i = 0; i < RECOVERY_ACT_DIM; i++) {
+        const d = env.act[i] - prevAct[i];
+        d2 += d * d;
+      }
+      actSmoothPen += d2 / RECOVERY_ACT_DIM;
+    }
+    prevAct.set(env.act);
+
+    const info = stepArticulatedRecoveryEnv(env, env.act, dt);
+    lastInfo = info;
+
+    // Dense physical biomechanics reward:
+    // 1. Protect the skull during fall impact (penalize skull impulse N*s, reward palm bracing!)
+    const headPen = info.headImpactNs * 1.4;
+    // 2. Roll off supine back onto side/prone when on deck (cannot levitate from back!)
+    const supinePen = info.pelvisH < 0.45 ? Math.max(0, info.fwdDot - 0.15) * 0.85 : 0;
+    // 3. Monotonic CoM / pelvis & thorax elevation earned through real ground-reaction contacts
+    const riseReward = clamp(info.pelvisH / 0.85, 0, 1.05) * 1.65 + clamp(info.thoraxH / 1.30, 0, 1.05) * 1.35;
+    // 4. Upright spine alignment & planted feet
+    const uprightReward = Math.max(0, info.upDot) * 1.25 + (info.feetOnDeck ? 0.35 : 0);
+    // 5. Quiet balanced standing bonus once recovered
+    const standBonus = info.isStandingNow ? (2.2 - 0.45 * Math.min(1.5, info.comSpeed)) : 0;
+    // 6. Mild hand-arrest credit early in falls
+    const earlyBrace = env.time < 1.2 && (env.body.inContact[ARTICULATED_NODE.HAND_L] || env.body.inContact[ARTICULATED_NODE.HAND_R]) ? 0.25 : 0;
+
+    sumReward += (riseReward + uprightReward + standBonus + earlyBrace - headPen - supinePen) * dt;
+  }
+
+  const recoveryBonus = env.recovered ? (16.0 + Math.max(0, (durationS - env.timeToStandS) * 2.5)) : 0;
+  const finalBonus = (lastInfo?.pelvisH ?? 0) * 6.0 + Math.max(0, lastInfo?.upDot ?? 0) * 4.0;
+  const headTotalPen = env.body.peakHeadImpactNs * 0.55;
+  const fitness = sumReward + recoveryBonus + finalBonus - headTotalPen - (actSmoothPen / steps) * 1.5;
+
+  return {
+    scenarioName,
+    fitness,
+    recovered: env.recovered,
+    timeToStandS: env.timeToStandS ?? durationS,
+    peakHeadImpactNs: env.body.peakHeadImpactNs,
+    impactHeatJ: env.body.impactHeatJ,
+    maxPelvisH: env.maxPelvisH,
+    finalPelvisH: lastInfo?.pelvisH ?? 0,
+    finalThoraxH: lastInfo?.thoraxH ?? 0,
+    finalUpDot: lastInfo?.upDot ?? 0,
+    palmContactSteps: env.palmContactSteps,
+    footContactSteps: env.footContactSteps,
   };
 }

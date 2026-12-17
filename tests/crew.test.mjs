@@ -333,15 +333,15 @@ test('crew animation mixer, sea-legs balance, 30-joint finger grip, gaze trackin
   const qDiff=Math.hypot(...gripFingerQ.map((v,i)=>v-idleFingerQ[i]));
   assert.ok(qDiff>0.12,`finger joints articulate into grip curl (delta=${qDiff.toFixed(3)})`);
 
-  // Knockdown / fallen casualty triggers 11-body XPBD articulated ragdoll colliding with deck, obstacles & bulwarks
+  // Knockdown / fallen casualty triggers 14-node / 206-bone articulated contact & recovery solver
   sailor.job=null;
-  sailor.knockdownTimer=1.2;
+  sailor.knockdownTimer=2.4;
   sailor.knockbackVx=1.8;
   sailor.knockbackVz=-1.1;
   for(let i=0;i<15;i++)stepCompany(company,rollingBoat,1/30,8);
-  assert.ok(sailor.ragdoll?.active,'knocked-down sailor activates 11-body XPBD ragdoll');
-  assert.equal(sailor.ragdoll.pos.length,33,'ragdoll simulates 11 3D articulated particles');
-  for(let i=0;i<11;i++){
+  assert.ok(sailor.ragdoll?.active,'knocked-down sailor activates 14-node / 206-bone articulated contact solver');
+  assert.equal(sailor.ragdoll.pos.length,42,'ragdoll simulates 14 anatomical 3D body clusters covering all 206 bones');
+  for(let i=0;i<14;i++){
     assert.ok(Number.isFinite(sailor.ragdoll.pos[i*3])&&Number.isFinite(sailor.ragdoll.pos[i*3+1]),`ragdoll body ${i} is finite`);
   }
   a.sample('Idle',sailor.time);

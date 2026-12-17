@@ -144,6 +144,7 @@ import {getShipParts} from './ship-parts.js';
 import {ARCHETYPE_SCALE_PRESETS, computeArchetypeScaleSpec} from './ship-part-taxonomy.js';
 import {vesselVerticalScale} from './hull.js';
 import { crewWorkLabel, manGunStationsImmediate } from './crew-work.js';
+import { triggerCrewPhysicalKnockdown } from './crew-physics.js';
 import { createCrew, createFortSoldiers, requestCrewPipelines, CAPTAIN_ORDERS, reviveCompany, garrisonEnlist } from './crew.js';
 import { createTownsfolk, requestTownsfolkPipelines } from './townsfolk.js';
 import { createBoardArmies } from './board-armies.js';
@@ -3400,6 +3401,14 @@ async function main() {
     set:(m)=>{const v=setCrewSkeletonMode(m);syncSkelBtn();return v;},
     cycle:()=>{const v=setCrewSkeletonMode((getCrewSkeletonMode()+1)%3);syncSkelBtn();return v;},
     modes:HUMAN_SKELETON_MODE,
+  };
+  window.oceanCrewPhysics={
+    triggerKnockdown:(crewOrId,opts={})=>{
+      const v0=vessels[0];
+      const roster=v0?.crew?.state?.crew??[];
+      const target=typeof crewOrId==='string'?roster.find((c)=>c.id===crewOrId):crewOrId??roster[0];
+      return target?triggerCrewPhysicalKnockdown(target,v0?.boat??null,opts):null;
+    },
   };
   cameraBody.append(photoModePanelBtn,skelModeBtn,mobilePadToggleBtn,gyroPanelToggleBtn);
   const cameraHint=document.createElement('p');cameraHint.className='help';

@@ -272,3 +272,190 @@ fn evalHumanMotorPolicy(obs: ptr<function, array<f32, ${MOTOR_OBS_DIM}>>, act: p
 }
 `;
 }
+
+// ============================================================================
+// 206-Bone Articulated Contact, Fall-Arrest & Stand-Up Recovery Neural Policy
+// ============================================================================
+// Topology: 28 physical contact/orientation obs -> 40 tanh -> 40 tanh -> 24 Newtonian actuators
+// Total trainable Float32 weights: 28*40 + 40 + 40*40 + 40 + 40*24 + 24 = 3,784 floats (15.14 KB).
+export const RECOVERY_OBS_DIM = 28;
+export const RECOVERY_H1 = 40;
+export const RECOVERY_H2 = 40;
+export const RECOVERY_ACT_DIM = 24;
+
+export const RECOVERY_OFF_W1 = 0;
+export const RECOVERY_OFF_B1 = RECOVERY_OFF_W1 + RECOVERY_OBS_DIM * RECOVERY_H1;       // 1120
+export const RECOVERY_OFF_W2 = RECOVERY_OFF_B1 + RECOVERY_H1;                           // 1160
+export const RECOVERY_OFF_B2 = RECOVERY_OFF_W2 + RECOVERY_H1 * RECOVERY_H2;             // 2760
+export const RECOVERY_OFF_W3 = RECOVERY_OFF_B2 + RECOVERY_H2;                           // 2800
+export const RECOVERY_OFF_B3 = RECOVERY_OFF_W3 + RECOVERY_H2 * RECOVERY_ACT_DIM;        // 3760
+export const RECOVERY_WEIGHT_FLOATS = RECOVERY_OFF_B3 + RECOVERY_ACT_DIM;               // 3784
+
+// Channels mapped to [0, 1] (non-negative drive/push/open-palm); all other channels are [-1, 1].
+const RECOVERY_UNIT_MASK = new Uint8Array([
+  0, 0, 1, 1,
+  0, 0, 0, 1,
+  0, 0, 0, 1,
+  0, 0, 0, 1,
+  0, 0, 0, 1,
+  0, 0,
+  1, 1,
+]);
+
+/**
+ * Pack a 14-node / 206-bone articulated body's orientation, height, velocity, felt gravity,
+ * and physical limb contact state into `out` (Float32Array[28]).
+ */
+export function packRecoveryObservations(body, frame, gEff, floorY, readiness = 1.0, out = new Float32Array(RECOVERY_OBS_DIM)) {
+  const pos = body.pos;
+  const sc = Math.max(0.5, body.scale ?? 1.0);
+  const gMag = Math.hypot(gEff?.[0] ?? 0, gEff?.[1] ?? -9.80665, gEff?.[2] ?? 0) || 9.80665;
+  const wux = -(gEff?.[0] ?? 0) / gMag;
+  const wuy = -(gEff?.[1] ?? -9.80665) / gMag;
+  const wuz = -(gEff?.[2] ?? 0) / gMag;
+
+  const [ux, uy, uz] = frame.up;
+  const [lx, ly, lz] = frame.left;
+  const [fx, fy, fz] = frame.forward;
+
+  // Horizontal forward/left basis on deck plane
+  const fDotU = fx * wux + fy * wuy + fz * wuz;
+  let hfx = fx - wux * fDotU, hfy = fy - wuy * fDotU, hfz = fz - wuz * fDotU;
+  let hfLen = Math.hypot(hfx, hfy, hfz);
+  if (hfLen < 1e-4) {
+    const uDotU = ux * wux + uy * wuy + uz * wuz;
+    hfx = ux - wux * uDotU; hfy = uy - wuy * uDotU; hfz = uz - wuz * uDotU;
+    hfLen = Math.hypot(hfx, hfy, hfz) || 1;
+  }
+  hfx /= hfLen; hfy /= hfLen; hfz /= hfLen;
+  const hlx = wuy * hfz - wuz * hfy;
+  const hly = wuz * hfx - wux * hfz;
+  const hlz = wux * hfy - wuy * hfx;
+
+  // 0..2: Torso posture wrt felt gravity up (+1 upright, +1 supine fwdY, -1 prone fwdY, +/-1 on side)
+  out[0] = motorClamp(ux * wux + uy * wuy + uz * wuz, -1.5, 1.5);
+  out[1] = motorClamp(fx * wux + fy * wuy + fz * wuz, -1.5, 1.5);
+  out[2] = motorClamp(lx * wux + ly * wuy + lz * wuz, -1.5, 1.5);
+
+  // 3..5: Pelvis, thorax, head elevation above deck/ground
+  out[3] = motorClamp((pos[1] - floorY) / (0.89 * sc), -0.5, 2.5);
+  out[4] = motorClamp((pos[7] - floorY) / (1.34 * sc), -0.5, 2.5);
+  out[5] = motorClamp((pos[10] - floorY) / (1.62 * sc), -0.5, 2.5);
+
+  // 6..8: 206-bone CoM velocity in (hLeft, wUp, hFwd)
+  const [vx, vy, vz] = frame.comVel;
+  const vUp = vx * wux + vy * wuy + vz * wuz;
+  out[6] = motorClamp((vx * hlx + vy * hly + vz * hlz) / 3.0, -2.5, 2.5);
+  out[7] = motorClamp(vUp / 3.0, -2.5, 2.5);
+  out[8] = motorClamp((vx * hfx + vy * hfy + vz * hfz) / 3.0, -2.5, 2.5);
+
+  // 9..11: Deck tilt / non-inertial felt gravity components in local horizontal frame
+  out[9]  = motorClamp(((gEff?.[0] ?? 0) * hlx + (gEff?.[1] ?? 0) * hly + (gEff?.[2] ?? 0) * hlz) / 9.80665, -2.0, 2.0);
+  out[10] = motorClamp((gMag / 9.80665) - 1.0, -1.5, 2.0);
+  out[11] = motorClamp(((gEff?.[0] ?? 0) * hfx + (gEff?.[1] ?? 0) * hfy + (gEff?.[2] ?? 0) * hfz) / 9.80665, -2.0, 2.0);
+
+  // 12..13: Feet and hands height above floor
+  const feetY = 0.5 * (pos[34] + pos[40]);
+  const handsY = 0.5 * (pos[19] + pos[28]);
+  out[12] = motorClamp((feetY - floorY) / (0.60 * sc), -0.5, 2.5);
+  out[13] = motorClamp((handsY - floorY) / (0.85 * sc), -0.5, 2.5);
+
+  // 14..21: Physical ground contact sensors for all 8 push-off/arrest limbs
+  const contactNodes = [6, 9, 5, 8, 10, 12, 11, 13];
+  for (let i = 0; i < 8; i++) {
+    const nIdx = contactNodes[i];
+    out[14 + i] = body.inContact[nIdx] ? motorClamp(0.45 + (body.contactForce[nIdx] ?? 0) / 450, 0.45, 1.5) : 0;
+  }
+
+  // 22..23: Horizontal 206-bone CoM offset relative to feet midpoint (key for balancing stand-up!)
+  const footMidX = 0.5 * (pos[33] + pos[39]);
+  const footMidY = feetY;
+  const footMidZ = 0.5 * (pos[35] + pos[41]);
+  const dcx = frame.com[0] - footMidX, dcy = frame.com[1] - footMidY, dcz = frame.com[2] - footMidZ;
+  out[22] = motorClamp((dcx * hlx + dcy * hly + dcz * hlz) / (0.50 * sc), -2.5, 2.5);
+  out[23] = motorClamp((dcx * hfx + dcy * hfy + dcz * hfz) / (0.50 * sc), -2.5, 2.5);
+
+  // 24..25: Pelvis above lowest foot & thorax above pelvis
+  out[24] = motorClamp((pos[1] - Math.min(pos[34], pos[40])) / (0.85 * sc), -1.0, 2.0);
+  out[25] = motorClamp((pos[7] - pos[1]) / (0.45 * sc), -1.5, 1.8);
+
+  // 26: Downward impact approach velocity (triggers protective fall-arrest hands + chin tuck!)
+  out[26] = motorClamp(-vUp / 3.0, 0.0, 2.5);
+
+  // 27: Recovery readiness (0 = unconscious/fall-arrest only, 1 = active stand-up recovery)
+  out[27] = motorClamp(readiness, 0.0, 1.0);
+  return out;
+}
+
+const recoveryScratchH1 = new Float32Array(RECOVERY_H1);
+const recoveryScratchH2 = new Float32Array(RECOVERY_H2);
+
+export function evaluateHumanRecoveryPolicy(
+  obs,
+  weights,
+  out = new Float32Array(RECOVERY_ACT_DIM),
+  h1 = recoveryScratchH1,
+  h2 = recoveryScratchH2,
+) {
+  for (let i = 0; i < RECOVERY_H1; i++) {
+    let acc = weights[RECOVERY_OFF_B1 + i];
+    const row = RECOVERY_OFF_W1 + i * RECOVERY_OBS_DIM;
+    for (let j = 0; j < RECOVERY_OBS_DIM; j++) acc += weights[row + j] * obs[j];
+    h1[i] = Math.tanh(acc);
+  }
+  for (let i = 0; i < RECOVERY_H2; i++) {
+    let acc = weights[RECOVERY_OFF_B2 + i];
+    const row = RECOVERY_OFF_W2 + i * RECOVERY_H1;
+    for (let j = 0; j < RECOVERY_H1; j++) acc += weights[row + j] * h1[j];
+    h2[i] = Math.tanh(acc);
+  }
+  for (let i = 0; i < RECOVERY_ACT_DIM; i++) {
+    let acc = weights[RECOVERY_OFF_B3 + i];
+    const row = RECOVERY_OFF_W3 + i * RECOVERY_H2;
+    for (let j = 0; j < RECOVERY_H2; j++) acc += weights[row + j] * h2[j];
+    const t = Math.tanh(acc);
+    out[i] = RECOVERY_UNIT_MASK[i] ? (0.5 + 0.5 * t) : t;
+  }
+  return out;
+}
+
+export function encodeRecoveryWeightsBase64(weights) {
+  if (weights.length !== RECOVERY_WEIGHT_FLOATS) {
+    throw new Error(`Expected ${RECOVERY_WEIGHT_FLOATS} recovery weights, got ${weights.length}`);
+  }
+  let maxAbs = 1e-6;
+  for (let i = 0; i < weights.length; i++) {
+    const a = Math.abs(weights[i]);
+    if (a > maxAbs) maxAbs = a;
+  }
+  const buf = new ArrayBuffer(4 + RECOVERY_WEIGHT_FLOATS * 2);
+  const view = new DataView(buf);
+  view.setFloat32(0, maxAbs, true);
+  const inv = 32767 / maxAbs;
+  for (let i = 0; i < RECOVERY_WEIGHT_FLOATS; i++) {
+    view.setInt16(4 + i * 2, Math.max(-32767, Math.min(32767, Math.round(weights[i] * inv))), true);
+  }
+  const bytes = new Uint8Array(buf);
+  if (typeof Buffer !== 'undefined') return Buffer.from(bytes).toString('base64');
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+
+export function decodeRecoveryWeightsBase64(b64) {
+  let bytes;
+  if (typeof Buffer !== 'undefined') {
+    const raw = Buffer.from(b64, 'base64');
+    bytes = new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
+  } else {
+    const bin = atob(b64);
+    bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const maxAbs = view.getFloat32(0, true);
+  const out = new Float32Array(RECOVERY_WEIGHT_FLOATS);
+  const scale = maxAbs / 32767;
+  for (let i = 0; i < RECOVERY_WEIGHT_FLOATS; i++) out[i] = view.getInt16(4 + i * 2, true) * scale;
+  return out;
+}

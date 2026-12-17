@@ -393,7 +393,11 @@ fn rowFeet(k: u32) {
     footTurn(side, qmul(turned[side], rigs[RIG].footRest[side]));
   }
 }
-// A fallen body laid along the eleven points its physics holds. js/crew-physics.js, applyArticulatedRagdollPose.
+// Full 14-node / 206-bone articulated contact, fall-arrest & Newtonian stand-up recovery pose solver.
+// Exact GPU counterpart of js/crew-physics.js applyArticulatedRagdollPose:
+//   0:pelvis, 1:lumbar, 2:thorax, 3:head, 4:shoulderL, 5:elbowL, 6:handL,
+//   7:shoulderR, 8:elbowR, 9:handR, 10:kneeL, 11:footL, 12:kneeR, 13:footR
+//   ops[k+5].a.w = fingerCurlL, .b = vec4f(fingerCurlR, handFloorL, handFloorR, feetFlatMask)
 fn ragdollPoint(k: u32, i: u32) -> vec3f {
   let n = 1u + i * 3u;
   var v: vec3f;
@@ -405,18 +409,94 @@ fn ragdollPoint(k: u32, i: u32) -> vec3f {
 }
 fn ragdoll(k: u32) {
   let pelvis = bone(PELVIS);
-  rest(pelvis); rest(bone(SPINE1)); rest(bone(SPINE2)); rest(bone(SPINE3)); rest(bone(NECK)); rest(bone(HEAD));
+  let sp1 = bone(SPINE1); let sp2 = bone(SPINE2); let sp3 = bone(SPINE3);
+  let neck = bone(NECK); let head = bone(HEAD);
+  let clavL = bone(CLAVICLE_L); let clavR = bone(CLAVICLE_R);
+  rest(pelvis); rest(sp1); rest(sp2); rest(sp3); rest(clavL); rest(clavR); rest(neck); rest(head);
   fkFrom(bone(ROOT));
-  moveTo(pelvis, ragdollPoint(k, 0u));
+
+  let pPelvis = ragdollPoint(k, 0u);
+  let pLumbar = ragdollPoint(k, 1u);
+  let pThorax = ragdollPoint(k, 2u);
+  let pHead   = ragdollPoint(k, 3u);
+  let pShL    = ragdollPoint(k, 4u);
+  let pElbL   = ragdollPoint(k, 5u);
+  let pHandL  = ragdollPoint(k, 6u);
+  let pShR    = ragdollPoint(k, 7u);
+  let pElbR   = ragdollPoint(k, 8u);
+  let pHandR  = ragdollPoint(k, 9u);
+  let pKneeL  = ragdollPoint(k, 10u);
+  let pFootL  = ragdollPoint(k, 11u);
+  let pKneeR  = ragdollPoint(k, 12u);
+  let pFootR  = ragdollPoint(k, 13u);
+  let curlL = ops[k + 5u].a.w;
+  let curlR = ops[k + 5u].b.x;
+  let feetMask = u32(ops[k + 5u].b.w + 0.5);
+
+  moveTo(pelvis, pPelvis);
   let hips = at(pelvis);
-  turn(pelvis, at(bone(SPINE3)) - hips, ragdollPoint(k, 1u) - hips);
-  let nape = at(bone(NECK));
-  turn(bone(NECK), at(bone(HEAD)) - nape, ragdollPoint(k, 2u) - nape);
-  limb(0u, ragdollPoint(k, 4u), ragdollPoint(k, 3u));
-  limb(1u, ragdollPoint(k, 6u), ragdollPoint(k, 5u));
-  limb(2u, ragdollPoint(k, 8u), ragdollPoint(k, 7u));
-  limb(3u, ragdollPoint(k, 10u), ragdollPoint(k, 9u));
-  fingers(0.35, 0.35, 1.0);
+  let wantSpine = pThorax - hips;
+  turn(pelvis, at(sp3) - hips, wantSpine);
+
+  // Exact singularity-free 3D axial twist around spine axis using left->right pectoral vector (pShL - pShR)
+  // so supine, prone, side-lying, rolling, and quadruped poses match exact 3D physical orientation!
+  let spineAxis = unit(wantSpine);
+  let curLatRaw = at(bone(UPPERARM_L)) - at(bone(UPPERARM_R));
+  let wantLatRaw = pShL - pShR;
+  let curLat = curLatRaw - spineAxis * dot(curLatRaw, spineAxis);
+  let wantLat = wantLatRaw - spineAxis * dot(wantLatRaw, spineAxis);
+  if (length(curLat) > 1e-4 && length(wantLat) > 1e-4) {
+    let a0 = unit(curLat); let a1 = unit(wantLat);
+    let halfT = atan2(dot(cross(a0, a1), spineAxis), dot(a0, a1)) * 0.5;
+    let delta = vec4f(spineAxis * sin(halfT), cos(halfT));
+    let qp = mquat(parentMatrix(pelvis));
+    R[pelvis] = qmul(qmul(qmul(vec4f(-qp.xyz, qp.w), delta), qp), R[pelvis]);
+    fkFrom(pelvis);
+  }
+
+  // Articulated lumbar & thoracic spinal curvature (5 vertebral segments curving toward pLumbar & pThorax)
+  let s1Pos = at(sp1);
+  let s2Cur = at(sp2) - s1Pos;
+  let s1Want = pLumbar - s1Pos;
+  if (length(s2Cur) > 1e-3 && length(s1Want) > 0.03) {
+    let u0 = unit(s2Cur); let u1 = unit(s1Want);
+    turn(sp1, u0, unit(u0 * 0.45 + u1 * 0.55));
+  }
+  let s2Pos = at(sp2);
+  let s3Cur = at(sp3) - s2Pos;
+  let s2Want = pThorax - s2Pos;
+  if (length(s3Cur) > 1e-3 && length(s2Want) > 0.03) {
+    let u0 = unit(s3Cur); let u1 = unit(s2Want);
+    turn(sp2, u0, unit(u0 * 0.35 + u1 * 0.65));
+  }
+
+  // Clavicle / pectoral girdle tracking toward physical shoulder clusters
+  for (var side = 0u; side < 2u; side++) {
+    let clav = bone(CLAVICLE_L + 4u * side);
+    let shGoal = select(pShR, pShL, side == 0u);
+    let clP = at(clav); let shP = at(bone(limbBase(side)));
+    if (length(shP - clP) > 1e-3 && length(shGoal - clP) > 0.03) {
+      let c0 = unit(shP - clP); let c1 = unit(shGoal - clP);
+      turn(clav, c0, unit(c0 * 0.55 + c1 * 0.45));
+    }
+  }
+
+  // Cervical spine & 22-bone skull alignment
+  let nape = at(neck);
+  turn(neck, at(head) - nape, pHead - nape);
+
+  // Two-bone anatomical arm & leg IK driven by the 14-node contact solver
+  limb(0u, pHandL, pElbL);
+  limb(1u, pHandR, pElbR);
+  limb(2u, pFootL, pKneeL);
+  limb(3u, pFootR, pKneeR);
+
+  // Flatten planted boots onto deck plane during crouch / split-stance stand-up
+  if ((feetMask & 1u) != 0u) { bootFlat(0u, UP); }
+  if ((feetMask & 2u) != 0u) { bootFlat(1u, UP); }
+
+  // Open-palm fall-arrest / push-up fingers vs relaxed unconscious curl
+  fingers(curlL, curlR, 1.0);
 }
 // Weight over the feet as the deck moves, the spine leaning against it and breathing, and held hands put back on
 // what they hold. js/crew-physics.js, applySeaLegsAndBreathing.
@@ -735,7 +815,7 @@ fn inertia(sailor: u32, flags: u32, weight: f32) {
       case ${CREW_SOLVE_OP.seated}u { seated(k); k += 3u; }
       case ${CREW_SOLVE_OP.rowFeet}u { rowFeet(k); k += 2u; }
       case ${CREW_SOLVE_OP.climbBody}u { climbBody(k); k += 2u; }
-      case ${CREW_SOLVE_OP.ragdoll}u { ragdoll(k); k += 5u; }
+      case ${CREW_SOLVE_OP.ragdoll}u { ragdoll(k); k += 6u; }
       // What a hand holds: a place it was sent to, or wherever its reach left it.
       case ${CREW_SOLVE_OP.grip}u { let side = u32(a.y); gripped[side] = 1u; grip[side] = select(vec3f(a.w, b.x, b.y), at(bone(HAND_L + 4u * side)), a.z > 0.5); k += 1u; }
       case ${CREW_SOLVE_OP.seaLegs}u { seaLegs(k); k += 2u; }

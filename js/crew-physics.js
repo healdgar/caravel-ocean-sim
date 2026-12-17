@@ -1,6 +1,7 @@
-// Layered Animation Mixer, Pose-Space Spring Inertializer, Inverted-Pendulum "Sea Legs",
-// 30-Joint Anatomical Finger Articulation, Autonomous Gaze Tracking, and 11-Body XPBD
-// Articulated Ragdoll / Active-Ragdoll Physics for crew & villager rigs on the crew skeleton (js/crew-skeleton.js).
+// Layered Animation Mixer, Pose-Space Spring Inertializer, 206-Bone Real-Environment Neural
+// Motor Policy, 30-Joint Anatomical Finger Articulation, Autonomous Gaze Tracking, and 14-Node /
+// 206-Bone Articulated Contact, Fall-Arrest & Newtonian Stand-Up Recovery Physics for crew,
+// garrison & villager rigs on the crew skeleton (js/crew-skeleton.js).
 
 import { gltfQuatMultiply, gltfSlerp } from './gltf.js';
 import { vesselVerticalScale, modelDeckWidth } from './hull.js';
@@ -10,6 +11,16 @@ import { crewTrafficCameraAnchor } from './crew-traffic.js';
 import { CREW_SOLVE_OP } from './wgsl/crew-solve.js';
 import { CREW_JOINT_NAMES } from './crew-skeleton.js';
 import {
+  WORLD_GRAVITY_MPS2,
+  DECK_FRICTION_DRY,
+  DECK_FRICTION_WET,
+  COBBLE_FRICTION,
+  ARTICULATED_NODE,
+  ARTICULATED_NODE_COUNT,
+  createArticulatedBody,
+  computeArticulatedBodyFrame,
+  stepArticulatedBody3D,
+  resolveArticulatedBodyPairImpact,
   computeShipInertialAcceleration,
   hullVecToActorLocal,
   computeAcousticBlastImpulse,
@@ -19,8 +30,13 @@ import {
   MOTOR_ACT_DIM,
   packMotorObservations,
   evaluateHumanMotorPolicy,
+  RECOVERY_OBS_DIM,
+  RECOVERY_ACT_DIM,
+  packRecoveryObservations,
+  evaluateHumanRecoveryPolicy,
 } from './human-motor-policy.js';
 import { HUMAN_MOTOR_WEIGHTS } from './models/human-motor-weights.js';
+import { HUMAN_RECOVERY_WEIGHTS } from './models/human-recovery-weights.js';
 
 const crewPhysMixerMaskCache = new WeakMap();
 
@@ -429,106 +445,193 @@ function crewPhysResolveActionKey(s) {
   return 'stance:idle';
 }
 
-// 11-Particle XPBD Articulated Ragdoll & Active-Ragdoll Stumble Solver
-// 0: pelvis, 1: chest, 2: head, 3: elbowL, 4: handL, 5: elbowR, 6: handR,
-// 7: kneeL, 8: footL, 9: kneeR, 10: footR
-const CREW_PHYS_RAGDOLL_CONSTRAINTS = [
-  [0, 1, 0.44], // pelvis - chest
-  [1, 2, 0.28], // chest - head
-  [1, 3, 0.27], // chest - elbowL
-  [3, 4, 0.25], // elbowL - handL
-  [1, 5, 0.27], // chest - elbowR
-  [5, 6, 0.25], // elbowR - handR
-  [0, 7, 0.41], // pelvis - kneeL
-  [7, 8, 0.40], // kneeL - footL
-  [0, 9, 0.41], // pelvis - kneeR
-  [9, 10, 0.40], // kneeR - footR
-  [0, 2, 0.68], // pelvis - head spine arc
-  [7, 9, 0.24], // kneeL - kneeR separation
-  [3, 5, 0.34], // elbowL - elbowR shoulder width
-];
-
-const CREW_PHYS_RAGDOLL_RADII = [0.13, 0.15, 0.11, 0.06, 0.05, 0.06, 0.05, 0.07, 0.06, 0.07, 0.06];
+// 14-Node / 206-Bone Articulated Contact, Fall-Arrest & Newtonian Neural Recovery Solver
+// Covers all 206 adult human bones with De Leva SI segment masses, momentum-conserving
+// knee/elbow/spine/neck joint limits, Coulomb deck/bulwark/obstacle/crew-to-crew contacts,
+// and trained Newton's 3rd Law fall-arrest & stand-up recovery (HUMAN_RECOVERY_WEIGHTS).
 // A fallen body sleeps once it is this old and no part of it has moved this fast for this long. It wakes when it
 // is struck, thrown or moved, or when her deck has tilted this far, in radians, from how it lay.
-const RAGDOLL_SLEEP_AGE_S = 3, RAGDOLL_QUIET_S = 0.5, RAGDOLL_REST_SPEED_MPS = 0.12, RAGDOLL_WAKE_TILT = 0.14;
+const RAGDOLL_SLEEP_AGE_S = 3, RAGDOLL_QUIET_S = 0.5, RAGDOLL_REST_SPEED_MPS = 0.14, RAGDOLL_WAKE_TILT = 0.14;
 
-export function initArticulatedRagdoll(s, boat) {
+const recoveryObsScratch = new Float32Array(RECOVERY_OBS_DIM);
+const recoveryActScratch = new Float32Array(RECOVERY_ACT_DIM);
+
+function crewPhysContactSampler(s, boat, baseFloorY) {
+  const sx = (boat?.beam ?? 3.6) / 3.6;
+  const sz = (boat?.length ?? 12) / 12;
+  const sy = boat ? vesselVerticalScale(boat) : 1;
+  const obstacles = boat ? crewNavigationObstacles(boat) : null;
+  const inst = boat ? null : (s.building ?? null);
+  const instCosY = inst ? Math.cos(inst.yaw ?? 0) : 1;
+  const instSinY = inst ? Math.sin(inst.yaw ?? 0) : 0;
+  const instHW = inst ? (inst.width ?? 10) * 0.5 : 0;
+  const instHL = inst ? (inst.length ?? 12) * 0.5 : 0;
+  const wet = Boolean(boat && (Math.abs(boat.roll ?? 0) > 0.18 || (boat.rain ?? 0) > 0.2));
+  const mu = boat ? (wet ? DECK_FRICTION_WET : DECK_FRICTION_DRY) : COBBLE_FRICTION;
+
+  return function sampleWorld(x, y, z, prevY, r) {
+    let floorY = baseFloorY;
+    let wallPushX = 0, wallPushZ = 0;
+    let nx = 0, ny = 1, nz = 0;
+
+    if (boat && !s.overboard) {
+      const xDesign = x / sx;
+      const zDesign = z / sz;
+      const sampledDeckY = crewDeckHeight(boat, zDesign, xDesign) * sy;
+      if (sampledDeckY > prevY + 0.32 && sampledDeckY > baseFloorY + 0.25) {
+        wallPushZ = z > 0 ? -0.05 : 0.05;
+        floorY = baseFloorY;
+      } else if (Number.isFinite(sampledDeckY)) {
+        floorY = sampledDeckY;
+      }
+      const halfHullW = Math.max(0.38, modelDeckWidth(boat, zDesign) * sx - 0.14 - r);
+      if (Math.abs(x) > halfHullW) {
+        wallPushX += Math.sign(x) * (halfHullW - Math.abs(x));
+      }
+      const maxZ = (boat.length || 12) * 0.44 - r;
+      if (Math.abs(z) > maxZ) {
+        wallPushZ += Math.sign(z) * (maxZ - Math.abs(z));
+      }
+      if (obstacles) {
+        for (let oIdx = 0; oIdx < obstacles.length; oIdx++) {
+          const o = obstacles[oIdx];
+          const minX = o.min[0] - r, maxX = o.max[0] + r;
+          const minY = o.min[1] - r, maxY = o.max[1] + r;
+          const minZ = o.min[2] - r, maxZ = o.max[2] + r;
+          if (x > minX && x < maxX && y > minY && y < maxY && z > minZ && z < maxZ) {
+            if (prevY >= o.max[1] - 0.08 && y < maxY) {
+              floorY = Math.max(floorY, o.max[1]);
+            } else {
+              const penL = x - minX, penR = maxX - x;
+              const penF = z - minZ, penB = maxZ - z;
+              const minHoriz = Math.min(penL, penR, penF, penB);
+              if (minHoriz === penL) wallPushX -= penL;
+              else if (minHoriz === penR) wallPushX += penR;
+              else if (minHoriz === penF) wallPushZ -= penF;
+              else wallPushZ += penB;
+            }
+          }
+        }
+      }
+    } else if (inst) {
+      const relX = x - (inst.x ?? 0);
+      const relZ = z - (inst.z ?? 0);
+      let lx = relX * instCosY - relZ * instSinY;
+      let lz = relX * instSinY + relZ * instCosY;
+      const sxSlope = inst.slopeX ?? 0, szSlope = inst.slopeZ ?? 0;
+      floorY = (s.baseLy ?? inst.y ?? baseFloorY) + lx * sxSlope + lz * szSlope;
+      const nLen = Math.hypot(-sxSlope, 1, -szSlope) || 1;
+      nx = (-sxSlope * instCosY + szSlope * instSinY) / nLen;
+      ny = 1 / nLen;
+      nz = (-sxSlope * instSinY - szSlope * instCosY) / nLen;
+      const maxLX = instHW + 1.8 - r;
+      const maxLZ = instHL + 2.4 - r;
+      const rootOnRoof = Math.abs(s.lx ?? 0) <= instHW + 1.2 && Math.abs(s.lz ?? 0) <= instHL + 1.2;
+      if (rootOnRoof && (Math.abs(lx) > maxLX || Math.abs(lz) > maxLZ)) {
+        const clX = crewPhysClamp(lx, -maxLX, maxLX);
+        const clZ = crewPhysClamp(lz, -maxLZ, maxLZ);
+        const dlx = clX - lx, dlz = clZ - lz;
+        wallPushX = dlx * instCosY + dlz * instSinY;
+        wallPushZ = -dlx * instSinY + dlz * instCosY;
+      }
+    }
+    return { floorY, nx, ny, nz, wallPushX, wallPushZ, mu };
+  };
+}
+
+export function initArticulatedRagdoll(s, boat, opts = {}) {
   const px = s.position?.[0] ?? 0;
   const py = s.position?.[1] ?? 0;
   const pz = s.position?.[2] ?? 0;
   const yaw = s.collapseYaw ?? s.yaw ?? 0;
-  const c = Math.cos(yaw), sn = Math.sin(yaw);
   const fallSign = s.fallDir ?? (((s.crewIndex ?? 0) % 2 === 0) ? 1 : -1);
-  const localToShip = (lx, ly, lz) => [
-    px + c * lx + sn * lz,
-    py + ly,
-    pz - sn * lx + c * lz,
-  ];
-  const initialLocal = [
-    [0.0, 0.88, 0.0],
-    [0.0, 1.32, 0.02],
-    [0.0, 1.60, 0.04],
-    [0.24, 1.18, 0.08],
-    [0.32, 0.96, 0.20],
-    [-0.24, 1.18, 0.08],
-    [-0.32, 0.96, 0.20],
-    [0.11, 0.48, 0.04],
-    [0.12, 0.08, 0.0],
-    [-0.11, 0.48, -0.02],
-    [-0.12, 0.08, -0.02],
-  ];
-  // Aboard, a throw is in her design units along her own axes, as these points are. Ashore it is along the
-  // building's axes, and these points are in the world.
+
   const inst = boat ? null : s.building;
   const instCos = Math.cos(inst?.yaw ?? 0), instSin = Math.sin(inst?.yaw ?? 0);
-  const throwX = s.knockbackVx ?? 0, throwZ = s.knockbackVz ?? 0;
+  const throwX = opts.throwX ?? s.knockbackVx ?? 0;
+  const throwZ = opts.throwZ ?? s.knockbackVz ?? 0;
   const vxBase = boat ? throwX * ((boat.beam ?? 3.6) / 3.6) : throwX * instCos + throwZ * instSin;
   const vzBase = boat ? throwZ * ((boat.length ?? 12) / 12) : -throwX * instSin + throwZ * instCos;
-  const tumbleZ = fallSign * 2.4;
-  const tumbleX = (((s.crewIndex ?? 0) % 3) - 1) * 0.95;
+  const tumbleZ = opts.tumbleZ ?? (fallSign * 2.5);
+  const tumbleX = opts.tumbleX ?? ((((s.crewIndex ?? 0) % 3) - 1) * 0.95);
+  const heightScale = s.scale?.[1] || (s.sex === 'female' ? 0.94 : 1.0);
 
-  const pos = new Float32Array(11 * 3);
-  const prev = new Float32Array(11 * 3);
-  const dt0 = 1 / 60;
-  for (let i = 0; i < 11; i++) {
-    const [lx, ly, lz] = initialLocal[i];
-    const p = localToShip(lx, ly, lz);
-    pos[i * 3 + 0] = p[0];
-    pos[i * 3 + 1] = p[1];
-    pos[i * 3 + 2] = p[2];
-    const heightFactor = crewPhysClamp(ly / 1.5, 0.15, 1.25);
-    const vx = vxBase + (c * tumbleX + sn * tumbleZ) * heightFactor;
-    const vy = (i <= 2 ? 0.65 : 0.25) * Math.min(1.5, Math.hypot(vxBase, vzBase) * 0.35);
-    const vz = vzBase + (-sn * tumbleX + c * tumbleZ) * heightFactor;
-    prev[i * 3 + 0] = p[0] - vx * dt0;
-    prev[i * 3 + 1] = p[1] - vy * dt0;
-    prev[i * 3 + 2] = p[2] - vz * dt0;
+  const body = createArticulatedBody({
+    sex: s.sex ?? 'male',
+    heightScale,
+    x: px,
+    y: py,
+    z: pz,
+    yaw,
+    vx: vxBase,
+    vy: opts.vy ?? 0.35,
+    vz: vzBase,
+    tumbleX,
+    tumbleZ,
+  });
+
+  // Optional immediate supine/prone/side knockdown pose (e.g. testing or direct ground impact)
+  if (opts.poseMode === 'supine' || opts.poseMode === 'prone' || opts.poseMode === 'side') {
+    const cy = Math.cos(yaw), sy = Math.sin(yaw);
+    const dt0 = 1 / 60;
+    for (let i = 0; i < ARTICULATED_NODE_COUNT; i++) {
+      const o = i * 3;
+      const r = body.radii[i];
+      const rx = (body.pos[o] - px) * cy - (body.pos[o + 2] - pz) * sy;
+      const ry = body.pos[o + 1] - py - 0.89 * heightScale;
+      const rz = (body.pos[o] - px) * sy + (body.pos[o + 2] - pz) * cy;
+      let lx, ly, lz;
+      if (opts.poseMode === 'supine') {
+        lx = rx; ly = Math.max(r + 0.02, 0.14 * heightScale + rz); lz = -ry;
+      } else if (opts.poseMode === 'prone') {
+        lx = -rx; ly = Math.max(r + 0.02, 0.15 * heightScale - rz); lz = ry;
+      } else {
+        lx = rz; ly = Math.max(r + 0.02, 0.18 * heightScale + rx); lz = ry;
+      }
+      body.pos[o] = px + cy * lx + sy * lz;
+      body.pos[o + 1] = py + ly;
+      body.pos[o + 2] = pz - sy * lx + cy * lz;
+      body.vel[o] = vxBase * 0.25; body.vel[o + 1] = 0; body.vel[o + 2] = vzBase * 0.25;
+      body.prev[o] = body.pos[o] - body.vel[o] * dt0;
+      body.prev[o + 1] = body.pos[o + 1];
+      body.prev[o + 2] = body.pos[o + 2] - body.vel[o + 2] * dt0;
+    }
   }
-  s.ragdoll = {
-    active: true,
-    age: 0,
-    // Asleep: it has lain still, and is neither stepped nor posed again until something moves it.
-    settled: false,
-    quiet: 0,
-    restRoll: 0,
-    restPitch: 0,
-    anchorX: px,
-    anchorY: py,
-    anchorZ: pz,
-    pos,
-    prev,
+
+  body.stunDurationS = opts.stunDurationS ?? (s.casualtyState === 'fallen' ? 999 : 0.72);
+  body.prevRates = {
+    rollRate: boat?.rollVelocity ?? 0,
+    pitchRate: boat?.pitchVelocity ?? 0,
+    heaveVel: boat?.heaveVelocity ?? 0,
+    leewayVel: boat?.leewayVelocity ?? 0,
   };
-  return s.ragdoll;
+  s.ragdoll = body;
+  return body;
 }
 
-export function stepArticulatedRagdoll(s, boat, dt) {
+/**
+ * Trigger an authentic physical knockdown (cannon blast, rogue wave, supine/prone sprawl) on any
+ * live crew member or garrison soldier so the 14-node articulated contact & neural stand-up recovery
+ * engine takes over smoothly and returns them to upright sea-legs once they physically stand up!
+ */
+export function triggerCrewPhysicalKnockdown(s, boat = null, opts = {}) {
+  if (!s || s.casualtyState === 'fallen') return null;
+  const dur = opts.durationS ?? 3.6;
+  s.knockdownTimer = Math.max(s.knockdownTimer ?? 0, dur);
+  if (opts.throwX != null) s.knockbackVx = opts.throwX;
+  if (opts.throwZ != null) s.knockbackVz = opts.throwZ;
+  return initArticulatedRagdoll(s, boat, opts);
+}
+
+export function stepArticulatedRagdoll(s, boat, dt, company = null) {
   const isDown = s.casualtyState === 'fallen' || (s.knockdownTimer ?? 0) > 0;
   if (!isDown) {
     if (s.ragdoll) s.ragdoll.active = false;
     return null;
   }
-  const rag = (s.ragdoll && s.ragdoll.active) ? s.ragdoll : initArticulatedRagdoll(s, boat);
+  const rag = (s.ragdoll && s.ragdoll.active && s.ragdoll.pos?.length === ARTICULATED_NODE_COUNT * 3)
+    ? s.ragdoll
+    : initArticulatedRagdoll(s, boat);
   const px = s.position?.[0] ?? 0;
   const py = s.position?.[1] ?? 0;
   const pz = s.position?.[2] ?? 0;
@@ -544,13 +647,10 @@ export function stepArticulatedRagdoll(s, boat, dt) {
     rag.quiet = 0;
   }
   if (rootMoved) {
-    for (let i = 0; i < 11; i++) {
-      rag.pos[i * 3 + 0] += dRootX;
-      rag.pos[i * 3 + 1] += dRootY;
-      rag.pos[i * 3 + 2] += dRootZ;
-      rag.prev[i * 3 + 0] += dRootX;
-      rag.prev[i * 3 + 1] += dRootY;
-      rag.prev[i * 3 + 2] += dRootZ;
+    for (let i = 0; i < ARTICULATED_NODE_COUNT; i++) {
+      const o = i * 3;
+      rag.pos[o] += dRootX; rag.pos[o + 1] += dRootY; rag.pos[o + 2] += dRootZ;
+      rag.prev[o] += dRootX; rag.prev[o + 1] += dRootY; rag.prev[o + 2] += dRootZ;
     }
     rag.anchorX = px;
     rag.anchorY = py;
@@ -560,205 +660,158 @@ export function stepArticulatedRagdoll(s, boat, dt) {
   const stepDt = crewPhysClamp(dt, 0, 0.05);
   if (stepDt <= 1e-5) {
     if (rag.age === 0) {
-      stepArticulatedRagdoll(s, boat, 0.032);
-      stepArticulatedRagdoll(s, boat, 0.032);
-      stepArticulatedRagdoll(s, boat, 0.032);
+      stepArticulatedRagdoll(s, boat, 0.032, company);
+      stepArticulatedRagdoll(s, boat, 0.032, company);
+      stepArticulatedRagdoll(s, boat, 0.032, company);
     }
     return rag;
   }
-
-  rag.age += stepDt;
-  const substeps = 3;
-  const h = stepDt / substeps;
-  const h2 = h * h;
-
-  const roll = boat?.roll ?? 0;
-  const pitch = boat?.pitch ?? 0;
-  const rollRate = boat?.rollVelocity ?? 0;
-  const pitchRate = boat?.pitchVelocity ?? 0;
-  // Positive roll lifts starboard (+x) and positive pitch lifts the bow (-z), so bodies slide the other way.
-  const gx = -Math.sin(roll) * 9.81 - crewPhysClamp(rollRate * 0.8, -2.5, 2.5);
-  const gy = -Math.cos(roll) * Math.cos(pitch) * 9.81;
-  const gz = Math.sin(pitch) * 9.81 - crewPhysClamp(pitchRate * 0.8, -2.5, 2.5);
 
   const sx = (boat?.beam ?? 3.6) / 3.6;
   const sz = (boat?.length ?? 12) / 12;
   const sy = boat ? vesselVerticalScale(boat) : 1;
   const baseFloorY = (s.navigationY ?? (boat ? crewDeckHeight(boat, s.z ?? (pz / sz), s.x ?? (px / sx)) : (s.ly ?? py))) * (boat ? sy : 1);
-  const obstacles = boat ? crewNavigationObstacles(boat) : null;
-  const inst = s.building ?? null;
-  const instCosY = inst ? Math.cos(inst.yaw ?? 0) : 1;
-  const instSinY = inst ? Math.sin(inst.yaw ?? 0) : 0;
-  const instHW = inst ? (inst.width ?? 10) * 0.5 : 0;
-  const instHL = inst ? (inst.length ?? 12) * 0.5 : 0;
+  const sampleWorld = crewPhysContactSampler(s, boat, baseFloorY);
 
-  const recoverWeight = (s.casualtyState !== 'fallen' && (s.knockdownTimer ?? 0) > 0 && s.knockdownTimer < 0.55)
-    ? crewPhysClamp(1 - s.knockdownTimer / 0.55, 0, 1)
-    : 0;
-  const yaw = s.yaw ?? 0;
-  const cy = Math.cos(yaw), sny = Math.sin(yaw);
+  // Exact 3D non-inertial ship gravity + Euler/centripetal/heave acceleration (world-physics-core.js)
+  const inertial = computeShipInertialAcceleration(boat, [rag.pos[0], rag.pos[1], rag.pos[2]], rag.prevRates, stepDt);
+  const gEff = inertial.gEffHull;
 
-  for (let sub = 0; sub < substeps; sub++) {
-    const damp = recoverWeight > 0 ? 0.90 : 0.965;
-    for (let i = 0; i < 11; i++) {
-      const idx = i * 3;
-      const x = rag.pos[idx], y = rag.pos[idx + 1], z = rag.pos[idx + 2];
-      const vx = (x - rag.prev[idx]) * damp;
-      const vy = (y - rag.prev[idx + 1]) * damp;
-      const vz = (z - rag.prev[idx + 2]) * damp;
-      rag.prev[idx] = x;
-      rag.prev[idx + 1] = y;
-      rag.prev[idx + 2] = z;
-      rag.pos[idx] = x + vx + gx * h2;
-      rag.pos[idx + 1] = y + vy + gy * h2;
-      rag.pos[idx + 2] = z + vz + gz * h2;
-    }
+  // Evaluate trained 206-bone Neural Contact, Fall-Arrest & Newtonian Stand-Up Recovery Policy!
+  // Fallen/unconscious casualties run pure passive articulated contact physics (motorStrength = 0);
+  // live knocked-down crew arrest their fall (readiness 0.24) then physically push up via contacts (readiness -> 1.0)!
+  let motorAct = null;
+  let motorStrength = 0;
+  if (s.casualtyState !== 'fallen' && (s.knockdownTimer ?? 0) > 0) {
+    const stunS = rag.stunDurationS ?? 0.72;
+    const readiness = rag.age < stunS
+      ? 0.24
+      : crewPhysClamp(0.38 + 0.62 * ((rag.age - stunS) / 0.42), 0.38, 1.0);
+    const frame0 = computeArticulatedBodyFrame(rag);
+    const fl0 = sampleWorld(rag.pos[0], rag.pos[1], rag.pos[2], rag.pos[1], rag.radii[0]).floorY;
+    packRecoveryObservations(rag, frame0, gEff, fl0, readiness, recoveryObsScratch);
+    evaluateHumanRecoveryPolicy(recoveryObsScratch, HUMAN_RECOVERY_WEIGHTS, recoveryActScratch);
+    motorAct = recoveryActScratch;
+    motorStrength = readiness;
+    rag.recoveryPhase = readiness;
+  } else {
+    rag.fingerCurlL = 0.35;
+    rag.fingerCurlR = 0.35;
+    rag.handFloorL = 0;
+    rag.handFloorR = 0;
+    rag.recoveryPhase = 0;
+  }
 
-    if (recoverWeight > 0) {
-      const pull = recoverWeight * 0.22;
-      const targetPelvis = [px, baseFloorY + 0.45 + 0.42 * recoverWeight, pz];
-      const targetChest = [px + sny * 0.12 * (1 - recoverWeight), baseFloorY + 0.82 + 0.48 * recoverWeight, pz + cy * 0.12 * (1 - recoverWeight)];
-      const targetHead = [targetChest[0], targetChest[1] + 0.27, targetChest[2]];
-      for (const [nodeIdx, tgt] of [[0, targetPelvis], [1, targetChest], [2, targetHead]]) {
-        const b = nodeIdx * 3;
-        rag.pos[b] += (tgt[0] - rag.pos[b]) * pull;
-        rag.pos[b + 1] += (tgt[1] - rag.pos[b + 1]) * pull;
-        rag.pos[b + 2] += (tgt[2] - rag.pos[b + 2]) * pull;
-      }
-    }
+  stepArticulatedBody3D(rag, gEff, sampleWorld, stepDt, {
+    substeps: 4,
+    constraintIters: 4,
+    damping: motorStrength > 0.3 ? 0.990 : 0.985,
+    restitution: 0.08,
+    motorAct,
+    motorStrength,
+  });
 
-    for (let iter = 0; iter < 2; iter++) {
-      for (let cIdx = 0; cIdx < CREW_PHYS_RAGDOLL_CONSTRAINTS.length; cIdx++) {
-        const [iA, iB, restLen] = CREW_PHYS_RAGDOLL_CONSTRAINTS[cIdx];
-        const a3 = iA * 3, b3 = iB * 3;
-        const dx = rag.pos[b3] - rag.pos[a3];
-        const dy = rag.pos[b3 + 1] - rag.pos[a3 + 1];
-        const dz = rag.pos[b3 + 2] - rag.pos[a3 + 2];
-        const dist = Math.hypot(dx, dy, dz) || 1e-6;
-        const stiffness = cIdx < 10 ? 0.5 : 0.22;
-        if (cIdx === 10 && dist >= 0.56 && dist <= 0.72) continue;
-        if (cIdx === 11 && dist >= 0.16 && dist <= 0.38) continue;
-        if (cIdx === 12 && dist >= 0.28 && dist <= 0.44) continue;
-        const diff = (dist - restLen) / dist * stiffness;
-        rag.pos[a3] += dx * diff;
-        rag.pos[a3 + 1] += dy * diff;
-        rag.pos[a3 + 2] += dz * diff;
-        rag.pos[b3] -= dx * diff;
-        rag.pos[b3 + 1] -= dy * diff;
-        rag.pos[b3 + 2] -= dz * diff;
-      }
-      const dxP = rag.pos[0] - px;
-      const dzP = rag.pos[2] - pz;
-      const distP = Math.hypot(dxP, dzP);
-      if (distP > 0.42) {
-        const pullP = (distP - 0.42) / distP * 0.65;
-        rag.pos[0] -= dxP * pullP;
-        rag.pos[2] -= dzP * pullP;
-      }
-    }
-
-    for (let i = 0; i < 11; i++) {
-      const idx = i * 3;
-      const r = CREW_PHYS_RAGDOLL_RADII[i];
-      let floorY = baseFloorY;
-
-      // Over the side there is no deck or rail to meet, only the sea at baseFloorY.
-      if (boat && !s.overboard) {
-        const xDesign = rag.pos[idx] / sx;
-        const zDesign = rag.pos[idx + 2] / sz;
-        const sampledDeckY = crewDeckHeight(boat, zDesign, xDesign) * sy;
-        // If sampledDeckY is much higher than the particle's previous height, it hit a step riser wall (e.g. quarterdeck bulkhead)
-        if (sampledDeckY > rag.prev[idx + 1] + 0.32 && sampledDeckY > baseFloorY + 0.25) {
-          rag.pos[idx + 2] = rag.prev[idx + 2];
-          floorY = baseFloorY;
-        } else if (Number.isFinite(sampledDeckY)) {
-          floorY = sampledDeckY;
+  // Real crew-to-crew articulated momentum impact exchange (wakes sleeping bodies or transfers impulse!)
+  const peers = company?.crew ?? company?.soldiers ?? null;
+  if (peers) {
+    for (let pi = 0; pi < peers.length; pi++) {
+      const o = peers[pi];
+      if (!o || o === s || !o.ragdoll?.active || o.ragdoll.pos?.length !== ARTICULATED_NODE_COUNT * 3) continue;
+      const dx = o.ragdoll.pos[0] - rag.pos[0];
+      const dz = o.ragdoll.pos[2] - rag.pos[2];
+      if (dx * dx + dz * dz < 0.85) {
+        const imp = resolveArticulatedBodyPairImpact(rag, o.ragdoll, stepDt / 4, 0.15);
+        if (imp > 8 && o.ragdoll.settled) {
+          o.ragdoll.settled = false;
+          o.ragdoll.quiet = 0;
         }
-        const halfHullW = Math.max(0.38, modelDeckWidth(boat, zDesign) * sx - 0.14 - r);
-        if (Math.abs(rag.pos[idx]) > halfHullW) {
-          rag.pos[idx] = Math.sign(rag.pos[idx]) * halfHullW;
-          rag.pos[idx + 2] -= (rag.pos[idx + 2] - rag.prev[idx + 2]) * 0.35;
-        }
-        // Collide against all 3D ship surface obstacles (cannons, hatches, masts, capstans, bitts, waist boats)
-        if (obstacles) {
-          const pxI = rag.pos[idx], pyI = rag.pos[idx + 1], pzI = rag.pos[idx + 2];
-          for (let oIdx = 0; oIdx < obstacles.length; oIdx++) {
-            const o = obstacles[oIdx];
-            const minX = o.min[0] - r, maxX = o.max[0] + r;
-            const minY = o.min[1] - r, maxY = o.max[1] + r;
-            const minZ = o.min[2] - r, maxZ = o.max[2] + r;
-            if (pxI > minX && pxI < maxX && pyI > minY && pyI < maxY && pzI > minZ && pzI < maxZ) {
-              if (rag.prev[idx + 1] >= o.max[1] - 0.08 && pyI < maxY) {
-                floorY = Math.max(floorY, o.max[1]);
-              } else {
-                const penL = pxI - minX, penR = maxX - pxI;
-                const penF = pzI - minZ, penB = maxZ - pzI;
-                const minHoriz = Math.min(penL, penR, penF, penB);
-                if (minHoriz === penL) rag.pos[idx] = minX;
-                else if (minHoriz === penR) rag.pos[idx] = maxX;
-                else if (minHoriz === penF) rag.pos[idx + 2] = minZ;
-                else rag.pos[idx + 2] = maxZ;
-              }
-            }
-          }
-        }
-      } else if (inst) {
-        // Building / fort / dock surface & parapet collision in local building coordinates
-        const relX = rag.pos[idx] - (inst.x ?? 0);
-        const relZ = rag.pos[idx + 2] - (inst.z ?? 0);
-        let lx = relX * instCosY - relZ * instSinY;
-        let lz = relX * instSinY + relZ * instCosY;
-        floorY = (s.baseLy ?? inst.y ?? baseFloorY) + lx * (inst.slopeX ?? 0) + lz * (inst.slopeZ ?? 0);
-        const maxLX = instHW + 1.8 - r;
-        const maxLZ = instHL + 2.4 - r;
-        const rootOnRoof = Math.abs(s.lx ?? 0) <= instHW + 1.2 && Math.abs(s.lz ?? 0) <= instHL + 1.2;
-        if (rootOnRoof && (Math.abs(lx) > maxLX || Math.abs(lz) > maxLZ)) {
-          lx = crewPhysClamp(lx, -maxLX, maxLX);
-          lz = crewPhysClamp(lz, -maxLZ, maxLZ);
-          rag.pos[idx] = (inst.x ?? 0) + lx * instCosY + lz * instSinY;
-          rag.pos[idx + 2] = (inst.z ?? 0) - lx * instSinY + lz * instCosY;
-        }
-      }
-
-      const minY = floorY + r;
-      if (rag.pos[idx + 1] < minY) {
-        const pen = minY - rag.pos[idx + 1];
-        rag.pos[idx + 1] = minY;
-        const fric = crewPhysClamp(0.28 + pen * 1.5, 0.28, 0.75);
-        rag.pos[idx] -= (rag.pos[idx] - rag.prev[idx]) * fric;
-        rag.pos[idx + 2] -= (rag.pos[idx + 2] - rag.prev[idx + 2]) * fric;
       }
     }
   }
-  // A dead body that has stopped moving goes to sleep. One getting up never does.
+
+  // Keep pelvis within reasonable leash of actor origin when sleeping/fallen; during active knockdown
+  // allow real physical deck travel up to 1.6 m so blasted crew recover cleanly where they landed!
+  const maxLeash = s.casualtyState === 'fallen' ? 0.95 : 1.65;
+  const dxP = rag.pos[0] - px;
+  const dzP = rag.pos[2] - pz;
+  const distP = Math.hypot(dxP, dzP);
+  if (distP > maxLeash) {
+    const shift = (distP - maxLeash) / distP * 0.45;
+    const ox = dxP * shift, oz = dzP * shift;
+    for (let i = 0; i < ARTICULATED_NODE_COUNT; i++) {
+      rag.pos[i * 3] -= ox; rag.pos[i * 3 + 2] -= oz;
+      rag.prev[i * 3] -= ox; rag.prev[i * 3 + 2] -= oz;
+    }
+  }
+
+  // Check physical standing completion for seamless handoff back to upright neural sea-legs policy
+  if (s.casualtyState !== 'fallen' && (s.knockdownTimer ?? 0) > 0 && rag.age >= (rag.stunDurationS ?? 0.72) + 0.35) {
+    const fr = computeArticulatedBodyFrame(rag);
+    const fl = sampleWorld(rag.pos[0], rag.pos[1], rag.pos[2], rag.pos[1], rag.radii[0]).floorY;
+    const sc = rag.scale || 1;
+    const pelvH = (rag.pos[1] - fl) / sc;
+    const thorH = (rag.pos[7] - fl) / sc;
+    const gMag = Math.hypot(gEff[0], gEff[1], gEff[2]) || WORLD_GRAVITY_MPS2;
+    const upDot = (fr.up[0] * -gEff[0] + fr.up[1] * -gEff[1] + fr.up[2] * -gEff[2]) / gMag;
+    const comSpd = Math.hypot(fr.comVel[0], fr.comVel[1], fr.comVel[2]);
+    const feetLow = (rag.pos[34] - fl) < 0.18 * sc && (rag.pos[40] - fl) < 0.18 * sc;
+    if (pelvH >= 0.68 && thorH >= 1.08 && upDot >= 0.80 && feetLow && comSpd < 1.35) {
+      rag.standingTimer = (rag.standingTimer ?? 0) + stepDt;
+      if (rag.standingTimer >= 0.28) {
+        // Physically stood back up! Hand cleanly off to upright sea-legs balance policy
+        s.knockdownTimer = 0;
+        rag.active = false;
+      }
+    } else {
+      rag.standingTimer = Math.max(0, (rag.standingTimer ?? 0) - stepDt * 0.5);
+    }
+  }
+
+  // A fallen/unconscious body that has stopped moving goes to sleep. One recovering never does.
   let fastest = 0;
-  for (let i = 0; i < 33; i++) {
-    const moved = Math.abs(rag.pos[i] - rag.prev[i]);
-    if (moved > fastest) fastest = moved;
+  for (let i = 0; i < ARTICULATED_NODE_COUNT * 3; i++) {
+    const vAbs = Math.abs(rag.vel[i]);
+    if (vAbs > fastest) fastest = vAbs;
   }
-  rag.quiet = fastest < RAGDOLL_REST_SPEED_MPS * h ? rag.quiet + stepDt : 0;
+  rag.quiet = fastest < RAGDOLL_REST_SPEED_MPS ? rag.quiet + stepDt : 0;
   if (s.casualtyState === 'fallen' && rag.age >= RAGDOLL_SLEEP_AGE_S && rag.quiet >= RAGDOLL_QUIET_S) {
     rag.settled = true;
-    rag.restRoll = roll;
-    rag.restPitch = pitch;
+    rag.restRoll = boat?.roll ?? 0;
+    rag.restPitch = boat?.pitch ?? 0;
   }
   return rag;
 }
 
 export function applyArticulatedRagdollPose(a, s, boat) {
-  const rag = s.ragdoll?.active ? s.ragdoll : stepArticulatedRagdoll(s, boat, 0.032);
+  const rag = (s.ragdoll?.active && s.ragdoll.pos?.length === ARTICULATED_NODE_COUNT * 3)
+    ? s.ragdoll
+    : stepArticulatedRagdoll(s, boat, 0.032);
   if (!rag) return false;
   const m = getCrewMixerMasks(a);
   if (m.pelvis < 0) return false;
-  // Given a recorder (js/crew-solve.js), the eleven points go to the GPU, which lays the body along them.
+
+  const curlL = rag.fingerCurlL ?? 0.35;
+  const curlR = rag.fingerCurlR ?? 0.35;
+  const handFloorL = rag.handFloorL ?? 0;
+  const handFloorR = rag.handFloorR ?? 0;
+  // Planted-boot flat alignment when body is recovering upright with foot in contact
+  const feetMask = (s.casualtyState !== 'fallen' && (rag.recoveryPhase ?? 0) > 0.35)
+    ? ((rag.inContact?.[ARTICULATED_NODE.FOOT_L] ? 1 : 0) | (rag.inContact?.[ARTICULATED_NODE.FOOT_R] ? 2 : 0))
+    : 0;
+
+  // Given a recorder (js/crew-solve.js), all 14 anatomical nodes + contact flags go to WebGPU @compute (6 Op entries).
   if (a.record) {
-    const points = [];
-    for (let i = 0; i < 11; i++) points.push(...crewPhysActorLocalPoint([rag.pos[i * 3], rag.pos[i * 3 + 1], rag.pos[i * 3 + 2]], s));
-    a.put(CREW_SOLVE_OP.ragdoll, ...points);
+    const payload = [];
+    for (let i = 0; i < ARTICULATED_NODE_COUNT; i++) {
+      payload.push(...crewPhysActorLocalPoint([rag.pos[i * 3], rag.pos[i * 3 + 1], rag.pos[i * 3 + 2]], s));
+    }
+    payload.push(curlL, curlR, handFloorL, handFloorR, feetMask);
+    a.put(CREW_SOLVE_OP.ragdoll, ...payload);
     return true;
   }
 
-  for (const node of [m.pelvis, m.spine1, m.spine2, m.spine3, m.neck, m.head]) {
+  // Exact JS parity mirror of WGSL `ragdoll(k)` in js/wgsl/crew-solve.js
+  for (const node of [m.pelvis, m.spine1, m.spine2, m.spine3, m.clavicleL, m.clavicleR, m.neck, m.head]) {
     if (node < 0) continue;
     a.pose[node].t.set(a.rest[node].t);
     a.pose[node].r.set(a.rest[node].r);
@@ -766,35 +819,100 @@ export function applyArticulatedRagdollPose(a, s, boat) {
   }
   a.update();
 
-  const pPelvis = crewPhysActorLocalPoint([rag.pos[0], rag.pos[1], rag.pos[2]], s);
-  const pChest = crewPhysActorLocalPoint([rag.pos[3], rag.pos[4], rag.pos[5]], s);
-  const pHead = crewPhysActorLocalPoint([rag.pos[6], rag.pos[7], rag.pos[8]], s);
-  const pElbowL = crewPhysActorLocalPoint([rag.pos[9], rag.pos[10], rag.pos[11]], s);
-  const pHandL = crewPhysActorLocalPoint([rag.pos[12], rag.pos[13], rag.pos[14]], s);
-  const pElbowR = crewPhysActorLocalPoint([rag.pos[15], rag.pos[16], rag.pos[17]], s);
-  const pHandR = crewPhysActorLocalPoint([rag.pos[18], rag.pos[19], rag.pos[20]], s);
-  const pKneeL = crewPhysActorLocalPoint([rag.pos[21], rag.pos[22], rag.pos[23]], s);
-  const pFootL = crewPhysActorLocalPoint([rag.pos[24], rag.pos[25], rag.pos[26]], s);
-  const pKneeR = crewPhysActorLocalPoint([rag.pos[27], rag.pos[28], rag.pos[29]], s);
-  const pFootR = crewPhysActorLocalPoint([rag.pos[30], rag.pos[31], rag.pos[32]], s);
+  const pts = new Array(ARTICULATED_NODE_COUNT);
+  for (let i = 0; i < ARTICULATED_NODE_COUNT; i++) {
+    pts[i] = crewPhysActorLocalPoint([rag.pos[i * 3], rag.pos[i * 3 + 1], rag.pos[i * 3 + 2]], s);
+  }
+  const [pPelvis, pLumbar, pThorax, pHead, pShL, pElbL, pHandL, pShR, pElbR, pHandR, pKneeL, pFootL, pKneeR, pFootR] = pts;
 
   crewPhysMoveBoneLocalTarget(a, m.pelvis, pPelvis);
-  const curPelvis = crewPhysMatPos(a.world[m.pelvis]);
-  const curChest = m.spine3 >= 0 ? crewPhysMatPos(a.world[m.spine3]) : [curPelvis[0], curPelvis[1] + 0.4, curPelvis[2]];
-  crewPhysRotateBoneWorldDir(a, m.pelvis, crewPhysSub(curChest, curPelvis), crewPhysSub(pChest, curPelvis));
+  const hips = crewPhysMatPos(a.world[m.pelvis]);
+  const curSpine3 = m.spine3 >= 0 ? crewPhysMatPos(a.world[m.spine3]) : [hips[0], hips[1] + 0.4, hips[2]];
+  const wantSpine = crewPhysSub(pThorax, hips);
+  crewPhysRotateBoneWorldDir(a, m.pelvis, crewPhysSub(curSpine3, hips), wantSpine);
 
+  // Singularity-free 3D axial pelvis twist matching WGSL `ragdoll(k)` bit-for-bit!
+  if (m.upperarmL >= 0 && m.upperarmR >= 0) {
+    const spineAxis = crewPhysUnit(wantSpine);
+    const curLatRaw = crewPhysSub(crewPhysMatPos(a.world[m.upperarmL]), crewPhysMatPos(a.world[m.upperarmR]));
+    const wantLatRaw = crewPhysSub(pShL, pShR);
+    const dCur = crewPhysDot(curLatRaw, spineAxis);
+    const dWant = crewPhysDot(wantLatRaw, spineAxis);
+    const curLat = [curLatRaw[0] - spineAxis[0] * dCur, curLatRaw[1] - spineAxis[1] * dCur, curLatRaw[2] - spineAxis[2] * dCur];
+    const wantLat = [wantLatRaw[0] - spineAxis[0] * dWant, wantLatRaw[1] - spineAxis[1] * dWant, wantLatRaw[2] - spineAxis[2] * dWant];
+    if (Math.hypot(...curLat) > 1e-4 && Math.hypot(...wantLat) > 1e-4) {
+      const a0 = crewPhysUnit(curLat), a1 = crewPhysUnit(wantLat);
+      const halfT = Math.atan2(crewPhysDot(crewPhysCross(a0, a1), spineAxis), crewPhysDot(a0, a1)) * 0.5;
+      const sH = Math.sin(halfT), cH = Math.cos(halfT);
+      const delta = [spineAxis[0] * sH, spineAxis[1] * sH, spineAxis[2] * sH, cH];
+      const parent = a.parent[m.pelvis];
+      const qp = parent < 0 ? [0, 0, 0, 1] : crewPhysMatRotQuat(a.world[parent]);
+      const inv = [-qp[0], -qp[1], -qp[2], qp[3]];
+      const pTmp = new Float32Array(4), loc = new Float32Array(4);
+      gltfQuatMultiply(pTmp, inv, delta);
+      gltfQuatMultiply(loc, pTmp, qp);
+      gltfQuatMultiply(pTmp, loc, a.pose[m.pelvis].r);
+      a.pose[m.pelvis].r.set(pTmp);
+      if (a.updateBranch) a.updateBranch(m.pelvis);
+      else a.update();
+    }
+  }
+
+  // Articulated lumbar & thoracic spinal curvature
+  if (m.spine1 >= 0 && m.spine2 >= 0) {
+    const s1Pos = crewPhysMatPos(a.world[m.spine1]);
+    const s2Cur = crewPhysSub(crewPhysMatPos(a.world[m.spine2]), s1Pos);
+    const s1Want = crewPhysSub(pLumbar, s1Pos);
+    if (Math.hypot(...s2Cur) > 1e-3 && Math.hypot(...s1Want) > 0.03) {
+      const u0 = crewPhysUnit(s2Cur), u1 = crewPhysUnit(s1Want);
+      crewPhysRotateBoneWorldDir(a, m.spine1, u0, crewPhysUnit([u0[0] * 0.45 + u1[0] * 0.55, u0[1] * 0.45 + u1[1] * 0.55, u0[2] * 0.45 + u1[2] * 0.55]));
+    }
+  }
+  if (m.spine2 >= 0 && m.spine3 >= 0) {
+    const s2Pos = crewPhysMatPos(a.world[m.spine2]);
+    const s3Cur = crewPhysSub(crewPhysMatPos(a.world[m.spine3]), s2Pos);
+    const s2Want = crewPhysSub(pThorax, s2Pos);
+    if (Math.hypot(...s3Cur) > 1e-3 && Math.hypot(...s2Want) > 0.03) {
+      const u0 = crewPhysUnit(s3Cur), u1 = crewPhysUnit(s2Want);
+      crewPhysRotateBoneWorldDir(a, m.spine2, u0, crewPhysUnit([u0[0] * 0.35 + u1[0] * 0.65, u0[1] * 0.35 + u1[1] * 0.65, u0[2] * 0.35 + u1[2] * 0.65]));
+    }
+  }
+
+  // Clavicle / pectoral girdle tracking
+  for (let side = 0; side < 2; side++) {
+    const clav = side === 0 ? m.clavicleL : m.clavicleR;
+    const upper = side === 0 ? m.upperarmL : m.upperarmR;
+    const shGoal = side === 0 ? pShL : pShR;
+    if (clav >= 0 && upper >= 0) {
+      const clP = crewPhysMatPos(a.world[clav]);
+      const shP = crewPhysMatPos(a.world[upper]);
+      const dCur = crewPhysSub(shP, clP), dGoal = crewPhysSub(shGoal, clP);
+      if (Math.hypot(...dCur) > 1e-3 && Math.hypot(...dGoal) > 0.03) {
+        const c0 = crewPhysUnit(dCur), c1 = crewPhysUnit(dGoal);
+        crewPhysRotateBoneWorldDir(a, clav, c0, crewPhysUnit([c0[0] * 0.55 + c1[0] * 0.45, c0[1] * 0.55 + c1[1] * 0.45, c0[2] * 0.55 + c1[2] * 0.45]));
+      }
+    }
+  }
+
+  // Cervical spine & skull alignment
   if (m.head >= 0 && m.neck >= 0) {
     const neckPos = crewPhysMatPos(a.world[m.neck]);
     const headPos = crewPhysMatPos(a.world[m.head]);
     crewPhysRotateBoneWorldDir(a, m.neck, crewPhysSub(headPos, neckPos), crewPhysSub(pHead, neckPos));
   }
 
-  crewPhysSolveTwoBoneIK(a, m.upperarmL, m.lowerarmL, m.handL, pHandL, pElbowL);
-  crewPhysSolveTwoBoneIK(a, m.upperarmR, m.lowerarmR, m.handR, pHandR, pElbowR);
+  // Two-bone anatomical arm & leg IK
+  crewPhysSolveTwoBoneIK(a, m.upperarmL, m.lowerarmL, m.handL, pHandL, pElbL);
+  crewPhysSolveTwoBoneIK(a, m.upperarmR, m.lowerarmR, m.handR, pHandR, pElbR);
   crewPhysSolveTwoBoneIK(a, m.thighL, m.calfL, m.footL, pFootL, pKneeL);
   crewPhysSolveTwoBoneIK(a, m.thighR, m.calfR, m.footR, pFootR, pKneeR);
 
-  poseCrewFingers(a, s, 0.35, 0.35);
+  // Planted boots flattened onto deck plane during stand-up recovery
+  if ((feetMask & 1) !== 0) crewPhysBootFlat(a, 'l', [0, 1, 0]);
+  if ((feetMask & 2) !== 0) crewPhysBootFlat(a, 'r', [0, 1, 0]);
+
+  // Direct finger curl (pass null for s so JS matches WGSL `fingers(curlL, curlR, 1.0)` exact!)
+  poseCrewFingers(a, null, curlL, curlR);
   return true;
 }
 
@@ -888,7 +1006,7 @@ export function stepCrewPhysicsState(s, boat, dt, company = null) {
     return phys;
   }
   if (s.casualtyState === 'fallen' || (s.knockdownTimer ?? 0) > 0) {
-    stepArticulatedRagdoll(s, boat, safeDt);
+    stepArticulatedRagdoll(s, boat, safeDt, company);
     return phys;
   }
   if (s.ragdoll?.active) s.ragdoll.active = false;

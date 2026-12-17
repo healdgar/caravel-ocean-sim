@@ -1,0 +1,705 @@
+{
+  "trainedAt": "2026-12-17T00:10:25.558Z",
+  "durationS": 423.96,
+  "topology": [
+    28,
+    40,
+    40,
+    24
+  ],
+  "weightFloats": 3784,
+  "generations": 240,
+  "pairs": 48,
+  "totalEpisodes": 115200,
+  "scenarios": [
+    "cannon_blast_knockdown",
+    "rogue_wave_tumble",
+    "prone_pushup_recovery",
+    "supine_deck_recovery",
+    "land_slope_fall_recovery"
+  ],
+  "limpBaseline": {
+    "fitness": -6.316386011816288,
+    "recoveryRate": 0,
+    "meanHeadImpNs": 14.196681642715589,
+    "meanStandS": 4.599999999999999,
+    "meanPelvisH": 0.13000761273107403,
+    "meanUpDot": 0.030599622309197598,
+    "meanPalmSteps": 118.5,
+    "perScenario": {
+      "cannon_blast_knockdown": {
+        "rec": 0,
+        "head": 21.148197721976544,
+        "st": 4.6,
+        "ph": 0.13000026780975646
+      },
+      "rogue_wave_tumble": {
+        "rec": 0,
+        "head": 15.408107528725232,
+        "st": 4.6,
+        "ph": 0.13000008266542878
+      },
+      "prone_pushup_recovery": {
+        "rec": 0,
+        "head": 2.882528983070718,
+        "st": 4.6,
+        "ph": 0.12999998927570494
+      },
+      "supine_deck_recovery": {
+        "rec": 0,
+        "head": 4.988164952616122,
+        "st": 4.6,
+        "ph": 0.1299999734983387
+      },
+      "land_slope_fall_recovery": {
+        "rec": 0,
+        "head": 26.556409027189332,
+        "st": 4.6,
+        "ph": 0.1300377504061414
+      }
+    }
+  },
+  "randomBaseline": {
+    "fitness": -0.10552933040154086,
+    "recoveryRate": 0,
+    "meanHeadImpNs": 15.529947269174517,
+    "meanStandS": 4.599999999999999,
+    "meanPelvisH": 0.4401715230584496,
+    "meanUpDot": -0.038620785209569845,
+    "meanPalmSteps": 115.2,
+    "perScenario": {
+      "cannon_blast_knockdown": {
+        "rec": 0,
+        "head": 21.91256463328748,
+        "st": 4.6,
+        "ph": 0.45296301814398054
+      },
+      "rogue_wave_tumble": {
+        "rec": 0,
+        "head": 18.733814657262002,
+        "st": 4.6,
+        "ph": 0.4328654529457595
+      },
+      "prone_pushup_recovery": {
+        "rec": 0,
+        "head": 3.872576506850535,
+        "st": 4.6,
+        "ph": 0.4113311470493117
+      },
+      "supine_deck_recovery": {
+        "rec": 0,
+        "head": 6.655595775796141,
+        "st": 4.6,
+        "ph": 0.4460808809106109
+      },
+      "land_slope_fall_recovery": {
+        "rec": 0,
+        "head": 26.475184772676435,
+        "st": 4.6,
+        "ph": 0.4576171162425859
+      }
+    }
+  },
+  "bestTrained": {
+    "fitness": 55.1849625791242,
+    "recoveryRate": 1,
+    "meanHeadImpNs": 6.327580115060108,
+    "meanStandS": 1.490000000000001,
+    "meanPelvisH": 0.8625801730775191,
+    "meanUpDot": 0.9868482718284424,
+    "meanPalmSteps": 11.95,
+    "perScenario": {
+      "cannon_blast_knockdown": {
+        "rec": 1,
+        "head": 21.782324096326022,
+        "st": 1.9000000000000021,
+        "ph": 0.8751018432120019
+      },
+      "rogue_wave_tumble": {
+        "rec": 1,
+        "head": 6.8287138876368685,
+        "st": 1.891666666666669,
+        "ph": 0.8528650566863824
+      },
+      "prone_pushup_recovery": {
+        "rec": 1,
+        "head": 0.9496799564781465,
+        "st": 0.9916666666666666,
+        "ph": 0.850982227773081
+      },
+      "supine_deck_recovery": {
+        "rec": 1,
+        "head": 0,
+        "st": 1.0083333333333333,
+        "ph": 0.847941852533072
+      },
+      "land_slope_fall_recovery": {
+        "rec": 1,
+        "head": 2.077182634859505,
+        "st": 1.6583333333333352,
+        "ph": 0.8860098851830589
+      }
+    }
+  },
+  "history": [
+    {
+      "gen": 1,
+      "elapsedS": 3,
+      "fitness": 1.7085152639359322,
+      "recoveryRate": 0,
+      "meanHeadImpNs": 14.653680301592948,
+      "meanStandS": 4.599999999999999,
+      "meanPelvisH": 0.44064841156269907,
+      "meanUpDot": 0.13419632926031225,
+      "meanPalmSteps": 116.3,
+      "perScenario": {
+        "cannon_blast_knockdown": {
+          "rec": 0,
+          "head": 24.036962999957993,
+          "st": 4.6,
+          "ph": 0.4109014607509274
+        },
+        "rogue_wave_tumble": {
+          "rec": 0,
+          "head": 15.61678715196923,
+          "st": 4.6,
+          "ph": 0.4370631107049388
+        },
+        "prone_pushup_recovery": {
+          "rec": 0,
+          "head": 3.0758492315996024,
+          "st": 4.6,
+          "ph": 0.37657764618439693
+        },
+        "supine_deck_recovery": {
+          "rec": 0,
+          "head": 5.720582985733139,
+          "st": 4.6,
+          "ph": 0.40452664691477663
+        },
+        "land_slope_fall_recovery": {
+          "rec": 0,
+          "head": 24.818219138704773,
+          "st": 4.6,
+          "ph": 0.5741731932584556
+        }
+      }
+    },
+    {
+      "gen": 20,
+      "elapsedS": 33.7,
+      "fitness": 45.36933160307926,
+      "recoveryRate": 0.9,
+      "meanHeadImpNs": 12.437381536556625,
+      "meanStandS": 1.9483333333333341,
+      "meanPelvisH": 0.7709097247655841,
+      "meanUpDot": 0.8954819622919981,
+      "meanPalmSteps": 15.85,
+      "perScenario": {
+        "cannon_blast_knockdown": {
+          "rec": 1,
+          "head": 21.35574130925336,
+          "st": 2.1083333333333356,
+          "ph": 0.7840969415020522
+        },
+        "rogue_wave_tumble": {
+          "rec": 0.5,
+          "head": 13.536688866039174,
+          "st": 3.625,
+          "ph": 0.7398182895077212
+        },
+        "prone_pushup_recovery": {
+          "rec": 1,
+          "head": 2.7390591335324777,
+          "st": 1.075,
+          "ph": 0.7685800144851447
+        },
+        "supine_deck_recovery": {
+          "rec": 1,
+          "head": 3.866188792724659,
+          "st": 1.1083333333333336,
+          "ph": 0.7661158027997528
+        },
+        "land_slope_fall_recovery": {
+          "rec": 1,
+          "head": 20.68922958123346,
+          "st": 1.8250000000000024,
+          "ph": 0.7959375755332485
+        }
+      }
+    },
+    {
+      "gen": 40,
+      "elapsedS": 68.1,
+      "fitness": 50.3408032074738,
+      "recoveryRate": 1,
+      "meanHeadImpNs": 10.328905727027228,
+      "meanStandS": 1.6966666666666679,
+      "meanPelvisH": 0.8017854745864073,
+      "meanUpDot": 0.9530718869896951,
+      "meanPalmSteps": 13.95,
+      "perScenario": {
+        "cannon_blast_knockdown": {
+          "rec": 1,
+          "head": 20.302948973270496,
+          "st": 2.0166666666666693,
+          "ph": 0.7808953926488233
+        },
+        "rogue_wave_tumble": {
+          "rec": 1,
+          "head": 7.886311067780481,
+          "st": 2.475000000000001,
+          "ph": 0.795819372933749
+        },
+        "prone_pushup_recovery": {
+          "rec": 1,
+          "head": 2.2233307952621155,
+          "st": 1.1083333333333336,
+          "ph": 0.7935542541805798
+        },
+        "supine_deck_recovery": {
+          "rec": 1,
+          "head": 0.8720835765828254,
+          "st": 1.1583333333333337,
+          "ph": 0.8080302910572014
+        },
+        "land_slope_fall_recovery": {
+          "rec": 1,
+          "head": 20.359854222240227,
+          "st": 1.725000000000002,
+          "ph": 0.8306280621116823
+        }
+      }
+    },
+    {
+      "gen": 60,
+      "elapsedS": 102.4,
+      "fitness": 52.488073106392164,
+      "recoveryRate": 1,
+      "meanHeadImpNs": 8.879811733408095,
+      "meanStandS": 1.546666666666668,
+      "meanPelvisH": 0.809593478642762,
+      "meanUpDot": 0.9694497487708252,
+      "meanPalmSteps": 13.15,
+      "perScenario": {
+        "cannon_blast_knockdown": {
+          "rec": 1,
+          "head": 27.39676920603259,
+          "st": 1.9250000000000023,
+          "ph": 0.8106328139171504
+        },
+        "rogue_wave_tumble": {
+          "rec": 1,
+          "head": 7.719436142910506,
+          "st": 1.9750000000000023,
+          "ph": 0.7915594628760153
+        },
+        "prone_pushup_recovery": {
+          "rec": 1,
+          "head": 1.7011137063843864,
+          "st": 1.0499999999999998,
+          "ph": 0.7969324743124798
+        },
+        "supine_deck_recovery": {
+          "rec": 1,
+          "head": 0,
+          "st": 1.0750000000000002,
+          "ph": 0.7960443342772301
+        },
+        "land_slope_fall_recovery": {
+          "rec": 1,
+          "head": 7.581739611712992,
+          "st": 1.7083333333333353,
+          "ph": 0.8527983078309334
+        }
+      }
+    },
+    {
+      "gen": 80,
+      "elapsedS": 136.9,
+      "fitness": 52.8172171185422,
+      "recoveryRate": 1,
+      "meanHeadImpNs": 8.613263758825823,
+      "meanStandS": 1.5683333333333342,
+      "meanPelvisH": 0.8201527147039531,
+      "meanUpDot": 0.9842340199068275,
+      "meanPalmSteps": 12.65,
+      "perScenario": {
+        "cannon_blast_knockdown": {
+          "rec": 1,
+          "head": 23.13892853071299,
+          "st": 1.8333333333333357,
+          "ph": 0.8294730505105673
+        },
+        "rogue_wave_tumble": {
+          "rec": 1,
+          "head": 16.998716448168853,
+          "st": 2.208333333333335,
+          "ph": 0.7987691233855504
+        },
+        "prone_pushup_recovery": {
+          "rec": 1,
+          "head": 1.199133294846086,
+          "st": 1.025,
+          "ph": 0.810386311068173
+        },
+        "supine_deck_recovery": {
+          "rec": 1,
+          "head": 0,
+          "st": 1.0666666666666667,
+          "ph": 0.8078612918416419
+        },
+        "land_slope_fall_recovery": {
+          "rec": 1,
+          "head": 1.7295405204011778,
+          "st": 1.7083333333333353,
+          "ph": 0.8542737967138336
+        }
+      }
+    },
+    {
+      "gen": 100,
+      "elapsedS": 171.8,
+      "fitness": 53.749578877575765,
+      "recoveryRate": 1,
+      "meanHeadImpNs": 7.538010369375655,
+      "meanStandS": 1.533333333333334,
+      "meanPelvisH": 0.8441062925274376,
+      "meanUpDot": 0.9847130924433387,
+      "meanPalmSteps": 12.9,
+      "perScenario": {
+        "cannon_blast_knockdown": {
+          "rec": 1,
+          "head": 21.99708086231467,
+          "st": 1.8583333333333354,
+          "ph": 0.8459923117750654
+        },
+        "rogue_wave_tumble": {
+          "rec": 1,
+          "head": 11.76828509840998,
+          "st": 2.0583333333333353,
+          "ph": 0.818819093555606
+        },
+        "prone_pushup_recovery": {
+          "rec": 1,
+          "head": 1.0052427826177561,
+          "st": 1.0166666666666666,
+          "ph": 0.8374740288814219
+        },
+        "supine_deck_recovery": {
+          "rec": 1,
+          "head": 0,
+          "st": 1.025,
+          "ph": 0.8323863574984609
+        },
+        "land_slope_fall_recovery": {
+          "rec": 1,
+          "head": 2.919443103535868,
+          "st": 1.7083333333333353,
+          "ph": 0.8858596709266346
+        }
+      }
+    },
+    {
+      "gen": 120,
+      "elapsedS": 206.9,
+      "fitness": 52.93474307249039,
+      "recoveryRate": 1,
+      "meanHeadImpNs": 8.800513449007736,
+      "meanStandS": 1.5466666666666673,
+      "meanPelvisH": 0.8442752001221802,
+      "meanUpDot": 0.9878004823607809,
+      "meanPalmSteps": 13.25,
+      "perScenario": {
+        "cannon_blast_knockdown": {
+          "rec": 1,
+          "head": 18.578525551321945,
+          "st": 1.841666666666669,
+          "ph": 0.8593973851547664
+        },
+        "rogue_wave_tumble": {
+          "rec": 1,
+          "head": 9.521958861848136,
+          "st": 2.1416666666666684,
+          "ph": 0.8187356924198234
+        },
+        "prone_pushup_recovery": {
+          "rec": 1,
+          "head": 0.7945739290421321,
+          "st": 1.0166666666666666,
+          "ph": 0.8408875798694349
+        },
+        "supine_deck_recovery": {
+          "rec": 1,
+          "head": 0,
+          "st": 1.025,
+          "ph": 0.8328642014290014
+        },
+        "land_slope_fall_recovery": {
+          "rec": 1,
+          "head": 15.107508902826478,
+          "st": 1.7083333333333353,
+          "ph": 0.8694911417378753
+        }
+      }
+    },
+    {
+      "gen": 140,
+      "elapsedS": 242.5,
+      "fitness": 54.25906166267625,
+      "recoveryRate": 1,
+      "meanHeadImpNs": 6.964617962365618,
+      "meanStandS": 1.5250000000000015,
+      "meanPelvisH": 0.8385435252604687,
+      "meanUpDot": 0.9851054830925803,
+      "meanPalmSteps": 12.1,
+      "perScenario": {
+        "cannon_blast_knockdown": {
+          "rec": 1,
+          "head": 21.69661366611787,
+          "st": 1.9500000000000022,
+          "ph": 0.851396455224503
+        },
+        "rogue_wave_tumble": {
+          "rec": 1,
+          "head": 8.28918099572383,
+          "st": 2.016666666666669,
+          "ph": 0.8160856744994307
+        },
+        "prone_pushup_recovery": {
+          "rec": 1,
+          "head": 1.0187013000101877,
+          "st": 0.9916666666666666,
+          "ph": 0.8278460685576485
+        },
+        "supine_deck_recovery": {
+          "rec": 1,
+          "head": 0,
+          "st": 0.9916666666666666,
+          "ph": 0.8316780865858475
+        },
+        "land_slope_fall_recovery": {
+          "rec": 1,
+          "head": 3.818593849976194,
+          "st": 1.675000000000002,
+          "ph": 0.8657113414349128
+        }
+      }
+    },
+    {
+      "gen": 160,
+      "elapsedS": 279,
+      "fitness": 54.597847088895094,
+      "recoveryRate": 1,
+      "meanHeadImpNs": 6.4310421271222085,
+      "meanStandS": 1.560000000000001,
+      "meanPelvisH": 0.8637530936741685,
+      "meanUpDot": 0.9725152318449848,
+      "meanPalmSteps": 11.75,
+      "perScenario": {
+        "cannon_blast_knockdown": {
+          "rec": 1,
+          "head": 17.552521374983456,
+          "st": 1.9833333333333354,
+          "ph": 0.8806979262114649
+        },
+        "rogue_wave_tumble": {
+          "rec": 1,
+          "head": 10.518400054778894,
+          "st": 2.1666666666666683,
+          "ph": 0.8228180276359862
+        },
+        "prone_pushup_recovery": {
+          "rec": 1,
+          "head": 1.0101792925262263,
+          "st": 0.9749999999999999,
+          "ph": 0.8605275877200131
+        },
+        "supine_deck_recovery": {
+          "rec": 1,
+          "head": 0,
+          "st": 0.975,
+          "ph": 0.8658275608817609
+        },
+        "land_slope_fall_recovery": {
+          "rec": 1,
+          "head": 3.0741099133224674,
+          "st": 1.700000000000002,
+          "ph": 0.8888943659216179
+        }
+      }
+    },
+    {
+      "gen": 180,
+      "elapsedS": 315.8,
+      "fitness": 53.18445801460952,
+      "recoveryRate": 1,
+      "meanHeadImpNs": 9.616791834601901,
+      "meanStandS": 1.506666666666668,
+      "meanPelvisH": 0.8614596147210563,
+      "meanUpDot": 0.975823463386534,
+      "meanPalmSteps": 11.4,
+      "perScenario": {
+        "cannon_blast_knockdown": {
+          "rec": 1,
+          "head": 22.513618146513664,
+          "st": 1.9083333333333357,
+          "ph": 0.8644602466969956
+        },
+        "rogue_wave_tumble": {
+          "rec": 1,
+          "head": 16.528347575213413,
+          "st": 1.991666666666669,
+          "ph": 0.8323387612067814
+        },
+        "prone_pushup_recovery": {
+          "rec": 1,
+          "head": 0.9284125261820486,
+          "st": 0.9833333333333333,
+          "ph": 0.865574072282437
+        },
+        "supine_deck_recovery": {
+          "rec": 1,
+          "head": 0,
+          "st": 0.9916666666666665,
+          "ph": 0.8576395808961041
+        },
+        "land_slope_fall_recovery": {
+          "rec": 1,
+          "head": 8.11358092510038,
+          "st": 1.658333333333335,
+          "ph": 0.8872854125229636
+        }
+      }
+    },
+    {
+      "gen": 200,
+      "elapsedS": 352.1,
+      "fitness": 54.63288138409892,
+      "recoveryRate": 1,
+      "meanHeadImpNs": 6.892748029952289,
+      "meanStandS": 1.5150000000000012,
+      "meanPelvisH": 0.8559388932846556,
+      "meanUpDot": 0.9814918671414589,
+      "meanPalmSteps": 11.6,
+      "perScenario": {
+        "cannon_blast_knockdown": {
+          "rec": 1,
+          "head": 20.63310492391261,
+          "st": 1.941666666666669,
+          "ph": 0.8688387601525032
+        },
+        "rogue_wave_tumble": {
+          "rec": 1,
+          "head": 6.143621598268511,
+          "st": 2.0333333333333354,
+          "ph": 0.8177145822950653
+        },
+        "prone_pushup_recovery": {
+          "rec": 1,
+          "head": 1.0285781707158224,
+          "st": 0.9833333333333333,
+          "ph": 0.8542511253849521
+        },
+        "supine_deck_recovery": {
+          "rec": 1,
+          "head": 0,
+          "st": 0.975,
+          "ph": 0.8588320104275426
+        },
+        "land_slope_fall_recovery": {
+          "rec": 1,
+          "head": 6.6584354568645,
+          "st": 1.6416666666666684,
+          "ph": 0.8800579881632152
+        }
+      }
+    },
+    {
+      "gen": 220,
+      "elapsedS": 388.1,
+      "fitness": 55.1849625791242,
+      "recoveryRate": 1,
+      "meanHeadImpNs": 6.327580115060108,
+      "meanStandS": 1.490000000000001,
+      "meanPelvisH": 0.8625801730775191,
+      "meanUpDot": 0.9868482718284424,
+      "meanPalmSteps": 11.95,
+      "perScenario": {
+        "cannon_blast_knockdown": {
+          "rec": 1,
+          "head": 21.782324096326022,
+          "st": 1.9000000000000021,
+          "ph": 0.8751018432120019
+        },
+        "rogue_wave_tumble": {
+          "rec": 1,
+          "head": 6.8287138876368685,
+          "st": 1.891666666666669,
+          "ph": 0.8528650566863824
+        },
+        "prone_pushup_recovery": {
+          "rec": 1,
+          "head": 0.9496799564781465,
+          "st": 0.9916666666666666,
+          "ph": 0.850982227773081
+        },
+        "supine_deck_recovery": {
+          "rec": 1,
+          "head": 0,
+          "st": 1.0083333333333333,
+          "ph": 0.847941852533072
+        },
+        "land_slope_fall_recovery": {
+          "rec": 1,
+          "head": 2.077182634859505,
+          "st": 1.6583333333333352,
+          "ph": 0.8860098851830589
+        }
+      }
+    },
+    {
+      "gen": 240,
+      "elapsedS": 423.9,
+      "fitness": 55.175145461027896,
+      "recoveryRate": 1,
+      "meanHeadImpNs": 6.8300947046237255,
+      "meanStandS": 1.4533333333333347,
+      "meanPelvisH": 0.8635416851535066,
+      "meanUpDot": 0.9829028914726724,
+      "meanPalmSteps": 11.35,
+      "perScenario": {
+        "cannon_blast_knockdown": {
+          "rec": 1,
+          "head": 20.87295645419789,
+          "st": 1.7416666666666687,
+          "ph": 0.8729936810941705
+        },
+        "rogue_wave_tumble": {
+          "rec": 1,
+          "head": 10.60510314612184,
+          "st": 1.9083333333333354,
+          "ph": 0.825554847473295
+        },
+        "prone_pushup_recovery": {
+          "rec": 1,
+          "head": 0.7713188367137285,
+          "st": 0.9833333333333333,
+          "ph": 0.866671670642989
+        },
+        "supine_deck_recovery": {
+          "rec": 1,
+          "head": 0,
+          "st": 0.9916666666666666,
+          "ph": 0.8716657793107898
+        },
+        "land_slope_fall_recovery": {
+          "rec": 1,
+          "head": 1.9010950860851712,
+          "st": 1.6416666666666684,
+          "ph": 0.8808224472462889
+        }
+      }
+    }
+  ]
+}
