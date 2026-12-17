@@ -3,7 +3,7 @@ import { VESSEL_RIG, VESSEL_LIGHTING } from './vessel.js';
 import { SKY_RENDER_FUNCS } from './sky.js';
 import { SHADOW_SAMPLE } from './shadows.js';
 import { DRESS_MASK_SCALE } from '../indigenous-dress.js';
-import { CREW_JOINT_COUNT, CREW_REST_MALE_PLACES, CREW_REST_FEMALE_PLACES } from '../crew-skeleton.js';
+import { CREW_JOINT_COUNT, CREW_REST_MALE_PLACES, CREW_REST_FEMALE_PLACES, CREW_SLOT } from '../crew-skeleton.js';
 
 // The captain's painted texture is read a third of a mip level sharper than its footprint: 2^-0.35 of it.
 const CAPTAIN_TEXTURE_SHARPEN = (2 ** -0.35).toFixed(4);
@@ -508,7 +508,24 @@ fn clipJoint(first:u32,frames:u32,frame:f32,joint:u32)->mat4x4f {
   let joint=id.x%${CREW_JOINT_COUNT}u;
   if(body.w>2.5){shownJoints[id.x]=clipJoint(layout_.floatFirst,max(layout_.floatFrames,1u),body.x,joint);return;}
   if(body.w>1.5){shownJoints[id.x]=clipJoint(layout_.swimFirst,max(layout_.swimFrames,1u),body.x,joint);return;}
-  shownJoints[id.x]=mixJoints(clipJoint(layout_.idleFirst,layout_.idleFrames,body.x,joint),clipJoint(layout_.walkFirst,layout_.walkFrames,body.y,joint),body.z,joint);
+  var m=mixJoints(clipJoint(layout_.idleFirst,layout_.idleFrames,body.x,joint),clipJoint(layout_.walkFirst,layout_.walkFrames,body.y,joint),body.z,joint);
+  let slopePitch=(body.w-1.0)*2.0;
+  if(abs(slopePitch)>0.02&&joint>=${CREW_SLOT.spine_01}u&&joint<=${CREW_SLOT.thumb_03_r}u){
+    let pGain=select(0.36,0.46,slopePitch>0.0);
+    let ang=clamp(slopePitch*pGain,-0.20,0.22);
+    let cx=cos(ang);let sx=sin(ang);
+    let pv=crewRestJointMid(${CREW_SLOT.pelvis}u);
+    let tP=mat4x4f(vec4f(1.0,0.0,0.0,0.0),vec4f(0.0,cx,sx,0.0),vec4f(0.0,-sx,cx,0.0),vec4f(0.0,pv.y*(1.0-cx)+pv.z*sx,pv.z*(1.0-cx)-pv.y*sx,1.0));
+    m=tP*m;
+    if(joint>=${CREW_SLOT.neck_01}u&&joint<=${CREW_SLOT.FACIAL_R_Brow}u){
+      let hAng=-ang*0.62;
+      let hx=cos(hAng);let hs=sin(hAng);
+      let np=(tP*vec4f(crewRestJointMid(${CREW_SLOT.neck_01}u),1.0)).xyz;
+      let tH=mat4x4f(vec4f(1.0,0.0,0.0,0.0),vec4f(0.0,hx,hs,0.0),vec4f(0.0,-hs,hx,0.0),vec4f(0.0,np.y*(1.0-hx)+np.z*hs,np.z*(1.0-hx)-np.y*hs,1.0));
+      m=tH*m;
+    }
+  }
+  shownJoints[id.x]=m;
 }
 `;
 

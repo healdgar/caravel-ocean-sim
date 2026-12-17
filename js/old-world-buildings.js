@@ -914,18 +914,20 @@ export const CITY_TYPES_WALKABLE_DECKS = Object.freeze(new Set(cityFamilyTypes('
 export const CITY_TYPES_FURNITURE = Object.freeze(new Set(cityFamilyTypes('STALL', 'MARKET_CROSS', 'WELL')));
 // What stands in or over the water, never on the ground the land draws.
 export const CITY_TYPES_WATERSIDE = Object.freeze(new Set([...cityFamilyTypes('WHARF', 'WATERMILL', 'QUAY', 'QUAY_ARCH', 'QUAY_TURN', 'PIER', 'TORRE_BELEM', 'CANOE_LANDING'), ...CITY_TYPES_BRIDGES]));
-// What is too slight to be laid as a gun's target or to stop anyone walking: what hangs overhead, a fence,
+// What is too slight to be laid as a gun's target: what hangs overhead, a fence,
 // graves, a cairn, a standard, a work's guns (silenced with their work, js/port-damage.js).
 export const CITY_TYPES_SLIGHT = Object.freeze(new Set([...CITY_TYPES_OVERHEAD, ...cityFamilyTypes('FENCE_RAIL', 'FENCE_POST', 'FENCE_STONE', 'GRAVES', 'CAIRN', 'STANDARD', 'GUN')]));
-// Everything walkers, horses, carts and the captain can walk through or across without hitting masonry.
-export const CITY_TYPES_PASSABLE = Object.freeze(new Set([...CITY_TYPES_BRIDGES, ...CITY_TYPES_SLIGHT, ...CITY_TYPES_WALKABLE_DECKS]));
+// Everything walkers, horses, carts and the captain can walk through or across without hitting solid obstacles.
+// Fences, dry-stone walls, cairns, gravestones, and field guns are physical ground barriers (low fences/walls remain vaultable on jump).
+export const CITY_TYPES_PASSABLE = Object.freeze(new Set([...CITY_TYPES_BRIDGES, ...CITY_TYPES_OVERHEAD, ...CITY_TYPES_WALKABLE_DECKS, ...cityFamilyTypes('STANDARD')]));
 // Of those, what is stone standing on the ground in its own right, and shatters when struck.
 export const CITY_TYPES_STONE_SLIGHT = Object.freeze(new Set(cityFamilyTypes('CAIRN', 'FENCE_STONE', 'GRAVES')));
 
 // Exact ground-level (pedestrian/rider height y in [0, 2.3 m]) 2D solid shapes in each type's local frame.
 // Used as the single physical walking/riding truth across cityTargets.inside(), townSolids(), boardFolkStreets,
 // caravan sanitization, and boardArmies — leaving city gate archways open, skipping upper-floor jetties/eaves,
-// and capturing protruding church bell towers, angled bastions, corner bastions, and round artillery towers.
+// and capturing protruding church bell towers, angled bastions, corner bastions, round artillery towers,
+// fences, dry-stone walls, cairns, gravestones, and field guns.
 const groundSolidsCache = new Array(cityTypes.length);
 export function cityTypeGroundSolids(typeId) {
   if (!(typeId >= 0 && typeId < cityTypes.length)) return EMPTY_GROUND_SOLIDS;
@@ -940,12 +942,38 @@ export function cityTypeGroundSolids(typeId) {
   const hw = (T.width || 0) * 0.5;
   const hd = (T.length || 0) * 0.5;
   let shapes;
+  let topY = Math.max(T.height || 3.5, 3.0);
   if (fam === 'GATE') {
     const h = CITY_GATE.span * 0.5, t = CITY_GATE.thick * 0.5, pw = 1.1;
     shapes = [
       Object.freeze({ kind: 'box', minX: -h, maxX: -h + pw, minZ: -t, maxZ: t }),
       Object.freeze({ kind: 'box', minX: h - pw, maxX: h, minZ: -t, maxZ: t }),
     ];
+  } else if (fam === 'FENCE_RAIL') {
+    shapes = [Object.freeze({ kind: 'box', minX: -0.12, maxX: 0.12, minZ: -hd, maxZ: hd })];
+    topY = 1.12;
+  } else if (fam === 'FENCE_POST') {
+    shapes = [Object.freeze({ kind: 'circle', cx: 0, cz: 0, r: 0.14 })];
+    topY = 1.26;
+  } else if (fam === 'FENCE_STONE') {
+    shapes = [Object.freeze({ kind: 'box', minX: -0.35, maxX: 0.35, minZ: -hd, maxZ: hd })];
+    topY = 1.15;
+  } else if (fam === 'CAIRN') {
+    shapes = [Object.freeze({ kind: 'circle', cx: 0, cz: 0, r: 0.98 })];
+    topY = 1.65;
+  } else if (fam === 'GRAVES') {
+    // Individual headstones, chest tomb, and cross plinth so walkers weave around stones instead of clipping through them.
+    shapes = [
+      Object.freeze({ kind: 'box', minX: -1.58, maxX: -0.92, minZ: -1.33, maxZ: -0.97 }),
+      Object.freeze({ kind: 'box', minX: 0.18, maxX: 1.26, minZ: -1.55, maxZ: 0.28 }),
+      Object.freeze({ kind: 'box', minX: -1.50, maxX: -0.90, minZ: 0.67, maxZ: 1.03 }),
+      Object.freeze({ kind: 'box', minX: -0.26, maxX: 0.50, minZ: 0.56, maxZ: 1.32 }),
+      Object.freeze({ kind: 'box', minX: 0.97, maxX: 1.53, minZ: 0.62, maxZ: 0.98 }),
+    ];
+    topY = 1.24;
+  } else if (fam === 'GUN') {
+    shapes = [Object.freeze({ kind: 'box', minX: -0.48, maxX: 0.48, minZ: -0.85, maxZ: 0.85 })];
+    topY = 1.15;
   } else if (fam === 'CHURCH_LEFT' || fam === 'CHURCH_RIGHT' || fam === 'CHURCH_GREAT') {
     shapes = [Object.freeze({ kind: 'box', minX: -hw, maxX: hw, minZ: -hd, maxZ: hd })];
     for (const p of T.primitives ?? []) {
@@ -993,18 +1021,25 @@ export function cityTypeGroundSolids(typeId) {
   } else if (hw > 1e-4 && hd > 1e-4) {
     shapes = [Object.freeze({ kind: 'box', minX: -hw, maxX: hw, minZ: -hd, maxZ: hd })];
   } else {
-    shapes = EMPTY_GROUND_SOLIDS;
+    shapes = EMPTY_GROUND_SOLIDS.shapes;
   }
   const reach = shapes.reduce((best, sh) => {
     if (sh.kind === 'circle') return Math.max(best, Math.hypot(sh.cx, sh.cz) + sh.r);
     if (sh.kind === 'rot45') return Math.max(best, Math.hypot(sh.cx, sh.cz) + sh.half * Math.SQRT2);
     return Math.max(best, Math.hypot(Math.max(Math.abs(sh.minX), Math.abs(sh.maxX)), Math.max(Math.abs(sh.minZ), Math.abs(sh.maxZ))));
   }, 0);
-  const res = Object.freeze({ shapes: Object.freeze(shapes), reach, isFurniture: CITY_TYPES_FURNITURE.has(typeId), isStall: fam === 'STALL' });
+  const res = Object.freeze({
+    shapes: Object.freeze(shapes),
+    reach,
+    topY,
+    vaultable: topY <= 1.32,
+    isFurniture: CITY_TYPES_FURNITURE.has(typeId),
+    isStall: fam === 'STALL',
+  });
   groundSolidsCache[typeId] = res;
   return res;
 }
-const EMPTY_GROUND_SOLIDS = Object.freeze({ shapes: Object.freeze([]), reach: 0, isFurniture: false, isStall: false });
+const EMPTY_GROUND_SOLIDS = Object.freeze({ shapes: Object.freeze([]), reach: 0, topY: 0, vaultable: false, isFurniture: false, isStall: false });
 
 const SQRT1_2 = Math.SQRT1_2;
 function pointInPoly2D(pts, x, z) {

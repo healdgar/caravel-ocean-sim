@@ -93,6 +93,15 @@ fn crewPoseBroken(injury:u32)->vec2u {
   if(injury==7u){return ${run(CREW_CONTINUUM_SEVERED[1])};}
   return vec2u(1u,0u);
 }
+fn crewPivotRotXZ(pivot:vec3f,rx:f32,rz:f32,dropY:f32)->mat4x4f {
+  let cx=cos(rx);let sx=sin(rx);
+  let cz=cos(rz);let sz=sin(rz);
+  let c0=vec3f(cz,sz,0.0);
+  let c1=vec3f(-sz*cx,cz*cx,sx);
+  let c2=vec3f(sz*sx,-cz*sx,cx);
+  let t=pivot+vec3f(0.0,dropY,0.0)-(c0*pivot.x+c1*pivot.y+c2*pivot.z);
+  return mat4x4f(vec4f(c0,0.0),vec4f(c1,0.0),vec4f(c2,0.0),vec4f(t,1.0));
+}
 @compute @workgroup_size(64) fn crewContinuumPose(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) lane:u32){
   let person=group.x;
   let slot=poseRun.first+person;
@@ -107,6 +116,51 @@ fn crewPoseBroken(injury:u32)->vec2u {
     crewPosed[j]=m;
   }
   workgroupBarrier();
+  // Gravity-plumb GPU sea-legs (trade/harbor vessel crews via live hull matrix tilt) & hill slope balance
+  // (townsfolk via packed terrain slope in who.z bits 17..31). Zero extra storage buffers; feet stay planted.
+  let c0Len=max(length(at.transform[0].xyz),1e-4);
+  let c2Len=max(length(at.transform[2].xyz),1e-4);
+  let shipRoll=asin(clamp(at.transform[0].y/c0Len,-0.65,0.65));
+  let shipPitch=asin(clamp(at.transform[2].y/c2Len,-0.65,0.65));
+  let shipTilt=length(vec2f(shipRoll,shipPitch));
+  let isSeatedShip=(at.who.z&0x10000u)!=0u;
+  let hasSlope=(at.who.z&0x20000u)!=0u;
+  let slopePitch=select(0.0,((f32((at.who.z>>18u)&127u)-63.0)/63.0)*0.55,hasSlope);
+  let slopeRoll=select(0.0,((f32((at.who.z>>25u)&127u)-63.0)/63.0)*0.55,hasSlope);
+  var lowRx=0.0;var lowRz=0.0;var upRx=0.0;var upRz=0.0;var hdRx=0.0;var hdRz=0.0;var dropY=0.0;
+  var balArmL=0.0;var balArmR=0.0;
+  if(shipTilt>0.015){
+    let seaGain=select(1.0,0.42,isSeatedShip);
+    // Distribute gravity-plumb counter-lean cleanly across pelvis/lumbar -> thoracic -> neck/head horizon stabilization.
+    lowRx=clamp(shipPitch*0.38*seaGain,-0.28,0.28);
+    lowRz=clamp(-shipRoll*0.42*seaGain,-0.32,0.32);
+    upRx=clamp(shipPitch*0.36*seaGain,-0.26,0.26);
+    upRz=clamp(-shipRoll*0.38*seaGain,-0.30,0.30);
+    hdRx=clamp(shipPitch*0.14*seaGain,-0.14,0.14);
+    hdRz=clamp(-shipRoll*0.14*seaGain,-0.16,0.16);
+    if(!isSeatedShip){
+      dropY=-min(0.068,shipTilt*shipTilt*0.32);
+      let armSpread=clamp((abs(shipRoll)-0.08)*0.52,0.0,0.26);
+      balArmL=armSpread*select(0.45,1.0,shipRoll>0.0);
+      balArmR=armSpread*select(0.45,1.0,shipRoll<0.0);
+    }
+  }else if(hasSlope&&(abs(slopePitch)>0.02||abs(slopeRoll)>0.02)){
+    // Uphill forward torso drive / downhill braking counter-lean + cross-slope plumb balance + level eye gaze.
+    let pGain=select(0.36,0.48,slopePitch>0.0);
+    lowRx=clamp(slopePitch*pGain*0.46,-0.16,0.18);
+    upRx=clamp(slopePitch*pGain*0.54,-0.16,0.20);
+    hdRx=clamp(-slopePitch*pGain*0.62,-0.18,0.16);
+    lowRz=clamp(-slopeRoll*0.16,-0.14,0.14);
+    upRz=clamp(-slopeRoll*0.20,-0.16,0.16);
+    hdRz=clamp(slopeRoll*0.24,-0.16,0.16);
+  }
+  let balanceActive=abs(lowRx)+abs(lowRz)+abs(upRx)+abs(upRz)+abs(dropY)>1e-4;
+  let pPelv=(crewPosed[${CREW_SLOT.pelvis}u]*vec4f(rest[${CREW_SLOT.pelvis}u].xyz,1.0)).xyz;
+  let pSp3=(crewPosed[${CREW_SLOT.spine_03}u]*vec4f(rest[${CREW_SLOT.spine_03}u].xyz,1.0)).xyz;
+  let pNeck=(crewPosed[${CREW_SLOT.neck_01}u]*vec4f(rest[${CREW_SLOT.neck_01}u].xyz,1.0)).xyz;
+  let tLow=crewPivotRotXZ(pPelv,lowRx,lowRz,dropY);
+  let tUp=crewPivotRotXZ((tLow*vec4f(pSp3,1.0)).xyz,upRx,upRz,0.0)*tLow;
+  let tHead=crewPivotRotXZ((tUp*vec4f(pNeck,1.0)).xyz,hdRx,hdRz,0.0)*tUp;
   // What a wound took off is drawn in to the stump, where it parted; a broken arm hangs bent at the elbow.
   // One-handed side-carried buckets/baskets (workClip==1, heldAttach==0) gently abduct the right arm ~10 deg outward
   // around the posed right shoulder so the bucket hangs naturally beside the hip/skirt with zero leg clipping!
@@ -118,16 +172,38 @@ fn crewPoseBroken(injury:u32)->vec2u {
   let bend=mat4x4f(vec4f(c,s,0.0,0.0),vec4f(-s,c,0.0,0.0),vec4f(0.0,0.0,1.0,0.0),vec4f(elbow-vec3f(elbow.x*c-elbow.y*s,elbow.x*s+elbow.y*c,elbow.z),1.0));
   let heldPackedP=u32(max(0.0,round(at.blend.z)));
   let sideCarryR=(heldPackedP&63u)>0u&&((heldPackedP>>6u)&3u)==0u&&u32(max(0.0,round(at.blend.w)))==1u&&injury==0u;
-  let shPosedR=(crewPosed[${CREW_SLOT.upperarm_r}u]*vec4f(rest[${CREW_SLOT.upperarm_r}u].xyz,1.0)).xyz;
-  let caR=cos(-0.18);let saR=sin(-0.18);
+  let shBaseL=(crewPosed[${CREW_SLOT.upperarm_l}u]*vec4f(rest[${CREW_SLOT.upperarm_l}u].xyz,1.0)).xyz;
+  let shBaseR=(crewPosed[${CREW_SLOT.upperarm_r}u]*vec4f(rest[${CREW_SLOT.upperarm_r}u].xyz,1.0)).xyz;
+  let shPosedL=select(shBaseL,(tUp*vec4f(shBaseL,1.0)).xyz,balanceActive);
+  let shPosedR=select(shBaseR,(tUp*vec4f(shBaseR,1.0)).xyz,balanceActive);
+  let angR=select(-balArmR,-0.18,sideCarryR);
+  let caR=cos(angR);let saR=sin(angR);
   let abdR=mat4x4f(vec4f(caR,saR,0.0,0.0),vec4f(-saR,caR,0.0,0.0),vec4f(0.0,0.0,1.0,0.0),vec4f(shPosedR-vec3f(shPosedR.x*caR-shPosedR.y*saR,shPosedR.x*saR+shPosedR.y*caR,shPosedR.z),1.0));
+  let caL=cos(balArmL);let saL=sin(balArmL);
+  let abdL=mat4x4f(vec4f(caL,saL,0.0,0.0),vec4f(-saL,caL,0.0,0.0),vec4f(0.0,0.0,1.0,0.0),vec4f(shPosedL-vec3f(shPosedL.x*caL-shPosedL.y*saL,shPosedL.x*saL+shPosedL.y*caL,shPosedL.z),1.0));
+  let pelvRestY=max(rest[${CREW_SLOT.pelvis}u].y,0.5);
   for(var j=lane;j<${N}u;j+=64u){
     var m=crewPosed[j];
     if(j>=severed.x&&j<=severed.y){
       let a=mat3x3f(stump[0].xyz,stump[1].xyz,stump[2].xyz)*0.001;
       m=mat4x4f(vec4f(a[0],0.0),vec4f(a[1],0.0),vec4f(a[2],0.0),vec4f((stump*vec4f(stumpRest,1.0)).xyz-a*stumpRest,1.0));
     }else if(j>=broken.x&&j<=broken.y){m=m*bend;}
-    else if(sideCarryR&&j>=${CREW_SLOT.upperarm_r}u&&j<=${CREW_SLOT.thumb_03_r}u){m=abdR*m;}
+    if(balanceActive){
+      if(j>=${CREW_SLOT.neck_01}u&&j<=${CREW_SLOT.FACIAL_R_Brow}u){
+        m=tHead*m;
+      }else if(j>=${CREW_SLOT.spine_03}u&&j<=${CREW_SLOT.thumb_03_r}u){
+        m=tUp*m;
+      }else if(j>=${CREW_SLOT.pelvis}u&&j<=${CREW_SLOT.spine_02}u){
+        m=tLow*m;
+      }else if(dropY<-1e-4&&j>=${CREW_SLOT.thigh_l}u&&j<=${CREW_SLOT.ball_r}u){
+        let isFoot=(j==${CREW_SLOT.foot_l}u||j==${CREW_SLOT.ball_l}u||j==${CREW_SLOT.foot_r}u||j==${CREW_SLOT.ball_r}u);
+        if(!isFoot){m[3].y+=dropY*clamp((rest[j].y-0.12)/pelvRestY,0.0,1.0);}
+      }
+    }
+    if(injury==0u){
+      if((sideCarryR||balArmR>1e-3)&&j>=${CREW_SLOT.upperarm_r}u&&j<=${CREW_SLOT.thumb_03_r}u){m=abdR*m;}
+      else if(balArmL>1e-3&&j>=${CREW_SLOT.upperarm_l}u&&j<=${CREW_SLOT.thumb_03_l}u){m=abdL*m;}
+    }
     joints[slot*${N}u+j]=m;
   }
   if(lane==0u){

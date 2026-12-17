@@ -3670,6 +3670,8 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     get marineFauna(){return marineFauna;},
     get nearResources(){return nearResources;},
     sweepBoulderSegment(from,to,radius,options){return boulderContinuum?boulderContinuum.sweepBoulderSegment(from,to,radius,options):null;},
+    boulderInside(x,z,margin=0.35,footY=NaN){return boulderContinuum?boulderContinuum.inside(x,z,margin,footY):false;},
+    boulderSurfaceY(x,z,footY=NaN){return boulderContinuum?boulderContinuum.surfaceHeightAt(x,z,footY):-Infinity;},
     strikeBoulder(event){
       const out=boulderContinuum?boulderContinuum.strikeBoulder(event):null;
       if(out&&!event?.blastOnly){

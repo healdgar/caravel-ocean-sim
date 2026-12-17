@@ -78,14 +78,14 @@ export function resetAshoreLocomotion(st, x, y, z, yaw = 0) {
   return st;
 }
 
-function ashoreSlideStep(x, z, dx, dz, open) {
+function ashoreSlideStep(x, z, dx, dz, open, footY = NaN) {
   if (!open) return { x: x + dx, z: z + dz, blocked: false, movedX: dx, movedZ: dz };
-  if (open(x + dx, z + dz)) return { x: x + dx, z: z + dz, blocked: false, movedX: dx, movedZ: dz };
+  if (open(x + dx, z + dz, footY)) return { x: x + dx, z: z + dz, blocked: false, movedX: dx, movedZ: dz };
   const dist = Math.hypot(dx, dz);
   if (dist < 1e-6) return { x, z, blocked: true, movedX: 0, movedZ: 0 };
   const ux = dx / dist, uz = dz / dist;
   // Try progressive tangent slide angles (±30°, ±55°, ±75°) and axis projections so running along angled
-  // Lisbon masonry walls, curbs, and quays glides smoothly without snagging.
+  // Lisbon masonry walls, fences, boulders, curbs, and quays glides smoothly without snagging.
   const candidates = [];
   for (const deg of [30, -30, 55, -55, 75, -75]) {
     const r = (deg * Math.PI) / 180, c = Math.cos(r), s = Math.sin(r);
@@ -97,7 +97,7 @@ function ashoreSlideStep(x, z, dx, dz, open) {
   if (Math.abs(dz) > 1e-5) candidates.push([0, dz, Math.abs(dz)]);
   candidates.sort((a, b) => b[2] - a[2]);
   for (const [cx, cz] of candidates) {
-    if (open(x + cx, z + cz)) return { x: x + cx, z: z + cz, blocked: true, movedX: cx, movedZ: cz };
+    if (open(x + cx, z + cz, footY)) return { x: x + cx, z: z + cz, blocked: true, movedX: cx, movedZ: cz };
   }
   return { x, z, blocked: true, movedX: 0, movedZ: 0 };
 }
@@ -200,11 +200,11 @@ export function stepAshoreLocomotion(st, rawDt, input = {}, world = {}) {
     st.vy -= ASHORE_GRAVITY_MS2 * 0.55 * dt;
   }
 
-  // Horizontal displacement with multi-angle smooth wall sliding.
+  // Horizontal displacement with multi-angle smooth wall/fence/boulder sliding (passes footY for jump vaulting).
   const stepDx = st.vx * dt;
   const stepDz = st.vz * dt;
   if (Math.abs(stepDx) > 1e-7 || Math.abs(stepDz) > 1e-7) {
-    const slid = ashoreSlideStep(st.x, st.z, stepDx, stepDz, open);
+    const slid = ashoreSlideStep(st.x, st.z, stepDx, stepDz, open, st.y);
     st.x = slid.x;
     st.z = slid.z;
     if (slid.blocked && dt > 1e-5) {
@@ -214,8 +214,8 @@ export function stepAshoreLocomotion(st, rawDt, input = {}, world = {}) {
     }
   }
 
-  // Vertical terrain & ballistic gravity integration.
-  const sampledG = ground(st.x, st.z);
+  // Vertical terrain, rock-top, & ballistic gravity integration.
+  const sampledG = ground(st.x, st.z, st.y);
   const nextGroundY = Number.isFinite(sampledG) ? sampledG : st.groundY;
   st.groundY = nextGroundY;
 
@@ -294,7 +294,7 @@ export function stepAshoreLocomotion(st, rawDt, input = {}, world = {}) {
   const lx = Math.cos(st.yaw), lz = -Math.sin(st.yaw);
   const probe = 0.45;
   const safeSlopeH = (px, pz) => {
-    const h = ground(px, pz);
+    const h = ground(px, pz, st.y);
     return (Number.isFinite(h) && Math.abs(h - nextGroundY) <= 0.55) ? h : nextGroundY;
   };
   const hFwd = safeSlopeH(st.x + fx * probe, st.z + fz * probe);

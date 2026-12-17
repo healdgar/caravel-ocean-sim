@@ -66,9 +66,9 @@ export function createCityTargets({ city, types, port, onStruck = null }) {
   const layOut = () => {
     grid = new Map(); turns = new Float32Array(count * 2); seen = new Uint32Array(count);
     for (let index = 0; index < count; index++) {
-      // What hangs from a house's front is no building: shot and whoever walks pass it by, and it goes with its house.
-      // Stone cairns, dry-stone field walls and headstones stand on the ground in their own right and shatter when struck.
-      if (CITY_TYPES_SLIGHT.has(kinds[index]) && !CITY_TYPES_STONE_SLIGHT.has(kinds[index])) continue;
+      // Index every physical ground-standing structure (including fences, dry-stone walls, cairns, graves, and guns)
+      // so walkers cannot clip through them; gunnery sweep() below still filters out non-stone slight works.
+      if (CITY_TYPES_PASSABLE.has(kinds[index])) continue;
       // Its cells from its type's plot and all its builder may stand past it, so that no type is built until shot comes.
       const o = index * F, T = CITY_BUILDING_TYPES[kinds[index]], reach = Math.hypot(T.width, T.length) / 2 + CITY_TARGET_REACH_M;
       turns[index * 2] = Math.cos(typed[o + 3]); turns[index * 2 + 1] = Math.sin(typed[o + 3]);
@@ -183,13 +183,15 @@ export function createCityTargets({ city, types, port, onStruck = null }) {
 
   return {
     count,
-    // Whether a point of the ground stands within one of the city's solid buildings, or within `margin`
-    // of its ground-level walls: for whoever walks its streets. Leaves gate archways and walkable decks open.
-    inside(x, z, margin = 0.35) {
+    // Whether a point of the ground stands within one of the city's solid buildings or ground barriers
+    // (including fences, dry-stone walls, cairns, gravestones, and guns), or within `margin` of them.
+    // Leaves gate archways and walkable decks open; when `footY` is provided, jumping clears low fences/walls.
+    inside(x, z, margin = 0.35, footY = NaN) {
       if (!count) return false;
       if (!grid) layOut();
       const list = grid.get(cellKey(Math.floor(x / CITY_TARGET_CELL_M), Math.floor(z / CITY_TARGET_CELL_M)));
       if (!list) return false;
+      const checkHeight = Number.isFinite(footY);
       for (const index of list) {
         const typeId = kinds[index];
         if (CITY_TYPES_PASSABLE.has(typeId)) continue;
@@ -199,6 +201,10 @@ export function createCityTargets({ city, types, port, onStruck = null }) {
         const rLim = solid.reach + margin;
         if (dx * dx + dz * dz > rLim * rLim) continue;
         const c = turns[index * 2], s = turns[index * 2 + 1], lx = dx * c - dz * s, lz = dx * s + dz * c;
+        if (checkHeight && solid.vaultable) {
+          const baseY = typed[o + 1] + (slopes ? lz * slopes[index] : 0);
+          if (footY >= baseY + solid.topY - 0.32) continue;
+        }
         for (let k = 0; k < solid.shapes.length; k++) {
           if (pointInGroundSolid(solid.shapes[k], lx, lz, margin)) return true;
         }
@@ -218,6 +224,7 @@ export function createCityTargets({ city, types, port, onStruck = null }) {
         for (const index of list) {
           if (seen[index] === stamp) continue;
           seen[index] = stamp;
+          if (CITY_TYPES_SLIGHT.has(kinds[index]) && !CITY_TYPES_STONE_SLIGHT.has(kinds[index])) continue;
           if (!nearBox(index, from, to, radius + 0.25)) continue;
           const record = stand(index);
           if (!record.instance.damageState?.fracture) meshOf(record);

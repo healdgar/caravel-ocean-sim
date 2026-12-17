@@ -160,6 +160,7 @@ import { createFacialSpeech } from './facial-speech.js';
 import { buildNpcLiveTools, classifyNpcVoiceAuthority, createGeminiLiveController } from './gemini-live.js';
 import { createLiveChatDock } from './live-chat-dock.js';
 import { createAshoreLocomotion, resetAshoreLocomotion, stepAshoreLocomotion } from './ashore-locomotion.js';
+import { createPlayerDeckPhysics, resetPlayerDeckPhysics, stepPlayerDeckPhysics, createAshoreFirstPersonState, stepAshoreFirstPersonCamera } from './player-first-person-physics.js';
 import { createMateFigure, mateDoing, stepMateFigure, firstMateBonuses, formatFirstMateBonuses, syncMateFigureAppearance } from './first-mate.js';
 import { portFolkCulture } from './indigenous-dress.js';
 import { mateAbout, mateCandidateAccount, mateCandidateLine, mateCounsel, mateReply, mateTopics } from './mate-counsel.js';
@@ -183,7 +184,7 @@ import { writeVesselDetailState, vesselDetailReach, VESSEL_DETAIL_STATE_FLOATS }
 import { createFreeCannon } from './free-cannon.js';
 import { createCastleDuelController, CASTLE_DUEL_PLACE } from './castle-duel.js';
 import { cameraModeFromLink, propulsionFromLink, createShareLink, encodeGameStateParam, decodeGameStateParam, ROUGH_SEAS } from './sharing.js';
-import { ORBIT_LIMIT, ASHORE_CAMERA_ZOOM, orbitElevation, orbitDistance, panOrbit, placeOrbitCamera, resolveAshoreCameraPullback, stepAshoreCameraZoom } from './camera.js';
+import { ORBIT_LIMIT, ASHORE_CAMERA_ZOOM, orbitElevation, orbitDistance, panOrbit, placeOrbitCamera, resolveAshoreCameraPullback, stepAshoreCameraZoom, trunkInside } from './camera.js';
 import { createFreeCamMobileControls, installViewportZoomGuard } from './free-cam-mobile.js';
 import { createPhotoMode } from './photo-mode.js';
 // WebGPU ocean — custom renderer.
@@ -1768,6 +1769,9 @@ async function main() {
   const ASHORE_EYE_M=1.68,ASHORE_DRY_M=0.35,ASHORE_BODY_M=0.35;
   const ASHORE_3P_DIST_M=ASHORE_CAMERA_ZOOM.defaultDist,ASHORE_3P_SIDE_M=0.52,ASHORE_3P_PIVOT_M=1.68;
   const ashore={on:false,x:0,y:0,z:0,thirdPerson:true,camDist:ASHORE_3P_DIST_M,camDistTarget:ASHORE_3P_DIST_M,solids:null,solidsOf:null,solidsCity:null,prevX:NaN,prevZ:NaN,loco:createAshoreLocomotion(),landMotion:null,jumpQueued:false,camSmoothY:0};
+  const playerDeckPhys=createPlayerDeckPhysics();
+  const playerDeckEyeWorld=[0,0,0];
+  const ashoreFP=createAshoreFirstPersonState();
   function zoomAshoreCamera(opts){
     if(!ashore.on||spyglassActive)return false;
     const next=stepAshoreCameraZoom({thirdPerson:ashore.thirdPerson,distance:ashore.camDistTarget},opts);
@@ -1784,12 +1788,21 @@ async function main() {
     }
     return true;
   }
-  function ashoreOpen(x,z){
+  function ashoreGround(x,z,footY=NaN){
+    const g=terrain.groundSample(x,z);
+    const rockY=terrain.boulderSurfaceY?.(x,z,footY);
+    return Number.isFinite(rockY)&&rockY>g?rockY:g;
+  }
+  function ashoreOpen(x,z,footY=NaN){
     if(!terrain||!(terrain.groundSample(x,z)>=(liveTide?.heightM??0)+ASHORE_DRY_M))return false;
     const port=terrain.port,offset=terrain.getWorldOffset(),lx=x-offset.x,lz=z-offset.z;
     const cityRef=port?.city??null;
     if(ashore.solidsOf!==port||ashore.solidsCity!==cityRef){ashore.solidsOf=port;ashore.solidsCity=cityRef;ashore.solids=townSolids(port,ASHORE_BODY_M,{includeFurniture:true,cityMargin:ASHORE_BODY_M});}
-    return !ashore.solids(lx,lz)&&!terrain.cityTargets?.inside(lx,lz,ASHORE_BODY_M);
+    if(ashore.solids(lx,lz,0,footY))return false;
+    if(terrain.cityTargets?.inside(lx,lz,ASHORE_BODY_M,footY))return false;
+    if(terrain.boulderInside?.(x,z,ASHORE_BODY_M,footY))return false;
+    if(trunkInside(terrain.forestTrunks,terrain.vineyardTrunks,lx,lz,ASHORE_BODY_M,footY))return false;
+    return true;
   }
   const ashoreWoScratch={x:0,z:0};
   function placeAshoreCamera(dt,snap=false){
@@ -1798,14 +1811,15 @@ async function main() {
     const gy=Number.isFinite(ashore.y)?ashore.y:terrain.groundSample(ashore.x,ashore.z);
     if(!spyglassActive)cam.fovY=BASE_FOV_Y+(loco?.camFovAdd??0);
     if(!ashore.thirdPerson){
-      const bobY=Math.sin((loco?.headBobPhase??0)*2)*(loco?.headBobAmp??0);
-      const bobSide=Math.cos(loco?.headBobPhase??0)*(loco?.headBobAmp??0)*0.42;
-      cam.x=ashore.x+Math.cos(cam.yaw)*bobSide;
-      cam.z=ashore.z+Math.sin(cam.yaw)*bobSide;
-      const targetY=gy+ASHORE_EYE_M-(loco?.landSquash??0)*0.24-(loco?.camLandDip??0)*0.65+bobY;
+      stepAshoreFirstPersonCamera(ashoreFP,loco,mateAshore?.captainFigure?.phys,cam.yaw,snap?0.016:dt);
+      cam.x=ashore.x+ashoreFP.eyeOffsetWorld[0];
+      cam.z=ashore.z+ashoreFP.eyeOffsetWorld[2];
+      const targetY=gy+ASHORE_EYE_M+ashoreFP.eyeOffsetWorld[1];
       cam.y=snap?targetY:cam.y+(targetY-cam.y)*Math.min(1,dt*18);
+      if(!photoMode?.active)cam.roll=ashoreFP.camRollRad;
       return;
     }
+    if(!photoMode?.active)cam.roll=0;
     const cy=Math.cos(cam.yaw),sy=Math.sin(cam.yaw);
     const pitchClamped=Math.max(-0.65,Math.min(0.45,cam.pitch));
     const goalDist=Math.max(ASHORE_CAMERA_ZOOM.minDist,Math.min(ASHORE_CAMERA_ZOOM.maxDist,ashore.camDistTarget));
@@ -2957,7 +2971,7 @@ async function main() {
             fwd: 0, str: 0, sprint: false, stroll: false, jumpPressed: false, jumpHeld: false,
             camYaw: cam.yaw, camPitch: cam.pitch, firstPerson: false,
           }, {
-            ground: (x, z) => terrain.groundSample(x, z),
+            ground: ashoreGround,
             open: ashoreOpen,
             walkClipDuration: mateAshore?.captainFigure?.walkClipDuration,
           });
@@ -2976,11 +2990,17 @@ async function main() {
     if (boat.enabled) {
       const walkFwd=(keys.KeyW?1:0)-(keys.KeyS?1:0);
       const walkStrafe=(keys.KeyE?1:0)-(keys.KeyQ?1:0);
-      stepDeckWalk(boat,walkFwd,walkStrafe,cam.yaw+boatViewYawOffset(),dt);
+      const deckSprint=Boolean(keys.ShiftLeft||keys.ShiftRight||shiftHeld);
+      const deckWet=Math.min(1,(P.rain||0)*0.85+Math.max(0,(P.swellHs||0)-0.8)*0.18);
+      stepPlayerDeckPhysics(playerDeckPhys,boat,{fwd:walkFwd,str:walkStrafe,viewYaw:cam.yaw+boatViewYawOffset(),sprint:deckSprint,wetDeck:deckWet},dt);
       stepBoatView(boat,dt);
       syncPlayerCaptain();
       boatEyePosition(eyePosition,boat);
-      cam.x=eyePosition[0]; cam.y=eyePosition[1]; cam.z=eyePosition[2];
+      boatRotate(playerDeckEyeWorld,playerDeckPhys.eyeOffsetHull[0],playerDeckPhys.eyeOffsetHull[1],playerDeckPhys.eyeOffsetHull[2],(boat.heading||0)*D2R,boat.pitch||0,boat.roll||0);
+      cam.x=eyePosition[0]+playerDeckEyeWorld[0];
+      cam.y=eyePosition[1]+playerDeckEyeWorld[1];
+      cam.z=eyePosition[2]+playerDeckEyeWorld[2];
+      if(!photoMode?.active)cam.roll=playerDeckPhys.camRollRad;
       if(terrain)cam.y=Math.max(cam.y,terrain.height(cam.x,cam.z)+1.2);
       if (spyglassActive) {
         const trackBoat = spyglassLandAim ?? findSpyglassTargetVessel()?.boat ?? null;
@@ -2994,9 +3014,11 @@ async function main() {
     if (cameraMode === 'ship') {
       const walkFwd=(keys.KeyW?1:0)-(keys.KeyS?1:0);
       const walkStrafe=(keys.KeyE?1:0)-(keys.KeyQ?1:0);
-      if(walkFwd||walkStrafe){
-        stepDeckWalk(boat,walkFwd,walkStrafe,cam.yaw-(boat.heading||0)*D2R,dt);
+      const deckSprint=Boolean(keys.ShiftLeft||keys.ShiftRight||shiftHeld);
+      if(walkFwd||walkStrafe||playerDeckPhys.speed>0.02){
+        stepPlayerDeckPhysics(playerDeckPhys,boat,{fwd:walkFwd,str:walkStrafe,viewYaw:cam.yaw-(boat.heading||0)*D2R,sprint:deckSprint},dt);
       }
+      if(!photoMode?.active)cam.roll=0;
       syncPlayerCaptain();
       const fleet=shipOrbit.fleet&&followerEnabled;
       const wildlifeState=shipOrbit.marine?marineLife.state:dolphins.state;
@@ -3038,7 +3060,7 @@ async function main() {
         camPitch:cam.pitch,
         firstPerson:!ashore.thirdPerson,
       },{
-        ground:(x,z)=>terrain.groundSample(x,z),
+        ground:ashoreGround,
         open:ashoreOpen,
         walkClipDuration:mateAshore?.captainFigure?.walkClipDuration,
       });
@@ -3053,6 +3075,7 @@ async function main() {
       return;
     }
     syncPlayerCaptain();
+    if(!photoMode?.active)cam.roll=0;
     const up = Math.max(-1, Math.min(1, ((keys.KeyE || keys.Space ? 1 : 0) - (keys.KeyQ || keys.KeyC ? 1 : 0)) + (mob ? mob.up : 0)));
     mx += fwd * cp * sy + str * cy;
     my += fwd * sp + up;
@@ -5856,8 +5879,11 @@ async function main() {
       zoom:(deltaY)=>zoomAshoreCamera({deltaY}),
       toggleView:()=>{if(ashore.on){ashore.thirdPerson=!ashore.thirdPerson;if(ashore.thirdPerson){ashore.camDistTarget=Math.max(ASHORE_CAMERA_ZOOM.minDist,ashore.camDistTarget);ashore.camDist=ashore.camDistTarget;}cam.pitch=ashore.thirdPerson?-0.14:0;placeAshoreCamera(0,true);updateAshoreHud();}},
       get feet(){return {x:ashore.x,y:Number.isFinite(ashore.y)?ashore.y:(terrain?terrain.groundSample(ashore.x,ashore.z):0),z:ashore.z,yaw:ashore.loco.yaw,viewYaw:cam.yaw,grounded:ashore.loco.grounded};},
-      get eye(){return {x:cam.x,y:cam.y,z:cam.z,yaw:cam.yaw};},
+      get eye(){return {x:cam.x,y:cam.y,z:cam.z,yaw:cam.yaw,pitch:cam.pitch,roll:cam.roll||0};},
       get locomotion(){const l=ashore.loco,lm=ashore.landMotion;return {speed:l.speed,vy:l.vy,grounded:l.grounded,runBlend:l.runBlend,walkWeight:l.walkWeight,airborne:lm?.airborne??0,landSquash:l.landSquash,leanForward:l.leanForward,bankRoll:l.bankRoll,slopePitch:l.slopePitch,slopeRoll:l.slopeRoll};},
+      get deckPhysics(){return {vx:playerDeckPhys.vx,vz:playerDeckPhys.vz,speed:playerDeckPhys.speed,camRollRad:playerDeckPhys.camRollRad,eyeOffsetHull:[...playerDeckPhys.eyeOffsetHull],comX:playerDeckPhys.comX,comZ:playerDeckPhys.comZ,comDropY:playerDeckPhys.comDropY,trunkRoll:playerDeckPhys.trunkRoll,trunkPitch:playerDeckPhys.trunkPitch,pelvisShiftY:playerDeckPhys.act[1],neckRoll:playerDeckPhys.act[16],gEffHull:playerDeckPhys.lastInertial?[...playerDeckPhys.lastInertial.gEffHull]:null};},
+      open:(x,z,footY=NaN)=>ashoreOpen(x,z,footY),
+      ground:(x,z,footY=NaN)=>ashoreGround(x,z,footY),
       jump:()=>{if(ashore.on)ashore.jumpQueued=true;},
       walk:()=>shoreWalkButton.onclick(),
       // Turn the eye ashore to a bearing (radians, 0 north, clockwise) and a pitch.
@@ -6678,6 +6704,7 @@ async function main() {
       if(cameraMode==='boat'){
         setBoatViewStation(boat,'deck');
         resetDeckWalk(boat);
+        resetPlayerDeckPhysics(playerDeckPhys);
         cam.yaw=0;cam.pitch=-5.5*D2R;
       }else{
         shipOrbit.panX=shipOrbit.panY=shipOrbit.panZ=0;
@@ -6823,7 +6850,7 @@ async function main() {
   });
   const helmReadout=document.createElement('p'); helmReadout.id='helm-readout'; boatBody.append(helmReadout);
   const centerView = document.createElement('button'); centerView.textContent = 'Look ahead';
-  centerView.onclick = () => { resetDeckWalk(boat); setCameraMode('boat'); cam.yaw = 0; cam.pitch = -5.5 * D2R; setCameraOpen(false); };
+  centerView.onclick = () => { resetDeckWalk(boat); resetPlayerDeckPhysics(playerDeckPhys); setCameraMode('boat'); cam.yaw = 0; cam.pitch = -5.5 * D2R; setCameraOpen(false); };
   cameraBody.append(centerView);
   const boatStatus = document.createElement('p'); boatStatus.setAttribute('aria-live', 'off'); boatBody.append(boatStatus);
   note = document.createElement('p'); boatBody.append(note);showPropulsionControls();
@@ -10470,7 +10497,7 @@ async function main() {
       if(captainProfile)syncMateFigureAppearance(mateAshore,captainProfile,gameDateMs());
       mateSoldiers.setPort(mateAshore.port);
     }
-    if(stepMateFigure(mateAshore,dt,{ashore:on,captain:on?{x:ashore.x,y:ashore.y,z:ashore.z,yaw:ashore.loco.yaw,viewYaw:cam.yaw,landMotion:ashore.landMotion}:null,ground:(x,z)=>terrain.groundSample(x,z),open:ashoreOpen,firstPerson:!ashore.thirdPerson}))mateSoldiers.setPort(mateAshore.port);
+    if(stepMateFigure(mateAshore,dt,{ashore:on,captain:on?{x:ashore.x,y:ashore.y,z:ashore.z,yaw:ashore.loco.yaw,viewYaw:cam.yaw,landMotion:ashore.landMotion}:null,ground:ashoreGround,open:ashoreOpen,firstPerson:!ashore.thirdPerson}))mateSoldiers.setPort(mateAshore.port);
     mateSoldiers.update(mateAshore.port,dt,P.windSpeed,cam,false,gameDateMs());
   }
   window.oceanStoryteller={

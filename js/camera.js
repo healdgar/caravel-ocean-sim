@@ -170,10 +170,82 @@ function camGridCanopyPullback(grid, isVineyard, lx0, y0, lz0, dx, dy, dz, safeF
   return bestFrac;
 }
 
+// O(1) spatial-hash pedestrian/rider containment against standing forest trunks, orchard tree trunks, and vineyard trellis rows.
+// Zero allocations per query; skips felled trees and allows vaulting over low vineyard trellises when jumping.
+function camGridTrunkInside(grid, isVineyard, lx, lz, margin, footY) {
+  if (!grid) return false;
+  if (grid.grids) {
+    for (let g = 0; g < grid.grids.length; g++) {
+      if (camGridTrunkInside(grid.grids[g], isVineyard, lx, lz, margin, footY)) return true;
+    }
+    return false;
+  }
+  if (!grid.trees || !grid.tree || !grid.filled) return false;
+  const pad = isVineyard ? 2.4 + margin : 1.8 + margin;
+  if (lx + pad < grid.minX || lx - pad > grid.maxX || lz + pad < grid.minZ || lz - pad > grid.maxZ) return false;
+  const { tree, mask, keyX, keyZ, filled, counts, starts, shapes, shapeOf, roots, rootOf, damageData, instOf } = grid;
+  const cx0 = Math.floor((lx - pad) / CAM_TRUNK_CELL_M);
+  const cx1 = Math.floor((lx + pad) / CAM_TRUNK_CELL_M);
+  const cz0 = Math.floor((lz - pad) / CAM_TRUNK_CELL_M);
+  const cz1 = Math.floor((lz + pad) / CAM_TRUNK_CELL_M);
+  const stride = isVineyard ? CAM_TRUNK_STRIDE_VINE : CAM_TRUNK_STRIDE_FOREST;
+  const checkHeight = Number.isFinite(footY);
+  for (let cz = cz0; cz <= cz1; cz++) {
+    for (let cx = cx0; cx <= cx1; cx++) {
+      let h = camTrunkCellHash(cx, cz, mask);
+      while (filled[h] && (keyX[h] !== cx || keyZ[h] !== cz)) h = (h + 1) & mask;
+      if (!filled[h]) continue;
+      const start = starts[h], end = start + counts[h];
+      for (let i = start; i < end; i++) {
+        if (isVineyard) {
+          if (damageData && instOf && damageData[instOf[i] * 4] < 0) continue;
+        } else if (roots && rootOf && roots[rootOf[i] * 12 + 11] < 0) {
+          continue;
+        }
+        const t = i * stride;
+        const tx = tree[t], baseY = tree[t + 1], tz = tree[t + 2], scale = tree[t + 3];
+        if (!(scale > 0)) continue;
+        const shape = shapes && shapeOf ? shapes[shapeOf[i]] : null;
+        if (isVineyard && shape?.species === 'grapevine') {
+          const dx = lx - tx, dz = lz - tz;
+          const maxR = 1.9 * scale + margin;
+          if (dx * dx + dz * dz > maxR * maxR) continue;
+          if (checkHeight && footY >= baseY + 1.15 * scale) continue;
+          // Exact inverse unit quaternion rotation of (dx, 0, dz) into local trellis frame (runs along local X in [-1.76..1.78]).
+          const qx = -tree[t + 4], qy = -tree[t + 5], qz = -tree[t + 6], qw = tree[t + 7];
+          const ux = 2 * (qy * dz);
+          const uy = 2 * (qz * dx - qx * dz);
+          const uz = 2 * (-qy * dx);
+          const rx = dx + qw * ux + (qy * uz - qz * uy);
+          const rz = dz + qw * uz + (qx * uy - qy * ux);
+          const halfX = 1.78 * scale + margin;
+          const halfZ = 0.16 * scale + margin;
+          if (Math.abs(rx) <= halfX && Math.abs(rz) <= halfZ) return true;
+        } else {
+          const baseR = shape ? Math.max(shape.collarRadius || 0, shape.trunkRadius || 0.22) : 0.22;
+          const r = Math.max(0.14, Math.min(1.45, baseR * scale)) + margin;
+          const dx = lx - tx, dz = lz - tz;
+          if (dx * dx + dz * dz > r * r) continue;
+          const topY = shape ? baseY + Math.max(1.8, (shape.trunkTop || shape.top || 3.0) * scale) : baseY + 3.0;
+          if (checkHeight && (footY >= topY || footY + 1.6 < baseY - 0.5)) continue;
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+export function trunkInside(forestTrunks, vineyardTrunks, lx, lz, margin = 0.35, footY = NaN) {
+  if (forestTrunks && camGridTrunkInside(forestTrunks, false, lx, lz, margin, footY)) return true;
+  if (vineyardTrunks && camGridTrunkInside(vineyardTrunks, true, lx, lz, margin, footY)) return true;
+  return false;
+}
+
 /**
  * Resolves a safe 3rd-person ashore camera pullback fraction in [minFrac, 1] along the ray from the
  * captain's shoulder pivot (x, y, z) to (goalX, goalY, goalZ), pulling cleanly clear of both solid
- * buildings/walls (`open(tx, tz)`) and leafy forest/orchard tree canopies in O(1) with zero allocations.
+ * buildings/walls (`open(tx, tz, ty)`) and leafy forest/orchard tree canopies in O(1) with zero allocations.
  */
 export function resolveAshoreCameraPullback(
   x, y, z, goalX, goalY, goalZ, open,
@@ -185,7 +257,7 @@ export function resolveAshoreCameraPullback(
     const steps = Math.max(8, Math.min(32, Math.ceil(Math.hypot(dx, dz) / 0.45)));
     for (let step = 1; step <= steps; step++) {
       const f = step / steps;
-      if (!open(x + dx * f, z + dz * f)) {
+      if (!open(x + dx * f, z + dz * f, y + dy * f)) {
         safeFrac = Math.max(minFrac, (step - 1) / steps);
         break;
       }

@@ -432,7 +432,7 @@ export function townSolids(port, margin = 0.8, { includeFurniture = false, inclu
   let cityIndexed = 0;
   const cityData = includeCity ? (city ?? port?.city ?? port?.country?.city ?? null) : null;
   if (cityData?.typed && cityData?.typedTypes && cityData.typedCount > 0) {
-    const typed = cityData.typed, kinds = cityData.typedTypes, count = cityData.typedCount;
+    const typed = cityData.typed, kinds = cityData.typedTypes, slopes = cityData.typedSlopes ?? null, count = cityData.typedCount;
     const F = CITY_TYPED_FLOATS;
     for (let idx = 0; idx < count; idx++) {
       const typeId = kinds[idx];
@@ -443,12 +443,14 @@ export function townSolids(port, margin = 0.8, { includeFurniture = false, inclu
       // so behind-counter market stall vendor placement isn't blocked by its own booth.
       if (!includeFurniture && solid.isStall) continue;
       const o = idx * F;
-      const cx = typed[o], cz = typed[o + 2], yaw = typed[o + 3];
+      const cx = typed[o], cy = typed[o + 1], cz = typed[o + 2], yaw = typed[o + 3];
       if (!Number.isFinite(cx) || !Number.isFinite(cz)) continue;
       const reach = solid.reach + effCityMargin;
       const entry = {
-        kind: 'city', x: cx, z: cz, c: Math.cos(yaw), s: Math.sin(yaw),
+        kind: 'city', x: cx, y: Number.isFinite(cy) ? cy : 0, z: cz, c: Math.cos(yaw), s: Math.sin(yaw),
+        slope: slopes ? slopes[idx] : 0,
         shapes: solid.shapes, reach, baseMargin: effCityMargin,
+        topY: solid.topY, vaultable: solid.vaultable,
       };
       indexEntry(entry, cx, cz, reach);
       cityIndexed++;
@@ -461,10 +463,11 @@ export function townSolids(port, margin = 0.8, { includeFurniture = false, inclu
     }
     return false;
   };
-  const testPoint = (x, z, extraMargin = 0) => {
+  const testPoint = (x, z, extraMargin = 0, footY = NaN) => {
     const list = squares.get(square(Math.floor(x / SOLIDS_SQUARE_M), Math.floor(z / SOLIDS_SQUARE_M)));
     if (!list) return false;
     const ex = extraMargin > 0 ? extraMargin : 0;
+    const checkHeight = Number.isFinite(footY);
     for (let i = 0; i < list.length; i++) {
       const e = list[i];
       const dx = x - e.x, dz = z - e.z;
@@ -477,6 +480,10 @@ export function townSolids(port, margin = 0.8, { includeFurniture = false, inclu
           return true;
         }
       } else {
+        if (checkHeight && e.vaultable) {
+          const baseY = e.y + lz * e.slope;
+          if (footY >= baseY + e.topY - 0.32) continue;
+        }
         const m = e.baseMargin + ex;
         const shapes = e.shapes;
         for (let k = 0; k < shapes.length; k++) {

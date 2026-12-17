@@ -1092,8 +1092,32 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32,effSpeed:f32)->f32 {
   let c=cos(heading)*bodyScale;let s=sin(heading)*bodyScale;
   // Turned by their heading about the vertical and scaled by their base height (children 0.64..0.82, adults 0.92..1.09).
   let transform=mat4x4f(vec4f(c,0.0,-s,0.0),vec4f(0.0,bodyScale,0.0,0.0),vec4f(s,0.0,c,0.0),vec4f(placedPos,1.0));
-  // The fallen and the hurt are cut finer, mounted riders carry bit 0, bits 8..14 carry their age, and anyone in the sea is wet through.
-  let important=select(0u,${CREW_CONTINUUM_ORDER_IMPORTANT}u,fate.mode>=FALLING||dmgCode>0u||isEngaged)|select(0u,${CREW_CONTINUUM_ORDER_MOUNTED}u,isMounted)|(shownAge<<8u);
+  // The fallen and the hurt are cut finer, mounted riders carry bit 0, bits 8..14 carry their age,
+  // bits 17..31 carry actor-local hill slope (pitch + roll) for GPU uphill/downhill posture balance, and sea walkers are wet.
+  var slopeBits=0u;
+  if(fate.mode==ABOUT&&!isMounted&&dry&&!onArchDeck&&w.count>=2u){
+    let sAlong=metres/${ROUTE_STEP_M.toFixed(4)};
+    let si=min(u32(max(sAlong,0.0)),w.count-2u);
+    let sFrac=clamp(sAlong-f32(si),0.0,1.0);
+    let sr0=route[w.first+si];
+    let sr1=route[w.first+si+1u];
+    let segLen=max(length(sr1.xz-sr0.xz),0.25);
+    let rPitch=clamp((sr1.y-sr0.y)/segLen,-0.55,0.55);
+    let rCross=clamp(mix(decodeRouteW(sr0.w).y,decodeRouteW(sr1.w).y,sFrac),-0.55,0.55);
+    let rFwd=spot.forward;
+    let rRight=vec2f(rFwd.y,-rFwd.x);
+    let gradXZ=rFwd*rPitch+rRight*rCross;
+    let aFwd=vec2f(sin(heading),cos(heading));
+    let aLeft=vec2f(cos(heading),-sin(heading));
+    let sp=clamp(atan(dot(gradXZ,aFwd)),-0.52,0.52);
+    let sr=clamp(atan(dot(gradXZ,aLeft)),-0.45,0.45);
+    if(abs(sp)>0.02||abs(sr)>0.02){
+      let qp=u32(clamp(round((sp/0.55)*63.0+63.0),0.0,126.0));
+      let qr=u32(clamp(round((sr/0.55)*63.0+63.0),0.0,126.0));
+      slopeBits=0x20000u|(qp<<18u)|(qr<<25u);
+    }
+  }
+  let important=select(0u,${CREW_CONTINUUM_ORDER_IMPORTANT}u,fate.mode>=FALLING||dmgCode>0u||isEngaged)|select(0u,${CREW_CONTINUUM_ORDER_MOUNTED}u,isMounted)|(shownAge<<8u)|slopeBits;
   let wet=select(0u,${TOWNSFOLK_SEA_MOISTURE}u,!dry);
   let showHeld=fate.mode==ABOUT&&!isMounted&&!isEngaged&&(heldPropSlot>0u)&&(activeWork||workWhileWalk||workClipId==2u||workClipId==3u||workClipId==5u);
   let heldPacked=select(0u,heldPropSlot|(propAttach<<6u)|(select(0u,1u,activeWork)<<8u),showHeld);

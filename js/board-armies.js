@@ -393,7 +393,9 @@ fn armyPolylineHeading(wpStart: u32, wpCount: u32, d: f32, dir: f32) -> f32 {
   armyActors[aBase + 3u] = vec4f(px, py, pz, 1.0);
   armyActors[aBase + 5u].w = drillCode;
   let idleF = fract(t * armyCfg.y / idleFrames) * idleFrames;
-  armyClipStates[i] = vec4f(idleF, walkF, walkW, 1.0);
+  // Pack actor-local hill slope pitch into clip mode (1.0 +/- 0.225, strictly inside (0.5, 1.5)) for GPU uphill/downhill lean.
+  let slopePitch = clamp(atan(s.slope.x * sy + s.slope.y * cy), -0.45, 0.45);
+  armyClipStates[i] = vec4f(idleF, walkF, walkW, 1.0 + slopePitch * 0.5);
 }
 `;
 

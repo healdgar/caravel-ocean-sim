@@ -8118,7 +8118,8 @@ fn rotateDeckShip(v: vec3f, heading: f32, pitch: f32, roll: f32) -> vec3f {
   let rank = atomicAdd(&counts[body * ${DECK_CREW_DISPATCH_WORDS}u], 1u);
   if (rank >= run.y) { return; }
   // The people of a vessel taking water are cut finer, as anything damaged is.
-  let important = select(0u, ${CREW_CONTINUUM_ORDER_IMPORTANT}u, inst.animSink.z > 0.001);
+  // Bit 16 flags seated rowers/paddlers so crewContinuumPose applies damped seated torso sway instead of standing crouch.
+  let important = select(0u, ${CREW_CONTINUUM_ORDER_IMPORTANT}u, inst.animSink.z > 0.001) | select(0u, 0x10000u, isSeated);
   placed[run.x + rank] = CrewPlaced(
     transform,
     vec4u(clipFirst + f0, clipFirst + f1, braceFrame, st.work.z),

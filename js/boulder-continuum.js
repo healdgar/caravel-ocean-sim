@@ -804,9 +804,30 @@ export function getBoulderCleavageTemplate(archetype = 0) {
   let shardVolumeSum = 0;
   for (const c of cells) shardVolumeSum += c.stats.volume;
 
+  let maxLocalY = -Infinity, minLocalY = Infinity, maxLocalR = 0;
+  for (const v of outerPoly.vertices) {
+    if (v[1] > maxLocalY) maxLocalY = v[1];
+    if (v[1] < minLocalY) minLocalY = v[1];
+    const r = Math.hypot(v[0], v[2]);
+    if (r > maxLocalR) maxLocalR = r;
+  }
+  const outerPlanes = Object.freeze(outerPoly.faces.map((f) => {
+    const v0 = outerPoly.vertices[f.v[0]];
+    return Object.freeze({
+      nx: f.n[0],
+      ny: f.n[1],
+      nz: f.n[2],
+      d: dot3(f.n, v0),
+    });
+  }));
+
   const template = Object.freeze({
     archetype: arch,
     outerPoly,
+    outerPlanes,
+    maxLocalY,
+    minLocalY,
+    maxLocalR,
     outerStats,
     outerTriangles,
     cells,
@@ -1219,6 +1240,105 @@ export function createBoulderField({
         if (rec.enrolledInstance) rec.slot = -1;
       }
     },
+    // Physical pedestrian/rider containment against exact convex boulder cleavage facets (O(1) spatial hash).
+    // Tiny step-over stones (height < 0.25 m or radius < 0.22 m) and shattered boulders do not block movement.
+    // When `footY` is provided and clears the rock's upper surface, the walker can stand on top or jump over it.
+    inside(x, z, margin = 0.35, footY = NaN) {
+      if (!grid.size) return false;
+      const m = margin > 0 ? margin : 0;
+      const cx0 = Math.floor((x - m) / BOULDER_CELL_M), cx1 = Math.floor((x + m) / BOULDER_CELL_M);
+      const cz0 = Math.floor((z - m) / BOULDER_CELL_M), cz1 = Math.floor((z + m) / BOULDER_CELL_M);
+      const checkHeight = Number.isFinite(footY);
+      const stamp = ++sweepStamp;
+      for (let cx = cx0; cx <= cx1; cx++) {
+        for (let cz = cz0; cz <= cz1; cz++) {
+          const list = grid.get(cellKey(cx, cz));
+          if (!list) continue;
+          for (let i = 0; i < list.length; i++) {
+            const rec = list[i];
+            if (rec.stamp === stamp) continue;
+            rec.stamp = stamp;
+            if (rec.hiddenFromContinuum || rec.height < 0.25 || rec.radius < 0.22) continue;
+            const dx = x - rec.x, dz = z - rec.z;
+            const rLim = rec.boundRadius + m;
+            if (dx * dx + dz * dz > rLim * rLim) continue;
+            const tmpl = getBoulderCleavageTemplate(rec.archetype);
+            const topWorldY = rec.y + rec.height * tmpl.maxLocalY;
+            if (checkHeight && footY >= topWorldY - 0.16) continue;
+            const probeY = checkHeight
+              ? Math.max(rec.y + rec.height * 0.10, Math.min(topWorldY - 0.06, footY + 0.45))
+              : rec.y + rec.height * 0.28;
+            const lp = boulderWorldToLocalPoint(rec.basis, x, probeY, z);
+            const invR = 1 / Math.max(0.20, rec.radius);
+            const invH = 1 / Math.max(0.20, rec.height);
+            const planes = tmpl.outerPlanes;
+            let hit = true;
+            for (let p = 0; p < planes.length; p++) {
+              const pl = planes[p];
+              const pad = Math.hypot(pl.nx, pl.nz) * m * invR + Math.abs(pl.ny) * 0.04 * invH;
+              if (pl.nx * lp[0] + pl.ny * lp[1] + pl.nz * lp[2] > pl.d + pad) { hit = false; break; }
+            }
+            if (hit) return true;
+          }
+        }
+      }
+      return false;
+    },
+    // Highest walkable boulder top surface at (x, z) reachable from `footY` (allows jumping onto and standing atop rocks).
+    surfaceHeightAt(x, z, footY = NaN) {
+      if (!grid.size) return -Infinity;
+      const footPad = 0.08;
+      const cx0 = Math.floor((x - footPad) / BOULDER_CELL_M), cx1 = Math.floor((x + footPad) / BOULDER_CELL_M);
+      const cz0 = Math.floor((z - footPad) / BOULDER_CELL_M), cz1 = Math.floor((z + footPad) / BOULDER_CELL_M);
+      const checkHeight = Number.isFinite(footY);
+      const stamp = ++sweepStamp;
+      let bestY = -Infinity;
+      for (let cx = cx0; cx <= cx1; cx++) {
+        for (let cz = cz0; cz <= cz1; cz++) {
+          const list = grid.get(cellKey(cx, cz));
+          if (!list) continue;
+          for (let i = 0; i < list.length; i++) {
+            const rec = list[i];
+            if (rec.stamp === stamp) continue;
+            rec.stamp = stamp;
+            if (rec.hiddenFromContinuum || rec.height < 0.25 || rec.radius < 0.22) continue;
+            const dx = x - rec.x, dz = z - rec.z;
+            const rLim = rec.boundRadius + footPad;
+            if (dx * dx + dz * dz > rLim * rLim) continue;
+            const tmpl = getBoulderCleavageTemplate(rec.archetype);
+            const startY = rec.y + rec.height * (tmpl.maxLocalY + 0.6);
+            const o = boulderWorldToLocalPoint(rec.basis, x, startY, z);
+            const { axisX, axisY, axisZ, scale } = rec.basis;
+            const invX = 1 / Math.max(1e-4, scale[0]);
+            const invY = 1 / Math.max(1e-4, scale[1]);
+            const invZ = 1 / Math.max(1e-4, scale[2]);
+            const dirX = -axisX[1] * invX, dirY = -axisY[1] * invY, dirZ = -axisZ[1] * invZ;
+            let tEnter = 0, tExit = rec.height * 2.8;
+            const planes = tmpl.outerPlanes;
+            let miss = false;
+            for (let p = 0; p < planes.length; p++) {
+              const pl = planes[p];
+              const pad = Math.hypot(pl.nx, pl.nz) * footPad * invX;
+              const num = pl.d + pad - (pl.nx * o[0] + pl.ny * o[1] + pl.nz * o[2]);
+              const den = pl.nx * dirX + pl.ny * dirY + pl.nz * dirZ;
+              if (Math.abs(den) < 1e-8) {
+                if (num < 0) { miss = true; break; }
+                continue;
+              }
+              const t = num / den;
+              if (den > 0) { if (t < tExit) tExit = t; }
+              else { if (t > tEnter) tEnter = t; }
+              if (tEnter > tExit) { miss = true; break; }
+            }
+            if (miss || tEnter < 0) continue;
+            const rockTopY = startY - tEnter;
+            if (checkHeight && rockTopY > footY + 0.42) continue;
+            if (rockTopY > bestY) bestY = rockTopY;
+          }
+        }
+      }
+      return bestY;
+    },
     sweepBoulderSegment(from, to, radius = 0.08, options = null) {
       if (!grid.size && !fracturedByKey.size) return null;
       const stamp = ++sweepStamp;
@@ -1578,6 +1698,12 @@ export function createBoulderContinuum({ device, atlas, programs, view, frame, s
     sweepBoulderSegment(from, to, radius = 0.08, options = null) {
       const hit = field.sweepBoulderSegment(toLocal(from), toLocal(to), radius, options);
       return hit && (shiftX || shiftZ) ? { ...hit, sceneryPos: toWorld(hit.sceneryPos), position: toWorld(hit.position) } : hit;
+    },
+    inside(x, z, margin = 0.35, footY = NaN) {
+      return field.inside(x - shiftX, z - shiftZ, margin, footY);
+    },
+    surfaceHeightAt(x, z, footY = NaN) {
+      return field.surfaceHeightAt(x - shiftX, z - shiftZ, footY);
     },
     strikeBoulder(event) {
       if (!event) return null;
