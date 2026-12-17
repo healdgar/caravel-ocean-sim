@@ -43,6 +43,12 @@ export interface DagRequest {
    */
   barkJoined?: boolean;
   /**
+   * Preserve every physical part through the cluster DAG: refuse collapses that erase a group to zero triangles,
+   * crush a solid part below a minimal silhouette prism, or shed > 20% of its surface area (prevents thin anatomical
+   * bones, ribs, and structural members from evaporating before the far-body handoff).
+   */
+  barkKeepParts?: boolean;
+  /**
    * A bark group's own error, measured by the caller from the group's merged child triangles and their
    * simplification (global vertex indices) and the simplifier's own error; the larger of the two is kept.
    */

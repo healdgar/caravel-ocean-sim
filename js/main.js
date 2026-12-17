@@ -144,7 +144,8 @@ import {getShipParts} from './ship-parts.js';
 import {ARCHETYPE_SCALE_PRESETS, computeArchetypeScaleSpec} from './ship-part-taxonomy.js';
 import {vesselVerticalScale} from './hull.js';
 import { crewWorkLabel, manGunStationsImmediate } from './crew-work.js';
-import { triggerCrewPhysicalKnockdown } from './crew-physics.js';
+import { triggerCrewPhysicalKnockdown, issueCrewCommand, clearCrewCommand } from './crew-physics.js';
+import { HUMAN_COMMAND_NAMES, parseHumanCommand } from './human-command-policy.js';
 import { createCrew, createFortSoldiers, requestCrewPipelines, CAPTAIN_ORDERS, reviveCompany, garrisonEnlist } from './crew.js';
 import { createTownsfolk, requestTownsfolkPipelines } from './townsfolk.js';
 import { createBoardArmies } from './board-armies.js';
@@ -3410,6 +3411,36 @@ async function main() {
       return target?triggerCrewPhysicalKnockdown(target,v0?.boat??null,opts):null;
     },
   };
+  window.oceanCommand={
+    list:HUMAN_COMMAND_NAMES,
+    parse:parseHumanCommand,
+    issue:(crewOrId,commandInput,opts={})=>{
+      const v0=vessels[0];
+      const roster=v0?.crew?.state?.crew??[];
+      if(crewOrId==='all'){
+        return roster.filter((c)=>c.casualtyState!=='fallen').map((c)=>issueCrewCommand(c,commandInput,opts));
+      }
+      const target=typeof crewOrId==='string'?roster.find((c)=>c.id===crewOrId):crewOrId??roster[0];
+      return target?issueCrewCommand(target,commandInput,opts):null;
+    },
+    clear:(crewOrId)=>{
+      const v0=vessels[0];
+      const roster=v0?.crew?.state?.crew??[];
+      if(!crewOrId||crewOrId==='all'){for(const c of roster)clearCrewCommand(c);return true;}
+      const target=typeof crewOrId==='string'?roster.find((c)=>c.id===crewOrId):crewOrId;
+      clearCrewCommand(target);
+      return Boolean(target);
+    },
+    getState:()=>{
+      const roster=vessels[0]?.crew?.state?.crew??[];
+      return roster.filter((c)=>c.activeCommand).map((c)=>({
+        id:c.id,
+        command:c.activeCommand.id,
+        elapsed:+c.activeCommand.elapsed.toFixed(2),
+        blend:+c.activeCommand.blend.toFixed(2),
+      }));
+    },
+  };
   cameraBody.append(photoModePanelBtn,skelModeBtn,mobilePadToggleBtn,gyroPanelToggleBtn);
   const cameraHint=document.createElement('p');cameraHint.className='help';
   cameraHint.textContent='View ship: drag to orbit; two fingers pan and pinch to zoom. Free camera on mobile: left thumbstick moves, ▲/▼ sets altitude, pinch or −/+ sets speed, and Motion aims by tilting your device.';
@@ -3724,8 +3755,22 @@ async function main() {
     };
     window.oceanEmotes={
       list:PLAYER_EMOTES,
-      trigger:id=>{ensureEmoteVisible();return playerEmotes.trigger(id,performance.now()*0.001);},
-      cancel:()=>playerEmotes.cancel(),
+      trigger:id=>{
+        ensureEmoteVisible();
+        const res=playerEmotes.trigger(id,performance.now()*0.001);
+        const cmdKey=res?.emote?.key??(typeof id==='string'?id:null);
+        if(cmdKey&&parseHumanCommand(cmdKey)){
+          const roster=vessels[0]?.crew?.state?.crew??[];
+          // Up to 2 free nearby deckhands physically mirror/react via the 206-bone GPU neural command policy!
+          const free=roster.filter((c)=>c.casualtyState!=='fallen'&&!c.job&&!c.seatedPose&&c.role!=='Helmsman').slice(0,2);
+          for(const mate of free)issueCrewCommand(mate,cmdKey);
+        }
+        return res;
+      },
+      cancel:()=>{
+        playerEmotes.cancel();
+        window.oceanCommand?.clear('all');
+      },
       toggleTray:()=>emoteTray.toggle(),
       isOpen:()=>emoteTray.isOpen(),
       sample:()=>playerEmotes.sample(performance.now()*0.001),

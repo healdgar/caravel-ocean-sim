@@ -11,6 +11,8 @@ import { applyCrewRealism, ensureCrewRunClip, getCrewMixerMasks } from './crew-p
 import { applyCrewWounds, CREW_BROKEN_ANGLE, CREW_CRUSHED_SCALE, CREW_ARROW_LENGTH } from './crew-wounds.js';
 import { CREW_JOINT_NAMES } from './crew-skeleton.js';
 import { HUMAN_MOTOR_WEIGHTS } from './models/human-motor-weights.js';
+import { HUMAN_COMMAND_WEIGHTS } from './models/human-command-weights.js';
+import { GPU_CMD_WEIGHT_OFFSET, GPU_COMBINED_MOTOR_WEIGHT_FLOATS } from './human-command-policy.js';
 import { PROP_CONTINUUM_TOOLS, propContinuumTool } from './prop-continuum.js';
 import { LAND_IDLE_SWAY_SCALE } from './crew-clip-pose.js';
 
@@ -20,7 +22,7 @@ const CREW_SOLVE_CLIPS = ['Idle', 'Walk', 'Brace', 'Run'], CREW_SOLVE_RATE = 30;
 const CREW_RIG_HEAD_WORDS = 68, CREW_RIG_JOINT_WORDS = 20, CREW_RIG_WORDS = CREW_RIG_HEAD_WORDS + CREW_SOLVE_JOINTS * CREW_RIG_JOINT_WORDS + CREW_SOLVE_JOINTS * 16;
 // One sailor's order is twelve words, and each entry of his list eight. A list is seldom ten entries long, and the
 // longest (a gunner or hauler running the 5-entry GPU neural motor policy) is ~22 entries: room for every sailor.
-const CREW_ORDER_WORDS = 12, CREW_STEP_WORDS = 8, CREW_STEPS_EACH = 26, CREW_STEPS_SPARE = 40;
+const CREW_ORDER_WORDS = 12, CREW_STEP_WORDS = 8, CREW_STEPS_EACH = 28, CREW_STEPS_SPARE = 40;
 const crewClipSeconds = (seconds, duration) => (duration > 0 && Number.isFinite(seconds) ? ((seconds % duration) + duration) % duration : 0);
 
 // One channel of a clip at a time within it, as the skeleton's own sampler reads it.
@@ -245,8 +247,12 @@ async function makeCrewSolver(device, shader) {
   // A buffer that has been outgrown may still be named by a pass not yet submitted.
   const retire = (buffer) => { if (buffer) device.queue.onSubmittedWorkDone().then(() => buffer.destroy(), () => {}); };
   const filled = (label, data) => { const buffer = device.createBuffer({ label, size: data.byteLength, usage }); device.queue.writeBuffer(buffer, 0, data); return buffer; };
-  // Uploaded once per GPU device: trained 206-bone real-environment neural motor policy (5,994 Float32 weights, 24 KB).
-  const motorWeightBuffer = filled('human 206-bone motor policy weights', HUMAN_MOTOR_WEIGHTS);
+  // Uploaded once per GPU device: combined trained 206-bone neural motor policy (0..5993) +
+  // command-conditioned whole-body policy (5994..15507) in ONE @binding(6) storage buffer (62 KB, <= 8 TBDR limit).
+  const combinedMotorWeights = new Float32Array(GPU_COMBINED_MOTOR_WEIGHT_FLOATS);
+  combinedMotorWeights.set(HUMAN_MOTOR_WEIGHTS, 0);
+  combinedMotorWeights.set(HUMAN_COMMAND_WEIGHTS, GPU_CMD_WEIGHT_OFFSET);
+  const motorWeightBuffer = filled('human 206-bone motor + command policy weights', combinedMotorWeights);
   // Every rig in one table, and every rig's clip keys in another. Each rig's keys start on a whole pose, so a key
   // is still a run of turns, one a joint.
   const layRigs = () => {

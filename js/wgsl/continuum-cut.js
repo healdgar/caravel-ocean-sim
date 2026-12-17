@@ -1253,8 +1253,10 @@ ${hook ? hook.wgsl() : ''}
   var s:ContinuumSurface;
   s.instance=instance;s.what=what;s.model=continuumTypeOf(record);s.record=record;s.vertex=CONTINUUM_NO_VERTEX;
   if(!continuumSurfaceOf(&s,record,what,item,vertex,state.y>>16u,0.0,continuumLift(state,false),true)){out.position=CONTINUUM_HIDDEN;return out;}
-  // Recess coarse far-body shadow geometry slightly away from the sun so simplified diagonal triangle chords never self-shadow crisp sunlit walls/roofs.
-  let shFarPush=select(vec3f(0.0),-SH.sun.xyz*max(0.24,SH.texel.x*1.45),what==CONTINUUM_FAR_ENTRY);
+  // Recess coarse far-body shadow geometry slightly away from the sun so simplified diagonal triangle chords on large
+  // rigid masonry/timber surfaces never self-shadow crisp sunlit walls/roofs (skip on SKINNED people, animals & skeletons
+  // whose limbs and ribs are only centimetres thick and must stay anchored cleanly to their feet on land!).
+  let shFarPush=select(vec3f(0.0),-SH.sun.xyz*max(0.24,SH.texel.x*1.45),what==CONTINUUM_FAR_ENTRY&&continuumKindOf(record)!=${CONTINUUM_KIND.SKINNED}u);
   out.position=SH.lightView*vec4f(s.world-SH.origin.xyz+shFarPush+vec3f(touched),1.0);
   out.normal=s.normal;
   let shRight=vec3f(SH.lightView[0].x,SH.lightView[1].x,SH.lightView[2].x);

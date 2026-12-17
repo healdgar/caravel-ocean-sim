@@ -5,7 +5,14 @@
 // they do without any of it being worked out per body per frame.
 import { gltfQuatMultiply } from './gltf.js';
 import { CREW_CLIP_RATE, sampleCalmLandIdle } from './crew-clip-pose.js';
-import { applyArticulatedRagdollPose, initArticulatedRagdoll, stepArticulatedRagdoll } from './crew-physics.js';
+import {
+  applyArticulatedRagdollPose,
+  initArticulatedRagdoll,
+  stepArticulatedRagdoll,
+  issueCrewCommand,
+  stepCrewPhysicsState,
+  applySeaLegsAndBreathing,
+} from './crew-physics.js';
 import { poseMoveBone, poseRotation, solveCrewLimb, turnBone } from './crew-pose.js';
 import { TOWN_COWER_FRAMES, TOWN_FALL_FRAMES, TOWN_FALL_RATE } from './wgsl/townsfolk.js';
 import { CREW_JOINT_COUNT } from './crew-skeleton.js';
@@ -209,16 +216,22 @@ function poseCower(a, amount) {
   });
 }
 
-// Optional station pose helper: walking or standing while cradling a keg/crate/sack/bale at waist-belly height
-// (zero extra elbow-hinge over-flexion so hands never hoist barrels up into the carrier's eyes or face!).
+// Optional station pose helper: walking or standing while cradling an 18 kg keg/crate/sack/bale at waist height.
+// Combines the trained 206-bone command policy ('carry_barrel' 18 kg spinal counter-lean & clavicles) with
+// closed-chain waist-height hand pinning so hands never hoist barrels into the carrier's face or eyes!
 export function bakeCarryStationClip(a, frames, duration, keep) {
-  const spine2 = a.nodeIndex('spine_02');
+  const actor = { position: [0, 0, 0], yaw: 0, walk: 0.75, scale: [1, 1, 1], grips: { hand_l: [0.19, 1.0, 0.28], hand_r: [-0.19, 1.0, 0.28] } };
+  issueCrewCommand(actor, 'carry_barrel', { loop: true });
+  const dtFrame = duration / Math.max(1, frames);
   for (let frame = 0; frame < frames; frame++) {
     const phase = (frame / frames) * Math.PI * 2;
     a.sample('Walk', frame / frames * duration);
-    if (spine2 >= 0) turnBone(a, spine2, [0, 1, 0], [0, Math.cos(-0.045), Math.sin(-0.045)]);
     const chest = nodeAt(a, a.nodeIndex('spine_02'));
     const bob = 0.010 * Math.sin(phase * 2);
+    actor.grips.hand_l = [chest[0] + 0.19, chest[1] - 0.19 + bob, chest[2] + 0.24];
+    actor.grips.hand_r = [chest[0] - 0.19, chest[1] - 0.19 + bob, chest[2] + 0.24];
+    stepCrewPhysicsState(actor, null, dtFrame, null);
+    applySeaLegsAndBreathing(a, actor, null);
     LEFT_THEN_RIGHT.forEach(([side, sign]) => {
       const target = [chest[0] + sign * 0.19, chest[1] - 0.19 + bob, chest[2] + 0.24];
       solveCrewLimb(a, ['upperarm_' + side, 'lowerarm_' + side, 'hand_' + side], target, [sign * 0.56, -0.58, -0.28]);
@@ -247,26 +260,20 @@ export function bakeWorkStationClip(a, frames, duration, keep) {
   }
 }
 
-// Standing rhythmic tool-swing cycle: blacksmith hammering, mason/carpenter framing, woodcutter chopping, farmer hoeing/reaping.
+// Standing rhythmic tool-swing cycle driven by the trained 206-bone Command-Conditioned Neural Policy
+// ('hammer', 1.6 kg tool mass + anvil recoil) for blacksmithing, carpentry, chopping & farming across townsfolk.
 export function bakeSwingWorkClip(a, frames, duration, keep) {
-  const spine1 = a.nodeIndex('spine_01'), spine2 = a.nodeIndex('spine_02'), neck = a.nodeIndex('neck_01');
+  const actor = { position: [0, 0, 0], yaw: 0, walk: 0, scale: [1, 1, 1] };
+  issueCrewCommand(actor, 'hammer', { loop: true });
+  const cycleS = 1 / 1.35; // Exact single hammer cycle for clean loop closure
+  const dtFrame = cycleS / Math.max(1, frames);
+  // Warm up 1 cycle so closed-loop trunk proprioception matches periodic steady-state!
+  for (let w = 0; w < frames; w++) stepCrewPhysicsState(actor, null, dtFrame, null);
   for (let frame = 0; frame < frames; frame++) {
     const u = frame / frames;
-    const phase = u * Math.PI * 2;
-    // Asymmetric strike curve: crisp upward wind-up, fast downward strike, brief impact recoil.
-    const strike = Math.sin(phase) - 0.28 * Math.sin(phase * 2);
     a.sample('Idle', u * duration);
-    const lean = 0.14 - 0.12 * strike;
-    if (spine1 >= 0) turnBone(a, spine1, [0, 1, 0], [0, Math.cos(lean), Math.sin(lean)]);
-    if (spine2 >= 0) turnBone(a, spine2, [0, 0, 1], [0.06 * strike, 0, 1]);
-    if (neck >= 0) turnBone(a, neck, [0, 1, 0], [0, Math.cos(0.10), Math.sin(0.10)]);
-    const chest = nodeAt(a, a.nodeIndex('spine_02'));
-    // Right hand swings tool from shoulder height down to waist/bench strike zone.
-    const rTarget = [chest[0] - 0.15 + 0.04 * strike, chest[1] + 0.06 + 0.30 * strike, chest[2] + 0.26 + 0.10 * Math.cos(phase)];
-    solveCrewLimb(a, ['upperarm_r', 'lowerarm_r', 'hand_r'], rTarget, [-0.72, 0.15 + 0.25 * strike, -0.30]);
-    // Left hand braces workpiece or counterbalances near waist/chest height.
-    const lTarget = [chest[0] + 0.16, chest[1] - 0.04 - 0.04 * strike, chest[2] + 0.24];
-    solveCrewLimb(a, ['upperarm_l', 'lowerarm_l', 'hand_l'], lTarget, [0.68, -0.25, -0.40]);
+    stepCrewPhysicsState(actor, null, dtFrame, null);
+    applySeaLegsAndBreathing(a, actor, null);
     keep(frame);
   }
 }

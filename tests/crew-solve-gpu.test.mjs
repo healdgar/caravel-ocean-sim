@@ -39,7 +39,7 @@ test('the pose pass puts every joint where the JavaScript skeleton has it, for c
       const { createCompany, stepCompany } = await import('/js/crew.js');
       const { stepCrewWork, crewGunStation } = await import('/js/crew-work.js');
       const { poseCrewWork } = await import('/js/crew-pose.js');
-      const { applyCrewRealism } = await import('/js/crew-physics.js');
+      const { applyCrewRealism, issueCrewCommand } = await import('/js/crew-physics.js');
       const { applyCrewWounds } = await import('/js/crew-wounds.js');
       const { getShipModel, resolveShipNode } = await import('/js/ship-models.js');
       const { createGunDefinitions } = await import('/js/gunnery-models.js');
@@ -119,6 +119,9 @@ test('the pose pass puts every joint where the JavaScript skeleton has it, for c
           s.walk = 0.4; s.walkTime = 0.1;
           s.landMotion = { active: true, gaitSpeed: 2.2, runBlend: 0.2, walkWeight: 0.4, walkTime: 0.1, runTime: 0.06, leanForward: 0.12, bankRoll: -0.04, airborne: 0, airVelNorm: 0, takeoffPulse: 0, landSquash: 0.82, jumpFoot: 1, slopePitch: 0.09, slopeRoll: 0.06, stopWeight: 0.3, stridePhase: 0.4, gazeYaw: 0.12, gazePitch: -0.12 };
         }, { work: false, each: (f) => { lander.landMotion.landSquash = Math.max(0.05, 0.82 - f * 0.18); } });
+        // Command-conditioned 206-bone whole-body GPU neural policy (dance_jig + bow on rolling deck!)
+        set('command jig', 29, (s) => { issueCrewCommand(s, 'dance_jig', { loop: true }); }, { work: false });
+        set('command bow', 30, (s) => { issueCrewCommand(s, 'bow', { loop: true }); }, { work: false });
       }
       const companies = cast.filter((c) => c.company), people = cast.filter((c) => c.s);
       people.forEach((c, i) => { c.index = i; c.rig = i % models.length; });

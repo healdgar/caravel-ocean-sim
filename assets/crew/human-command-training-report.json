@@ -1,0 +1,787 @@
+{
+  "trainedAt": "2026-12-17T00:38:54.947Z",
+  "durationS": 150.79,
+  "topology": [
+    40,
+    64,
+    64,
+    42
+  ],
+  "weightFloats": 9514,
+  "generations": 160,
+  "pairs": 48,
+  "totalEpisodes": 122880,
+  "scenarios": [
+    "wave_rolling_deck",
+    "dance_jig_deck",
+    "courtly_bow_slope",
+    "chop_wood_recoil",
+    "hammer_anvil",
+    "carry_barrel_hill",
+    "salute_point_storm",
+    "custom_3d_reach"
+  ],
+  "zeroBaseline": {
+    "fitness": 24.133398815920838,
+    "uprightRate": 1,
+    "meanHandErrM": 0.49083384816747233,
+    "meanTorsoErrDeg": 17.951631995603993,
+    "meanComMargin": 0.15841954563787708,
+    "perScenario": {
+      "wave_rolling_deck": {
+        "up": 1,
+        "handErrM": 0.4954995671822844,
+        "torsoErrDeg": 6.307787000600125,
+        "comMargin": 0.1656504248173322
+      },
+      "dance_jig_deck": {
+        "up": 1,
+        "handErrM": 0.5181740593650478,
+        "torsoErrDeg": 14.089721758423693,
+        "comMargin": 0.1625512944252875
+      },
+      "courtly_bow_slope": {
+        "up": 1,
+        "handErrM": 0.3825971857393528,
+        "torsoErrDeg": 33.93249445399448,
+        "comMargin": 0.20341695834877926
+      },
+      "chop_wood_recoil": {
+        "up": 1,
+        "handErrM": 0.5775262380486388,
+        "torsoErrDeg": 19.614969612241513,
+        "comMargin": 0.17415307324309515
+      },
+      "hammer_anvil": {
+        "up": 1,
+        "handErrM": 0.478678696653781,
+        "torsoErrDeg": 16.575161653156375,
+        "comMargin": 0.17164563219590487
+      },
+      "carry_barrel_hill": {
+        "up": 1,
+        "handErrM": 0.3846692760957449,
+        "torsoErrDeg": 30.197623188326016,
+        "comMargin": 0.0676407324159845
+      },
+      "salute_point_storm": {
+        "up": 1,
+        "handErrM": 0.4626867753661131,
+        "torsoErrDeg": 12.412272467185211,
+        "comMargin": 0.16140984636345165
+      },
+      "custom_3d_reach": {
+        "up": 1,
+        "handErrM": 0.6268389868888163,
+        "torsoErrDeg": 10.483025830904511,
+        "comMargin": 0.1608884032931817
+      }
+    }
+  },
+  "pretrainStageA": {
+    "fitness": 30.124878885400786,
+    "uprightRate": 1,
+    "meanHandErrM": 0.1682598755758344,
+    "meanTorsoErrDeg": 10.233177344963412,
+    "meanComMargin": 0.1801579691476163,
+    "perScenario": {
+      "wave_rolling_deck": {
+        "up": 1,
+        "handErrM": 0.10319789207435943,
+        "torsoErrDeg": 4.831239552187276,
+        "comMargin": 0.11804435384664731
+      },
+      "dance_jig_deck": {
+        "up": 1,
+        "handErrM": 0.22375644934742142,
+        "torsoErrDeg": 10.845016225869196,
+        "comMargin": 0.1278028440714513
+      },
+      "courtly_bow_slope": {
+        "up": 1,
+        "handErrM": 0.1493703966994492,
+        "torsoErrDeg": 17.694139978495052,
+        "comMargin": 0.13056271811858758
+      },
+      "chop_wood_recoil": {
+        "up": 1,
+        "handErrM": 0.2933423543178517,
+        "torsoErrDeg": 17.580298552260924,
+        "comMargin": 0.22954749276480624
+      },
+      "hammer_anvil": {
+        "up": 1,
+        "handErrM": 0.16201078153291018,
+        "torsoErrDeg": 11.469926036841402,
+        "comMargin": 0.1932129789874013
+      },
+      "carry_barrel_hill": {
+        "up": 1,
+        "handErrM": 0.09400933215597279,
+        "torsoErrDeg": 6.267379984093277,
+        "comMargin": 0.38419145453873266
+      },
+      "salute_point_storm": {
+        "up": 1,
+        "handErrM": 0.13580629721137008,
+        "torsoErrDeg": 6.177503908513121,
+        "comMargin": 0.08324099189656958
+      },
+      "custom_3d_reach": {
+        "up": 1,
+        "handErrM": 0.1845855012673404,
+        "torsoErrDeg": 6.999914521447061,
+        "comMargin": 0.17466091895673483
+      }
+    }
+  },
+  "bestTrained": {
+    "fitness": 33.37397348309353,
+    "uprightRate": 1,
+    "meanHandErrM": 0.12083118930394848,
+    "meanTorsoErrDeg": 7.338169104336455,
+    "meanComMargin": 0.07775845760700867,
+    "perScenario": {
+      "wave_rolling_deck": {
+        "up": 1,
+        "handErrM": 0.07301179516445272,
+        "torsoErrDeg": 2.965715792647666,
+        "comMargin": 0.043764841679486584
+      },
+      "dance_jig_deck": {
+        "up": 1,
+        "handErrM": 0.16673263496731652,
+        "torsoErrDeg": 9.647829929921818,
+        "comMargin": 0.08648671843366416
+      },
+      "courtly_bow_slope": {
+        "up": 1,
+        "handErrM": 0.05696338418935735,
+        "torsoErrDeg": 6.597383884317833,
+        "comMargin": 0.06723257171092396
+      },
+      "chop_wood_recoil": {
+        "up": 1,
+        "handErrM": 0.17703539264585658,
+        "torsoErrDeg": 12.918641300898534,
+        "comMargin": 0.08824543361352429
+      },
+      "hammer_anvil": {
+        "up": 1,
+        "handErrM": 0.11635186197531662,
+        "torsoErrDeg": 6.462410979208951,
+        "comMargin": 0.07564965102276279
+      },
+      "carry_barrel_hill": {
+        "up": 1,
+        "handErrM": 0.10723121791525177,
+        "torsoErrDeg": 3.006794749761997,
+        "comMargin": 0.0833364592631687
+      },
+      "salute_point_storm": {
+        "up": 1,
+        "handErrM": 0.10531044057998169,
+        "torsoErrDeg": 8.529521985727287,
+        "comMargin": 0.07129375630792745
+      },
+      "custom_3d_reach": {
+        "up": 1,
+        "handErrM": 0.1640127869940545,
+        "torsoErrDeg": 8.577054212207539,
+        "comMargin": 0.10605822882461136
+      }
+    }
+  },
+  "history": [
+    {
+      "gen": 0,
+      "elapsedS": 0,
+      "fitness": 30.124878885400786,
+      "uprightRate": 1,
+      "meanHandErrM": 0.1682598755758344,
+      "meanTorsoErrDeg": 10.233177344963412,
+      "meanComMargin": 0.1801579691476163,
+      "perScenario": {
+        "wave_rolling_deck": {
+          "up": 1,
+          "handErrM": 0.10319789207435943,
+          "torsoErrDeg": 4.831239552187276,
+          "comMargin": 0.11804435384664731
+        },
+        "dance_jig_deck": {
+          "up": 1,
+          "handErrM": 0.22375644934742142,
+          "torsoErrDeg": 10.845016225869196,
+          "comMargin": 0.1278028440714513
+        },
+        "courtly_bow_slope": {
+          "up": 1,
+          "handErrM": 0.1493703966994492,
+          "torsoErrDeg": 17.694139978495052,
+          "comMargin": 0.13056271811858758
+        },
+        "chop_wood_recoil": {
+          "up": 1,
+          "handErrM": 0.2933423543178517,
+          "torsoErrDeg": 17.580298552260924,
+          "comMargin": 0.22954749276480624
+        },
+        "hammer_anvil": {
+          "up": 1,
+          "handErrM": 0.16201078153291018,
+          "torsoErrDeg": 11.469926036841402,
+          "comMargin": 0.1932129789874013
+        },
+        "carry_barrel_hill": {
+          "up": 1,
+          "handErrM": 0.09400933215597279,
+          "torsoErrDeg": 6.267379984093277,
+          "comMargin": 0.38419145453873266
+        },
+        "salute_point_storm": {
+          "up": 1,
+          "handErrM": 0.13580629721137008,
+          "torsoErrDeg": 6.177503908513121,
+          "comMargin": 0.08324099189656958
+        },
+        "custom_3d_reach": {
+          "up": 1,
+          "handErrM": 0.1845855012673404,
+          "torsoErrDeg": 6.999914521447061,
+          "comMargin": 0.17466091895673483
+        }
+      }
+    },
+    {
+      "gen": 1,
+      "elapsedS": 2,
+      "fitness": 30.869800589698993,
+      "uprightRate": 1,
+      "meanHandErrM": 0.16196824687595782,
+      "meanTorsoErrDeg": 10.72921531485636,
+      "meanComMargin": 0.12998074113084981,
+      "perScenario": {
+        "wave_rolling_deck": {
+          "up": 1,
+          "handErrM": 0.11626416558534002,
+          "torsoErrDeg": 6.333567369292358,
+          "comMargin": 0.12524452821130427
+        },
+        "dance_jig_deck": {
+          "up": 1,
+          "handErrM": 0.1849724290824364,
+          "torsoErrDeg": 11.638775361058721,
+          "comMargin": 0.09952144363927969
+        },
+        "courtly_bow_slope": {
+          "up": 1,
+          "handErrM": 0.11889378210075541,
+          "torsoErrDeg": 17.185694631556014,
+          "comMargin": 0.11728150406508253
+        },
+        "chop_wood_recoil": {
+          "up": 1,
+          "handErrM": 0.28210230086194077,
+          "torsoErrDeg": 16.770122637717275,
+          "comMargin": 0.1788868831433514
+        },
+        "hammer_anvil": {
+          "up": 1,
+          "handErrM": 0.15481035614022723,
+          "torsoErrDeg": 9.45144527940952,
+          "comMargin": 0.08468592640793915
+        },
+        "carry_barrel_hill": {
+          "up": 1,
+          "handErrM": 0.15323561339306577,
+          "torsoErrDeg": 10.279234706245518,
+          "comMargin": 0.23584716565503083
+        },
+        "salute_point_storm": {
+          "up": 1,
+          "handErrM": 0.1451907013607225,
+          "torsoErrDeg": 5.7582444948726375,
+          "comMargin": 0.07858564135616493
+        },
+        "custom_3d_reach": {
+          "up": 1,
+          "handErrM": 0.1402766264831742,
+          "torsoErrDeg": 8.41663803869883,
+          "comMargin": 0.1197928365686457
+        }
+      }
+    },
+    {
+      "gen": 20,
+      "elapsedS": 18.8,
+      "fitness": 30.723498500844943,
+      "uprightRate": 1,
+      "meanHandErrM": 0.16165147126134463,
+      "meanTorsoErrDeg": 9.349406870599427,
+      "meanComMargin": 0.14732611124304867,
+      "perScenario": {
+        "wave_rolling_deck": {
+          "up": 1,
+          "handErrM": 0.09822659073433077,
+          "torsoErrDeg": 4.982103980284116,
+          "comMargin": 0.09110373106221514
+        },
+        "dance_jig_deck": {
+          "up": 1,
+          "handErrM": 0.20339120661590127,
+          "torsoErrDeg": 12.214569521496104,
+          "comMargin": 0.09581173025299783
+        },
+        "courtly_bow_slope": {
+          "up": 1,
+          "handErrM": 0.16917864853418685,
+          "torsoErrDeg": 8.111163955236984,
+          "comMargin": 0.09685226923725648
+        },
+        "chop_wood_recoil": {
+          "up": 1,
+          "handErrM": 0.23486756065353823,
+          "torsoErrDeg": 15.153277904457704,
+          "comMargin": 0.09795125263064801
+        },
+        "hammer_anvil": {
+          "up": 1,
+          "handErrM": 0.1772578781070883,
+          "torsoErrDeg": 9.131359894517395,
+          "comMargin": 0.06554931202785631
+        },
+        "carry_barrel_hill": {
+          "up": 1,
+          "handErrM": 0.11258299978087831,
+          "torsoErrDeg": 2.1145285366019166,
+          "comMargin": 0.44936049801396655
+        },
+        "salute_point_storm": {
+          "up": 1,
+          "handErrM": 0.15350484060927386,
+          "torsoErrDeg": 11.883554229414552,
+          "comMargin": 0.11242840164127103
+        },
+        "custom_3d_reach": {
+          "up": 1,
+          "handErrM": 0.14420204505555942,
+          "torsoErrDeg": 11.204696942786645,
+          "comMargin": 0.1695516950781779
+        }
+      }
+    },
+    {
+      "gen": 40,
+      "elapsedS": 37.8,
+      "fitness": 31.269711126859693,
+      "uprightRate": 1,
+      "meanHandErrM": 0.15115716758205544,
+      "meanTorsoErrDeg": 9.60568942798906,
+      "meanComMargin": 0.1199741505527487,
+      "perScenario": {
+        "wave_rolling_deck": {
+          "up": 1,
+          "handErrM": 0.0990865335054708,
+          "torsoErrDeg": 4.541434856690647,
+          "comMargin": 0.0690662619187882
+        },
+        "dance_jig_deck": {
+          "up": 1,
+          "handErrM": 0.19470891670638943,
+          "torsoErrDeg": 11.530969557631254,
+          "comMargin": 0.10573613979512177
+        },
+        "courtly_bow_slope": {
+          "up": 1,
+          "handErrM": 0.11069409651544913,
+          "torsoErrDeg": 10.050525611773155,
+          "comMargin": 0.1030403241791056
+        },
+        "chop_wood_recoil": {
+          "up": 1,
+          "handErrM": 0.2114262979572515,
+          "torsoErrDeg": 14.030578874819033,
+          "comMargin": 0.15829431157442528
+        },
+        "hammer_anvil": {
+          "up": 1,
+          "handErrM": 0.12624891355128529,
+          "torsoErrDeg": 8.258798527297854,
+          "comMargin": 0.06000904585427588
+        },
+        "carry_barrel_hill": {
+          "up": 1,
+          "handErrM": 0.14590543636087946,
+          "torsoErrDeg": 5.9144479423823855,
+          "comMargin": 0.1407022520014539
+        },
+        "salute_point_storm": {
+          "up": 1,
+          "handErrM": 0.175438521801263,
+          "torsoErrDeg": 12.117256332618249,
+          "comMargin": 0.1331355701024419
+        },
+        "custom_3d_reach": {
+          "up": 1,
+          "handErrM": 0.14574862425845456,
+          "torsoErrDeg": 10.401503720699884,
+          "comMargin": 0.18980929899637702
+        }
+      }
+    },
+    {
+      "gen": 60,
+      "elapsedS": 56.8,
+      "fitness": 31.756222195719047,
+      "uprightRate": 1,
+      "meanHandErrM": 0.14679611620869765,
+      "meanTorsoErrDeg": 7.754864569805684,
+      "meanComMargin": 0.10449433056771835,
+      "perScenario": {
+        "wave_rolling_deck": {
+          "up": 1,
+          "handErrM": 0.10660575119514186,
+          "torsoErrDeg": 3.1748695117745136,
+          "comMargin": 0.03990775230265966
+        },
+        "dance_jig_deck": {
+          "up": 1,
+          "handErrM": 0.1914381414001877,
+          "torsoErrDeg": 9.973086793246658,
+          "comMargin": 0.10593149967848425
+        },
+        "courtly_bow_slope": {
+          "up": 1,
+          "handErrM": 0.10814782240322186,
+          "torsoErrDeg": 11.01598586897555,
+          "comMargin": 0.06869157282308766
+        },
+        "chop_wood_recoil": {
+          "up": 1,
+          "handErrM": 0.20200404191552349,
+          "torsoErrDeg": 13.763392249373206,
+          "comMargin": 0.10370581126546646
+        },
+        "hammer_anvil": {
+          "up": 1,
+          "handErrM": 0.12311228504366241,
+          "torsoErrDeg": 7.371880119870991,
+          "comMargin": 0.05553749826905707
+        },
+        "carry_barrel_hill": {
+          "up": 1,
+          "handErrM": 0.12960605799928557,
+          "torsoErrDeg": 2.1142136419793487,
+          "comMargin": 0.104177405694814
+        },
+        "salute_point_storm": {
+          "up": 1,
+          "handErrM": 0.14236528288982384,
+          "torsoErrDeg": 7.181837526829079,
+          "comMargin": 0.16148913336095824
+        },
+        "custom_3d_reach": {
+          "up": 1,
+          "handErrM": 0.1710895468227346,
+          "torsoErrDeg": 7.443650846396118,
+          "comMargin": 0.1965139711472197
+        }
+      }
+    },
+    {
+      "gen": 80,
+      "elapsedS": 75.5,
+      "fitness": 32.41934097990958,
+      "uprightRate": 1,
+      "meanHandErrM": 0.1370884216569196,
+      "meanTorsoErrDeg": 6.8080974917296615,
+      "meanComMargin": 0.08484727211386163,
+      "perScenario": {
+        "wave_rolling_deck": {
+          "up": 1,
+          "handErrM": 0.09682453882706006,
+          "torsoErrDeg": 2.9050822995817493,
+          "comMargin": 0.04619565758990304
+        },
+        "dance_jig_deck": {
+          "up": 1,
+          "handErrM": 0.18090877915545475,
+          "torsoErrDeg": 9.519301328909702,
+          "comMargin": 0.10907399248611328
+        },
+        "courtly_bow_slope": {
+          "up": 1,
+          "handErrM": 0.07803963080297259,
+          "torsoErrDeg": 8.89757281628142,
+          "comMargin": 0.05176406983486317
+        },
+        "chop_wood_recoil": {
+          "up": 1,
+          "handErrM": 0.19204981266905352,
+          "torsoErrDeg": 12.93821405028667,
+          "comMargin": 0.08309977990171148
+        },
+        "hammer_anvil": {
+          "up": 1,
+          "handErrM": 0.1323066318611664,
+          "torsoErrDeg": 7.156183824594327,
+          "comMargin": 0.04601963427183509
+        },
+        "carry_barrel_hill": {
+          "up": 1,
+          "handErrM": 0.11340129833814565,
+          "torsoErrDeg": 2.2989225366749295,
+          "comMargin": 0.09833939179334454
+        },
+        "salute_point_storm": {
+          "up": 1,
+          "handErrM": 0.14451268889086988,
+          "torsoErrDeg": 4.16035128890939,
+          "comMargin": 0.08876752824195767
+        },
+        "custom_3d_reach": {
+          "up": 1,
+          "handErrM": 0.15866399271063406,
+          "torsoErrDeg": 6.589151788599096,
+          "comMargin": 0.15551812279116492
+        }
+      }
+    },
+    {
+      "gen": 100,
+      "elapsedS": 94.2,
+      "fitness": 32.489156530875924,
+      "uprightRate": 1,
+      "meanHandErrM": 0.13315334056811667,
+      "meanTorsoErrDeg": 7.425784867712952,
+      "meanComMargin": 0.0970774216162068,
+      "perScenario": {
+        "wave_rolling_deck": {
+          "up": 1,
+          "handErrM": 0.09957844093702983,
+          "torsoErrDeg": 3.217346145530825,
+          "comMargin": 0.05345366347310601
+        },
+        "dance_jig_deck": {
+          "up": 1,
+          "handErrM": 0.17305235708968736,
+          "torsoErrDeg": 10.409328501544508,
+          "comMargin": 0.11589056596851109
+        },
+        "courtly_bow_slope": {
+          "up": 1,
+          "handErrM": 0.07910993161831709,
+          "torsoErrDeg": 6.925455015457371,
+          "comMargin": 0.07246488316573459
+        },
+        "chop_wood_recoil": {
+          "up": 1,
+          "handErrM": 0.19535113643240584,
+          "torsoErrDeg": 12.375198487950454,
+          "comMargin": 0.11501123316354707
+        },
+        "hammer_anvil": {
+          "up": 1,
+          "handErrM": 0.12371904813036523,
+          "torsoErrDeg": 7.069347611853705,
+          "comMargin": 0.061924418012701564
+        },
+        "carry_barrel_hill": {
+          "up": 1,
+          "handErrM": 0.09403145406934961,
+          "torsoErrDeg": 4.629666329578247,
+          "comMargin": 0.12861891746910656
+        },
+        "salute_point_storm": {
+          "up": 1,
+          "handErrM": 0.14384367179647056,
+          "torsoErrDeg": 6.738784351165961,
+          "comMargin": 0.08573280711273899
+        },
+        "custom_3d_reach": {
+          "up": 1,
+          "handErrM": 0.15654068447130767,
+          "torsoErrDeg": 8.041152498622559,
+          "comMargin": 0.14352288456420856
+        }
+      }
+    },
+    {
+      "gen": 120,
+      "elapsedS": 112.9,
+      "fitness": 32.959114811899475,
+      "uprightRate": 1,
+      "meanHandErrM": 0.12421658057067192,
+      "meanTorsoErrDeg": 7.705241326914863,
+      "meanComMargin": 0.08343477553924311,
+      "perScenario": {
+        "wave_rolling_deck": {
+          "up": 1,
+          "handErrM": 0.08684200287696732,
+          "torsoErrDeg": 2.7329095011078715,
+          "comMargin": 0.06916227498703277
+        },
+        "dance_jig_deck": {
+          "up": 1,
+          "handErrM": 0.17344495276110838,
+          "torsoErrDeg": 10.56570094521493,
+          "comMargin": 0.08040421571089158
+        },
+        "courtly_bow_slope": {
+          "up": 1,
+          "handErrM": 0.06901358377584876,
+          "torsoErrDeg": 7.727591646329455,
+          "comMargin": 0.08744634579067655
+        },
+        "chop_wood_recoil": {
+          "up": 1,
+          "handErrM": 0.18478237601677217,
+          "torsoErrDeg": 12.854524118669012,
+          "comMargin": 0.07418431985470121
+        },
+        "hammer_anvil": {
+          "up": 1,
+          "handErrM": 0.11692782082119624,
+          "torsoErrDeg": 6.929375650475035,
+          "comMargin": 0.04348386843505414
+        },
+        "carry_barrel_hill": {
+          "up": 1,
+          "handErrM": 0.09376986081414002,
+          "torsoErrDeg": 4.612943078218903,
+          "comMargin": 0.16301716661323096
+        },
+        "salute_point_storm": {
+          "up": 1,
+          "handErrM": 0.11461779066217204,
+          "torsoErrDeg": 9.504047469437952,
+          "comMargin": 0.05955233630314711
+        },
+        "custom_3d_reach": {
+          "up": 1,
+          "handErrM": 0.15433425683717059,
+          "torsoErrDeg": 6.714838205865753,
+          "comMargin": 0.09022767661921048
+        }
+      }
+    },
+    {
+      "gen": 140,
+      "elapsedS": 131.9,
+      "fitness": 33.18106804339575,
+      "uprightRate": 1,
+      "meanHandErrM": 0.12434377003798724,
+      "meanTorsoErrDeg": 7.791774953892134,
+      "meanComMargin": 0.07781651566192249,
+      "perScenario": {
+        "wave_rolling_deck": {
+          "up": 1,
+          "handErrM": 0.07816054108648295,
+          "torsoErrDeg": 2.7008460372820937,
+          "comMargin": 0.0602457994884382
+        },
+        "dance_jig_deck": {
+          "up": 1,
+          "handErrM": 0.1709508749085412,
+          "torsoErrDeg": 9.612559236351935,
+          "comMargin": 0.08068852492839541
+        },
+        "courtly_bow_slope": {
+          "up": 1,
+          "handErrM": 0.0597442262300986,
+          "torsoErrDeg": 6.701221040190018,
+          "comMargin": 0.0889005900745648
+        },
+        "chop_wood_recoil": {
+          "up": 1,
+          "handErrM": 0.18890098889580165,
+          "torsoErrDeg": 12.900313087921061,
+          "comMargin": 0.1025899442916139
+        },
+        "hammer_anvil": {
+          "up": 1,
+          "handErrM": 0.11636180959224422,
+          "torsoErrDeg": 6.908845478476041,
+          "comMargin": 0.050214818865225386
+        },
+        "carry_barrel_hill": {
+          "up": 1,
+          "handErrM": 0.10700486167536945,
+          "torsoErrDeg": 4.003348415204941,
+          "comMargin": 0.11303725878503686
+        },
+        "salute_point_storm": {
+          "up": 1,
+          "handErrM": 0.1106817131789382,
+          "torsoErrDeg": 10.53687234135876,
+          "comMargin": 0.05428729354249041
+        },
+        "custom_3d_reach": {
+          "up": 1,
+          "handErrM": 0.16294514473642155,
+          "torsoErrDeg": 8.970193994352222,
+          "comMargin": 0.07256789531961484
+        }
+      }
+    },
+    {
+      "gen": 160,
+      "elapsedS": 150.8,
+      "fitness": 33.37397348309353,
+      "uprightRate": 1,
+      "meanHandErrM": 0.12083118930394848,
+      "meanTorsoErrDeg": 7.338169104336455,
+      "meanComMargin": 0.07775845760700867,
+      "perScenario": {
+        "wave_rolling_deck": {
+          "up": 1,
+          "handErrM": 0.07301179516445272,
+          "torsoErrDeg": 2.965715792647666,
+          "comMargin": 0.043764841679486584
+        },
+        "dance_jig_deck": {
+          "up": 1,
+          "handErrM": 0.16673263496731652,
+          "torsoErrDeg": 9.647829929921818,
+          "comMargin": 0.08648671843366416
+        },
+        "courtly_bow_slope": {
+          "up": 1,
+          "handErrM": 0.05696338418935735,
+          "torsoErrDeg": 6.597383884317833,
+          "comMargin": 0.06723257171092396
+        },
+        "chop_wood_recoil": {
+          "up": 1,
+          "handErrM": 0.17703539264585658,
+          "torsoErrDeg": 12.918641300898534,
+          "comMargin": 0.08824543361352429
+        },
+        "hammer_anvil": {
+          "up": 1,
+          "handErrM": 0.11635186197531662,
+          "torsoErrDeg": 6.462410979208951,
+          "comMargin": 0.07564965102276279
+        },
+        "carry_barrel_hill": {
+          "up": 1,
+          "handErrM": 0.10723121791525177,
+          "torsoErrDeg": 3.006794749761997,
+          "comMargin": 0.0833364592631687
+        },
+        "salute_point_storm": {
+          "up": 1,
+          "handErrM": 0.10531044057998169,
+          "torsoErrDeg": 8.529521985727287,
+          "comMargin": 0.07129375630792745
+        },
+        "custom_3d_reach": {
+          "up": 1,
+          "handErrM": 0.1640127869940545,
+          "torsoErrDeg": 8.577054212207539,
+          "comMargin": 0.10605822882461136
+        }
+      }
+    }
+  ]
+}

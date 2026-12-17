@@ -377,7 +377,7 @@ fn skelSpineAt(poseAt:u32,frac:f32,zone:u32,female:bool,piv:vec3f)->SkinnedJoint
   if(wgShow==0u){
     if(lane==0u){
       let b0=wgBody;
-      skelRecords[person]=ContinuumRecord(b0.place,b0.turn,vec4u((b0.tag.x&0xff000000u)|CONTINUUM_GONE,mine,b0.tag.z,0u),vec4u(b0.spare.x,0u,b0.spare.z,b0.spare.w));
+      skelRecords[person]=ContinuumRecord(b0.place,b0.turn,vec4u((b0.tag.x&(~65535u))|CONTINUUM_GONE,mine,b0.tag.z,0u),vec4u(b0.spare.x,0u,b0.spare.z,b0.spare.w));
       skinnedPoses[mine]=vec4f(0.0);
     }
     return;
@@ -591,7 +591,9 @@ fn skelSpineAt(poseAt:u32,frac:f32,zone:u32,female:bool,piv:vec3f)->SkinnedJoint
   }
 
   if(lane==0u){
-    let keepFlags=(body.tag.x&(~(CONTINUUM_GONE|0xff000000u)))|(select(0u,CONTINUUM_IMPORTANT_FLAG,wgMode>0u));
+    // Preserve all spatial & damage flags (CONTINUUM_SEA, CONTINUUM_DAMAGED, CONTINUUM_GROUNDED, CONTINUUM_KIND);
+    // clear only the body's type index (low 16 bits, skeleton is type 0), CONTINUUM_GONE, and CONTINUUM_STRETCHED.
+    let keepFlags=(body.tag.x&(~(65535u|CONTINUUM_GONE|CONTINUUM_STRETCHED)))|(select(0u,CONTINUUM_IMPORTANT_FLAG,wgMode>0u));
     // Pack skelMode (0=internal, 1=anatomy ivory, 2=Dia de los Muertos calavera) into spare.y low bits; clear clothInset & set pure osteology bit!
     skelRecords[person]=ContinuumRecord(body.place,body.turn,vec4u(keepFlags,mine,body.tag.z,0u),vec4u(body.spare.x,wgMode,body.spare.z,skelSpareW));
     skinnedWriteHead(mine,${B202}u,slack);

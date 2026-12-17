@@ -37,6 +37,16 @@ import {
 } from './human-motor-policy.js';
 import { HUMAN_MOTOR_WEIGHTS } from './models/human-motor-weights.js';
 import { HUMAN_RECOVERY_WEIGHTS } from './models/human-recovery-weights.js';
+import {
+  CMD_OBS_DIM,
+  CMD_GOAL_DIM,
+  CMD_ACT_DIM,
+  parseHumanCommand,
+  compileHumanCommand,
+  packCommandObservations,
+  evaluateHumanCommandPolicy,
+} from './human-command-policy.js';
+import { HUMAN_COMMAND_WEIGHTS } from './models/human-command-weights.js';
 
 const crewPhysMixerMaskCache = new WeakMap();
 
@@ -623,6 +633,35 @@ export function triggerCrewPhysicalKnockdown(s, boat = null, opts = {}) {
   return initArticulatedRagdoll(s, boat, opts);
 }
 
+/**
+ * Issue a high-level physical command ("wave", "dance_jig", "bow", "cheer", "clap", "salute",
+ * "point", "shrug", "chop_wood", "hammer", "carry_barrel", "haul_rope") OR a custom 3D spatial
+ * goal object ({ handL, handR, torsoPitch, torsoYaw, pelvisDrop, toolMassKg, ... }) to any crew
+ * member or soldier so the unified 206-bone GPU neural command policy solves their whole body
+ * dynamically against waves, slopes, payload mass & collisions!
+ */
+export function issueCrewCommand(s, commandInput, opts = {}) {
+  if (!s || s.casualtyState === 'fallen') return null;
+  const spec = parseHumanCommand(commandInput);
+  if (!spec) return null;
+  const duration = Number.isFinite(opts.duration) ? opts.duration : (spec.duration ?? 3.5);
+  const loop = opts.loop != null ? Boolean(opts.loop) : Boolean(spec.loop);
+  s.activeCommand = {
+    id: spec.id,
+    label: spec.label ?? spec.id,
+    spec,
+    elapsed: 0,
+    duration,
+    loop,
+    blend: 0,
+  };
+  return s.activeCommand;
+}
+
+export function clearCrewCommand(s) {
+  if (s) s.activeCommand = null;
+}
+
 export function stepArticulatedRagdoll(s, boat, dt, company = null) {
   const isDown = s.casualtyState === 'fallen' || (s.knockdownTimer ?? 0) > 0;
   if (!isDown) {
@@ -901,11 +940,13 @@ export function applyArticulatedRagdollPose(a, s, boat) {
     crewPhysRotateBoneWorldDir(a, m.neck, crewPhysSub(headPos, neckPos), crewPhysSub(pHead, neckPos));
   }
 
-  // Two-bone anatomical arm & leg IK
+  // Two-bone anatomical arm & leg IK (matching WGSL lying knee floor-plane pole guard bit-for-bit!)
+  const poleKL = [pKneeL[0], (pPelvis[1] < 0.28 && pFootL[1] < 0.24) ? Math.max(pKneeL[1], 0.24) : pKneeL[1], pKneeL[2]];
+  const poleKR = [pKneeR[0], (pPelvis[1] < 0.28 && pFootR[1] < 0.24) ? Math.max(pKneeR[1], 0.24) : pKneeR[1], pKneeR[2]];
   crewPhysSolveTwoBoneIK(a, m.upperarmL, m.lowerarmL, m.handL, pHandL, pElbL);
   crewPhysSolveTwoBoneIK(a, m.upperarmR, m.lowerarmR, m.handR, pHandR, pElbR);
-  crewPhysSolveTwoBoneIK(a, m.thighL, m.calfL, m.footL, pFootL, pKneeL);
-  crewPhysSolveTwoBoneIK(a, m.thighR, m.calfR, m.footR, pFootR, pKneeR);
+  crewPhysSolveTwoBoneIK(a, m.thighL, m.calfL, m.footL, pFootL, poleKL);
+  crewPhysSolveTwoBoneIK(a, m.thighR, m.calfR, m.footR, pFootR, poleKR);
 
   // Planted boots flattened onto deck plane during stand-up recovery
   if ((feetMask & 1) !== 0) crewPhysBootFlat(a, 'l', [0, 1, 0]);
@@ -1241,6 +1282,59 @@ export function stepCrewPhysicsState(s, boat, dt, company = null) {
     packObsNow();
   }
 
+  // Unified Command-Conditioned Whole-Body 206-Bone Motor Policy state update:
+  // When an explicit gesture, dance, tool action, barrel carry, or custom 3D spatial command is
+  // active on `s.activeCommand`, compile its 16-dim Command Goal Tensor + real physical payload
+  // force (`toolMassKg * gEff`) and step closed-loop trunk/CoM proprioception into `phys.cmdObs`!
+  const cmd = s.activeCommand;
+  if (cmd) {
+    if (safeDt > 1e-6) {
+      cmd.elapsed += safeDt;
+      if (!cmd.loop && cmd.elapsed >= cmd.duration) {
+        s.activeCommand = null;
+      }
+    }
+    if (s.activeCommand) {
+      phys.cmdGoal ??= new Float32Array(CMD_GOAL_DIM);
+      phys.cmdObs ??= new Float32Array(CMD_OBS_DIM);
+      const fadeIn = crewPhysClamp(cmd.elapsed / 0.22, 0.15, 1.0);
+      const fadeOut = (!cmd.loop && Number.isFinite(cmd.duration))
+        ? crewPhysClamp((cmd.duration - cmd.elapsed) / 0.30, 0, 1)
+        : 1.0;
+      cmd.blend = Math.min(fadeIn, fadeOut);
+      const compiled = compileHumanCommand(cmd.spec, cmd.elapsed, phys.cmdGoal);
+      const gEffActor = hullVecToActorLocal(inertial.gEffHull, s.yaw ?? 0);
+      const tm = compiled.toolMassKg || 0;
+      let extFx = tm * gEffActor[0], extFy = tm * gEffActor[1], extFz = tm * gEffActor[2];
+      if (cmd.id === 'chop_wood' || cmd.id === 'hammer') {
+        const p = (cmd.elapsed * (cmd.spec.tempoHz ?? 1.0)) % 1;
+        if (p > 0.68 && p < 0.78) { extFy += tm * 28.0; extFz -= tm * 12.0; }
+      }
+      packCommandObservations({
+        gLocalX: uBalActor[0], gLocalY: uBalActor[1], gLocalZ: uBalActor[2],
+        rollRateLoc: rateActor[0], pitchRateLoc: rateActor[2], heaveVelLoc: rateActor[1],
+        comX: phys.comShiftX, comZ: phys.comShiftZ, comVelX: phys.comVelX, comVelZ: phys.comVelZ, comDropY: phys.comDropY,
+        trunkPitch: phys.motorTrunkPitch, trunkRoll: phys.motorTrunkRoll,
+        trunkPitchVel: phys.motorTrunkPitchVel, trunkRollVel: phys.motorTrunkRollVel,
+        footRiseL: 0, footRiseR: 0, slopePitch, slopeRoll,
+        extForceX: extFx, extForceY: extFy, extForceZ: extFz,
+        avoidX: phys.avoidX, avoidZ: phys.avoidZ, avoidUrgency: phys.avoidUrgency,
+      }, compiled.goalVec, phys.cmdObs);
+      if (safeDt > 1e-6) {
+        const cAct = evaluateHumanCommandPolicy(phys.cmdObs, HUMAN_COMMAND_WEIGHTS, crewCmdActScratch);
+        const cPitch = cAct[3] * 0.55 + cAct[6] + cAct[9] + cAct[12];
+        const cRoll = cAct[4] * 0.60 + cAct[7] + cAct[10] + cAct[13];
+        const kpC = 28.0, kdC = 7.2;
+        const extP = ((76 + tm) * 0.95 * 0.65 * (gEffActor[2] + 9.80665 * Math.sin(phys.motorTrunkPitch + slopePitch))) / 24.8;
+        const extR = ((76 + tm) * 0.95 * 0.65 * (gEffActor[0] + 9.80665 * Math.sin(phys.motorTrunkRoll + slopeRoll))) / 21.9;
+        phys.motorTrunkPitchVel = crewPhysClamp(phys.motorTrunkPitchVel + (kpC * (cPitch - phys.motorTrunkPitch) - kdC * phys.motorTrunkPitchVel + extP) * safeDt, -8, 8);
+        phys.motorTrunkRollVel = crewPhysClamp(phys.motorTrunkRollVel + (kpC * (cRoll - phys.motorTrunkRoll) - kdC * phys.motorTrunkRollVel + extR) * safeDt, -8, 8);
+        phys.motorTrunkPitch = crewPhysClamp(phys.motorTrunkPitch + phys.motorTrunkPitchVel * safeDt, -1.1, 1.1);
+        phys.motorTrunkRoll = crewPhysClamp(phys.motorTrunkRoll + phys.motorTrunkRollVel * safeDt, -0.9, 0.9);
+      }
+    }
+  }
+
   if (safeDt <= 1e-6) return phys;
 
   const j = s.job;
@@ -1495,10 +1589,12 @@ function crewPhysTurnActorEuler(a, node, rx, ry, rz) {
 }
 
 const crewMotorActScratch = new Float32Array(MOTOR_ACT_DIM);
+const crewCmdActScratch = new Float32Array(CMD_ACT_DIM);
 
-// Real-time 206-Bone Neural Motor Policy solver (exact JS mirror of WGSL `motorPolicy` in
+// Real-time 206-Bone Neural Motor Policy solver (exact JS mirror of WGSL `motorPolicy` & `commandPolicy` in
 // js/wgsl/crew-solve.js). Replaces legacy hardcoded sea-legs dampers with the policy trained directly
-// on Waterworld's real Niña waves, curved deck, Verlet rigging ropes, crowd avoidance & cannon blasts.
+// on Waterworld's real Niña waves, curved deck, Verlet rigging ropes, crowd avoidance & cannon blasts —
+// and automatically routes explicit gesture/dance/tool/carry/spatial commands through `commandPolicy`.
 export function applySeaLegsAndBreathing(a, s, boat = null) {
   const phys = s.phys;
   if (!phys) return;
@@ -1520,7 +1616,10 @@ export function applySeaLegsAndBreathing(a, s, boat = null) {
   const held = Boolean(s.grips?.hand_l || s.grips?.hand_r || s.seatedPose);
   const climbing = Boolean(s.job && (s.job.kind === 'rig' || s.job.kind === 'lookout') && (s.job.rung ?? 0) > 0 && !s.job.lookoutAtStation);
   const isHauling = Boolean(s.job?.kind === 'haul' && s.job.stage === 'working');
-  const motorBlend = climbing ? 0.25 : s.job?.lookoutAtStation ? 0.55 : s.seatedPose ? 0.45 : (s.landMotion?.active && (s.landMotion.airborne ?? 0) > 0.2 ? 0.35 : 1.0);
+  const useCommand = Boolean(s.activeCommand && phys.cmdObs && !climbing && !s.seatedPose);
+  const motorBlend = useCommand
+    ? crewPhysClamp(s.activeCommand.blend ?? 1.0, 0.15, 1.0)
+    : (climbing ? 0.25 : s.job?.lookoutAtStation ? 0.55 : s.seatedPose ? 0.45 : (s.landMotion?.active && (s.landMotion.airborne ?? 0) > 0.2 ? 0.35 : 1.0));
 
   let flags = (legs ? 1 : 0) | (held ? 4 : 0) | (isHauling ? 8 : 0);
   let rise = [0, 0, 0, 0];
@@ -1531,11 +1630,91 @@ export function applySeaLegsAndBreathing(a, s, boat = null) {
       flags |= 2;
       rise = [Math.cos(turn), Math.sin(turn), s.building.slopeX ?? 0, s.building.slopeZ ?? 0];
     }
-    a.put(CREW_SOLVE_OP.motorPolicy, flags, stance, motorBlend, ...rise, ...phys.motorObs);
+    if (useCommand) {
+      a.put(CREW_SOLVE_OP.commandPolicy, flags, stance, motorBlend, ...rise, ...phys.cmdObs);
+    } else {
+      a.put(CREW_SOLVE_OP.motorPolicy, flags, stance, motorBlend, ...rise, ...phys.motorObs);
+    }
     return;
   }
 
-  // Exact JS evaluation of the identical trained neural motor policy (for JS<->GPU parity & hit-testing)
+  // Exact JS evaluation of the identical trained neural policy (for JS<->GPU parity & hit-testing)
+  if (useCommand) {
+    const act = evaluateHumanCommandPolicy(phys.cmdObs, HUMAN_COMMAND_WEIGHTS, crewCmdActScratch);
+    const w = motorBlend;
+    if (legs && m.pelvis >= 0 && m.footL >= 0 && m.footR >= 0) {
+      const footPosL = crewPhysMatPos(a.world[m.footL]);
+      const footPosR = crewPhysMatPos(a.world[m.footR]);
+      const rotFootL = crewPhysMatRotQuat(a.world[m.footL]);
+      const rotFootR = crewPhysMatRotQuat(a.world[m.footR]);
+      let dhL = 0, dhR = 0;
+      if (boat && s.position) [dhL, dhR] = crewDeckRise(s, boat, footPosL, footPosR);
+      else if (s.building) {
+        const inst = s.building;
+        const cB = Math.cos((s.yaw ?? 0) - (inst.yaw ?? 0)), sB = Math.sin((s.yaw ?? 0) - (inst.yaw ?? 0));
+        const slX = inst.slopeX ?? 0, slZ = inst.slopeZ ?? 0;
+        dhL = (cB * footPosL[0] + sB * footPosL[2]) * slX + (-sB * footPosL[0] + cB * footPosL[2]) * slZ;
+        dhR = (cB * footPosR[0] + sB * footPosR[2]) * slX + (-sB * footPosR[0] + cB * footPosR[2]) * slZ;
+      }
+      const comX = act[0] * stance * w, comZ = act[2] * stance * w;
+      const drop = (Math.max(0, -act[1]) * w + Math.max(0, -Math.min(dhL, dhR))) * stance;
+      if (Math.abs(comX) > 1e-3 || Math.abs(comZ) > 1e-3 || drop > 1e-3 || Math.abs(dhL) > 1e-3 || Math.abs(dhR) > 1e-3) {
+        const pCur = crewPhysMatPos(a.world[m.pelvis]);
+        crewPhysMoveBoneLocalTarget(a, m.pelvis, [pCur[0] + comX, pCur[1] - drop, pCur[2] + comZ]);
+        const wideL = crewPhysClamp(act[31] * 0.25 * w, -0.06, 0.12);
+        const wideR = crewPhysClamp(act[35] * 0.25 * w, -0.06, 0.12);
+        const stepL = crewPhysClamp(act[32] * 0.14 * w, -0.10, 0.14);
+        const stepR = crewPhysClamp(act[36] * 0.14 * w, -0.10, 0.14);
+        crewPhysSolveTwoBoneIK(a, m.thighL, m.calfL, m.footL, [footPosL[0] + wideL * stance, footPosL[1] + dhL * stance, footPosL[2] + stepL * stance], [0.22 + wideL, 0.42, 0.82]);
+        crewPhysSolveTwoBoneIK(a, m.thighR, m.calfR, m.footR, [footPosR[0] - wideR * stance, footPosR[1] + dhR * stance, footPosR[2] + stepR * stance], [-0.22 - wideR, 0.42, 0.82]);
+        for (const [fNode, desiredQ, ankPitch] of [[m.footL, rotFootL, act[33] * 0.45 * w], [m.footR, rotFootR, act[37] * 0.45 * w]]) {
+          const parent = a.parent[fNode];
+          if (parent >= 0) {
+            const pQ = crewPhysMatRotQuat(a.world[parent]);
+            gltfQuatMultiply(a.pose[fNode].r, [-pQ[0], -pQ[1], -pQ[2], pQ[3]], desiredQ);
+            if (a.updateBranch) a.updateBranch(fNode);
+            crewPhysTurnActorEuler(a, fNode, ankPitch, 0, 0);
+          }
+        }
+      }
+      crewPhysTurnActorEuler(a, m.ballL, -act[34] * 0.55 * w, 0, 0);
+      crewPhysTurnActorEuler(a, m.ballR, -act[38] * 0.55 * w, 0, 0);
+    }
+    const rib = act[41] * w;
+    crewPhysTurnActorEuler(a, m.pelvis, act[3] * w * 0.55, act[5] * w * 0.65, -act[4] * w * 0.60);
+    crewPhysTurnActorEuler(a, m.spine1, act[6] * w * 0.50, act[8] * w * 0.50, -act[7] * w * 0.50);
+    crewPhysTurnActorEuler(a, m.spine2, act[6] * w * 0.50, act[8] * w * 0.50, -act[7] * w * 0.50);
+    crewPhysTurnActorEuler(a, m.spine3, act[9] * w * 0.50 - rib * 0.35, act[11] * w * 0.50, -act[10] * w * 0.50);
+    crewPhysTurnActorEuler(a, m.spine4, act[9] * w * 0.50 - rib * 0.40, act[11] * w * 0.50, -act[10] * w * 0.50);
+    crewPhysTurnActorEuler(a, m.spine5, act[12] * w - rib * 0.25, act[14] * w, -act[13] * w);
+
+    crewPhysTurnActorEuler(a, m.neck, act[15] * w * 0.70, act[18] * w * 0.45, -act[16] * w * 0.70);
+    crewPhysTurnActorEuler(a, m.neck2, act[17] * w * 0.45, act[18] * w * 0.30, -act[16] * w * 0.25);
+    crewPhysTurnActorEuler(a, m.head, act[17] * w * 0.40, act[18] * w * 0.25, 0);
+
+    const clElevL = (act[19] + Math.max(0, rib) * 0.55) * w;
+    const clElevR = (act[21] + Math.max(0, rib) * 0.55) * w;
+    crewPhysTurnActorEuler(a, m.clavicleL, 0, act[20] * w * 0.45, clElevL * 0.55);
+    crewPhysTurnActorEuler(a, m.clavicleR, 0, -act[22] * w * 0.45, -clElevR * 0.55);
+
+    if (!held) {
+      crewPhysTurnActorEuler(a, m.upperarmL, -act[23] * w, act[26] * 0.45 * w, act[24] * w);
+      crewPhysTurnActorEuler(a, m.lowerarmL, -Math.max(0, act[25]) * w, 0, 0);
+      crewPhysTurnActorEuler(a, m.foreTwistL, 0, act[26] * 0.50 * w, 0);
+      crewPhysTurnActorEuler(a, m.handL, act[26] * 0.20 * w, 0, 0);
+
+      crewPhysTurnActorEuler(a, m.upperarmR, -act[27] * w, -act[30] * 0.45 * w, -act[28] * w);
+      crewPhysTurnActorEuler(a, m.lowerarmR, -Math.max(0, act[29]) * w, 0, 0);
+      crewPhysTurnActorEuler(a, m.foreTwistR, 0, -act[30] * 0.50 * w, 0);
+      crewPhysTurnActorEuler(a, m.handR, act[30] * 0.20 * w, 0, 0);
+    }
+    if (s.grips?.hand_l && m.upperarmL >= 0) crewPhysSolveTwoBoneIK(a, m.upperarmL, m.lowerarmL, m.handL, s.grips.hand_l, [0.52, 0.92, 0.32]);
+    if (s.grips?.hand_r && m.upperarmR >= 0) crewPhysSolveTwoBoneIK(a, m.upperarmR, m.lowerarmR, m.handR, s.grips.hand_r, [-0.52, 0.92, 0.32]);
+    s._motorGripModL = act[39] * w;
+    s._motorGripModR = act[40] * w;
+    return;
+  }
+
   const act = evaluateHumanMotorPolicy(phys.motorObs, HUMAN_MOTOR_WEIGHTS, crewMotorActScratch);
   const w = motorBlend;
 

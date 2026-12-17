@@ -843,11 +843,11 @@ function weldDrawn(type) {
 // skinned body's posed shapes, posedShapeAttributes). `w.joined`: the body's parts never come apart (the pieces of a skin), so their boundaries coarsen with
 // the surface about them; a body whose parts can part (a ship, a struck building) leaves it unset and keeps every
 // boundary at every level.
-async function bakeClusters(w, { uv = w.kind, leaves = null, groupError = null, extra = null } = {}) {
+async function bakeClusters(w, { uv = w.kind, leaves = null, groupError = null, extra = null, keepParts = Boolean(w.part) } = {}) {
   const dag = await buildDag({
     id: 0, bark: { pos: w.position, nrm: w.normal, uv, idx: w.index },
     leaves: leaves ? { pos: leaves.pos, nrm: leaves.nrm, uv: leaves.uv, vpl: leaves.vpl } : { pos: new Float32Array(0), nrm: new Float32Array(0), uv: new Float32Array(0), vpl: 8 },
-    ...(leaves ? { leafErr: leaves.error, leafMask: leaves.mask ?? undefined } : {}), barkParts: w.part, barkJoined: w.joined === true,
+    ...(leaves ? { leafErr: leaves.error, leafMask: leaves.mask ?? undefined } : {}), barkParts: w.part, barkJoined: w.joined === true, barkKeepParts: keepParts,
     ...(groupError ? { barkGroupError: groupError } : {}),
     ...(extra ? { barkExtra: extra } : {}),
   });

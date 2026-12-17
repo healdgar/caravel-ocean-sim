@@ -38,6 +38,15 @@ import {
   evaluateHumanRecoveryPolicy,
 } from './human-motor-policy.js';
 import {
+  CMD_OBS_DIM,
+  CMD_GOAL_DIM,
+  CMD_ACT_DIM,
+  HUMAN_COMMAND_CATALOG,
+  compileHumanCommand,
+  packCommandObservations,
+  evaluateHumanCommandPolicy,
+} from './human-command-policy.js';
+import {
   boatWaveAttitude,
   stepBoatRotation,
   stepBoatSurge,
@@ -1514,5 +1523,550 @@ export function evaluateRecoveryEpisode(weights, scenarioName = 'cannon_blast_kn
     finalUpDot: lastInfo?.upDot ?? 0,
     palmContactSteps: env.palmContactSteps,
     footContactSteps: env.footContactSteps,
+  };
+}
+
+// ============================================================================
+// Command-Conditioned Whole-Body 206-Bone Physics Gym (Gestures, Dance, Tools,
+// Heavy Load Carrying & Zero-Shot Arbitrary 3D Spatial Reach on Waves & Hills)
+// ============================================================================
+export const COMMAND_GYM_SCENARIOS = Object.freeze([
+  'wave_rolling_deck',
+  'dance_jig_deck',
+  'courtly_bow_slope',
+  'chop_wood_recoil',
+  'hammer_anvil',
+  'carry_barrel_hill',
+  'salute_point_storm',
+  'custom_3d_reach',
+]);
+
+// Exact WGSL-matching quaternion Euler rotation `qEuler(rx, ry, rz)` applied to vector `v`
+// (matches js/wgsl/crew-solve.js `qEuler` & `turnActorEuler` bit-for-bit!).
+function qEulerApply(v, rx, ry, rz) {
+  const hx = rx * 0.5, hy = ry * 0.5, hz = rz * 0.5;
+  const cx = Math.cos(hx), sx = Math.sin(hx);
+  const cy = Math.cos(hy), sy = Math.sin(hy);
+  const cz = Math.cos(hz), sz = Math.sin(hz);
+  const qx = cy * sx * cz + sy * cx * sz;
+  const qy = sy * cx * cz - cy * sx * sz;
+  const qz = cy * cx * sz - sy * sx * cz;
+  const qw = cy * cx * cz + sy * sx * sz;
+  const tx = 2 * (qy * v[2] - qz * v[1]);
+  const ty = 2 * (qz * v[0] - qx * v[2]);
+  const tz = 2 * (qx * v[1] - qy * v[0]);
+  return [
+    v[0] + qw * tx + (qy * tz - qz * ty),
+    v[1] + qw * ty + (qz * tx - qx * tz),
+    v[2] + qw * tz + (qx * ty - qy * tx),
+  ];
+}
+
+function qMul(a, b) {
+  return [
+    a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+    a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+    a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+    a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
+  ];
+}
+
+function qFromEuler(rx, ry, rz) {
+  const hx = rx * 0.5, hy = ry * 0.5, hz = rz * 0.5;
+  const cx = Math.cos(hx), sx = Math.sin(hx);
+  const cy = Math.cos(hy), sy = Math.sin(hy);
+  const cz = Math.cos(hz), sz = Math.sin(hz);
+  return [
+    cy * sx * cz + sy * cx * sz,
+    sy * cx * cz - cy * sx * sz,
+    cy * cx * sz - sy * sx * cz,
+    cy * cx * cz + sy * sx * sz,
+  ];
+}
+
+function qRotateVec(q, v) {
+  const tx = 2 * (q[1] * v[2] - q[2] * v[1]);
+  const ty = 2 * (q[2] * v[0] - q[0] * v[2]);
+  const tz = 2 * (q[0] * v[1] - q[1] * v[0]);
+  return [
+    v[0] + q[3] * tx + (q[1] * tz - q[2] * ty),
+    v[1] + q[3] * ty + (q[2] * tx - q[0] * tz),
+    v[2] + q[3] * tz + (q[0] * ty - q[1] * tx),
+  ];
+}
+
+/**
+ * Exact WGSL-parity 206-bone forward kinematics for the Command-Conditioned Motor Policy.
+ * Matches `commandPolicy(k)` in js/wgsl/crew-solve.js rotation order and signs 1:1 so every
+ * gesture, bow, dance, tool swing, and 3D spatial hand reach trained here transfers with ZERO gap!
+ */
+export function evaluateCommandSkeleton206FK(model, state, toolMassKg = 0) {
+  const q = state.q;
+  const px = state.comX + q[0];
+  const py = Math.max(0.45, model.pelvisRestY - state.comDropY + Math.min(0.06, q[1]));
+  const pz = state.comZ + q[2];
+
+  // Exact cumulative quaternion chain matching WGSL `commandPolicy(k)` turnActorEuler calls
+  const qPelv = qFromEuler(q[3] * 0.55, q[5] * 0.65, -q[4] * 0.60);
+  const qSp1  = qMul(qFromEuler(q[6] * 0.50, q[8] * 0.50, -q[7] * 0.50), qPelv);
+  const qSp2  = qMul(qFromEuler(q[6] * 0.50, q[8] * 0.50, -q[7] * 0.50), qSp1);
+  const qSp3  = qMul(qFromEuler(q[9] * 0.50, q[11] * 0.50, -q[10] * 0.50), qSp2);
+  const qSp4  = qMul(qFromEuler(q[9] * 0.50, q[11] * 0.50, -q[10] * 0.50), qSp3);
+  const qSp5  = qMul(qFromEuler(q[12], q[14], -q[13]), qSp4);
+  const qNeck = qMul(qFromEuler(q[15] * 0.70, q[18] * 0.45, -q[16] * 0.70), qSp5);
+  const qHead = qMul(qFromEuler(q[17] * 0.85, q[18] * 0.55, -q[16] * 0.25), qNeck);
+
+  const d1 = qRotateVec(qSp2, [0, model.trunkLen * 0.38, 0]);
+  const d2 = qRotateVec(qSp4, [0, model.trunkLen * 0.36, 0]);
+  const d3 = qRotateVec(qSp5, [0, model.trunkLen * 0.26, 0]);
+  const dN = qRotateVec(qNeck, [0, model.neckHeadLen * 0.52, 0]);
+  const dH = qRotateVec(qHead, [0, model.neckHeadLen * 0.48, 0]);
+
+  const lumbarPos = [px + d1[0], py + d1[1], pz + d1[2]];
+  const midThoraxPos = [lumbarPos[0] + d2[0], lumbarPos[1] + d2[1], lumbarPos[2] + d2[2]];
+  const upperThoraxPos = [midThoraxPos[0] + d3[0], midThoraxPos[1] + d3[1], midThoraxPos[2] + d3[2]];
+  const neckPos = [upperThoraxPos[0] + dN[0], upperThoraxPos[1] + dN[1], upperThoraxPos[2] + dN[2]];
+  const headPos = [neckPos[0] + dH[0], neckPos[1] + dH[1], neckPos[2] + dH[2]];
+  const headUp = qRotateVec(qHead, [0, 1, 0]);
+  const headFwd = qRotateVec(qHead, [0, 0, 1]);
+  const thoraxFwd = qRotateVec(qSp5, [0, 0, 1]);
+  const thoraxUp = qRotateVec(qSp5, [0, 1, 0]);
+
+  // Clavicles + exact WGSL-matching upper/lower arm rotations
+  const shHalf = model.shoulderHalfWidth;
+  const qClavL = qMul(qFromEuler(0, q[20] * 0.45, q[19] * 0.55), qSp5);
+  const qClavR = qMul(qFromEuler(0, -q[22] * 0.45, -q[21] * 0.55), qSp5);
+  const shOffL = qRotateVec(qClavL, [shHalf, 0.04, 0.0]);
+  const shOffR = qRotateVec(qClavR, [-shHalf, 0.04, 0.0]);
+  const shL = [upperThoraxPos[0] + shOffL[0], upperThoraxPos[1] + shOffL[1], upperThoraxPos[2] + shOffL[2]];
+  const shR = [upperThoraxPos[0] + shOffR[0], upperThoraxPos[1] + shOffR[1], upperThoraxPos[2] + shOffR[2]];
+
+  // Left arm: -q[23] lifts forward/overhead, +q[24] abducts left, +q[26]*0.45 rotates inward/outward, -max(0,q[25]) flexes elbow
+  const qUA_L = qMul(qFromEuler(-q[23], q[26] * 0.45, q[24]), qClavL);
+  const qLA_L = qMul(qFromEuler(-Math.max(0, q[25]), 0, 0), qUA_L);
+  const uVecL = qRotateVec(qUA_L, [0, -model.upperArmLen, 0]);
+  const fVecL = qRotateVec(qLA_L, [0, -model.forearmLen, 0]);
+  const elbL = [shL[0] + uVecL[0], shL[1] + uVecL[1], shL[2] + uVecL[2]];
+  const handL = [elbL[0] + fVecL[0], elbL[1] + fVecL[1], elbL[2] + fVecL[2]];
+
+  // Right arm (exact bilateral mirror)
+  const qUA_R = qMul(qFromEuler(-q[27], -q[30] * 0.45, -q[28]), qClavR);
+  const qLA_R = qMul(qFromEuler(-Math.max(0, q[29]), 0, 0), qUA_R);
+  const uVecR = qRotateVec(qUA_R, [0, -model.upperArmLen, 0]);
+  const fVecR = qRotateVec(qLA_R, [0, -model.forearmLen, 0]);
+  const elbR = [shR[0] + uVecR[0], shR[1] + uVecR[1], shR[2] + uVecR[2]];
+  const handR = [elbR[0] + fVecR[0], elbR[1] + fVecR[1], elbR[2] + fVecR[2]];
+
+  // Grounded boots & support polygon (including athletic stance widening & dance/work knee bend)
+  const stanceW = model.stanceHalfWidth;
+  const footX_L = stanceW + clamp(q[31] * 0.25, -0.06, 0.12);
+  const footX_R = -stanceW - clamp(q[35] * 0.25, -0.06, 0.12);
+  const footZ_L = clamp(q[32] * 0.18, -0.14, 0.18);
+  const footZ_R = clamp(q[36] * 0.18, -0.14, 0.18);
+  const footL = [footX_L, state.footRiseL + model.ankleAboveSole, footZ_L];
+  const footR = [footX_R, state.footRiseR + model.ankleAboveSole, footZ_R];
+
+  // Exact 206-bone + attached physical tool/payload Center of Mass!
+  const hipL = [px + model.hipHalfWidth, py - 0.06, pz];
+  const hipR = [px - model.hipHalfWidth, py - 0.06, pz];
+  const kneeL = [0.5 * (hipL[0] + footL[0]), 0.5 * (hipL[1] + footL[1]), 0.5 * (hipL[2] + footL[2]) + 0.09 + Math.max(0, state.comDropY * 1.4)];
+  const kneeR = [0.5 * (hipR[0] + footR[0]), 0.5 * (hipR[1] + footR[1]), 0.5 * (hipR[2] + footR[2]) + 0.09 + Math.max(0, state.comDropY * 1.4)];
+
+  const sm = model.segMass;
+  const bodyM = model.totalMassKg;
+  const fLy = Math.max(0.01, footL[1] - 0.06);
+  const fRy = Math.max(0.01, footR[1] - 0.06);
+  const ribExpand = q[41];
+  let bx =
+    (sm.pelvis + sm.lumbarA) * px + sm.pelvisCx +
+    (sm.lumbarB + sm.thoraxL + sm.ribA) * lumbarPos[0] +
+    sm.thoraxM * midThoraxPos[0] +
+    (sm.thoraxU + sm.ribB + sm.cervA + 0.5 * (sm.clavL + sm.clavR)) * upperThoraxPos[0] +
+    sm.ribSideX * (0.11 + ribExpand * 0.18) +
+    sm.cervB * neckPos[0] + sm.headM * headPos[0] +
+    0.5 * (sm.clavL + sm.humL) * shL[0] + 0.5 * (sm.clavR + sm.humR) * shR[0] +
+    0.5 * (sm.humL + sm.foreL) * elbL[0] + 0.5 * (sm.humR + sm.foreR) * elbR[0] +
+    (0.5 * sm.foreL + sm.handL) * handL[0] + (0.5 * sm.foreR + sm.handR) * handR[0] +
+    sm.femL_H * hipL[0] + sm.femR_H * hipR[0] +
+    (sm.femL_K + 0.5 * sm.shinL) * kneeL[0] + (sm.femR_K + 0.5 * sm.shinR) * kneeR[0] +
+    (0.5 * sm.shinL + sm.footL) * footL[0] + (0.5 * sm.shinR + sm.footR) * footR[0];
+  let by =
+    (sm.pelvis + sm.lumbarA) * py + sm.pelvisCy +
+    (sm.lumbarB + sm.thoraxL + sm.ribA) * lumbarPos[1] +
+    sm.thoraxM * midThoraxPos[1] +
+    (sm.thoraxU + sm.ribB + sm.cervA + 0.5 * (sm.clavL + sm.clavR)) * upperThoraxPos[1] +
+    sm.ribM * (ribExpand * 0.08) +
+    sm.cervB * neckPos[1] + sm.headM * headPos[1] + sm.headDy +
+    0.5 * (sm.clavL + sm.humL) * shL[1] + 0.5 * (sm.clavR + sm.humR) * shR[1] +
+    0.5 * (sm.humL + sm.foreL) * elbL[1] + 0.5 * (sm.humR + sm.foreR) * elbR[1] +
+    (0.5 * sm.foreL + sm.handL) * handL[1] + (0.5 * sm.foreR + sm.handR) * handR[1] - 0.03 * (sm.handL + sm.handR) +
+    sm.femL_H * hipL[1] + sm.femR_H * hipR[1] +
+    (sm.femL_K + 0.5 * sm.shinL) * kneeL[1] + (sm.femR_K + 0.5 * sm.shinR) * kneeR[1] +
+    0.5 * sm.shinL * footL[1] + 0.5 * sm.shinR * footR[1] + sm.footL * fLy + sm.footR * fRy;
+  let bz =
+    (sm.pelvis + sm.lumbarA) * pz + sm.pelvisCz +
+    (sm.lumbarB + sm.thoraxL + sm.ribA) * lumbarPos[2] +
+    sm.thoraxM * midThoraxPos[2] +
+    (sm.thoraxU + sm.ribB + sm.cervA + 0.5 * (sm.clavL + sm.clavR)) * upperThoraxPos[2] +
+    sm.ribSternZ * (0.11 + ribExpand * 0.16) + sm.ribOtherZ * 0.03 +
+    sm.cervB * neckPos[2] + sm.headM * headPos[2] + sm.headDz +
+    0.5 * (sm.clavL + sm.humL) * shL[2] + 0.5 * (sm.clavR + sm.humR) * shR[2] +
+    0.5 * (sm.humL + sm.foreL) * elbL[2] + 0.5 * (sm.humR + sm.foreR) * elbR[2] +
+    (0.5 * sm.foreL + sm.handL) * handL[2] + (0.5 * sm.foreR + sm.handR) * handR[2] + 0.02 * (sm.handL + sm.handR) +
+    sm.femL_H * hipL[2] + sm.femR_H * hipR[2] +
+    (sm.femL_K + 0.5 * sm.shinL) * kneeL[2] + (sm.femR_K + 0.5 * sm.shinR) * kneeR[2] +
+    (0.5 * sm.shinL + sm.footL) * footL[2] + sm.footL_Z + (0.5 * sm.shinR + sm.footR) * footR[2] + sm.footR_Z;
+
+  // Include real physical tool/barrel/payload mass carried in the hands!
+  const toolPos = [0.5 * (handL[0] + handR[0]), 0.5 * (handL[1] + handR[1]), 0.5 * (handL[2] + handR[2])];
+  const totM = bodyM + Math.max(0, toolMassKg);
+  const comX = (bx + Math.max(0, toolMassKg) * toolPos[0]) / totM;
+  const comY = (by + Math.max(0, toolMassKg) * toolPos[1]) / totM;
+  const comZ = (bz + Math.max(0, toolMassKg) * toolPos[2]) / totM;
+
+  const supportCenter = [0.5 * (footL[0] + footR[0]), 0.5 * (state.footRiseL + state.footRiseR), 0.5 * (footL[2] + footR[2]) + 0.04];
+  const supportHalfX = Math.max(0.14, Math.abs(footL[0] - footR[0]) * 0.5 + 0.055);
+  const supportHalfZ = Math.max(0.13, Math.abs(footL[2] - footR[2]) * 0.5 + 0.12);
+
+  return {
+    pelvis: [px, py, pz],
+    lumbarPos,
+    upperThoraxPos,
+    headPos,
+    headUp,
+    headFwd,
+    thoraxFwd,
+    thoraxUp,
+    shL, elbL, handL,
+    shR, elbR, handR,
+    footL, footR,
+    com: [comX, comY, comZ],
+    totalMassKg: totM,
+    supportCenter,
+    supportHalfX,
+    supportHalfZ,
+    pelvisDrop: model.pelvisRestY - py,
+    torsoPitchActual: Math.atan2(thoraxUp[2], Math.max(0.1, thoraxUp[1])),
+    torsoYawActual: Math.atan2(thoraxFwd[0], Math.max(0.05, thoraxFwd[2])),
+    headPitchActual: Math.atan2(-headFwd[1], Math.max(0.1, Math.hypot(headFwd[0], headFwd[2]))),
+    headYawActual: Math.atan2(headFwd[0], Math.max(0.05, headFwd[2])),
+  };
+}
+
+/**
+ * Create a deterministic real-Waterworld Command-Conditioned 206-Bone Gym environment across
+ * waves, hills, physical tool/barrel loads, dances, gestures, and randomized 3D reach targets.
+ */
+const cachedCommandModels = { male: null, female: null };
+export function createCommandGymEnv(scenarioName = 'dance_jig_deck', seed = 1) {
+  let rng = (seed * 1664525 + 1013904223) >>> 0;
+  const rand = () => {
+    rng = (rng * 1664525 + 1013904223) >>> 0;
+    return rng / 4294967296;
+  };
+
+  const sex = rand() < 0.35 ? 'female' : 'male';
+  const model = cachedCommandModels[sex] ?? (cachedCommandModels[sex] = buildOsteology206Model({ sex }));
+  const isLand = scenarioName === 'courtly_bow_slope' || scenarioName === 'carry_barrel_hill' || scenarioName === 'hammer_anvil';
+  const shipEnv = isLand ? null : createWaterworldShipEnv({
+    shipId: 'nina',
+    windSpeed: scenarioName === 'salute_point_storm' ? 16 : 11,
+    windDirDeg: 105 + (rand() - 0.5) * 35,
+    swellHs: scenarioName === 'salute_point_storm' ? 2.1 : (scenarioName === 'dance_jig_deck' ? 1.5 : 1.3),
+    swellDirDeg: 105 + (rand() - 0.5) * 30,
+    swellLength: 52,
+    headingDeg: 195,
+    phaseOffset: rand() * Math.PI * 2,
+  });
+  if (shipEnv) {
+    for (let k = 0; k < 20; k++) stepWaterworldShipEnv(shipEnv, 0.08);
+  }
+
+  const slopePitch = isLand ? (scenarioName === 'carry_barrel_hill' ? 0.24 : (rand() - 0.5) * 0.26) : 0;
+  const slopeRoll = isLand ? (rand() - 0.5) * 0.18 : 0;
+
+  let cmdSpec;
+  if (scenarioName === 'wave_rolling_deck') cmdSpec = HUMAN_COMMAND_CATALOG.wave;
+  else if (scenarioName === 'dance_jig_deck') cmdSpec = HUMAN_COMMAND_CATALOG.dance_jig;
+  else if (scenarioName === 'courtly_bow_slope') cmdSpec = HUMAN_COMMAND_CATALOG.bow;
+  else if (scenarioName === 'chop_wood_recoil') cmdSpec = HUMAN_COMMAND_CATALOG.chop_wood;
+  else if (scenarioName === 'hammer_anvil') cmdSpec = HUMAN_COMMAND_CATALOG.hammer;
+  else if (scenarioName === 'carry_barrel_hill') cmdSpec = HUMAN_COMMAND_CATALOG.carry_barrel;
+  else if (scenarioName === 'salute_point_storm') cmdSpec = (seed % 2 === 0) ? HUMAN_COMMAND_CATALOG.salute : HUMAN_COMMAND_CATALOG.point;
+  else {
+    // Zero-shot arbitrary 3D spatial goal command (different random reachable targets every episode!)
+    const lX = 0.10 + rand() * 0.36;
+    const lY = 0.90 + rand() * 0.92;
+    const lZ = 0.10 + rand() * 0.42;
+    const rX = -(0.10 + rand() * 0.36);
+    const rY = 0.90 + rand() * 0.92;
+    const rZ = 0.10 + rand() * 0.42;
+    const tPitch = (rand() - 0.4) * 0.55;
+    const tYaw = (rand() - 0.5) * 0.48;
+    const pDrop = rand() * 0.14;
+    const gL = -0.35 + rand() * 1.25;
+    const gR = -0.35 + rand() * 1.25;
+    cmdSpec = {
+      id: 'custom_3d_reach',
+      toolMassKg: rand() < 0.35 ? (2.0 + rand() * 8.0) : 0,
+      tempoHz: 0.7,
+      eval: () => ({
+        pelvisDrop: pDrop,
+        torsoPitch: tPitch,
+        torsoYaw: tYaw,
+        headPitch: (rand() - 0.5) * 0.25,
+        headYaw: tYaw * 0.5,
+        handL: [lX, lY, lZ],
+        handR: [rX, rY, rZ],
+        gripL: gL,
+        gripR: gR,
+        energy: 0.80,
+      }),
+    };
+  }
+
+  const state = createHuman206State(model, {
+    x: shipEnv ? (rand() - 0.5) * 1.4 : 0,
+    z: shipEnv ? -1.8 + (rand() - 0.5) * 1.6 : 0,
+    yaw: (rand() - 0.5) * Math.PI * 2,
+  });
+
+  const prevRates = {
+    rollRate: shipEnv?.boat?.rollVelocity ?? 0,
+    pitchRate: shipEnv?.boat?.pitchVelocity ?? 0,
+    heaveVel: shipEnv?.boat?.heaveVelocity ?? 0,
+    leewayVel: shipEnv?.boat?.leewayVelocity ?? 0,
+  };
+
+  return {
+    scenarioName,
+    seed,
+    model,
+    shipEnv,
+    boat: shipEnv?.boat ?? null,
+    state,
+    cmdSpec,
+    slopePitch,
+    slopeRoll,
+    prevRates,
+    time: 0,
+    goalVec: new Float32Array(CMD_GOAL_DIM),
+    obs: new Float32Array(CMD_OBS_DIM),
+    act: new Float32Array(CMD_ACT_DIM),
+    fallen: false,
+  };
+}
+
+/**
+ * Step a Command-Conditioned 206-Bone Physics Gym episode one frame under real gravity,
+ * rolling ship accelerations or hill slopes, attached tool/barrel mass & swing impact recoil!
+ */
+export function stepCommandGymEnv(env, act, dt = 1 / 30) {
+  if (env.shipEnv) stepWaterworldShipEnv(env.shipEnv, dt);
+  const { model, state, boat } = env;
+  const compiled = compileHumanCommand(env.cmdSpec, env.time, env.goalVec);
+  const goal = compiled.goal;
+  const toolMassKg = compiled.toolMassKg;
+
+  const inertial = computeShipInertialAcceleration(boat, [state.x, state.y + 1.0, state.z], env.prevRates, dt);
+  const gEffActor = hullVecToActorLocal(inertial.gEffHull, state.yaw);
+  const uBalActor = hullVecToActorLocal(inertial.uBalanceHull, state.yaw);
+  const rateActor = hullVecToActorLocal([inertial.rollRate, inertial.heaveVel, inertial.pitchRate], state.yaw);
+
+  // Add cobblestone hill slope gravity tilt when ashore
+  const slopePitch = env.slopePitch;
+  const slopeRoll = env.slopeRoll;
+  state.footRiseL = -Math.sin(slopeRoll) * model.stanceHalfWidth;
+  state.footRiseR = Math.sin(slopeRoll) * model.stanceHalfWidth;
+
+  // Real physical tool/barrel downward weight & swing-impact recoil acting on hands!
+  let extForceX = toolMassKg * gEffActor[0];
+  let extForceY = toolMassKg * gEffActor[1];
+  let extForceZ = toolMassKg * gEffActor[2];
+  // Timber/anvil strike recoil impulse at bottom of chop/hammer downswing!
+  if (env.scenarioName === 'chop_wood_recoil' || env.scenarioName === 'hammer_anvil') {
+    const p = (env.time * (env.cmdSpec.tempoHz ?? 1.0)) % 1;
+    if (p > 0.68 && p < 0.78) {
+      extForceY += toolMassKg * 28.0; // Sharp upward rebound off oak log / iron anvil!
+      extForceZ -= toolMassKg * 12.0; // Backward kick into torso!
+    }
+  }
+
+  const substeps = 4;
+  const subDt = dt / substeps;
+  const m = model.totalMassKg + toolMassKg;
+  let fk = evaluateCommandSkeleton206FK(model, state, toolMassKg);
+
+  for (let sub = 0; sub < substeps; sub++) {
+    const curPitch = state.q[3] * 0.55 + state.q[6] + state.q[9] + state.q[12];
+    const curRoll = state.q[4] * 0.60 + state.q[7] + state.q[10] + state.q[13];
+    const hCom = Math.max(0.55, fk.com[1]);
+
+    // Real physical overturning torque from felt gravity, hill slope, AND tool/barrel lever arm!
+    const handMid = [0.5 * (fk.handL[0] + fk.handR[0]), 0.5 * (fk.handL[1] + fk.handR[1]), 0.5 * (fk.handL[2] + fk.handR[2])];
+    const tauToolPitch = (handMid[2] - fk.pelvis[2]) * (-extForceY) + (handMid[1] - fk.pelvis[1]) * extForceZ;
+    const tauToolRoll  = (handMid[0] - fk.pelvis[0]) * (-extForceY) + (handMid[1] - fk.pelvis[1]) * extForceX;
+    const tauGravPitch = m * hCom * 0.65 * (gEffActor[2] + WORLD_GRAVITY_MPS2 * Math.sin(curPitch + slopePitch));
+    const tauGravRoll  = m * hCom * 0.65 * (gEffActor[0] + WORLD_GRAVITY_MPS2 * Math.sin(curRoll + slopeRoll));
+    const extPitchAcc = (tauGravPitch + tauToolPitch * 0.55) / model.inertiaPitch;
+    const extRollAcc  = (tauGravRoll + tauToolRoll * 0.55) / model.inertiaRoll;
+
+    for (let i = 0; i < CMD_ACT_DIM; i++) {
+      let kp = 165.0, kd = 24.0, ext = 0;
+      if (i === 3 || i === 6 || i === 9 || i === 12) {
+        kp = 28.0; kd = 7.2;
+        ext = extPitchAcc * (i === 3 ? 0.18 : i === 6 ? 0.32 : i === 9 ? 0.28 : 0.22);
+      } else if (i === 4 || i === 7 || i === 10 || i === 13) {
+        kp = 28.0; kd = 7.2;
+        ext = extRollAcc * (i === 4 ? 0.18 : i === 7 ? 0.32 : i === 10 ? 0.28 : 0.22);
+      } else if (i >= 23 && i <= 30) {
+        // Real human deltoid/bicep/tricep PD tracking slowed slightly by heavy carried tools!
+        const loadScale = 1 / (1 + toolMassKg * 0.045);
+        kp = 185.0 * loadScale;
+        kd = 25.0 * Math.sqrt(loadScale);
+      }
+      const acc = kp * (act[i] - state.q[i]) - kd * state.qd[i] + ext;
+      state.qd[i] = clamp(state.qd[i] + acc * subDt, -16, 16);
+      state.q[i] = clamp(state.q[i] + state.qd[i] * subDt, -2.4, 2.4);
+    }
+
+    state.trunkPitch = clamp(state.q[3] * 0.55 + state.q[6] + state.q[9] + state.q[12], -1.25, 1.25);
+    state.trunkRoll  = clamp(state.q[4] * 0.60 + state.q[7] + state.q[10] + state.q[13], -1.15, 1.15);
+    state.trunkPitchVel = state.qd[3] * 0.55 + state.qd[6] + state.qd[9] + state.qd[12];
+    state.trunkRollVel  = state.qd[4] * 0.60 + state.qd[7] + state.qd[10] + state.qd[13];
+
+    fk = evaluateCommandSkeleton206FK(model, state, toolMassKg);
+
+    // Whole-body linear 206-bone + payload CoM balance over boots
+    const ctrlFx = clamp(m * 125.0 * (act[0] - state.comX) - m * 18.0 * state.comVelX, -m * 7.5, m * 7.5);
+    const ctrlFz = clamp(m * 125.0 * (act[2] - state.comZ) - m * 18.0 * state.comVelZ, -m * 7.5, m * 7.5);
+    const gravX = m * gEffActor[0] + m * WORLD_GRAVITY_MPS2 * ((fk.com[0] - fk.supportCenter[0]) / hCom);
+    const gravZ = m * gEffActor[2] + m * WORLD_GRAVITY_MPS2 * ((fk.com[2] - fk.supportCenter[2]) / hCom);
+    const axCom = (gravX * 0.36 + ctrlFx + extForceX * 0.25) / m;
+    const azCom = (gravZ * 0.36 + ctrlFz + extForceZ * 0.25) / m;
+
+    const targetDrop = clamp(-act[1], 0, 0.24);
+    const ayDrop = 160.0 * (targetDrop - state.comDropY) - 22.0 * state.comVelY;
+    state.comVelX = clamp(state.comVelX + axCom * subDt, -2.0, 2.0);
+    state.comVelZ = clamp(state.comVelZ + azCom * subDt, -2.0, 2.0);
+    state.comVelY = clamp(state.comVelY + ayDrop * subDt, -2.0, 2.0);
+    state.comX = clamp(state.comX + state.comVelX * subDt, -0.30, 0.30);
+    state.comZ = clamp(state.comZ + state.comVelZ * subDt, -0.30, 0.30);
+    state.comDropY = clamp(state.comDropY + state.comVelY * subDt, -0.02, 0.28);
+  }
+
+  env.time += dt;
+  fk = evaluateCommandSkeleton206FK(model, state, toolMassKg);
+
+  const marginX = Math.abs(fk.com[0] - fk.supportCenter[0]) / fk.supportHalfX;
+  const marginZ = Math.abs(fk.com[2] - fk.supportCenter[2]) / fk.supportHalfZ;
+  const comMargin = Math.hypot(marginX, marginZ);
+  if (comMargin > 2.45 || Math.abs(state.trunkRoll) > 0.92 || Math.abs(state.trunkPitch) > 1.15) {
+    env.fallen = true;
+  }
+
+  // Tracking errors against the explicit Command Goal Tensor!
+  const errHandL = Math.hypot(fk.handL[0] - goal.handL[0], fk.handL[1] - goal.handL[1], fk.handL[2] - goal.handL[2]);
+  const errHandR = Math.hypot(fk.handR[0] - goal.handR[0], fk.handR[1] - goal.handR[1], fk.handR[2] - goal.handR[2]);
+  const errTorsoPitch = Math.abs(fk.torsoPitchActual - goal.torsoPitch);
+  const errTorsoYaw   = Math.abs(fk.torsoYawActual - goal.torsoYaw);
+  const errPelvisDrop = Math.abs(fk.pelvisDrop - goal.pelvisDrop);
+  const errHeadPitch  = Math.abs(fk.headPitchActual - goal.headPitch);
+  const errHeadYaw    = Math.abs(fk.headYawActual - goal.headYaw);
+  const errGrip       = Math.abs(state.q[39] - goal.gripL) + Math.abs(state.q[40] - goal.gripR);
+
+  // Next-frame observation (24 physical + 16 compiled command goal)
+  const nextCompiled = compileHumanCommand(env.cmdSpec, env.time, env.goalVec);
+  packCommandObservations({
+    gLocalX: uBalActor[0], gLocalY: uBalActor[1], gLocalZ: uBalActor[2],
+    rollRateLoc: rateActor[0], pitchRateLoc: rateActor[2], heaveVelLoc: rateActor[1],
+    comX: state.comX, comZ: state.comZ, comVelX: state.comVelX, comVelZ: state.comVelZ, comDropY: state.comDropY,
+    trunkPitch: state.trunkPitch, trunkRoll: state.trunkRoll, trunkPitchVel: state.trunkPitchVel, trunkRollVel: state.trunkRollVel,
+    footRiseL: state.footRiseL, footRiseR: state.footRiseR, slopePitch, slopeRoll,
+    extForceX, extForceY, extForceZ,
+    avoidX: 0, avoidZ: 0, avoidUrgency: 0,
+  }, nextCompiled.goalVec, env.obs);
+
+  return {
+    obs: env.obs,
+    fk,
+    comMargin,
+    fallen: env.fallen,
+    errHandL,
+    errHandR,
+    errTorsoPitch,
+    errTorsoYaw,
+    errPelvisDrop,
+    errHeadPitch,
+    errHeadYaw,
+    errGrip,
+  };
+}
+
+/**
+ * Evaluate a full Command-Conditioned 206-Bone episode (gestures, dance, tools, heavy carry,
+ * or zero-shot arbitrary 3D reach) and return biomechanics + goal-tracking metrics.
+ */
+export function evaluateCommandEpisode(weights, scenarioName = 'dance_jig_deck', seed = 1, { durationS = 3.2, dt = 1 / 30 } = {}) {
+  const env = createCommandGymEnv(scenarioName, seed);
+  const steps = Math.round(durationS / dt);
+  const c0 = compileHumanCommand(env.cmdSpec, 0, env.goalVec);
+  packCommandObservations({ gLocalY: 1, slopePitch: env.slopePitch, slopeRoll: env.slopeRoll }, c0.goalVec, env.obs);
+
+  const h1 = new Float32Array(64);
+  const h2 = new Float32Array(64);
+  const prevAct = new Float32Array(CMD_ACT_DIM);
+
+  let rewardSum = 0;
+  let handErrSum = 0;
+  let torsoErrSum = 0;
+  let comMarginSum = 0;
+  let uprightSteps = 0;
+  let smoothPen = 0;
+
+  for (let t = 0; t < steps; t++) {
+    if (weights) {
+      evaluateHumanCommandPolicy(env.obs, weights, env.act, h1, h2);
+    } else {
+      env.act.fill(0);
+    }
+    if (t > 0) {
+      let d2 = 0;
+      for (let i = 0; i < CMD_ACT_DIM; i++) {
+        const d = env.act[i] - prevAct[i];
+        d2 += d * d;
+      }
+      smoothPen += d2 / CMD_ACT_DIM;
+    }
+    prevAct.set(env.act);
+
+    const info = stepCommandGymEnv(env, env.act, dt);
+    const meanHandErr = 0.5 * (info.errHandL + info.errHandR);
+    handErrSum += meanHandErr;
+    torsoErrSum += info.errTorsoPitch + info.errTorsoYaw;
+    comMarginSum += info.comMargin;
+    if (!info.fallen) uprightSteps++;
+
+    // Multi-objective physical command-following + balance reward:
+    const handReward   = Math.exp(-3.5 * info.errHandL) * 2.2 + Math.exp(-3.5 * info.errHandR) * 2.2;
+    const torsoReward  = Math.exp(-3.2 * info.errTorsoPitch) * 1.4 + Math.exp(-3.2 * info.errTorsoYaw) * 1.0;
+    const dropReward   = Math.exp(-8.0 * info.errPelvisDrop) * 0.9;
+    const headReward   = Math.exp(-3.0 * (info.errHeadPitch + info.errHeadYaw)) * 0.8;
+    const gripReward   = Math.exp(-2.2 * info.errGrip) * 0.6;
+    const balanceRew   = Math.exp(-1.8 * Math.max(0, info.comMargin - 0.12)) * 2.4;
+    const fallPen      = info.fallen ? 8.0 : 0;
+
+    rewardSum += (handReward + torsoReward + dropReward + headReward + gripReward + balanceRew - fallPen) * dt;
+  }
+
+  const fitness = rewardSum - (smoothPen / steps) * 1.2 + (!env.fallen ? 6.0 : -8.0);
+  return {
+    scenarioName,
+    fitness,
+    upright: !env.fallen,
+    uprightFrac: uprightSteps / steps,
+    meanHandErrM: handErrSum / steps,
+    meanTorsoErrDeg: (torsoErrSum / steps) * (180 / Math.PI),
+    meanComMargin: comMarginSum / steps,
   };
 }

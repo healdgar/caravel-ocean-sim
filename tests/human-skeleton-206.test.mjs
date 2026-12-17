@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import {
   BONE_MOTION_CLASS,
@@ -29,6 +30,7 @@ import {
   humanSkeleton206StandWGSL,
 } from '../js/wgsl/human-skeleton-206.js';
 import { crewContinuumStandWGSL } from '../js/wgsl/crew-continuum.js';
+import { continuumModuleWGSL } from '../js/wgsl/continuum-cut.js';
 import { CREW_CONTINUUM_BODIES, CREW_CONTINUUM_GARMENTS } from '../js/crew-continuum.js';
 import { CREW_JOINT_COUNT } from '../js/crew-skeleton.js';
 
@@ -134,4 +136,63 @@ test('Skeleton-First contract: all 12 living bodies, 6 garments, and hair are bo
   }
   const hairM = JSON.parse(fs.readFileSync(path.join(ROOT, 'assets/crew/hair-continuum/manifest.json'), 'utf8'));
   assert.equal(hairM.skeletonBound, 'human-skeleton-206', 'hair continuum must be aligned to canonical 206-bone skulls');
+});
+
+test('206-bone skeleton continuum preserves all 21 anatomical pieces and >= 80% physical surface area for shadow casting', () => {
+  const raw = zlib.gunzipSync(fs.readFileSync(path.join(ROOT, SKELETON_CONTINUUM_ASSETS['atlas.bin.gz'])));
+  const w = new Uint32Array(raw.buffer, raw.byteOffset, raw.byteLength / 4);
+  const f = new Float32Array(raw.buffer, raw.byteOffset, raw.byteLength / 4);
+  const typesAt = w[3], clustersAt = w[4], verticesAt = w[6], indicesAt = w[8];
+  const tFirst = w[typesAt + 8], tCount = w[typesAt + 9];
+  const low = [f[typesAt], f[typesAt + 1], f[typesAt + 2]], span = f[typesAt + 3];
+  const posOf = (vi) => {
+    const at = verticesAt + vi * 4;
+    const w0 = w[at], w1 = w[at + 1];
+    return [low[0] + (w0 & 65535) * span / 65535, low[1] + (w0 >>> 16) * span / 65535, low[2] + (w1 & 65535) * span / 65535];
+  };
+  const cutArea = (allowed) => {
+    let area = 0;
+    const parts = new Set();
+    for (let i = 0; i < tCount; i++) {
+      const at = clustersAt + (tFirst + i) * 16;
+      const packed = w[at + 15];
+      const lvl = (packed >>> 8) & 255;
+      const ownErr = lvl === 0 ? 0 : f[at + 12];
+      const parErr = f[at + 13];
+      if (parErr > allowed && ownErr <= allowed) {
+        parts.add(packed >>> 16);
+        const tc = packed & 255, idxOff = indicesAt + w[at + 14];
+        for (let t = 0; t < tc; t++) {
+          const a = posOf(w[idxOff + t * 3]), b = posOf(w[idxOff + t * 3 + 1]), c = posOf(w[idxOff + t * 3 + 2]);
+          const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+          const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+          area += 0.5 * Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
+        }
+      }
+    }
+    return { area, parts: parts.size };
+  };
+  const maxParByPart = new Map();
+  const rootTrisByPart = new Map();
+  for (let i = 0; i < tCount; i++) {
+    const at = clustersAt + (tFirst + i) * 16;
+    const packed = w[at + 15];
+    const part = packed >>> 16, parErr = f[at + 13], tc = packed & 255;
+    maxParByPart.set(part, Math.max(maxParByPart.get(part) ?? 0, parErr));
+    if (parErr > 1e10) rootTrisByPart.set(part, (rootTrisByPart.get(part) ?? 0) + tc);
+  }
+  assert.equal(maxParByPart.size, HUMAN_SKELETON_PIECES.length, 'atlas must cover all 21 anatomical pieces');
+  for (const [part, maxPar] of maxParByPart) {
+    assert.ok(maxPar > 1e10, `anatomical piece part=${part} vanishes at allowed=${maxPar.toFixed(4)}m instead of surviving as a root`);
+    assert.ok((rootTrisByPart.get(part) ?? 0) >= 16, `anatomical piece part=${part} root collapsed below 16 tris`);
+  }
+  const full = cutArea(0.0001);
+  const shadow = cutArea(0.085);
+  assert.equal(shadow.parts, HUMAN_SKELETON_PIECES.length, 'all 21 anatomical pieces must cast into shadow cut');
+  assert.ok(shadow.area >= full.area * 0.80, `shadow cut area ${(shadow.area / full.area * 100).toFixed(1)}% < 80% of full osteology`);
+
+  const standSrc = humanSkeleton206StandWGSL();
+  assert.doesNotMatch(standSrc, /0xff000000u/, 'skeleton stand must not strip CONTINUUM_SEA / CONTINUUM_GROUNDED / CONTINUUM_DAMAGED');
+  const shadowSrc = continuumModuleWGSL({ pass: 'shadow' });
+  assert.match(shadowSrc, /continuumKindOf\(record\)!=2u/, 'shadow VS must not push thin SKINNED casters backward via rigid shFarPush');
 });

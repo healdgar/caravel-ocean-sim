@@ -98,7 +98,19 @@ function partClusters(idx: Uint32Array, pos: Float32Array, parts: ArrayLike<numb
 interface BarkHooks {
   parts?: ArrayLike<number>;
   joined?: boolean;
+  keepParts?: boolean;
   groupError?: (children: Uint32Array, simplified: Uint32Array, error: number, level: number) => number;
+}
+
+function meshArea(idx: Uint32Array, pos: Float32Array): number {
+  let area = 0;
+  for (let i = 0; i < idx.length; i += 3) {
+    const a = idx[i] * 3, b = idx[i + 1] * 3, c = idx[i + 2] * 3;
+    const ux = pos[b] - pos[a], uy = pos[b + 1] - pos[a + 1], uz = pos[b + 2] - pos[a + 2];
+    const vx = pos[c] - pos[a], vy = pos[c + 1] - pos[a + 1], vz = pos[c + 2] - pos[a + 2];
+    area += 0.5 * Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
+  }
+  return area;
 }
 
 // Parts that can come apart (a ship's timbers, a building's pieces) are grouped each alone, so no boundary between two
@@ -168,6 +180,19 @@ function buildBark(pos: Float32Array, attr: Float32Array, idx: Uint32Array, out:
         next.push(...g); // could not reduce enough: retry with different neighbours next level
         continue;
       }
+      if (hooks.keepParts) {
+        const resTris = res.length / 3;
+        const minTris = Math.min(tris, 16);
+        if (resTris < minTris) {
+          next.push(...g); // preserve physical parts: never erase a part or crush a solid member to a sliver
+          continue;
+        }
+        const areaBefore = meshArea(local, lpos);
+        if (areaBefore > 1e-8 && meshArea(res, lpos) < areaBefore * 0.8) {
+          next.push(...g); // preserve physical silhouette: refuse collapses that delete thin closed shells (ribs/bones)
+          continue;
+        }
+      }
       progress = true;
       const groupId = groupCount++;
       for (const c of g) c.parentGroup = groupId;
@@ -201,7 +226,7 @@ function buildBark(pos: Float32Array, attr: Float32Array, idx: Uint32Array, out:
 
 /** The DAG of one mesh (bark + leaves; `leaves.pos` empty for a plain model), packed for the renderer. */
 export async function buildDag(req: DagRequest): Promise<DagResult> {
-  const { id, bark, leaves, leafErr, leafMask, barkAttr, barkErr, barkParts, barkJoined, barkGroupError, barkExtra } = req;
+  const { id, bark, leaves, leafErr, leafMask, barkAttr, barkErr, barkParts, barkJoined, barkKeepParts, barkGroupError, barkExtra } = req;
   {
     await MeshoptClusterizer.ready;
     await MeshoptSimplifier.ready;
@@ -217,7 +242,7 @@ export async function buildDag(req: DagRequest): Promise<DagResult> {
       battr.set(bark.uv.subarray(i * 2, i * 2 + 2), i * stride + 3);
       if (more) battr.set(barkExtra!.attr.subarray(i * more, i * more + more), i * stride + 5);
     }
-    const barkLevels = buildBark(bark.pos, battr, bark.idx, barkClusters, barkAttr, barkErr, { parts: barkParts, joined: barkJoined, groupError: barkGroupError }, barkExtra?.weights ?? []);
+    const barkLevels = buildBark(bark.pos, battr, bark.idx, barkClusters, barkAttr, barkErr, { parts: barkParts, joined: barkJoined, keepParts: barkKeepParts, groupError: barkGroupError }, barkExtra?.weights ?? []);
 
     // leaves (vertex arrays grow as reduced leaves are appended)
     const lv: LeafVerts = { pos: Array.from(leaves.pos), nrm: Array.from(leaves.nrm), uv: Array.from(leaves.uv), src: Array.from({ length: leaves.pos.length / 3 }, (_, i) => i) };

@@ -445,20 +445,20 @@ export const ARTICULATED_NODE = Object.freeze({
 });
 
 export const ARTICULATED_BODY_NODES = Object.freeze([
-  { id: 'pelvis',     massFrac: 0.1420, radius: 0.130, bones: 4,  rest: [ 0.000, 0.890,  0.000] },
-  { id: 'lumbar',     massFrac: 0.1180, radius: 0.125, bones: 5,  rest: [ 0.000, 1.110,  0.010] },
-  { id: 'thorax',     massFrac: 0.1550, radius: 0.145, bones: 37, rest: [ 0.000, 1.340,  0.020] },
-  { id: 'head',       massFrac: 0.0720, radius: 0.105, bones: 36, rest: [ 0.000, 1.620,  0.030] },
-  { id: 'shoulderL',  massFrac: 0.0240, radius: 0.075, bones: 2,  rest: [ 0.180, 1.390,  0.010] },
-  { id: 'elbowL',     massFrac: 0.0250, radius: 0.055, bones: 1,  rest: [ 0.230, 1.120,  0.050] },
-  { id: 'handL',      massFrac: 0.0180, radius: 0.048, bones: 29, rest: [ 0.265, 0.865,  0.115] },
-  { id: 'shoulderR',  massFrac: 0.0240, radius: 0.075, bones: 2,  rest: [-0.180, 1.390,  0.010] },
-  { id: 'elbowR',     massFrac: 0.0250, radius: 0.055, bones: 1,  rest: [-0.230, 1.120,  0.050] },
-  { id: 'handR',      massFrac: 0.0180, radius: 0.048, bones: 29, rest: [-0.265, 0.865,  0.115] },
-  { id: 'kneeL',      massFrac: 0.1220, radius: 0.070, bones: 2,  rest: [ 0.105, 0.480,  0.030] },
-  { id: 'footL',      massFrac: 0.0675, radius: 0.055, bones: 28, rest: [ 0.110, 0.060,  0.000] },
-  { id: 'kneeR',      massFrac: 0.1220, radius: 0.070, bones: 2,  rest: [-0.105, 0.480,  0.030] },
-  { id: 'footR',      massFrac: 0.0675, radius: 0.055, bones: 28, rest: [-0.110, 0.060,  0.000] },
+  { id: 'pelvis',     massFrac: 0.1420, radius: 0.148, bones: 4,  rest: [ 0.000, 0.890,  0.000] },
+  { id: 'lumbar',     massFrac: 0.1180, radius: 0.138, bones: 5,  rest: [ 0.000, 1.110,  0.010] },
+  { id: 'thorax',     massFrac: 0.1550, radius: 0.152, bones: 37, rest: [ 0.000, 1.340,  0.020] },
+  { id: 'head',       massFrac: 0.0720, radius: 0.110, bones: 36, rest: [ 0.000, 1.620,  0.030] },
+  { id: 'shoulderL',  massFrac: 0.0240, radius: 0.082, bones: 2,  rest: [ 0.180, 1.390,  0.010] },
+  { id: 'elbowL',     massFrac: 0.0250, radius: 0.062, bones: 1,  rest: [ 0.230, 1.120,  0.050] },
+  { id: 'handL',      massFrac: 0.0180, radius: 0.054, bones: 29, rest: [ 0.265, 0.865,  0.115] },
+  { id: 'shoulderR',  massFrac: 0.0240, radius: 0.082, bones: 2,  rest: [-0.180, 1.390,  0.010] },
+  { id: 'elbowR',     massFrac: 0.0250, radius: 0.062, bones: 1,  rest: [-0.230, 1.120,  0.050] },
+  { id: 'handR',      massFrac: 0.0180, radius: 0.054, bones: 29, rest: [-0.265, 0.865,  0.115] },
+  { id: 'kneeL',      massFrac: 0.1220, radius: 0.095, bones: 2,  rest: [ 0.105, 0.480,  0.030] },
+  { id: 'footL',      massFrac: 0.0675, radius: 0.070, bones: 28, rest: [ 0.110, 0.060,  0.000] },
+  { id: 'kneeR',      massFrac: 0.1220, radius: 0.095, bones: 2,  rest: [-0.105, 0.480,  0.030] },
+  { id: 'footR',      massFrac: 0.0675, radius: 0.070, bones: 28, rest: [-0.110, 0.060,  0.000] },
 ]);
 
 // Distance constraints: [nodeA, nodeB, minLen, maxLen, stiffness]
