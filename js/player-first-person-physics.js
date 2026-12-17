@@ -162,12 +162,16 @@ export function stepPlayerDeckPhysics(st, boat, input = {}, rawDt = 1 / 60) {
   const ry = modelDeck(boat, curZ, curX) * vesselVerticalScale(boat);
 
   // 1. Exact non-inertial hull-frame gravity & angular/heave accelerations at the player's deck station.
+  if (!st.prevRates) {
+    st.prevRates = {
+      rollRate: boat.rollVelocity ?? 0,
+      pitchRate: boat.pitchVelocity ?? 0,
+      heaveVel: boat.heaveVelocity ?? 0,
+      leewayVel: boat.leewayVelocity ?? 0,
+      rollAccel: 0, pitchAccel: 0, heaveAccel: 0, swayAccel: 0, surgeAccel: 0,
+    };
+  }
   const inertial = computeShipInertialAcceleration(boat, [rx, ry, rz], st.prevRates, dt > 1e-5 ? dt : 1 / 60);
-  st.prevRates = {
-    rollRate: inertial.rollRate,
-    pitchRate: inertial.pitchRate,
-    heaveVel: inertial.heaveVel,
-  };
   st.lastInertial = inertial;
 
   // Player facing yaw in actor space (+Z actor = camera forward (sin(viewYaw), -cos(viewYaw))).

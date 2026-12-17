@@ -13,6 +13,7 @@ import {
   BIPED_TOTAL_DOF,
   BIPED_J,
   BIPED_BODY,
+  BIPED_SUBSTEP_DT,
   BIPED_CONTROL_DT,
   BIPED_JOINT_SPECS,
   BIPED_JOINT_MIRROR_IDX,
@@ -405,4 +406,276 @@ test('Shared flush-sole initDeckTorqueStance keeps Male and Female sailors uprig
     assert.equal(ctrl.state.fallen, false, `${sex} sailor initialized with initDeckTorqueStance must stay upright on rolling ±7 deg deck`);
     assert.ok(ctrl.state.pos[1] > 0.82, `${sex} deck pelvis height must remain > 0.82 m, got ${ctrl.state.pos[1].toFixed(2)}`);
   }
+});
+
+test('Phase I/II Newtonian Gym: FPS-invariant 50 Hz lockstep produces bit-identical trajectories at 30, 50, 60, and 120 fps', () => {
+  const runAtFps = (fps) => {
+    const ctrl = createBipedTorqueController({ sex: 'male', x: 0, z: 0, yaw: 0 });
+    const dt = 1 / fps;
+    const steps = Math.round(1.0 * fps);
+    for (let k = 0; k < steps; k++) {
+      stepBipedTorqueController(ctrl, { cmdSpeed: 1.4, desiredHeading: 0 }, dt);
+    }
+    return { pos: [...ctrl.state.pos], q: [...ctrl.state.q] };
+  };
+  const ref = runAtFps(50);
+  for (const fps of [30, 60, 120]) {
+    const cur = runAtFps(fps);
+    const dPos = Math.hypot(cur.pos[0] - ref.pos[0], cur.pos[1] - ref.pos[1], cur.pos[2] - ref.pos[2]);
+    assert.ok(dPos < 1e-12, `FPS=${fps} trajectory drifted from 50 Hz lockstep by ${dPos} m`);
+    for (let j = 0; j < BIPED_NUM_JOINTS; j++) {
+      assert.ok(Math.abs(cur.q[j] - ref.q[j]) < 1e-12, `FPS=${fps} joint ${j} mismatch: ${cur.q[j]} vs ${ref.q[j]}`);
+    }
+  }
+});
+
+test('Phase I/II Newtonian Gym: 10 kg right-hand payload free-fall matches exact -0.5*g*t^2 and 0g 5 rad/s spin converges at O(dt)', () => {
+  const m = buildBipedTorqueModel({ sex: 'male' });
+  const zero = new Float64Array(BIPED_NUM_JOINTS);
+  const farFloor = () => ({ y: -100, nx: 0, ny: 1, nz: 0, mu: 0.9 });
+
+  // 1. Exact 10 kg right-hand carried payload 0.5 s free-fall
+  const stP = createBipedTorqueState(m, { y: 10.0 });
+  setBipedPayload(stP, { rightKg: 10.0 });
+  updateBipedKinematics(stP);
+  const c0 = stP.comWorld[1];
+  for (let i = 0; i < 100; i++) {
+    stepBipedTorqueSubstep(stP, zero, { dt: BIPED_SUBSTEP_DT, gravity: [0, -WORLD_GRAVITY_MPS2, 0], passive: true, sampleSurface: farFloor });
+  }
+  updateBipedKinematics(stP);
+  const exactDy = -0.5 * WORLD_GRAVITY_MPS2 * 0.5 * 0.5;
+  const dyErr = Math.abs((stP.comWorld[1] - c0) - exactDy);
+  assert.ok(dyErr < 0.004, `10 kg payload 0.5 s free-fall error ${dyErr.toFixed(5)} m exceeds 4 mm`);
+
+  // 2. High-speed 0g spin-flight (4 m/s, 5 rad/s, 0.5 s) + dt vs dt/2 linear convergence
+  const runSpin = (dt) => {
+    const st = createBipedTorqueState(m, { y: 2.0 });
+    st.v0[2] = 5.0; st.v0[3] = 4.0;
+    updateBipedKinematics(st);
+    const m0 = computeBipedMomentum(st);
+    const com0 = [...st.comWorld];
+    const vCom0 = [m0.linear[0] / m.totalMass, m0.linear[1] / m.totalMass, m0.linear[2] / m.totalMass];
+    const steps = Math.round(0.5 / dt);
+    for (let i = 0; i < steps; i++) {
+      stepBipedTorqueSubstep(st, zero, { dt, gravity: [0, 0, 0], passive: true, sampleSurface: farFloor });
+    }
+    updateBipedKinematics(st);
+    const m1 = computeBipedMomentum(st);
+    const comErr = Math.hypot(
+      st.comWorld[0] - (com0[0] + vCom0[0] * 0.5),
+      st.comWorld[1] - (com0[1] + vCom0[1] * 0.5),
+      st.comWorld[2] - (com0[2] + vCom0[2] * 0.5),
+    );
+    const pErr = Math.hypot(m1.linear[0] - m0.linear[0], m1.linear[1] - m0.linear[1], m1.linear[2] - m0.linear[2]);
+    return { comErr, pErr, clamps: st.clampCount };
+  };
+  const r1 = runSpin(BIPED_SUBSTEP_DT);
+  const r2 = runSpin(BIPED_SUBSTEP_DT * 0.5);
+  assert.equal(r1.clamps, 0, `0g spin-flight must trigger zero clamps, got ${r1.clamps}`);
+  assert.ok(r1.comErr < 0.004, `0g spin CoM error should be < 4 mm, got ${(r1.comErr * 1000).toFixed(3)} mm`);
+  assert.ok(r2.comErr < r1.comErr * 0.60, `Halving dt must converge at O(dt): dt=${(r1.comErr * 1000).toFixed(3)} mm vs dt/2=${(r2.comErr * 1000).toFixed(3)} mm`);
+  assert.ok(r2.pErr < r1.pErr * 0.60, `Halving dt must reduce momentum error: dt=${r1.pErr.toFixed(4)} vs dt/2=${r2.pErr.toFixed(4)}`);
+});
+
+test('Phase II Newtonian Gym: coupled self-collision is strictly dissipative, blocks arm-hip clipping, and conserves 0g momentum', () => {
+  const m = buildBipedTorqueModel({ sex: 'male' });
+  const zero = new Float64Array(BIPED_NUM_JOINTS);
+  const env0g = { dt: BIPED_SUBSTEP_DT, gravity: [0, 0, 0], passive: true, sampleSurface: () => ({ y: -100, nx: 0, ny: 1, nz: 0, mu: 0.9 }) };
+
+  // Neutral rest has zero self-collision force
+  const stN = createBipedTorqueState(m, { y: 2.0 });
+  stepBipedTorqueSubstep(stN, zero, env0g);
+  assert.equal(stN.selfCollisionForce, 0, `Neutral standing pose must have 0 self-collision, got ${stN.selfCollisionForce}`);
+
+  // Inward arm penetration into hip/thigh: strong repulsion, exact 0g momentum conservation, strictly decreasing E = KE + U_el!
+  const kinE = (st) => {
+    let ke = 0;
+    for (let i = 0; i < st.model.bodies.length; i++) {
+      const I6 = st.model.bodies[i].I6, vo = i * 6;
+      for (let r = 0; r < 6; r++) {
+        let s = 0;
+        for (let c = 0; c < 6; c++) s += I6[r * 6 + c] * st.v[vo + c];
+        ke += 0.5 * st.v[vo + r] * s;
+      }
+    }
+    return ke;
+  };
+  const selfU = (st) => {
+    let U = 0;
+    const sc = st.model.selfCollision;
+    const getPt = (bi, lx, ly, lz) => {
+      const ro = bi * 9, po = bi * 3;
+      return [
+        st.p_w[po + 0] + st.R_w[ro + 0] * lx + st.R_w[ro + 1] * ly + st.R_w[ro + 2] * lz,
+        st.p_w[po + 1] + st.R_w[ro + 3] * lx + st.R_w[ro + 4] * ly + st.R_w[ro + 5] * lz,
+        st.p_w[po + 2] + st.R_w[ro + 6] * lx + st.R_w[ro + 7] * ly + st.R_w[ro + 8] * lz,
+      ];
+    };
+    for (let p = 0; p < sc.pairA.length; p++) {
+      const ca = sc.capsules[sc.pairA[p]], cb = sc.capsules[sc.pairB[p]];
+      const pa = getPt(ca.bodyIdx, ca.ax, ca.ay, ca.az), qa = getPt(ca.bodyIdx, ca.bx, ca.by, ca.bz);
+      const pb = getPt(cb.bodyIdx, cb.ax, cb.ay, cb.az), qb = getPt(cb.bodyIdx, cb.bx, cb.by, cb.bz);
+      const ux = qa[0] - pa[0], uy = qa[1] - pa[1], uz = qa[2] - pa[2];
+      const vx = qb[0] - pb[0], vy = qb[1] - pb[1], vz = qb[2] - pb[2];
+      const wx = pa[0] - pb[0], wy = pa[1] - pb[1], wz = pa[2] - pb[2];
+      const a = ux * ux + uy * uy + uz * uz, b = ux * vx + uy * vy + uz * vz, c = vx * vx + vy * vy + vz * vz;
+      const d = ux * wx + uy * wy + uz * wz, e = vx * wx + vy * wy + vz * wz;
+      const D = a * c - b * b;
+      let sN, sD = D, tN, tD = D;
+      if (D < 1e-8) { sN = 0; sD = 1; tN = e; tD = c; }
+      else { sN = b * e - c * d; tN = a * e - b * d; if (sN < 0) { sN = 0; tN = e; tD = c; } else if (sN > sD) { sN = sD; tN = e + b; tD = c; } }
+      if (tN < 0) { tN = 0; if (-d < 0) sN = 0; else if (-d > a) sN = sD; else { sN = -d; sD = a; } }
+      else if (tN > tD) { tN = tD; if (-d + b < 0) sN = 0; else if (-d + b > a) sN = sD; else { sN = -d + b; sD = a; } }
+      const scS = Math.abs(sN) < 1e-8 ? 0 : sN / sD;
+      const tcS = Math.abs(tN) < 1e-8 ? 0 : tN / tD;
+      const dist = Math.hypot(wx + scS * ux - tcS * vx, wy + scS * uy - tcS * vy, wz + scS * uz - tcS * vz);
+      const pen = (ca.r + cb.r) - dist;
+      if (pen > 0) {
+        const pbBone = Math.max(0, pen - sc.pairH[p]);
+        U += 0.5 * sc.pairK[p] * pen * pen + (1 / 3) * sc.pairKb[p] * pbBone * pbBone * pbBone;
+      }
+    }
+    return U;
+  };
+
+  const st = createBipedTorqueState(m, { y: 2.0 });
+  st.q[BIPED_J.SHOULDER_L_ROLL] = -0.35;
+  st.q[BIPED_J.SHOULDER_R_ROLL] = +0.35;
+  updateBipedKinematics(st);
+  const m0 = computeBipedMomentum(st);
+  let prevE = kinE(st) + selfU(st);
+  let peakScF = 0;
+  for (let i = 0; i < 12; i++) {
+    stepBipedTorqueSubstep(st, zero, env0g);
+    updateBipedKinematics(st);
+    if (st.selfCollisionForce > peakScF) peakScF = st.selfCollisionForce;
+    const curE = kinE(st) + selfU(st);
+    assert.ok(curE <= prevE + 0.05, `Self-collision created mechanical energy at step ${i + 1}: ${prevE.toFixed(4)} -> ${curE.toFixed(4)} J`);
+    prevE = curE;
+  }
+  const m1 = computeBipedMomentum(st);
+  const pErr = Math.hypot(m1.linear[0] - m0.linear[0], m1.linear[1] - m0.linear[1], m1.linear[2] - m0.linear[2]);
+  assert.ok(peakScF > 40, `Inward arm-into-hip penetration must trigger > 40 N soft-tissue repulsion, got ${peakScF.toFixed(1)} N`);
+  assert.ok(pErr < 0.15, `Newton 3rd Law self-collision momentum error must be < 0.15 kg*m/s, got ${pErr.toFixed(4)}`);
+});
+
+test('Phase II Newtonian Gym: zero ground tensile pull, tight Coulomb cone, zero motor bound leak, stiff <3 deg ROM stops, zero wall creep & muscle physiology', () => {
+  // 1. Active-set contact & motor invariants during full Male & Female walk/run
+  for (const [sex, spd] of [['male', 1.5], ['female', 3.2]]) {
+    const ctrl = createBipedTorqueController({ sex, x: 0, z: 0, yaw: 0 });
+    let maxT = 0, maxC = 0, maxTV = 0;
+    for (let k = 0; k < 150; k++) {
+      stepBipedTorqueController(ctrl, { cmdSpeed: spd, desiredHeading: 0 }, 0.02);
+      if (ctrl.state.maxTensileContactForce > maxT) maxT = ctrl.state.maxTensileContactForce;
+      if (ctrl.state.maxCoulombExcess > maxC) maxC = ctrl.state.maxCoulombExcess;
+      if (ctrl.state.maxTauViolation > maxTV) maxTV = ctrl.state.maxTauViolation;
+    }
+    assert.ok(maxT < 0.05, `${sex} spd=${spd}: zero tensile ground adhesion violated (${maxT.toFixed(4)} N)`);
+    assert.ok(maxC < 4.5, `${sex} spd=${spd}: Coulomb cone excess too large (${maxC.toFixed(3)} N)`);
+    assert.ok(maxTV < 1e-3, `${sex} spd=${spd}: active-set motor cap violated (${maxTV.toFixed(5)} N*m)`);
+    assert.equal(ctrl.state.clampCount, 0, `${sex} spd=${spd}: unexpected velocity/accel clamps (${ctrl.state.clampCount})`);
+  }
+
+  // 2. Knee & elbow hyperextension under full overdrive torque < 3 deg
+  const m = buildBipedTorqueModel({ sex: 'male' });
+  const stR = createBipedTorqueState(m, { y: 2.0 });
+  const targHyp = new Float32Array(BIPED_NUM_JOINTS);
+  for (let j = 0; j < BIPED_NUM_JOINTS; j++) targHyp[j] = BIPED_JOINT_SPECS[j].def;
+  targHyp[BIPED_J.KNEE_L] = -0.60;
+  targHyp[BIPED_J.ELBOW_L] = -0.60;
+  for (let i = 0; i < 80; i++) {
+    stepBipedTorqueSubstep(stR, targHyp, { dt: BIPED_SUBSTEP_DT, gravity: [0, 0, 0], sampleSurface: () => ({ y: -100, nx: 0, ny: 1, nz: 0, mu: 0.9 }) });
+  }
+  const kneeHypDeg = Math.max(0, (BIPED_JOINT_SPECS[BIPED_J.KNEE_L].min - stR.q[BIPED_J.KNEE_L]) * 180 / Math.PI);
+  const elbowHypDeg = Math.max(0, (BIPED_JOINT_SPECS[BIPED_J.ELBOW_L].min - stR.q[BIPED_J.ELBOW_L]) * 180 / Math.PI);
+  assert.ok(kneeHypDeg < 3.0, `Knee hyperextension must stay < 3 deg under full torque, got ${kneeHypDeg.toFixed(2)} deg`);
+  assert.ok(elbowHypDeg < 3.0, `Elbow hyperextension must stay < 3 deg under full torque, got ${elbowHypDeg.toFixed(2)} deg`);
+
+  // 3. Vertical wall brace (150 N normal + 60 N tangential): static bristle hold (`obsStuck=1`) & zero viscous creep (< 3 mm over 0.5 s)
+  const stW = createBipedTorqueState(m, { y: 2.0 });
+  const targW = new Float32Array(BIPED_NUM_JOINTS);
+  for (let j = 0; j < BIPED_NUM_JOINTS; j++) targW[j] = BIPED_JOINT_SPECS[j].def;
+  targW[BIPED_J.SHOULDER_R_PITCH] = 1.45;
+  targW[BIPED_J.ELBOW_R] = 0.12;
+  resetBipedTorqueState(stW, { y: 2.0, qInit: targW });
+  updateBipedKinematics(stW);
+  let frontIdx = -1, maxFrontZ = -Infinity;
+  for (let ci = 0; ci < m.contacts.length; ci++) {
+    const ct = m.contacts[ci], bo = ct.bodyIdx * 3, ro = ct.bodyIdx * 9;
+    const wz = stW.p_w[bo + 2] + stW.R_w[ro + 6] * ct.lx + stW.R_w[ro + 7] * ct.ly + stW.R_w[ro + 8] * ct.lz;
+    if (wz + ct.radius > maxFrontZ) { maxFrontZ = wz + ct.radius; frontIdx = ci; }
+  }
+  const frontCt = m.contacts[frontIdx];
+  const getFrontY = () => {
+    const bo = frontCt.bodyIdx * 3, ro = frontCt.bodyIdx * 9;
+    return stW.p_w[bo + 1] + stW.R_w[ro + 3] * frontCt.lx + stW.R_w[ro + 4] * frontCt.ly + stW.R_w[ro + 5] * frontCt.lz;
+  };
+  const wallZ = maxFrontZ - 0.002;
+  const obsWall = (wx, wy, wz, rad) => {
+    const pen = (wz + rad) - wallZ;
+    return pen > 0 ? { pen, nx: 0, ny: 0, nz: -1, mu: 0.75 } : null;
+  };
+  let patchSlipY = 0;
+  for (let i = 0; i < 160; i++) {
+    stepBipedTorqueSubstep(stW, targW, {
+      dt: BIPED_SUBSTEP_DT, gravity: [0, 0, 0],
+      sampleSurface: () => ({ y: -100, nx: 0, ny: 1, nz: 0, mu: 0.9 }),
+      sampleObstacle: obsWall,
+      externalForceHandR: [0, -60, 150],
+    });
+    if (i >= 60) {
+      updateBipedKinematics(stW);
+      const bi = frontCt.bodyIdx, vo = bi * 6, ro = bi * 9, R = stW.R_w;
+      const lsx = frontCt.lx + R[ro + 6] * frontCt.radius;
+      const lsy = frontCt.ly + R[ro + 7] * frontCt.radius;
+      const lsz = frontCt.lz + R[ro + 8] * frontCt.radius;
+      const vbx = stW.v[vo + 3] + (stW.v[vo + 1] * lsz - stW.v[vo + 2] * lsy);
+      const vby = stW.v[vo + 4] + (stW.v[vo + 2] * lsx - stW.v[vo + 0] * lsz);
+      const vbz = stW.v[vo + 5] + (stW.v[vo + 0] * lsy - stW.v[vo + 1] * lsx);
+      const vwy = R[ro + 3] * vbx + R[ro + 4] * vby + R[ro + 5] * vbz;
+      patchSlipY += vwy * BIPED_SUBSTEP_DT;
+    }
+  }
+  const wallSlip = Math.abs(patchSlipY);
+  assert.equal(stW.obsStuck[frontIdx], 1, 'Braced hand on vertical wall must remain in static Coulomb stick mode (obsStuck=1)');
+  assert.ok(wallSlip < 0.002, `Braced hand contact patch on vertical wall must not creep (< 2 mm over 0.5 s), got ${(wallSlip * 1000).toFixed(3)} mm`);
+
+  // 4. Spawn clearance, true skull crown height, airborne palms false, Hill zero-floor vMax, sex & age scaling
+  for (const [sex, minCrown, maxCrown] of [['male', 1.72, 1.79], ['female', 1.64, 1.72]]) {
+    const mod = buildBipedTorqueModel({ sex });
+    const stS = createBipedTorqueState(mod);
+    let minClear = Infinity;
+    for (const ct of mod.contacts) {
+      const bo = ct.bodyIdx * 3, ro = ct.bodyIdx * 9;
+      const wy = stS.p_w[bo + 1] + stS.R_w[ro + 3] * ct.lx + stS.R_w[ro + 4] * ct.ly + stS.R_w[ro + 5] * ct.lz - ct.radius;
+      if (wy < minClear) minClear = wy;
+    }
+    assert.ok(minClear >= 0, `${sex} initial spawn must have zero ground penetration, got ${(minClear * 1000).toFixed(2)} mm`);
+    assert.ok(stS.headHeight >= minCrown && stS.headHeight <= maxCrown, `${sex} skull crown headHeight out of range: ${stS.headHeight.toFixed(3)} m`);
+    stepBipedTorqueSubstep(stS, targW, { dt: BIPED_SUBSTEP_DT });
+    assert.equal(stS.palmContactL, false, `${sex} standing upright must have palmContactL=false`);
+    assert.equal(stS.palmContactR, false, `${sex} standing upright must have palmContactR=false`);
+  }
+
+  // 5. Strict Hill zero concentric floor at qd >= vMax & age attenuation
+  const stV = createBipedTorqueState(m, { y: 2.0 });
+  const jK = BIPED_J.KNEE_L;
+  stV.qd[jK] = m.specs[jK].vMaxPos * 1.15;
+  const tFlex = new Float32Array(targW);
+  tFlex[jK] = 2.0;
+  stepBipedTorqueSubstep(stV, tFlex, { dt: BIPED_SUBSTEP_DT, gravity: [0, 0, 0], sampleSurface: () => ({ y: -100, nx: 0, ny: 1, nz: 0, mu: 0.9 }) });
+  assert.ok(stV.tau[jK] <= 1e-4, `Concentric muscle torque at qd >= vMax must be strictly 0.0 N*m, got ${stV.tau[jK].toFixed(4)} N*m`);
+
+  const peakIso = (sex, ageYears) => {
+    const mod = buildBipedTorqueModel({ sex });
+    const stA = createBipedTorqueState(mod, { y: 2.0 });
+    stA.actPos[jK] = 1.0;
+    const tA = new Float32Array(targW);
+    tA[jK] = 2.2;
+    stepBipedTorqueSubstep(stA, tA, { dt: BIPED_SUBSTEP_DT, gravity: [0, 0, 0], ageYears, sampleSurface: () => ({ y: -100, nx: 0, ny: 1, nz: 0, mu: 0.9 }) });
+    return stA.tau[jK];
+  };
+  const tauM25 = peakIso('male', 25), tauF25 = peakIso('female', 25), tauM75 = peakIso('male', 75);
+  assert.ok(tauF25 < tauM25 * 0.85, `Female knee torque (${tauF25.toFixed(1)}) must reflect anatomical sex cap vs Male (${tauM25.toFixed(1)})`);
+  assert.ok(tauM75 < tauM25 * 0.80, `75-year-old knee torque (${tauM75.toFixed(1)}) must attenuate cleanly vs 25-year-old (${tauM25.toFixed(1)})`);
 });

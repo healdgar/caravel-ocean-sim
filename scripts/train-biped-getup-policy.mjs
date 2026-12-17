@@ -193,6 +193,9 @@ function getYogaSnapshots(model) {
     snaps[name] = {
       pos: new Float64Array(st.pos), quat: new Float64Array(st.quat),
       v0: new Float64Array(st.v0), q: new Float64Array(st.q), qd: new Float64Array(st.qd),
+      actPos: new Float64Array(st.actPos), actNeg: new Float64Array(st.actNeg),
+      contactStuck: new Uint8Array(st.contactStuck), contactDefl: new Float64Array(st.contactDefl),
+      stage: rs.stage, qFilt: new Float32Array(rs.qFilt),
     };
   };
   for (let k = 0; k < 240; k++) {
@@ -201,7 +204,7 @@ function getYogaSnapshots(model) {
     if (stg === 5 && !snaps.wp2) saveSnap('wp2');
     if (stg === 6 && !snaps.wp3) saveSnap('wp3');
     if (stg === 8 && !snaps.wp4) { saveSnap('wp4'); break; }
-    stepBipedTorqueControl(st, bq, { gravity: grav, recovering: true, recoverFeet: true }, BIPED_CONTROL_DT);
+    stepBipedTorqueControl(st, bq, { gravity: grav, recovering: true }, BIPED_CONTROL_DT);
   }
   if (!snaps.wp4) saveSnap('wp4');
   if (!snaps.wp3) snaps.wp3 = snaps.wp4;
@@ -237,7 +240,10 @@ export function spawnRingPose(st, poseName, rng, grav) {
       st.q[j] = Math.max(js.min, Math.min(js.max, sp.q[j] + jit(0.10)));
       st.qd[j] = sp.qd[j] * (rng ? (0.75 + rng.rand() * 0.35) : 1.0);
     }
-    st.contactStuck.fill(0); st.time = 0; st.gaitPhase = 0;
+    if (sp.actPos) { st.actPos.set(sp.actPos); st.actNeg.set(sp.actNeg); }
+    else { st.actPos.fill(0); st.actNeg.fill(0); }
+    st.contactStuck.fill(0); st.contactDefl.fill(0); st.obsStuck.fill(0); st.obsDefl.fill(0);
+    st.time = 0; st.gaitPhase = 0;
     st.fallen = true; st.fallTime = 0.5;
     snapPoseToFloor(st, 0);
     return;
@@ -504,8 +510,8 @@ function computeGetUpReward(st, grav, act, prevAct, rStage = 8) {
     tauSq += tn * tn;
   }
   const angVelSq = st.v0[0] ** 2 + st.v0[1] ** 2 + st.v0[2] ** 2;
-  const floorPrior = rStage < 8 ? 0.14 * actSq : 0.0;
-  const pen = formPen + floorPrior + 0.18 * actDiffSq + 0.008 * tauSq + 0.015 * Math.min(25, angVelSq);
+  const floorPrior = rStage < 8 ? 0.16 * actSq : 0.0;
+  const pen = formPen + floorPrior + 0.18 * actDiffSq + 0.06 * tauSq + 0.015 * Math.min(25, angVelSq);
   return (r - pen) * 0.008;
 }
 
@@ -590,13 +596,15 @@ if (!isMainThread) {
         const stg = stepBipedRightingReflexQ(bst, bRs, 0, bGrav, bBq);
         if (stg >= 8) {
           s8Bank.push({
-            sex: bst.model.sex, waveA: bWave,
+            sex: bst.model.sex, waveA: bWave, stage: stg,
             pos: new Float64Array(bst.pos), quat: new Float64Array(bst.quat),
             v0: new Float64Array(bst.v0), q: new Float64Array(bst.q), qd: new Float64Array(bst.qd),
+            actPos: new Float64Array(bst.actPos), actNeg: new Float64Array(bst.actNeg),
+            qFilt: new Float32Array(bRs.qFilt),
           });
           break;
         }
-        stepBipedTorqueControl(bst, bBq, { gravity: bGrav, recovering: true, recoverFeet: true }, BIPED_CONTROL_DT);
+        stepBipedTorqueControl(bst, bBq, { gravity: bGrav, recovering: true }, BIPED_CONTROL_DT);
       }
     }
   }
@@ -613,7 +621,9 @@ if (!isMainThread) {
     isFrontierEp = true;
     epRing = 0; // Every episode starts inside Stage 8/9 (real Stage-8 entry bank + squat/halfKneel/downDog/bearSquat!)
 
-    const useBank = s8Bank.length > 0 && rng.rand() < 0.72;
+    const rollDraw = rng.rand();
+    const useBank = s8Bank.length > 0 && rollDraw < 0.55;
+    const useFloor = !useBank && rollDraw < 0.85;
     if (useBank) {
       const sn = s8Bank[Math.floor(rng.rand() * s8Bank.length)];
       st = sn.sex === 'female' ? stF : stM;
@@ -632,36 +642,60 @@ if (!isMainThread) {
         st.q[j] = Math.max(js.min, Math.min(js.max, sn.q[j] + (rng.rand() - 0.5) * 0.08));
         st.qd[j] = sn.qd[j] * (0.85 + rng.rand() * 0.30);
       }
-      st.contactStuck.fill(0); st.time = 0; st.gaitPhase = 0;
-      st.fallen = true; st.fallTime = 0.5;
+      st.actPos.set(sn.actPos); st.actNeg.set(sn.actNeg);
+      st.contactStuck.fill(0); st.contactDefl.fill(0); st.obsStuck.fill(0); st.obsDefl.fill(0);
+      st.time = 0; st.gaitPhase = 0; st.fallen = true; st.fallTime = 0.5;
       snapPoseToFloor(st, 0);
-      if (sn.waveA > 0 || rng.rand() < 0.22) {
+      if (sn.waveA > 0 || rng.rand() < 0.28) {
         waveAmp = 0.04 + rng.rand() * 0.08;
         waveBias = (rng.rand() - 0.5) * 0.06;
         wavePhase = rng.rand() * Math.PI * 2;
-        muSurf = 0.78 + rng.rand() * 0.20;
+        muSurf = 0.55 + rng.rand() * 0.35;
       } else {
-        waveAmp = 0; waveBias = 0; wavePhase = 0; muSurf = COBBLE_FRICTION;
+        waveAmp = 0; waveBias = 0; wavePhase = 0; muSurf = 0.72 + rng.rand() * 0.20;
       }
-    } else {
-      st = rng.rand() < 0.55 ? stM : stF;
-      const basinPoses = ['squat', 'halfKneel', 'bearSquat', 'downDog'];
-      const poseName = basinPoses[Math.floor(rng.rand() * basinPoses.length)];
-      if (rng.rand() < 0.15) {
-        waveAmp = 0.04 + rng.rand() * 0.06;
+      resetBipedRightingState(rState, st);
+      rState.stage = sn.stage ?? 8;
+      if (sn.qFilt) rState.qFilt.set(sn.qFilt);
+      epMaxSteps = 140;
+    } else if (useFloor) {
+      // Train neural residual directly on floor stages (Stages 3..7 -> 8 -> 9 -> Calm Stand!)
+      st = rng.rand() < 0.50 ? stM : stF;
+      const floorPoses = ['wp2', 'wp3', 'prone', 'supine', 'sideL', 'sideR'];
+      const poseName = floorPoses[Math.floor(rng.rand() * floorPoses.length)];
+      if (rng.rand() < 0.25) {
+        waveAmp = 0.04 + rng.rand() * 0.07;
         waveBias = (rng.rand() - 0.5) * 0.05;
         wavePhase = rng.rand() * Math.PI * 2;
-        muSurf = 0.80 + rng.rand() * 0.18;
+        muSurf = 0.58 + rng.rand() * 0.32;
       } else {
-        waveAmp = 0; waveBias = 0; wavePhase = 0; muSurf = COBBLE_FRICTION;
+        waveAmp = 0; waveBias = 0; wavePhase = 0; muSurf = 0.75 + rng.rand() * 0.18;
       }
       grav[0] = 0; grav[1] = -WORLD_GRAVITY_MPS2; grav[2] = 0;
       spawnRingPose(st, poseName, rng, grav);
+      resetBipedRightingState(rState, st);
+      if (poseName === 'wp2') rState.stage = 5;
+      else if (poseName === 'wp3') rState.stage = 6;
+      epRing = 1;
+      epMaxSteps = 185;
+    } else {
+      st = rng.rand() < 0.50 ? stM : stF;
+      const basinPoses = ['squat', 'halfKneel', 'bearSquat', 'downDog'];
+      const poseName = basinPoses[Math.floor(rng.rand() * basinPoses.length)];
+      if (rng.rand() < 0.20) {
+        waveAmp = 0.04 + rng.rand() * 0.07;
+        waveBias = (rng.rand() - 0.5) * 0.05;
+        wavePhase = rng.rand() * Math.PI * 2;
+        muSurf = 0.60 + rng.rand() * 0.30;
+      } else {
+        waveAmp = 0; waveBias = 0; wavePhase = 0; muSurf = 0.75 + rng.rand() * 0.18;
+      }
+      grav[0] = 0; grav[1] = -WORLD_GRAVITY_MPS2; grav[2] = 0;
+      spawnRingPose(st, poseName, rng, grav);
+      resetBipedRightingState(rState, st);
+      epMaxSteps = 140;
     }
     grav[0] = 0; grav[1] = -WORLD_GRAVITY_MPS2; grav[2] = 0;
-    resetBipedRightingState(rState, st);
-    if (useBank) rState.stage = 8;
-    epMaxSteps = 135;
     filtAct.fill(0);
     prevAct.fill(0);
   }
@@ -833,7 +867,7 @@ if (!isMainThread) {
         const adv = advBuf[t];
         const unclipped = ratio * adv;
         const clipped = Math.max(1 - clipEps, Math.min(1 + clipEps, ratio)) * adv;
-        const useGrad = (adv >= 0 && unclipped <= clipped) || (adv < 0 && unclipped >= clipped);
+        const useGrad = unclipped <= clipped;
 
         if (useGrad) {
           const scale = -ratio * adv * invGlobalBatch;
@@ -945,6 +979,19 @@ if (isMainThread && process.argv[1] && path.resolve(process.argv[1]) === __filen
       for (let k = 0; k < GETUP_ACT_DIM; k++) P[OFF_LOGSTD + k] = Math.log(INIT_STD);
       console.log(`Resumed checkpoint from ${ckptPath}`);
     }
+  } else if (RESUME && fs.existsSync(outPath)) {
+    const mod = await import(`${outPath}?t=${Date.now()}`);
+    if (mod.HUMAN_BIPED_GETUP_WEIGHTS?.length === GETUP_WEIGHT_FLOATS) {
+      P.set(mod.HUMAN_BIPED_GETUP_WEIGHTS, 0);
+      for (let i = 0; i < GETUP_OBS_DIM; i++) {
+        obsMean[i] = P[GETUP_OFF_MEAN + i];
+        const inv = P[GETUP_OFF_INVSTD + i] || 1;
+        obsVar[i] = 1 / Math.max(1e-6, inv * inv);
+      }
+      obsCount = 60000;
+      for (let k = 0; k < GETUP_ACT_DIM; k++) P[OFF_LOGSTD + k] = Math.log(INIT_STD);
+      console.log(`Resumed best actor weights from ${outPath}`);
+    }
   }
 
   console.log(`=== Waterworld 91-DOF Backward-Chaining Yoga/Judo Zero-Harness Get-Up Trainer ===`);
@@ -983,7 +1030,8 @@ if (isMainThread && process.argv[1] && path.resolve(process.argv[1]) === __filen
     { name: 'prF', ring: 1, pose: 'prone',     sex: 'f', waveA: 0.00, steps: 310, w: 2.4 },
     { name: 'sid', ring: 2, pose: 'sideL',     sex: 'm', waveA: 0.00, steps: 410, w: 2.0 },
     { name: 'siR', ring: 2, pose: 'sideR',     sex: 'm', waveA: 0.00, steps: 410, w: 2.0 },
-    { name: 'siF', ring: 2, pose: 'sideL',     sex: 'f', waveA: 0.00, steps: 420, w: 1.8 },
+    { name: 'siF', ring: 2, pose: 'sideL',     sex: 'f', waveA: 0.00, steps: 420, w: 2.8 },
+    { name: 'sFR', ring: 2, pose: 'sideR',     sex: 'f', waveA: 0.00, steps: 420, w: 2.8 },
     { name: 'sup', ring: 2, pose: 'supine',    sex: 'm', waveA: 0.00, steps: 470, w: 2.5 },
     { name: 'suF', ring: 2, pose: 'supine',    sex: 'f', waveA: 0.00, steps: 490, w: 2.2 },
     { name: 'dck', ring: 2, pose: 'prone',     sex: 'm', waveA: 0.10, steps: 440, w: 2.2 },
@@ -1031,8 +1079,11 @@ if (isMainThread && process.argv[1] && path.resolve(process.argv[1]) === __filen
           const fz = 0.5 * (est.footPosL[2] + est.footPosR[2]);
           const cD = Math.hypot(est.comWorld[0] - fx, est.comWorld[2] - fz);
           const sY = est.model.standPelvisY;
-          if (est.pos[1] > sY * 0.88 && est.pos[1] < sY * 1.02 && est.headHeight > sY * 1.56 && up > 0.92 && thUp > 0.90
-            && cD < 0.12 && comSpd < 0.28 && vy < 0.24 && est.footContactL && est.footContactR) {
+          const mg = est.model.totalMass * WORLD_GRAVITY_MPS2;
+          const knM = 0.5 * (est.q[BIPED_J.KNEE_L] + est.q[BIPED_J.KNEE_R]);
+          if (est.pos[1] > sY * 0.88 && est.pos[1] < sY * 1.04 && est.headHeight > sY * 1.56 && up > 0.92 && thUp > 0.90 && knM < 0.48
+            && cD < 0.085 && comSpd < 0.28 && vy < 0.24 && est.footContactL && est.footContactR
+            && est.footForceL > mg * 0.24 && est.footForceR > mg * 0.24) {
             stoodStreak++;
             if (stoodStreak >= 10) { handedOff = true; est.fallen = false; est.fallTime = 0; }
           } else {
@@ -1052,7 +1103,7 @@ if (isMainThread && process.argv[1] && path.resolve(process.argv[1]) === __filen
             const aC = Math.max(-1.15, Math.min(1.15, locoRaw[j]));
             locoFA[j] = 0.65 * aC + 0.35 * locoFA[j];
             const s = BIPED_JOINT_SPECS[j];
-            evalTQ[j] = Math.max(s.min, Math.min(s.max, evalBaseQ[j] + locoFA[j] * BIPED_ACT_SCALE[j]));
+            evalTQ[j] = Math.max(s.min - 0.30, Math.min(s.max + 0.30, evalBaseQ[j] + locoFA[j] * BIPED_ACT_SCALE[j]));
           }
           applyBipedVestibularNeckQ(est, ugx, ugy, ugz, hdg, 0, evalTQ);
           stepBipedTorqueControl(est, evalTQ, { gravity: grav }, BIPED_CONTROL_DT);
@@ -1101,6 +1152,12 @@ export const HUMAN_BIPED_GETUP_WEIGHTS = decodeBipedGetUpWeights(BIPED_GETUP_WEI
   }
 
   let bestScore = -Infinity, bestWeights = null;
+  if (RESUME) {
+    const baseEv = evaluateDeterministic();
+    bestScore = baseEv.score;
+    bestWeights = new Float32Array(P.subarray(0, GETUP_WEIGHT_FLOATS));
+    console.log(`Resumed baseline eval=${bestScore.toFixed(1)} ${JSON.stringify(baseEv.report)}`);
+  }
   let frontierRing = INIT_RING, polishMode = POLISH_ARG || INIT_RING > MAX_RING, ringStayUpds = 0, frontEma = 0;
   const t0 = performance.now();
 
@@ -1182,9 +1239,11 @@ export const HUMAN_BIPED_GETUP_WEIGHTS = decodeBipedGetUpWeights(BIPED_GETUP_WEI
     const lrCap = RESUME
       ? Math.max(1.5e-5, INIT_LR * (1 - 0.80 * progress))
       : (progress > 0.85 ? Math.max(4.0e-5, 5.0e-4 * (1 - (progress - 0.85) / 0.15) + 4.0e-5) : 7.0e-4);
-    if (lastKl > TARGET_KL * 1.6) lrActor = Math.max(1.5e-5, lrActor * 0.84);
-    else if (lastKl < TARGET_KL * 0.55 && progress < 0.85) lrActor = Math.min(lrCap, lrActor * 1.15);
-    lrActor = Math.min(lrActor, lrCap);
+    if (!RESUME || upd > 8) {
+      if (lastKl > TARGET_KL * 1.6) lrActor = Math.max(1.5e-5, lrActor * 0.84);
+      else if (lastKl < TARGET_KL * 0.55 && progress < 0.85) lrActor = Math.min(lrCap, lrActor * 1.15);
+      lrActor = Math.min(lrActor, lrCap);
+    }
     lrCritic = Math.max(3.0e-4, 1.4e-3 * (1 - 0.6 * progress));
 
     // Keep BC-warmstarted obs normalizer frozen on --resume so the pre-trained actor weights stay aligned!

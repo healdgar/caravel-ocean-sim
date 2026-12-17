@@ -149,33 +149,52 @@ export function computeShipInertialAcceleration(boat, posLocal, prevRates = null
   const yawRate = boat.yawRate ?? 0;
   const heaveVel = boat.heaveVelocity ?? 0;
   const leewayVel = boat.leewayVelocity ?? 0;
-  const surgeAccel = physClamp(boat.surgeAcceleration ?? 0, -6, 6);
+  const rawSurgeAccel = physClamp(boat.surgeAcceleration ?? 0, -6, 6);
 
   const prevRollRate = prevRates?.rollRate ?? rollRate;
   const prevPitchRate = prevRates?.pitchRate ?? pitchRate;
   const prevHeaveVel = prevRates?.heaveVel ?? heaveVel;
   const prevLeewayVel = prevRates?.leewayVel ?? leewayVel;
 
-  const rollAccel = physClamp((rollRate - prevRollRate) * invDt, -14, 14);
-  const pitchAccel = physClamp((pitchRate - prevPitchRate) * invDt, -12, 12);
-  const heaveAccel = physClamp((heaveVel - prevHeaveVel) * invDt, -9, 9);
-  const swayAccel = physClamp((leewayVel - prevLeewayVel) * invDt, -6, 6);
+  const rawRollAccel = physClamp((rollRate - prevRollRate) * invDt, -3.5, 3.5);
+  const rawPitchAccel = physClamp((pitchRate - prevPitchRate) * invDt, -2.2, 2.2);
+  const rawHeaveAccel = physClamp((heaveVel - prevHeaveVel) * invDt, -4.5, 4.5);
+  const rawSwayAccel = physClamp((leewayVel - prevLeewayVel) * invDt, -3.0, 3.0);
+
+  // Physical wooden-hull inertia filter (tau=0.14s): suppresses discrete async GPU wave-probe readback
+  // differentiation impulses while preserving true 4-7s swell & hurricane feel for Captain & Deck Crew!
+  const filtA = prevRates ? (1 - Math.exp(-safeDt / 0.14)) : 1;
+  const rollAccel = prevRates && Number.isFinite(prevRates.rollAccel)
+    ? prevRates.rollAccel + (rawRollAccel - prevRates.rollAccel) * filtA : rawRollAccel;
+  const pitchAccel = prevRates && Number.isFinite(prevRates.pitchAccel)
+    ? prevRates.pitchAccel + (rawPitchAccel - prevRates.pitchAccel) * filtA : rawPitchAccel;
+  const heaveAccel = prevRates && Number.isFinite(prevRates.heaveAccel)
+    ? prevRates.heaveAccel + (rawHeaveAccel - prevRates.heaveAccel) * filtA : rawHeaveAccel;
+  const swayAccel = prevRates && Number.isFinite(prevRates.swayAccel)
+    ? prevRates.swayAccel + (rawSwayAccel - prevRates.swayAccel) * filtA : rawSwayAccel;
+  const surgeAccel = prevRates && Number.isFinite(prevRates.surgeAccel)
+    ? prevRates.surgeAccel + (rawSurgeAccel - prevRates.surgeAccel) * filtA : rawSurgeAccel;
 
   if (prevRates) {
     prevRates.rollRate = rollRate;
     prevRates.pitchRate = pitchRate;
     prevRates.heaveVel = heaveVel;
     prevRates.leewayVel = leewayVel;
+    prevRates.rollAccel = rollAccel;
+    prevRates.pitchAccel = pitchAccel;
+    prevRates.heaveAccel = heaveAccel;
+    prevRates.swayAccel = swayAccel;
+    prevRates.surgeAccel = surgeAccel;
   }
 
   const rx = posLocal?.[0] ?? 0;
   const ry = posLocal?.[1] ?? 1.5;
   const rz = posLocal?.[2] ?? 0;
 
-  // Euler + centripetal + linear hull station acceleration in hull axes.
-  const ax = -ry * rollAccel - rx * (rollRate * rollRate + yawRate * yawRate) + swayAccel;
-  const ay = heaveAccel + rx * rollAccel - rz * pitchAccel;
-  const az = ry * pitchAccel - rz * (pitchRate * pitchRate + yawRate * yawRate) - surgeAccel;
+  // Euler + centripetal + linear hull station acceleration in hull axes (bounded to realistic seakeeping envelopes).
+  const ax = physClamp(-ry * rollAccel - rx * (rollRate * rollRate + yawRate * yawRate) + swayAccel, -4.2, 4.2);
+  const ay = physClamp(heaveAccel + rx * rollAccel - rz * pitchAccel, -3.8, 5.5);
+  const az = physClamp(ry * pitchAccel - rz * (pitchRate * pitchRate + yawRate * yawRate) - surgeAccel, -4.2, 4.2);
 
   const sr = Math.sin(roll), cr = Math.cos(roll);
   const sp = Math.sin(pitch), cp = Math.cos(pitch);

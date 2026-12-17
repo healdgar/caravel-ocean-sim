@@ -1034,8 +1034,6 @@ export function applyBipedTorquePose(a, s, ctrl) {
   const qPelvis = [payload[42], payload[43], payload[44], payload[45]];
   const qFootL = [payload[46], payload[47], payload[48], payload[49]];
   const qFootR = [payload[50], payload[51], payload[52], payload[53]];
-  const flags = Math.round(payload[54]);
-  const fallen = (flags & 4) !== 0;
   const qHead = [payload[55], payload[56], payload[57], payload[58]];
   const toePitchL = crewPhysClamp(payload[59], -0.22, 0.92);
   const toePitchR = crewPhysClamp(payload[60], -0.22, 0.92);
@@ -1045,8 +1043,10 @@ export function applyBipedTorquePose(a, s, ctrl) {
   const wrRollL   = crewPhysClamp(payload[64], -0.52, 0.42);
   const wrPitchR  = crewPhysClamp(payload[65], -1.10, 1.10);
   const wrRollR   = crewPhysClamp(payload[66], -0.52, 0.42);
-  const shYawL    = crewPhysClamp(payload[67], -1.10, 1.10);
-  const shYawR    = crewPhysClamp(payload[68], -1.10, 1.10);
+  const shYawL    = crewPhysClamp(payload[67], -1.35, 1.35);
+  const shYawR    = crewPhysClamp(payload[68], -1.35, 1.35);
+  const lumbarYaw = crewPhysClamp(payload[69], -0.45, 0.45);
+  const thoraxYaw = crewPhysClamp(payload[70], -0.58, 0.58);
 
   // 2. Exact 6-DOF floating-base pelvis translation & 3D orientation from Featherstone qPelvis
   crewPhysMoveBoneLocalTarget(a, m.pelvis, pPelvis);
@@ -1066,14 +1066,15 @@ export function applyBipedTorquePose(a, s, ctrl) {
     }
   }
 
-  // 3. Articulated 2-segment lumbar & thoracic spinal curvature + contrapposto ribcage twist
+  // 3. Full-fidelity 2-segment lumbar & thoracic spinal curvature + physical lumbar/thorax axial twist
   if (m.spine1 >= 0 && m.spine2 >= 0) {
     const s1Pos = crewPhysMatPos(a.world[m.spine1]);
     const s2Cur = crewPhysSub(crewPhysMatPos(a.world[m.spine2]), s1Pos);
     const s1Want = crewPhysSub(pLumbar, s1Pos);
     if (Math.hypot(...s2Cur) > 1e-3 && Math.hypot(...s1Want) > 0.03) {
       const u0 = crewPhysUnit(s2Cur), u1 = crewPhysUnit(s1Want);
-      crewPhysRotateBoneWorldDir(a, m.spine1, u0, crewPhysUnit([u0[0] * 0.35 + u1[0] * 0.65, u0[1] * 0.35 + u1[1] * 0.65, u0[2] * 0.35 + u1[2] * 0.65]));
+      crewPhysRotateBoneWorldDir(a, m.spine1, u0, u1);
+      worldTwistNode(m.spine1, u1, lumbarYaw);
     }
   }
   if (m.spine2 >= 0 && m.spine3 >= 0) {
@@ -1082,7 +1083,7 @@ export function applyBipedTorquePose(a, s, ctrl) {
     const s2Want = crewPhysSub(pThorax, s2Pos);
     if (Math.hypot(...s3Cur) > 1e-3 && Math.hypot(...s2Want) > 0.03) {
       const u0 = crewPhysUnit(s3Cur), u1 = crewPhysUnit(s2Want);
-      crewPhysRotateBoneWorldDir(a, m.spine2, u0, crewPhysUnit([u0[0] * 0.25 + u1[0] * 0.75, u0[1] * 0.25 + u1[1] * 0.75, u0[2] * 0.25 + u1[2] * 0.75]));
+      crewPhysRotateBoneWorldDir(a, m.spine2, u0, u1);
     }
   }
   if (m.spine3 >= 0 && m.spine1 >= 0 && m.upperarmL >= 0 && m.upperarmR >= 0) {
@@ -1095,10 +1096,12 @@ export function applyBipedTorquePose(a, s, ctrl) {
     if (Math.hypot(...curShLat) > 1e-4 && Math.hypot(...wantShLat) > 1e-4) {
       const a0 = crewPhysUnit(curShLat), a1 = crewPhysUnit(wantShLat);
       worldTwistNode(m.spine3, chestAxis, Math.atan2(crewPhysDot(crewPhysCross(a0, a1), chestAxis), crewPhysDot(a0, a1)));
+    } else if (Math.abs(thoraxYaw) > 1e-4) {
+      worldTwistNode(m.spine3, chestAxis, thoraxYaw);
     }
   }
 
-  // 4. Bilateral 2-DOF clavicles & full 3-DOF cervical spine/skull gaze alignment
+  // 4. Full-fidelity bilateral 2-DOF clavicles & 3-DOF cervical spine/skull gaze alignment
   for (let side = 0; side < 2; side++) {
     const clav = side === 0 ? m.clavicleL : m.clavicleR;
     const upper = side === 0 ? m.upperarmL : m.upperarmR;
@@ -1109,7 +1112,7 @@ export function applyBipedTorquePose(a, s, ctrl) {
       const dCur = crewPhysSub(shP, clP), dGoal = crewPhysSub(shGoal, clP);
       if (Math.hypot(...dCur) > 1e-3 && Math.hypot(...dGoal) > 0.03) {
         const c0 = crewPhysUnit(dCur), c1 = crewPhysUnit(dGoal);
-        crewPhysRotateBoneWorldDir(a, clav, c0, crewPhysUnit([c0[0] * 0.30 + c1[0] * 0.70, c0[1] * 0.30 + c1[1] * 0.70, c0[2] * 0.30 + c1[2] * 0.70]));
+        crewPhysRotateBoneWorldDir(a, clav, c0, c1);
       }
     }
   }
@@ -1132,13 +1135,11 @@ export function applyBipedTorquePose(a, s, ctrl) {
     }
   }
 
-  // 5. Two-bone arm & leg IK driven directly by 47-DOF Featherstone rigid-body keypoints
-  const poleKL = [pKneeL[0], (fallen && pPelvis[1] < 0.28 && pFootL[1] < 0.24) ? Math.max(pKneeL[1], 0.24) : pKneeL[1], pKneeL[2]];
-  const poleKR = [pKneeR[0], (fallen && pPelvis[1] < 0.28 && pFootR[1] < 0.24) ? Math.max(pKneeR[1], 0.24) : pKneeR[1], pKneeR[2]];
+  // 5. Two-bone arm & leg IK driven faithfully by 47-DOF Featherstone rigid-body keypoints (zero knee-pole cheat)
   crewPhysSolveTwoBoneIK(a, m.upperarmL, m.lowerarmL, m.handL, pHandL, pElbL);
   crewPhysSolveTwoBoneIK(a, m.upperarmR, m.lowerarmR, m.handR, pHandR, pElbR);
-  crewPhysSolveTwoBoneIK(a, m.thighL, m.calfL, m.footL, pFootL, poleKL);
-  crewPhysSolveTwoBoneIK(a, m.thighR, m.calfR, m.footR, pFootR, poleKR);
+  crewPhysSolveTwoBoneIK(a, m.thighL, m.calfL, m.footL, pFootL, pKneeL);
+  crewPhysSolveTwoBoneIK(a, m.thighR, m.calfR, m.footR, pFootR, pKneeR);
 
   // 6. Humerus axial twist, radioulnar forearm pronation/supination & 2-DOF anatomical wrists!
   const uaAxisL = crewPhysUnit(crewPhysSub(crewPhysMatPos(a.world[m.lowerarmL]), crewPhysMatPos(a.world[m.upperarmL])));

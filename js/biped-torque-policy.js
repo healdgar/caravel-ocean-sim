@@ -137,8 +137,8 @@ export function bipedSpinalCpgQ(gaitPhase, cmdSpeed, outQ, cmdYawRate = 0, slope
   // Total pitch lean ~1.12 * sPitch across ankle + hip + spine (never over-lean 2.25x off the heels on 10-12 deg swells!)
   const pitchAnk = standing ? (seaFwd + sPitch * 0.88) : 0;
   const pitchHip = standing ? (seaFwd * 0.6 + sPitch * 0.24) : 0;
-  outQ[BIPED_J.HIP_L_PITCH]   = pClamp(specs[BIPED_J.HIP_L_PITCH].def + (crouchSea + kneeBiasL) * 0.50 + pitchHip, -0.70, 1.85);
-  outQ[BIPED_J.HIP_R_PITCH]   = pClamp(specs[BIPED_J.HIP_R_PITCH].def + (crouchSea + kneeBiasR) * 0.50 + pitchHip, -0.70, 1.85);
+  outQ[BIPED_J.HIP_L_PITCH]   = pClamp(specs[BIPED_J.HIP_L_PITCH].def + (crouchSea + kneeBiasL) * 0.50 + pitchHip, -0.36, 1.85);
+  outQ[BIPED_J.HIP_R_PITCH]   = pClamp(specs[BIPED_J.HIP_R_PITCH].def + (crouchSea + kneeBiasR) * 0.50 + pitchHip, -0.36, 1.85);
   outQ[BIPED_J.ANKLE_L_PITCH] = pClamp(specs[BIPED_J.ANKLE_L_PITCH].def + (crouchSea + kneeBiasL) * 0.46 + pitchAnk, -0.82, 0.65);
   outQ[BIPED_J.ANKLE_R_PITCH] = pClamp(specs[BIPED_J.ANKLE_R_PITCH].def + (crouchSea + kneeBiasR) * 0.46 + pitchAnk, -0.82, 0.65);
   // Distribute counter-lean gracefully across lumbar and thoracic spine + head horizon level
@@ -187,11 +187,11 @@ export function bipedSpinalCpgQ(gaitPhase, cmdSpeed, outQ, cmdYawRate = 0, slope
   const poL = Math.max(0, -cPh);
   const poR = Math.max(0,  cPh);
 
-  // 3. Articulated 2-Segment Spine: organic S-curve forward lean, Trendelenburg lateral sway & contrapposto counter-twist!
-  const sprintLean = Math.min(0.25, 0.025 + 0.0145 * spd * spd);
+  // 3. Articulated 2-Segment Spine: proud upright walk (~3-4 deg) & athletic sprint lean (~8-10 deg) + contrapposto twist!
+  const sprintLean = Math.min(0.16, 0.02 + 0.0085 * spd * spd);
   outQ[BIPED_J.LUMBAR_PITCH] = specs[BIPED_J.LUMBAR_PITCH].def + leanRamp * sprintLean * 0.44;
   outQ[BIPED_J.THORAX_PITCH] = specs[BIPED_J.THORAX_PITCH].def + leanRamp * sprintLean * 0.56;
-  outQ[BIPED_J.NECK_PITCH]   = -leanRamp * sprintLean * 0.68;
+  outQ[BIPED_J.NECK_PITCH]   = -leanRamp * sprintLean * 0.62;
 
   // Natural lateral lumbar counter-flexion over stance leg + upper-ribcage leveling
   outQ[BIPED_J.LUMBAR_ROLL]  = pClamp(sRoll * 0.34 - ramp * 0.055 * sPh, -0.38, 0.38);
@@ -215,8 +215,8 @@ export function bipedSpinalCpgQ(gaitPhase, cmdSpeed, outQ, cmdYawRate = 0, slope
   outQ[BIPED_J.HIP_R_YAW]     = pClamp(-0.32 * yawAmp * sPh, -0.42, 0.42);
   outQ[BIPED_J.KNEE_L]        = kneeSt + kneeBiasL + kneeSw * swL;
   outQ[BIPED_J.KNEE_R]        = kneeSt + kneeBiasR + kneeSw * swR;
-  outQ[BIPED_J.ANKLE_L_PITCH] = 0.06 + (crouchSea + kneeBiasL) * 0.40 + ankleSw * swL - anklePo * poL - leanRamp * (1 - ramp) * 0.06;
-  outQ[BIPED_J.ANKLE_R_PITCH] = 0.06 + (crouchSea + kneeBiasR) * 0.40 + ankleSw * swR - anklePo * poR - leanRamp * (1 - ramp) * 0.06;
+  outQ[BIPED_J.ANKLE_L_PITCH] = 0.085 + (crouchSea + kneeBiasL) * 0.40 + ankleSw * swL - anklePo * poL + leanRamp * (1 - ramp) * 0.055;
+  outQ[BIPED_J.ANKLE_R_PITCH] = 0.085 + (crouchSea + kneeBiasR) * 0.40 + ankleSw * swR - anklePo * poR + leanRamp * (1 - ramp) * 0.055;
   // Articulated MTP toe-break: toes dorsiflex cleanly during late-stance heel-rise so the foot rolls over the ball!
   const toeBreak = ramp * (0.28 + 0.10 * spd);
   outQ[BIPED_J.TOE_L_PITCH]   = pClamp(toeBreak * poL + 0.06 * swL * ramp, -0.15, 0.85);
@@ -231,11 +231,12 @@ export function bipedSpinalCpgQ(gaitPhase, cmdSpeed, outQ, cmdYawRate = 0, slope
 
   outQ[BIPED_J.SHOULDER_L_PITCH] = 0.04 - armAmp * cArm;
   outQ[BIPED_J.SHOULDER_R_PITCH] = 0.04 + armAmp * cArm;
-  outQ[BIPED_J.SHOULDER_L_ROLL]  = 0.08 + ramp * (0.02 + 0.04 * runFrac);
-  outQ[BIPED_J.SHOULDER_R_ROLL]  = 0.08 + ramp * (0.02 + 0.04 * runFrac);
-  // Natural humerus internal rotation on forward arm swing (hands arc gently toward chest midline instead of stiff robot planes!)
-  outQ[BIPED_J.SHOULDER_L_YAW]   = -0.08 - ramp * (0.08 + 0.14 * runFrac) * Math.max(0, -cArm);
-  outQ[BIPED_J.SHOULDER_R_YAW]   = -0.08 - ramp * (0.08 + 0.14 * runFrac) * Math.max(0,  cArm);
+  // Natural hanging clearance (>= 3 cm outside pelvis & thigh soft tissue so arms NEVER clip hips!)
+  outQ[BIPED_J.SHOULDER_L_ROLL]  = 0.18 + ramp * (0.02 + 0.04 * runFrac);
+  outQ[BIPED_J.SHOULDER_R_ROLL]  = 0.18 + ramp * (0.02 + 0.04 * runFrac);
+  // Subtle humerus rotation keeping hands clear of hip/thigh capsules while swinging organically
+  outQ[BIPED_J.SHOULDER_L_YAW]   = -0.05 - ramp * (0.04 + 0.07 * runFrac) * Math.max(0, -cArm);
+  outQ[BIPED_J.SHOULDER_R_YAW]   = -0.05 - ramp * (0.04 + 0.07 * runFrac) * Math.max(0,  cArm);
 
   // Dynamic anti-phase elbow bend (forward-swinging arm bends slightly deeper, back-swinging arm opens smoothly!)
   const elbowSwing = 0.15 + 0.14 * runFrac;
@@ -278,9 +279,9 @@ export function applyBipedVestibularNeckQ(st, ugx, ugy, ugz, gazeHeading, gazePi
   const spR = BIPED_JOINT_SPECS[BIPED_J.NECK_ROLL];
   const spY = BIPED_JOINT_SPECS[BIPED_J.NECK_YAW];
 
-  outTargetQ[BIPED_J.NECK_PITCH] = pClamp(Math.atan2(uTz, uTy) * 0.90 - pClamp(gazePitch || 0, -0.45, 0.45) * 0.72, spP.min * 0.90, spP.max * 0.90);
-  outTargetQ[BIPED_J.NECK_ROLL]  = pClamp(Math.atan2(uTx, uTy) * 0.88, spR.min * 0.90, spR.max * 0.90);
-  outTargetQ[BIPED_J.NECK_YAW]   = pClamp(Math.atan2(gTx, Math.max(0.15, gTz)) * 0.92, spY.min * 0.88, spY.max * 0.88);
+  outTargetQ[BIPED_J.NECK_PITCH] = pClamp(Math.atan2(uTz, uTy) * 0.74 - pClamp(gazePitch || 0, -0.45, 0.45) * 0.72, spP.min * 0.90, spP.max * 0.90);
+  outTargetQ[BIPED_J.NECK_ROLL]  = pClamp(Math.atan2(uTx, uTy) * 0.70, spR.min * 0.90, spR.max * 0.90);
+  outTargetQ[BIPED_J.NECK_YAW]   = pClamp(Math.atan2(gTx, Math.max(0.15, gTz)) * 0.86, spY.min * 0.88, spY.max * 0.88);
   return outTargetQ;
 }
 

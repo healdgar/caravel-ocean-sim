@@ -597,7 +597,7 @@ fn torquePose(k: u32) {
   let qFootL  = opVec4(k, 47u);
   let qFootR  = opVec4(k, 51u);
   let flags   = u32(opFloat(k, 55u) + 0.5);
-  let fallen  = (flags & 4u) != 0u;
+  let _unusedFlags = flags;
   let qHead   = opVec4(k, 56u);
   let toePitchL = clamp(opFloat(k, 60u), -0.22, 0.92);
   let toePitchR = clamp(opFloat(k, 61u), -0.22, 0.92);
@@ -607,8 +607,10 @@ fn torquePose(k: u32) {
   let wrRollL   = clamp(opFloat(k, 65u), -0.52, 0.42);
   let wrPitchR  = clamp(opFloat(k, 66u), -1.10, 1.10);
   let wrRollR   = clamp(opFloat(k, 67u), -0.52, 0.42);
-  let shYawL    = clamp(opFloat(k, 68u), -1.10, 1.10);
-  let shYawR    = clamp(opFloat(k, 69u), -1.10, 1.10);
+  let shYawL    = clamp(opFloat(k, 68u), -1.35, 1.35);
+  let shYawR    = clamp(opFloat(k, 69u), -1.35, 1.35);
+  let lumbarYaw = clamp(opFloat(k, 70u), -0.45, 0.45);
+  let thoraxYaw = clamp(opFloat(k, 71u), -0.58, 0.58);
 
   // 2. Exact 6-DOF floating-base pelvis translation & 3D orientation from Featherstone qPelvis
   moveTo(pelvis, pPelvis);
@@ -625,20 +627,21 @@ fn torquePose(k: u32) {
     worldTwist(pelvis, pelvUp, ang);
   }
 
-  // 3. Articulated 2-segment lumbar & thoracic spinal curvature + contrapposto ribcage twist
+  // 3. Full-fidelity 2-segment lumbar & thoracic spinal curvature + physical lumbar/thorax axial twist
   let s1Pos = at(sp1);
   let s2Cur = at(sp2) - s1Pos;
   let s1Want = pLumbar - s1Pos;
   if (length(s2Cur) > 1e-3 && length(s1Want) > 0.03) {
     let u0 = unit(s2Cur); let u1 = unit(s1Want);
-    turn(sp1, u0, unit(u0 * 0.35 + u1 * 0.65));
+    turn(sp1, u0, u1);
+    worldTwist(sp1, u1, lumbarYaw);
   }
   let s2Pos = at(sp2);
   let s3Cur = at(sp3) - s2Pos;
   let s2Want = pThorax - s2Pos;
   if (length(s3Cur) > 1e-3 && length(s2Want) > 0.03) {
     let u0 = unit(s3Cur); let u1 = unit(s2Want);
-    turn(sp2, u0, unit(u0 * 0.25 + u1 * 0.75));
+    turn(sp2, u0, u1);
   }
   let chestAxis = unit(pThorax - s1Pos);
   let curShLatRaw = at(bone(UPPERARM_L)) - at(bone(UPPERARM_R));
@@ -649,16 +652,18 @@ fn torquePose(k: u32) {
     let a0 = unit(curShLat); let a1 = unit(wantShLat);
     let ang = atan2(dot(cross(a0, a1), chestAxis), dot(a0, a1));
     worldTwist(sp3, chestAxis, ang);
+  } else if (abs(thoraxYaw) > 1e-4) {
+    worldTwist(sp3, chestAxis, thoraxYaw);
   }
 
-  // 4. Bilateral 2-DOF clavicles & full 3-DOF cervical spine/skull gaze alignment
+  // 4. Full-fidelity bilateral 2-DOF clavicles & 3-DOF cervical spine/skull gaze alignment
   for (var side = 0u; side < 2u; side++) {
     let clav = bone(CLAVICLE_L + 4u * side);
     let shGoal = select(pShR, pShL, side == 0u);
     let clP = at(clav); let shP = at(bone(limbBase(side)));
     if (length(shP - clP) > 1e-3 && length(shGoal - clP) > 0.03) {
       let c0 = unit(shP - clP); let c1 = unit(shGoal - clP);
-      turn(clav, c0, unit(c0 * 0.30 + c1 * 0.70));
+      turn(clav, c0, c1);
     }
   }
   let nape = at(neck);
@@ -676,13 +681,11 @@ fn torquePose(k: u32) {
     worldTwist(head, headUp, ang);
   }
 
-  // 5. Two-bone arm & leg IK driven directly by 47-DOF Featherstone rigid-body keypoints
-  let poleKL = vec3f(pKneeL.x, select(pKneeL.y, max(pKneeL.y, 0.24), fallen && pPelvis.y < 0.28 && pFootL.y < 0.24), pKneeL.z);
-  let poleKR = vec3f(pKneeR.x, select(pKneeR.y, max(pKneeR.y, 0.24), fallen && pPelvis.y < 0.28 && pFootR.y < 0.24), pKneeR.z);
+  // 5. Two-bone arm & leg IK driven faithfully by 47-DOF Featherstone rigid-body keypoints (zero knee-pole cheat)
   limb(0u, pHandL, pElbL);
   limb(1u, pHandR, pElbR);
-  limb(2u, pFootL, poleKL);
-  limb(3u, pFootR, poleKR);
+  limb(2u, pFootL, pKneeL);
+  limb(3u, pFootR, pKneeR);
 
   // 6. Humerus axial twist, radioulnar forearm pronation/supination & 2-DOF anatomical wrists!
   let uaAxisL = unit(at(bone(LOWERARM_L)) - at(bone(UPPERARM_L)));

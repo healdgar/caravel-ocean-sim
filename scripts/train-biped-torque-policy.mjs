@@ -30,6 +30,7 @@ import {
   createBipedTorqueState,
   resetBipedTorqueState,
   stepBipedTorqueControl,
+  computeBipedMomentum,
   setBipedPayload,
 } from '../js/biped-torque-sim.js';
 import {
@@ -91,10 +92,10 @@ const ACTIVE_MASK = new Uint8Array(BIPED_ACT_DIM);
 for (const idx of [
   BIPED_J.LUMBAR_PITCH, BIPED_J.LUMBAR_ROLL, BIPED_J.LUMBAR_YAW,
   BIPED_J.THORAX_PITCH, BIPED_J.THORAX_ROLL, BIPED_J.THORAX_YAW,
-  BIPED_J.HIP_L_PITCH, BIPED_J.HIP_L_ROLL, BIPED_J.HIP_L_YAW, BIPED_J.KNEE_L, BIPED_J.ANKLE_L_PITCH, BIPED_J.ANKLE_L_ROLL,
-  BIPED_J.HIP_R_PITCH, BIPED_J.HIP_R_ROLL, BIPED_J.HIP_R_YAW, BIPED_J.KNEE_R, BIPED_J.ANKLE_R_PITCH, BIPED_J.ANKLE_R_ROLL,
-  BIPED_J.SHOULDER_L_PITCH, BIPED_J.SHOULDER_L_ROLL, BIPED_J.ELBOW_L,
-  BIPED_J.SHOULDER_R_PITCH, BIPED_J.SHOULDER_R_ROLL, BIPED_J.ELBOW_R,
+  BIPED_J.HIP_L_PITCH, BIPED_J.HIP_L_ROLL, BIPED_J.HIP_L_YAW, BIPED_J.KNEE_L, BIPED_J.ANKLE_L_PITCH, BIPED_J.ANKLE_L_ROLL, BIPED_J.TOE_L_PITCH,
+  BIPED_J.HIP_R_PITCH, BIPED_J.HIP_R_ROLL, BIPED_J.HIP_R_YAW, BIPED_J.KNEE_R, BIPED_J.ANKLE_R_PITCH, BIPED_J.ANKLE_R_ROLL, BIPED_J.TOE_R_PITCH,
+  BIPED_J.SHOULDER_L_PITCH, BIPED_J.SHOULDER_L_ROLL, BIPED_J.SHOULDER_L_YAW, BIPED_J.ELBOW_L,
+  BIPED_J.SHOULDER_R_PITCH, BIPED_J.SHOULDER_R_ROLL, BIPED_J.SHOULDER_R_YAW, BIPED_J.ELBOW_R,
 ]) ACTIVE_MASK[idx] = 1;
 const ACTIVE_COUNT = ACTIVE_MASK.reduce((a, b) => a + b, 0);
 
@@ -226,8 +227,8 @@ function computeBipedReward(st, cmd, act, prevAct) {
   const dTx = torsoUpX - ugx, dTz = torsoUpZ - ugz;
   const torsoFwdLean = dTx * sh + dTz * ch;
   const torsoLatLean = dTx * ch - dTz * sh;
-  // Subtle forward lean when walking (~4-5 deg), deepening into an athletic sprint drive (~14-16 deg) + uphill compensation
-  const targetLean = Math.min(0.27, 0.03 + (moving ? 0.025 : 0) + 0.0145 * cmdSpeed * cmdSpeed) + Math.max(0, cmd.slopePitch) * 0.25;
+  // Realistic tall human lean (~3-4 deg steady walk, ~8-10 deg sprint) + uphill compensation
+  const targetLean = Math.min(0.17, 0.02 + (moving ? 0.02 : 0) + 0.0085 * cmdSpeed * cmdSpeed) + Math.max(0, cmd.slopePitch) * 0.25;
   const dPx = R0[1] - ugx, dPz = R0[7] - ugz;
   const pelvFwdLean = dPx * sh + dPz * ch;
   const pelvLatLean = dPx * ch - dPz * sh;
@@ -237,22 +238,23 @@ function computeBipedReward(st, cmd, act, prevAct) {
     + Math.exp(-9.0 * (1.0 - torsoUpGrav) ** 2) * 0.55
   ) * moveGate;
 
-  // 3. Natural pelvis clearance height (proud upright standing ~0.94 m on flat land, athletic crouched sea-legs ~0.89 m on rolling decks!)
+  // 3. Natural pelvis clearance height (scaled to each physique's exact standPelvisY; wider moving band lets CoM bob 3-5 cm!)
+  const standY = st.model.standPelvisY;
   const pelvClear = st.pos[1] - cmd.groundY;
   const runFracH = Math.max(0, Math.min(1, (cmdSpeed - 2.0) / 1.8));
   const seaCrouchH = Math.min(0.065, Math.max(0, Math.abs(cmd.slopeRoll) - 0.04) * 0.24);
-  const hTarget = st.model.standPelvisY - (moving ? (0.048 + 0.040 * runFracH) : (0.015 + seaCrouchH));
-  const rHeight = Math.exp(-(moving ? 20.0 : 42.0) * (pelvClear - hTarget) ** 2) * (moving ? 1.45 : 3.40) * moveGate;
+  const hTarget = standY - (moving ? (0.048 + 0.040 * runFracH) : (0.016 + seaCrouchH));
+  const rHeight = Math.exp(-(moving ? 10.0 : 40.0) * (pelvClear - hTarget) ** 2) * (moving ? 1.25 : 3.40) * moveGate;
   const flatGround = Math.abs(cmd.slopeRoll) < 0.08 && Math.abs(cmd.slopePitch) < 0.08;
   let penSquat = 0;
   if (flatGround && !moving) {
-    const kExL = Math.max(0, st.q[BIPED_J.KNEE_L] - 0.22);
-    const kExR = Math.max(0, st.q[BIPED_J.KNEE_R] - 0.22);
-    const hExL = Math.max(0, st.q[BIPED_J.HIP_L_PITCH] - 0.16);
-    const hExR = Math.max(0, st.q[BIPED_J.HIP_R_PITCH] - 0.16);
-    penSquat = Math.max(0, 0.90 - pelvClear) * 14.0 + (kExL * kExL + kExR * kExR) * 5.0 + (hExL * hExL + hExR * hExR) * 3.5;
+    const kExL = Math.max(0, st.q[BIPED_J.KNEE_L] - 0.24);
+    const kExR = Math.max(0, st.q[BIPED_J.KNEE_R] - 0.24);
+    const hExL = Math.max(0, st.q[BIPED_J.HIP_L_PITCH] - 0.18);
+    const hExR = Math.max(0, st.q[BIPED_J.HIP_R_PITCH] - 0.18);
+    penSquat = Math.max(0, standY * 0.925 - pelvClear) * 14.0 + (kExL * kExL + kExR * kExR) * 5.0 + (hExL * hExL + hExR * hExR) * 3.5;
   } else if (flatGround && moving && cmdSpeed < 2.2) {
-    penSquat = Math.max(0, 0.87 - pelvClear) * 14.0;
+    penSquat = Math.max(0, standY * 0.875 - pelvClear) * 12.0;
   }
 
   // 4. Head upright steadiness & calm gaze alignment relative to felt vertical
@@ -300,9 +302,8 @@ function computeBipedReward(st, cmd, act, prevAct) {
     const strideDiff = (fLz - fRz) * Math.cos(st.gaitPhase);
     const rStride = Math.max(-0.4, Math.min(1.0, strideDiff / Math.max(0.15, strideWant))) * 0.85;
 
-    const stanceKneeL = cL ? Math.exp(-8.0 * Math.max(0, st.q[BIPED_J.KNEE_L] - 0.24) ** 2) * 0.58 : 0;
-    const stanceKneeR = cR ? Math.exp(-8.0 * Math.max(0, st.q[BIPED_J.KNEE_R] - 0.24) ** 2) * 0.58 : 0;
-    rGait = contactMatch + swingLiftL + swingLiftR + rStride + stanceKneeL + stanceKneeR;
+    // Allow compliant human loading-response knee flexion (~15-22 deg on heel strike, extending through midstance!)
+    rGait = contactMatch + swingLiftL + swingLiftR + rStride;
   }
 
   // 6. Natural foot width spacing & forward toe alignment (expands organically on heeled/rolling decks for wide sea-legs!)
@@ -316,38 +317,29 @@ function computeBipedReward(st, cmd, act, prevAct) {
   const alignR = st.R_w[BIPED_BODY.FOOT_R * 9 + 2] * sh + st.R_w[BIPED_BODY.FOOT_R * 9 + 8] * ch;
   const rFootAlign = (Math.max(0, alignL) + Math.max(0, alignR)) * 0.25;
 
-  // 7. Reciprocal opposite human arm swing & vertical angular-momentum (L_y) cancellation!
-  //    In real human gait (Collins, Adamczyk & Kuo 2009), opposite arm swing cancels leg vertical angular
-  //    momentum L_y, reducing pelvis yaw reaction torque and metabolic work. Reward true 3D hand-vs-foot
-  //    opposition (hLz - hRz opposite to fLz - fRz) and anti-phase elbow flexion, and penalize same-side pacing!
+  // 7. Physical whole-body angular momentum (L_y) cancellation, pendulum arm swing & hip-capsule clearance!
+  //    Deleted the old hip-clipping `SHOULDER_ROLL = 0.10` penalty; arms hang freely in [0.13..0.30 rad]
+  //    outside hip/thigh flesh while real 61-pair capsule self-collision prevents any arm-through-hip clipping!
   const fLzAll = (st.footPosL[0] - st.pos[0]) * sh + (st.footPosL[2] - st.pos[2]) * ch;
   const fRzAll = (st.footPosR[0] - st.pos[0]) * sh + (st.footPosR[2] - st.pos[2]) * ch;
   const hLzAll = (st.handPosL[0] - st.pos[0]) * sh + (st.handPosL[2] - st.pos[2]) * ch;
   const hRzAll = (st.handPosR[0] - st.pos[0]) * sh + (st.handPosR[2] - st.pos[2]) * ch;
-  const legDiffZ = fLzAll - fRzAll; // >0 when LEFT leg is forward
-  const armDiffZ = hLzAll - hRzAll; // <0 when RIGHT arm is forward (natural human opposition!)
-  const wantArmDiff = moving ? (-0.72 * legDiffZ) : 0;
+  const legDiffZ = fLzAll - fRzAll;
+  const armDiffZ = hLzAll - hRzAll;
+  const wantArmDiff = moving ? (-0.68 * legDiffZ) : 0;
   const rOppose = moving
-    ? (Math.exp(-5.5 * (armDiffZ - wantArmDiff) ** 2) * 1.45 - Math.max(0, legDiffZ * armDiffZ) * 2.8)
-    : Math.exp(-8.0 * armDiffZ * armDiffZ) * 0.55;
+    ? (Math.exp(-4.5 * (armDiffZ - wantArmDiff) ** 2) * 0.95 - Math.max(0, legDiffZ * armDiffZ) * 2.2)
+    : Math.exp(-6.0 * armDiffZ * armDiffZ) * 0.45;
+  const mom = computeBipedMomentum(st);
+  const rAngMom = Math.exp(-0.08 * mom.angular[1] * mom.angular[1]) * 0.90;
+  // Clearance band [0.16..0.32 rad]: zero penalty for natural arm hang clearing pelvis/thighs!
+  const shL = st.q[BIPED_J.SHOULDER_L_ROLL], shR = st.q[BIPED_J.SHOULDER_R_ROLL];
+  const wingPen = (Math.max(0, shL - 0.32) ** 2 + Math.max(0, shR - 0.32) ** 2) * 3.0
+    + (Math.max(0, 0.16 - shL) ** 2 + Math.max(0, 0.16 - shR) ** 2) * 6.0;
+  const clipPen = Math.min(3.5, (st.armTrunkClipPeakForce || 0) / 40.0) * 2.2;
+  const rArms = (rOppose + rAngMom) * moveGate - wingPen - clipPen;
 
-  const hipSwingDiff = st.q[BIPED_J.HIP_L_PITCH] - st.q[BIPED_J.HIP_R_PITCH];
-  const armSlope = 0.42 + 0.24 * runFracH;
-  const armTargetL = 0.04 - hipSwingDiff * armSlope;
-  const armTargetR = 0.04 + hipSwingDiff * armSlope;
-  const elbowBase = 0.20 + (moving ? (0.10 + 0.88 * runFracH) : 0);
-  const elbowTargetL = Math.max(0.10, elbowBase - hipSwingDiff * (0.15 + 0.12 * runFracH));
-  const elbowTargetR = Math.max(0.10, elbowBase + hipSwingDiff * (0.15 + 0.12 * runFracH));
-  const shRollErr = (st.q[BIPED_J.SHOULDER_L_ROLL] - 0.10) ** 2 + (st.q[BIPED_J.SHOULDER_R_ROLL] - 0.10) ** 2;
-  const armErr =
-    (st.q[BIPED_J.SHOULDER_L_PITCH] - armTargetL) ** 2
-    + (st.q[BIPED_J.SHOULDER_R_PITCH] - armTargetR) ** 2
-    + shRollErr * 2.5
-    + (st.q[BIPED_J.ELBOW_L] - elbowTargetL) ** 2
-    + (st.q[BIPED_J.ELBOW_R] - elbowTargetR) ** 2;
-  const rArms = (Math.exp(-1.5 * armErr) * 1.15 + rOppose) * moveGate - shRollErr * 3.5;
-
-  // 8. Biological energy efficiency, smoothness & gentle distal joint regularization (fluid cinematic wrists/clavicles/toes!)
+  // 8. Biological metabolic economy (mechanical work + normalized torque^2 + smoothness)
   let tauSq = 0, power = 0, actDiffSq = 0, actMagSq = 0;
   for (let j = 0; j < BIPED_NUM_JOINTS; j++) {
     const tNorm = st.tau[j] / BIPED_JOINT_SPECS[j].maxTau;
@@ -355,18 +347,17 @@ function computeBipedReward(st, cmd, act, prevAct) {
     power += Math.abs(st.tau[j] * st.qd[j]);
     const da = act[j] - prevAct[j];
     actDiffSq += da * da;
-    // Slightly stronger residual regularization on fine distal joints so they track cinematic CPG gracefully unless needed for balance
     const isFine = (j === BIPED_J.CLAVICLE_L_ELEV || j === BIPED_J.CLAVICLE_R_ELEV
       || j === BIPED_J.CLAVICLE_L_PROTRACT || j === BIPED_J.CLAVICLE_R_PROTRACT
       || j === BIPED_J.FOREARM_L_TWIST || j === BIPED_J.FOREARM_R_TWIST
       || j === BIPED_J.WRIST_L_PITCH || j === BIPED_J.WRIST_R_PITCH
       || j === BIPED_J.WRIST_L_ROLL || j === BIPED_J.WRIST_R_ROLL
       || j === BIPED_J.NECK_YAW);
-    actMagSq += act[j] * act[j] * (isFine ? 2.8 : 1.0);
+    actMagSq += act[j] * act[j] * (isFine ? 2.5 : 1.0);
   }
   const yawPenScale = Math.abs(cmdYawRate) > 0.15 ? 0.05 : 0.28;
   const hipYawSq = st.q[BIPED_J.HIP_L_YAW] ** 2 + st.q[BIPED_J.HIP_R_YAW] ** 2 + st.q[BIPED_J.LUMBAR_YAW] ** 2 * 0.4 + st.q[BIPED_J.THORAX_YAW] ** 2 * 0.4;
-  const penEnergy = 0.018 * tauSq + 0.00024 * power + 0.12 * actDiffSq + 0.012 * actMagSq + yawPenScale * hipYawSq + crossPen;
+  const penEnergy = 0.055 * tauSq + 0.00075 * power + 0.14 * actDiffSq + 0.014 * actMagSq + yawPenScale * hipYawSq + crossPen;
   // Rock-solid planted boots when standing still (zero micro-hopping or forward creep!)
   const penBounce = !moving ? (1.60 * vwy * vwy + 3.80 * (vFwd * vFwd + vLat * vLat)) : (Math.abs(vwy) > 1.8 ? 0.25 : 0);
 
@@ -435,7 +426,7 @@ if (!isMainThread) {
   const pushForce = [0, 0, 0];
 
   function startEpisode(stage) {
-    st = rng.rand() < 0.70 ? stM : stF;
+    st = rng.rand() < 0.50 ? stM : stF;
     epStep = 0;
     epMaxSteps = 260 + Math.floor(rng.rand() * 140);
     pushTimer = 0;
@@ -726,7 +717,7 @@ if (!isMainThread) {
           const aC = a < -1.15 ? -1.15 : (a > 1.15 ? 1.15 : a);
           filtAct[k] = 0.65 * aC + 0.35 * filtAct[k];
           const qT = baseQ[k] + filtAct[k] * BIPED_ACT_SCALE[k];
-          targetQ[k] = qT < sp.min ? sp.min : (qT > sp.max ? sp.max : qT);
+          targetQ[k] = qT < sp.min - 0.30 ? sp.min - 0.30 : (qT > sp.max + 0.30 ? sp.max + 0.30 : qT);
         }
         actBuf.set(actSample, t * BIPED_ACT_DIM);
         logpBuf[t] = lp;
@@ -752,11 +743,12 @@ if (!isMainThread) {
         termBuf[t] = fallen ? 1 : 0;
         resetBuf[t] = (fallen || timeout) ? 1 : 0;
         if (timeout) {
-          // Exact finite-horizon timeout bootstrapping!
+          // Exact finite-horizon timeout bootstrapping (preserving live deck gravity!).
           const nh = bipedPelvisHeading(st);
           packNorm({
             groundY: postGroundY, cmdSpeed: epCfg.cmdSpeed, cmdYawRate: epCfg.cmdYawRate,
             slopePitch: sx * Math.sin(nh) + sz * Math.cos(nh), slopeRoll: sx * Math.cos(nh) - sz * Math.sin(nh),
+            gravity: grav,
           });
           bootBuf[t] = symCriticFwd(normObs, xM, P, vh1a, vh2a, vh1b, vh2b);
         } else {
@@ -773,13 +765,23 @@ if (!isMainThread) {
         }
       }
 
-      // Bootstrap value at rollout end & exact GAE with timeout bootstrapping
+      // Bootstrap value at rollout end & exact GAE with timeout bootstrapping (including live deck gravity!)
       const lh = bipedPelvisHeading(st);
+      const gEnd = [0, -WORLD_GRAVITY_MPS2, 0];
+      if (epCfg.waveRollAmp !== 0 || epCfg.waveRollBias !== 0) {
+        const wTEnd = st.time * epCfg.waveFreq * 2 * Math.PI + epCfg.wavePhase;
+        const hRollEnd = epCfg.staticHeel ? epCfg.waveRollAmp : (epCfg.waveRollBias + Math.sin(wTEnd) * Math.abs(epCfg.waveRollAmp));
+        const hPitchEnd = epCfg.staticHeel ? epCfg.wavePitchAmp : Math.cos(wTEnd * 0.78 + 1.1) * Math.abs(epCfg.wavePitchAmp);
+        gEnd[0] = -WORLD_GRAVITY_MPS2 * Math.sin(hRollEnd);
+        gEnd[1] = -WORLD_GRAVITY_MPS2 * Math.cos(hRollEnd) * Math.cos(hPitchEnd);
+        gEnd[2] = WORLD_GRAVITY_MPS2 * Math.cos(hRollEnd) * Math.sin(hPitchEnd);
+      }
       packNorm({
         groundY: epCfg.slopeRoll * st.pos[0] + epCfg.slopePitch * st.pos[2],
         cmdSpeed: epCfg.cmdSpeed, cmdYawRate: epCfg.cmdYawRate,
         slopePitch: epCfg.slopeRoll * Math.sin(lh) + epCfg.slopePitch * Math.cos(lh),
         slopeRoll: epCfg.slopeRoll * Math.cos(lh) - epCfg.slopePitch * Math.sin(lh),
+        gravity: gEnd,
       });
       const lastVal = symCriticFwd(normObs, xM, P, vh1a, vh2a, vh1b, vh2b);
 
@@ -1074,7 +1076,7 @@ if (isMainThread) {
           evalFA[j] = 0.65 * evalM[j] + 0.35 * evalFA[j];
           const sp = BIPED_JOINT_SPECS[j];
           const q = evalBaseQ[j] + evalFA[j] * BIPED_ACT_SCALE[j];
-          evalTQ[j] = q < sp.min ? sp.min : (q > sp.max ? sp.max : q);
+          evalTQ[j] = q < sp.min - 0.30 ? sp.min - 0.30 : (q > sp.max + 0.30 ? sp.max + 0.30 : q);
         }
         const evalGazeH = sc.cmdYawR != null ? (h + sc.cmdYawR * 0.30) : 0;
         applyBipedVestibularNeckQ(evalSt, ugxE, ugyE, ugzE, evalGazeH, 0, evalTQ);
@@ -1253,12 +1255,15 @@ export const HUMAN_BIPED_TORQUE_WEIGHTS = decodeBipedTorqueWeights(BIPED_TORQUE_
         }
       }
     }
-    // RSL-RL KL-adaptive learning rate schedule + smooth late-stage polish decay (only in final 15%!)
-    const lrCap = progress > 0.85 ? Math.max(4e-5, 6.0e-4 * (1 - (progress - 0.85) / 0.15) + 4e-5) : 1.5e-3;
-    if (lastKl > TARGET_KL * 1.8) lrActor = Math.max(2e-5, lrActor * 0.80);
-    else if (lastKl < TARGET_KL * 0.45 && progress < 0.88) lrActor = Math.min(lrCap, lrActor * 1.15);
-    lrActor = Math.min(lrActor, lrCap);
-    lrCritic = lrActor * 3.0;
+    // RSL-RL KL-adaptive learning rate schedule + smooth late-stage polish decay (never inflate lrActor during critic warmup!)
+    const baseLrCap = RESUME ? 2.8e-4 : 1.5e-3;
+    const lrCap = progress > 0.85 ? Math.max(4e-5, baseLrCap * (1 - (progress - 0.85) / 0.15) + 4e-5) : baseLrCap;
+    if (upd > criticWarmupEnd) {
+      if (lastKl > TARGET_KL * 1.8) lrActor = Math.max(2e-5, lrActor * 0.80);
+      else if (lastKl < TARGET_KL * 0.45 && progress < 0.88) lrActor = Math.min(lrCap, lrActor * 1.15);
+      lrActor = Math.min(lrActor, lrCap);
+    }
+    lrCritic = Math.max(lrActor * 3.0, upd <= criticWarmupEnd ? 6e-4 : 0);
 
     // 3. Update bilaterally-symmetric running observation normalizer AFTER PPO epochs (ready for next rollout!)
     if (PROFILE) console.log(`  [profile upd ${upd}] collect=${(_tp1 - _tp0).toFixed(0)}ms grad+adam=${(performance.now() - _tp1).toFixed(0)}ms`);
