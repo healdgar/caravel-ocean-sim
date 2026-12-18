@@ -580,9 +580,11 @@ export function buildBipedTorqueModel({ sex = 'male', massKg = null } = {}) {
   addBody(41, 40, [0, 0, 0], [-1, 0, 0], BIPED_J.WRIST_R_ROLL, mHand, [0, handComY, 0], handI);
 
   // ============================================================================
-  // UNIFIED ANATOMICAL FLESH GEOMETRY (ONE Model for BOTH Ground/Obstacles AND Self-Collision!)
-  // Matches measured male/female GLB chest depth (~305-320 mm), flush scapulae/pelvis/belly/shoulders supine & prone,
-  // continuous thigh/shin/upper-arm/forearm shafts, dorsal boot, and true heel-of-hand + knuckle palm classification!
+  // UNIFIED ANATOMICAL FLESH GEOMETRY + SOFT COMPRESSIBLE CLOTHING SHELL
+  // ONE exact bare-flesh capsule radius `r` for BOTH ground/obstacle contacts AND self-collision!
+  // Clothed regions (pelvis doublet, glute peplum, puffy 1550s breeches) carry a physical soft-fabric
+  // thickness `cloth` (kCloth = 650 N/m) that deflects swinging arms outside loose wool while compressing
+  // naturally flat onto bare flesh `r` under heavy load (floor contact / get-up brace — ZERO mode hacks!).
   // ============================================================================
   const CAPS = {
     PELVIS: 0, GLUTE_L: 1, GLUTE_R: 2, ABDOMEN: 3, THORAX_L: 4, THORAX_R: 5, HEAD: 6,
@@ -591,16 +593,16 @@ export function buildBipedTorqueModel({ sex = 'male', massKg = null } = {}) {
     HAM_L: 19, HAM_R: 20, CALF_L: 21, CALF_R: 22,
   };
   const capsules = [
-    { bodyIdx: BIPED_BODY.PELVIS,     ax: -hipHalfX * 0.72, ay: -0.010, az: -0.008, bx: hipHalfX * 0.72, by: -0.010, bz: -0.008, r: 0.104 * sW, h: 0.032 },
-    { bodyIdx: BIPED_BODY.PELVIS,     ax:  0.080 * sW,      ay: -0.032, az: -0.048, bx:  0.080 * sW,     by: -0.032, bz: -0.048, r: 0.088 * sW, h: 0.036 },
-    { bodyIdx: BIPED_BODY.PELVIS,     ax: -0.080 * sW,      ay: -0.032, az: -0.048, bx: -0.080 * sW,     by: -0.032, bz: -0.048, r: 0.088 * sW, h: 0.036 },
-    { bodyIdx: BIPED_BODY.LUMBAR,     ax:  0.000,           ay:  0.010, az:  0.020, bx:  0.000,          by: lumbarLen * 0.92, bz: 0.022, r: 0.108 * sW, h: 0.038 },
+    { bodyIdx: BIPED_BODY.PELVIS,     ax: -hipHalfX * 0.72, ay: -0.010, az: -0.008, bx: hipHalfX * 0.72, by: -0.010, bz: -0.008, r: 0.104 * sW, cloth: 0.026 * sW, h: 0.032 },
+    { bodyIdx: BIPED_BODY.PELVIS,     ax:  0.080 * sW,      ay: -0.032, az: -0.048, bx:  0.080 * sW,     by: -0.032, bz: -0.048, r: 0.088 * sW, cloth: 0.034 * sW, h: 0.036 },
+    { bodyIdx: BIPED_BODY.PELVIS,     ax: -0.080 * sW,      ay: -0.032, az: -0.048, bx: -0.080 * sW,     by: -0.032, bz: -0.048, r: 0.088 * sW, cloth: 0.034 * sW, h: 0.036 },
+    { bodyIdx: BIPED_BODY.LUMBAR,     ax:  0.000,           ay:  0.010, az:  0.020, bx:  0.000,          by: lumbarLen * 0.92, bz: 0.022, r: 0.108 * sW, cloth: 0.014 * sW, h: 0.038 },
     // Paired ribcage capsules (chest depth -105..+125 mm + flush scapulae = ~290-315 mm matching GLB!)
     { bodyIdx: BIPED_BODY.THORAX,     ax:  0.056 * sW,      ay:  0.025, az:  0.010, bx:  0.056 * sW,     by: thoraxLen * 0.84, bz: 0.010, r: 0.106 * sW, h: 0.022 },
     { bodyIdx: BIPED_BODY.THORAX,     ax: -0.056 * sW,      ay:  0.025, az:  0.010, bx: -0.056 * sW,     by: thoraxLen * 0.84, bz: 0.010, r: 0.106 * sW, h: 0.022 },
     { bodyIdx: BIPED_BODY.HEAD,       ax:  0.000,           ay: neckLen + 0.068, az: 0.008, bx: 0.000,   by: neckLen + 0.068, bz: 0.008, r: 0.098, h: 0.005 },
-    { bodyIdx: BIPED_BODY.THIGH_L,    ax:  0.000,           ay: -thighLen * 0.18, az: 0.000, bx: 0.000,  by: -thighLen * 0.92, bz: 0.010, r: 0.076 * sW, h: 0.028 },
-    { bodyIdx: BIPED_BODY.THIGH_R,    ax:  0.000,           ay: -thighLen * 0.18, az: 0.000, bx: 0.000,  by: -thighLen * 0.92, bz: 0.010, r: 0.076 * sW, h: 0.028 },
+    { bodyIdx: BIPED_BODY.THIGH_L,    ax:  0.000,           ay: -thighLen * 0.18, az: 0.000, bx: 0.000,  by: -thighLen * 0.92, bz: 0.010, r: 0.076 * sW, cloth: 0.044 * sW, h: 0.028 },
+    { bodyIdx: BIPED_BODY.THIGH_R,    ax:  0.000,           ay: -thighLen * 0.18, az: 0.000, bx: 0.000,  by: -thighLen * 0.92, bz: 0.010, r: 0.076 * sW, cloth: 0.044 * sW, h: 0.028 },
     { bodyIdx: BIPED_BODY.SHIN_L,     ax:  0.000,           ay: -shinLen * 0.14,  az: 0.000, bx: 0.000,  by: -shinLen * 0.88,  bz: 0.000, r: 0.048 * sW, h: 0.016 },
     { bodyIdx: BIPED_BODY.SHIN_R,     ax:  0.000,           ay: -shinLen * 0.14,  az: 0.000, bx: 0.000,  by: -shinLen * 0.88,  bz: 0.000, r: 0.048 * sW, h: 0.016 },
     { bodyIdx: BIPED_BODY.FOOT_L,     ax:  0.000,           ay: -ankleH + 0.035,  az: -0.045, bx: 0.000, by: -ankleH + 0.035,  bz: footFwd + 0.015, r: 0.034, h: 0.008 },
@@ -707,14 +709,14 @@ export function buildBipedTorqueModel({ sex = 'male', massKg = null } = {}) {
 
   // 61 Body-on-Body Self-Collision Pairs (flags: bit 0 = arm-on-trunk/hip metric; smooth continuous calf-hamstring seat!)
   const rawPairs = [
-    // Arm on trunk (26 pairs: upper arm, forearm, hand x pelvis, glute, abdomen, dual thorax)
+    // Arm on clothed trunk/hips/buttocks (26 pairs: smooth strictly-dissipative clothed-flesh repulsion, exact Newton 3rd law!)
     [CAPS.UARM_L, CAPS.PELVIS, 4000, 60, 0.4, 1], [CAPS.UARM_L, CAPS.ABDOMEN, 4000, 60, 0.4, 1], [CAPS.UARM_L, CAPS.THORAX_L, 4000, 60, 0.4, 1],
     [CAPS.UARM_R, CAPS.PELVIS, 4000, 60, 0.4, 1], [CAPS.UARM_R, CAPS.ABDOMEN, 4000, 60, 0.4, 1], [CAPS.UARM_R, CAPS.THORAX_R, 4000, 60, 0.4, 1],
     [CAPS.FARM_L, CAPS.PELVIS, 4000, 60, 0.4, 1], [CAPS.FARM_L, CAPS.GLUTE_L, 4000, 60, 0.4, 1], [CAPS.FARM_L, CAPS.ABDOMEN, 4000, 60, 0.4, 1], [CAPS.FARM_L, CAPS.THORAX_L, 4000, 60, 0.4, 1], [CAPS.FARM_L, CAPS.THORAX_R, 4000, 60, 0.4, 1],
     [CAPS.FARM_R, CAPS.PELVIS, 4000, 60, 0.4, 1], [CAPS.FARM_R, CAPS.GLUTE_R, 4000, 60, 0.4, 1], [CAPS.FARM_R, CAPS.ABDOMEN, 4000, 60, 0.4, 1], [CAPS.FARM_R, CAPS.THORAX_R, 4000, 60, 0.4, 1], [CAPS.FARM_R, CAPS.THORAX_L, 4000, 60, 0.4, 1],
     [CAPS.HAND_L, CAPS.PELVIS, 4000, 60, 0.4, 1], [CAPS.HAND_L, CAPS.GLUTE_L, 4000, 60, 0.4, 1], [CAPS.HAND_L, CAPS.ABDOMEN, 4000, 60, 0.4, 1], [CAPS.HAND_L, CAPS.THORAX_L, 4000, 60, 0.4, 1], [CAPS.HAND_L, CAPS.THORAX_R, 4000, 60, 0.4, 1],
     [CAPS.HAND_R, CAPS.PELVIS, 4000, 60, 0.4, 1], [CAPS.HAND_R, CAPS.GLUTE_R, 4000, 60, 0.4, 1], [CAPS.HAND_R, CAPS.ABDOMEN, 4000, 60, 0.4, 1], [CAPS.HAND_R, CAPS.THORAX_R, 4000, 60, 0.4, 1], [CAPS.HAND_R, CAPS.THORAX_L, 4000, 60, 0.4, 1],
-    // Arm on leg brace (10 pairs: hands & forearms can push off thighs and shins!)
+    // Arm on clothed breeches/thigh & leg brace (10 pairs: prevents arm-through-breeches clipping AND lets hands push off thighs in get-up!)
     [CAPS.HAND_L, CAPS.THIGH_L, 8000, 90, 0.6, 1], [CAPS.FARM_L, CAPS.THIGH_L, 8000, 90, 0.6, 1],
     [CAPS.HAND_R, CAPS.THIGH_R, 8000, 90, 0.6, 1], [CAPS.FARM_R, CAPS.THIGH_R, 8000, 90, 0.6, 1],
     [CAPS.HAND_L, CAPS.THIGH_R, 8000, 90, 0.6, 0], [CAPS.HAND_R, CAPS.THIGH_L, 8000, 90, 0.6, 0],
@@ -747,6 +749,8 @@ export function buildBipedTorqueModel({ sex = 'male', massKg = null } = {}) {
   const pairC = new Float64Array(NP);
   const pairMu = new Float64Array(NP);
   const pairH = new Float64Array(NP);
+  const pairCloth = new Float64Array(NP);
+  const pairKCloth = new Float64Array(NP);
   const pairSlop = new Float64Array(NP);
   const pairFlags = new Uint8Array(NP);
   for (let p = 0; p < NP; p++) {
@@ -758,13 +762,17 @@ export function buildBipedTorqueModel({ sex = 'male', massKg = null } = {}) {
     pairC[p] = cNom * mScale;
     pairMu[p] = mu;
     pairH[p] = Math.max(0.010, capsules[iA].h + capsules[iB].h);
+    // Compressible outer wool/breeches cloth shell ONLY on clothed arm-on-body pairs (compresses flat under heavy load!)
+    const clothThick = (flags & 1) !== 0 ? ((capsules[iA].cloth || 0) + (capsules[iB].cloth || 0)) : 0;
+    pairCloth[p] = clothThick;
+    pairKCloth[p] = clothThick > 0 ? (220 * mScale) : 0;
     pairFlags[p] = flags;
   }
 
   const selfCollision = Object.freeze({
     capsules: Object.freeze(capsules),
     count: NP,
-    pairA, pairB, pairK, pairKb, pairC, pairMu, pairH, pairSlop, pairFlags,
+    pairA, pairB, pairK, pairKb, pairC, pairMu, pairH, pairCloth, pairKCloth, pairSlop, pairFlags,
   });
 
   const model = {
@@ -808,7 +816,7 @@ export function buildBipedTorqueModel({ sex = 'male', massKg = null } = {}) {
       segScratch,
     );
     const dRest = Math.hypot(segScratch[3] - segScratch[0], segScratch[4] - segScratch[1], segScratch[5] - segScratch[2]);
-    const rSum = capsules[iA].r + capsules[iB].r;
+    const rSum = capsules[iA].r + capsules[iB].r + pairCloth[p];
     pairSlop[p] = dRest < rSum ? (rSum - dRest + 0.002) : 0;
   }
 
@@ -997,9 +1005,14 @@ export function resetBipedTorqueState(st, {
   st.obsStuck.fill(0);
   st.obsDefl.fill(0);
   st.footForceL = 0; st.footForceR = 0;
+  st.heelForceL = 0; st.heelForceR = 0;
+  st.ballForceL = 0; st.ballForceR = 0;
+  st.toeForceL = 0; st.toeForceR = 0;
   st.footImpulseL = 0; st.footImpulseR = 0;
   st.footPeakForceL = 0; st.footPeakForceR = 0;
   st.footContactL = false; st.footContactR = false;
+  st.heelContactL = false; st.heelContactR = false;
+  st.forefootContactL = false; st.forefootContactR = false;
   st.palmContactL = false; st.palmContactR = false;
   st.nonFootContactForce = 0; st.nonFootPeakForce = 0;
   st.selfCollisionForce = 0; st.selfCollisionPeakForce = 0;
@@ -1578,7 +1591,8 @@ export function stepBipedTorqueSubstep(st, targetQ, env = null) {
   const sc = m.selfCollision;
   const caps = sc.capsules, cw = st.capWorld;
   const pairA = sc.pairA, pairB = sc.pairB, pairK = sc.pairK, pairKb = sc.pairKb, pairC = sc.pairC;
-  const pairMu = sc.pairMu, pairH = sc.pairH, pairSlop = sc.pairSlop, pairFlags = sc.pairFlags;
+  const pairMu = sc.pairMu, pairH = sc.pairH, pairCloth = sc.pairCloth, pairKCloth = sc.pairKCloth;
+  const pairSlop = sc.pairSlop, pairFlags = sc.pairFlags;
   let selfColSum = 0, armClipSum = 0, scFactored = false;
 
   for (let p = 0; p < sc.count; p++) {
@@ -1593,7 +1607,8 @@ export function stepBipedTorqueSubstep(st, targetQ, env = null) {
     const cAx = segScratch[0], cAy = segScratch[1], cAz = segScratch[2];
     const cBx = segScratch[3], cBy = segScratch[4], cBz = segScratch[5];
     const dx = cBx - cAx, dy = cBy - cAy, dz = cBz - cAz;
-    const rs = cA.r + cB.r - pairSlop[p];
+    const clothT = pairCloth[p];
+    const rs = cA.r + cB.r + clothT - pairSlop[p];
     const d2 = dx * dx + dy * dy + dz * dz;
     if (d2 >= rs * rs) continue;
 
@@ -1607,9 +1622,9 @@ export function stepBipedTorqueSubstep(st, targetQ, env = null) {
       nx = R_w[0]; ny = R_w[3]; nz = R_w[6];
     }
     const pen = rs - d;
-    const px = cAx + nx * (cA.r - 0.5 * pen);
-    const py = cAy + ny * (cA.r - 0.5 * pen);
-    const pz = cAz + nz * (cA.r - 0.5 * pen);
+    const px = cAx + nx * (cA.r - 0.5 * Math.min(pen, cA.r));
+    const py = cAy + ny * (cA.r - 0.5 * Math.min(pen, cA.r));
+    const pz = cAz + nz * (cA.r - 0.5 * Math.min(pen, cA.r));
 
     const bA = cA.bodyIdx, bB = cB.bodyIdx;
     const roA = bA * 9, poA = bA * 3, voA = bA * 6;
@@ -1639,11 +1654,18 @@ export function stepBipedTorqueSubstep(st, targetQ, env = null) {
     const rvx = vwBx - vwAx, rvy = vwBy - vwAy, rvz = vwBz - vwAz;
     const vn = rvx * nx + rvy * ny + rvz * nz;
 
-    // Smooth bounded two-layer tissue pressure (F = k*pen + kb*max(0, pen-h)^2, K_eff = k + 2*kb*max(0, pen-h))
+    // Smooth three-layer tissue pressure: compressible outer cloth (kCloth) -> bare flesh (pairK) -> deep bone (pairKb)
     const hs = pairH[p];
-    const penBone = pen > hs ? (pen - hs) : 0;
-    const fEl = pairK[p] * pen + pairKb[p] * penBone * penBone;
-    const kEff = pairK[p] + 2.0 * pairKb[p] * penBone;
+    let fEl, kEff;
+    if (clothT > 0 && pen <= clothT) {
+      fEl = pairKCloth[p] * pen;
+      kEff = pairKCloth[p];
+    } else {
+      const penFlesh = pen - clothT;
+      const penBone = penFlesh > hs ? (penFlesh - hs) : 0;
+      fEl = pairKCloth[p] * clothT + pairK[p] * penFlesh + pairKb[p] * penBone * penBone;
+      kEff = pairK[p] + 2.0 * pairKb[p] * penBone;
+    }
     const wN = abaPairInvMass(st, bA, lAx, lAy, lAz, bB, lBx, lBy, lBz, nx, ny, nz);
     const mEff = 1.0 / wN;
     // Critically damped implicit 1-DOF coupled response: strictly dissipative (ZERO mechanical energy creation!)
@@ -2267,7 +2289,8 @@ export function stepBipedTorqueSubstep(st, targetQ, env = null) {
 
   // Reconstruct EXACT post-solve contact forces, advance rolling-safe tangential spring deflection `s += dt * vt_post`,
   // and track TRUE palm pressure (`ct.isPalm` only — never airborne fingertips!) & Newtonian violation monitors!
-  let footFL = 0, footFR = 0, nonFootF = 0, palmFL = 0, palmFR = 0;
+  let footFL = 0, footFR = 0, heelFL = 0, heelFR = 0, ballFL = 0, ballFR = 0, toeFL = 0, toeFR = 0;
+  let nonFootF = 0, palmFL = 0, palmFR = 0;
   let maxTensile = 0, maxCoulombExc = 0;
   for (let k = 0; k < nAc; k++) {
     const mode = acMode[k];
@@ -2321,7 +2344,17 @@ export function stepBipedTorqueSubstep(st, targetQ, env = null) {
     deflArr[doff + 0] = sx; deflArr[doff + 1] = sy; deflArr[doff + 2] = sz;
 
     if (ct.isFoot && !isObs) {
-      if (ct.side > 0) footFL += fnPos; else footFR += fnPos;
+      if (ct.side > 0) {
+        footFL += fnPos;
+        if (ct.isHeel) heelFL += fnPos;
+        else if (ct.isToe) toeFL += fnPos;
+        else ballFL += fnPos;
+      } else {
+        footFR += fnPos;
+        if (ct.isHeel) heelFR += fnPos;
+        else if (ct.isToe) toeFR += fnPos;
+        else ballFR += fnPos;
+      }
     } else {
       nonFootF += fnPos;
       if (ct.isPalm) {
@@ -2331,8 +2364,18 @@ export function stepBipedTorqueSubstep(st, targetQ, env = null) {
   }
   st.footForceL = footFL;
   st.footForceR = footFR;
+  st.heelForceL = heelFL;
+  st.heelForceR = heelFR;
+  st.ballForceL = ballFL;
+  st.ballForceR = ballFR;
+  st.toeForceL = toeFL;
+  st.toeForceR = toeFR;
   st.footContactL = footFL > 15;
   st.footContactR = footFR > 15;
+  st.heelContactL = heelFL > 12;
+  st.heelContactR = heelFR > 12;
+  st.forefootContactL = (ballFL + toeFL) > 12;
+  st.forefootContactR = (ballFR + toeFR) > 12;
   st.palmContactL = palmFL > 8;
   st.palmContactR = palmFR > 8;
   st.nonFootContactForce = nonFootF;

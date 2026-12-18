@@ -529,10 +529,17 @@ test('Phase II Newtonian Gym: coupled self-collision is strictly dissipative, bl
       const scS = Math.abs(sN) < 1e-8 ? 0 : sN / sD;
       const tcS = Math.abs(tN) < 1e-8 ? 0 : tN / tD;
       const dist = Math.hypot(wx + scS * ux - tcS * vx, wy + scS * uy - tcS * vy, wz + scS * uz - tcS * vz);
-      const pen = (ca.r + cb.r) - dist;
+      const clothT = sc.pairCloth[p];
+      const pen = (ca.r + cb.r + clothT - sc.pairSlop[p]) - dist;
       if (pen > 0) {
-        const pbBone = Math.max(0, pen - sc.pairH[p]);
-        U += 0.5 * sc.pairK[p] * pen * pen + (1 / 3) * sc.pairKb[p] * pbBone * pbBone * pbBone;
+        const kC = sc.pairKCloth[p];
+        if (clothT > 0 && pen <= clothT) {
+          U += 0.5 * kC * pen * pen;
+        } else {
+          const pf = pen - clothT;
+          const pbBone = Math.max(0, pf - sc.pairH[p]);
+          U += 0.5 * kC * clothT * clothT + kC * clothT * pf + 0.5 * sc.pairK[p] * pf * pf + (1 / 3) * sc.pairKb[p] * pbBone * pbBone * pbBone;
+        }
       }
     }
     return U;
@@ -678,4 +685,81 @@ test('Phase II Newtonian Gym: zero ground tensile pull, tight Coulomb cone, zero
   const tauM25 = peakIso('male', 25), tauF25 = peakIso('female', 25), tauM75 = peakIso('male', 75);
   assert.ok(tauF25 < tauM25 * 0.85, `Female knee torque (${tauF25.toFixed(1)}) must reflect anatomical sex cap vs Male (${tauM25.toFixed(1)})`);
   assert.ok(tauM75 < tauM25 * 0.80, `75-year-old knee torque (${tauM75.toFixed(1)}) must attenuate cleanly vs 25-year-old (${tauM25.toFixed(1)})`);
+});
+
+test('Ashore sharp turns (10/10), curved rolling ship decks (8/8), knee/ball-of-foot gait & unified flesh+cloth arm clearance', () => {
+  // 1. All 10 sharp player turns (KeyD 90, KeyA 90, KeyS 180, W+Shift+D, Stand->W+Shift+D; Male & Female)
+  for (const sex of ['male', 'female']) {
+    for (const [name, fn] of [
+      ['KeyD_90', (k) => ({ cmdSpeed: 1.85, desiredHeading: k < 90 ? 0 : -Math.PI / 2 })],
+      ['KeyA_90', (k) => ({ cmdSpeed: 1.85, desiredHeading: k < 90 ? 0 : Math.PI / 2 })],
+      ['KeyS_180', (k) => ({ cmdSpeed: 1.85, desiredHeading: k < 90 ? 0 : Math.PI })],
+      ['WShiftD', (k) => ({ cmdSpeed: 3.4, desiredHeading: k < 90 ? 0 : -Math.PI / 2 })],
+      ['Stand_WShiftD', (k) => ({ cmdSpeed: k < 30 ? 0 : 3.4, desiredHeading: k < 30 ? 0 : -Math.PI / 2 })],
+    ]) {
+      const ctrl = createBipedTorqueController({ sex });
+      for (let k = 0; k < 300; k++) {
+        stepBipedTorqueController(ctrl, fn(k), 1 / 60);
+        assert.equal(ctrl.state.fallen, false, `${sex} ${name} must stay upright through sharp turn (fell at ${(k / 60).toFixed(2)} s)`);
+      }
+    }
+  }
+
+  // 2. Curved rolling foredeck/stern/quarterdeck balance (8/8 Male & Female)
+  for (const sex of ['male', 'female']) {
+    for (const [name, sP, sR, wP, wR] of [
+      ['flat_roll14', 0, 0, 0.04, 0.24],
+      ['foredeck_8deg', 0.14, -0.14, 0.06, 0.18],
+      ['stern_7.5deg', -0.13, 0.12, 0.06, 0.18],
+      ['pitch5_roll8', 0, 0, 0.09, 0.14],
+    ]) {
+      const ctrl = createBipedTorqueController({ sex });
+      const nL = Math.hypot(sR, 1, sP);
+      const surf = { y: 0, nx: -sR / nL, ny: 1 / nL, nz: -sP / nL, mu: 0.80 };
+      const sampleSurface = (wx, wz) => ({ y: sR * wx + sP * wz, nx: surf.nx, ny: surf.ny, nz: surf.nz, mu: 0.80 });
+      initDeckTorqueStance(ctrl, { x: 0, z: 0, yaw: 0, groundY: 0, surface: surf, gravity: [0, -WORLD_GRAVITY_MPS2, 0], seaSwell: 0.20 });
+      for (let k = 0; k < 480; k++) {
+        const t = k / 60;
+        const r = Math.sin(t * 1.1) * wR;
+        const p = Math.cos(t * 0.85) * wP;
+        const g = [
+          -WORLD_GRAVITY_MPS2 * Math.sin(r),
+          -WORLD_GRAVITY_MPS2 * Math.cos(r) * Math.cos(p),
+          WORLD_GRAVITY_MPS2 * Math.cos(r) * Math.sin(p),
+        ];
+        stepBipedTorqueController(ctrl, { cmdSpeed: 0, desiredHeading: 0, gravity: g, seaSwell: 0.20, sampleSurface }, 1 / 60);
+        assert.equal(ctrl.state.fallen, false, `${sex} ${name} deck stance must stay upright on curved rolling planks (fell at ${t.toFixed(2)} s)`);
+      }
+    }
+  }
+
+  // 3. Visible human knee bend, grounded ball-of-foot push-off & unified flesh+cloth arm clearance
+  for (const [sex, minLatReq] of [['male', 0.20], ['female', 0.18]]) {
+    const ctrl = createBipedTorqueController({ sex });
+    let minK = 9, maxK = 0, maxGToe = 0, minHandLatHip = 9, maxShRoll = 0;
+    for (let k = 0; k < 240; k++) {
+      stepBipedTorqueController(ctrl, { cmdSpeed: 1.6, desiredHeading: 0 }, 1 / 60);
+      if (k >= 90) {
+        const st = ctrl.state;
+        const h = Math.atan2(st.R_w[2], st.R_w[8]), ch = Math.cos(h), sh = Math.sin(h);
+        minK = Math.min(minK, st.q[BIPED_J.KNEE_L], st.q[BIPED_J.KNEE_R]);
+        maxK = Math.max(maxK, st.q[BIPED_J.KNEE_L], st.q[BIPED_J.KNEE_R]);
+        if (st.forefootContactL && !st.heelContactL) maxGToe = Math.max(maxGToe, st.q[BIPED_J.TOE_L_PITCH]);
+        if (st.forefootContactR && !st.heelContactR) maxGToe = Math.max(maxGToe, st.q[BIPED_J.TOE_R_PITCH]);
+        maxShRoll = Math.max(maxShRoll, st.q[BIPED_J.SHOULDER_L_ROLL], st.q[BIPED_J.SHOULDER_R_ROLL]);
+        const hLx = (st.handPosL[0] - st.pos[0]) * ch - (st.handPosL[2] - st.pos[2]) * sh;
+        const hRx = -((st.handPosR[0] - st.pos[0]) * ch - (st.handPosR[2] - st.pos[2]) * sh);
+        const hLz = (st.handPosL[0] - st.pos[0]) * sh + (st.handPosL[2] - st.pos[2]) * ch;
+        const hRz = (st.handPosR[0] - st.pos[0]) * sh + (st.handPosR[2] - st.pos[2]) * ch;
+        if (Math.abs(hLz) < 0.18 && (st.handPosL[1] - st.pos[1]) < 0.14) minHandLatHip = Math.min(minHandLatHip, hLx);
+        if (Math.abs(hRz) < 0.18 && (st.handPosR[1] - st.pos[1]) < 0.14) minHandLatHip = Math.min(minHandLatHip, hRx);
+      }
+    }
+    assert.equal(ctrl.state.fallen, false, `${sex} steady walk must stay upright`);
+    assert.ok((maxK - minK) * 180 / Math.PI >= 45, `${sex} walk knee excursion must be >= 45 deg, got ${((maxK - minK) * 180 / Math.PI).toFixed(1)} deg`);
+    assert.ok(minK * 180 / Math.PI < 18, `${sex} walk stance knee must extend cleanly < 18 deg, got ${(minK * 180 / Math.PI).toFixed(1)} deg`);
+    assert.ok(maxGToe * 180 / Math.PI >= 32, `${sex} grounded ball-of-foot push-off must flex >= 32 deg while forefoot is planted and heel lifted, got ${(maxGToe * 180 / Math.PI).toFixed(1)} deg`);
+    assert.ok(minHandLatHip >= minLatReq, `${sex} swinging hands beside hips must clear flesh+breeches (>= ${(minLatReq * 100).toFixed(0)} cm), got ${(minHandLatHip * 100).toFixed(1)} cm`);
+    assert.ok(maxShRoll * 180 / Math.PI < 22, `${sex} shoulders must stay relaxed (< 22 deg), got ${(maxShRoll * 180 / Math.PI).toFixed(1)} deg`);
+  }
 });

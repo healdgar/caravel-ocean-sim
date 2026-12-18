@@ -375,7 +375,8 @@ export function stepBipedRightingReflexQ(st, rState, groundY = 0, gravity = null
   } else {
     rState.rollDir = 0;
     const shRM = 0.5 * (Math.abs(st.q[BIPED_J.SHOULDER_L_ROLL]) + Math.abs(st.q[BIPED_J.SHOULDER_R_ROLL]));
-    if (curStage <= 2 && (Math.abs(sideX) > 0.14 || Math.abs(pelvSideX) > 0.15 || chestUp > -0.78 || angSpd > 0.45)) {
+    const flatSettled = curStage === 2 && (rState.stallTicks || 0) >= 14 && chestUp < -0.45 && Math.abs(sideX) < 0.45;
+    if (curStage <= 2 && !flatSettled && (Math.abs(sideX) > 0.14 || Math.abs(pelvSideX) > 0.15 || chestUp > -0.78 || angSpd > 0.45)) {
       // Stage 2: T-pose arm-clearing flat-prone alignment so chest settles flush & level before Push-Up Tuck!
       nextStage = 2; targetQ = Q_FLAT; rate = 0.55;
     } else if ((!floorStalled && curStage === 6 && ((pelvH > 0.16 && (headH > 0.05 || pelvUp > 0.35)) || headH > 0.24) && !((rState.stageTicks || 0) > 25 && pelvH < 0.23))

@@ -793,18 +793,31 @@ function stepDeckhandTorque(s,boat,dt,company){
     wantDeckY=Number.isFinite(deckSurf?.y)?deckSurf.y:wantDeckY;
   }
   if(!s.torqueCtrl){
-    const inertial0=computeShipInertialAcceleration(boat,[wantHx,wantDeckY+0.95,wantHz],null,dt);
+    s._torquePrevRates={
+      rollRate:boat.rollVelocity??0,pitchRate:boat.pitchVelocity??0,
+      heaveVel:boat.heaveVelocity??0,leewayVel:boat.leewayVelocity??0,
+      rollAccel:0,pitchAccel:0,heaveAccel:0,swayAccel:0,surgeAccel:0,
+    };
+    const inertial0=computeShipInertialAcceleration(boat,[wantHx,wantDeckY,wantHz],s._torquePrevRates,dt);
     s.torqueCtrl=s._savedTorqueCtrl??createBipedTorqueController({sex:s.sex==='female'?'female':'male',x:wantHx,z:wantHz,yaw:s.yaw??0});
-    initDeckTorqueStance(s.torqueCtrl,{x:wantHx,z:wantHz,yaw:s.yaw??0,groundY:wantDeckY,gravity:inertial0.gEffHull,seaSwell:0.20});
-    s._torquePrevRates={rollRate:inertial0.rollRate,pitchRate:inertial0.pitchRate,heaveVel:inertial0.heaveVel};
+    initDeckTorqueStance(s.torqueCtrl,{x:wantHx,z:wantHz,yaw:s.yaw??0,groundY:wantDeckY,surface:deckSurf,gravity:inertial0.gEffHull,seaSwell:0.20});
   }
   const tc=s.torqueCtrl;
   const tst=tc.state;
-  const inertial=computeShipInertialAcceleration(boat,[tst.pos[0],tst.pos[1],tst.pos[2]],s._torquePrevRates,dt);
-  s._torquePrevRates={rollRate:inertial.rollRate,pitchRate:inertial.pitchRate,heaveVel:inertial.heaveVel};
+  const curDeckSurf=samplers.sampleSurface(tst.pos[0],tst.pos[2]);
+  const curDeckY=Number.isFinite(curDeckSurf?.y)?curDeckSurf.y:wantDeckY;
+  // Mutate s._torquePrevRates in-place inside computeShipInertialAcceleration so the 0.14s wooden-hull inertia filter persists!
+  if(!s._torquePrevRates){
+    s._torquePrevRates={
+      rollRate:boat.rollVelocity??0,pitchRate:boat.pitchVelocity??0,
+      heaveVel:boat.heaveVelocity??0,leewayVel:boat.leewayVelocity??0,
+      rollAccel:0,pitchAccel:0,heaveAccel:0,swayAccel:0,surgeAccel:0,
+    };
+  }
+  const inertial=computeShipInertialAcceleration(boat,[tst.pos[0],curDeckY,tst.pos[2]],s._torquePrevRates,dt);
   const dx=wantHx-tst.pos[0], dz=wantHz-tst.pos[2], dist=Math.hypot(dx,dz);
   if(dist>3.8&&!tc.getUpActive){
-    initDeckTorqueStance(tc,{x:wantHx,z:wantHz,yaw:s.yaw??0,groundY:wantDeckY,gravity:inertial.gEffHull,seaSwell:0.20});
+    initDeckTorqueStance(tc,{x:wantHx,z:wantHz,yaw:s.yaw??0,groundY:wantDeckY,surface:deckSurf,gravity:inertial.gEffHull,seaSwell:0.20});
   }
   const stationYaw=s.yaw??0;
   // Hold braced sea-legs cleanly at station on rolling waves; only walk when genuinely patrolling or shifted far (>1.35 m)!

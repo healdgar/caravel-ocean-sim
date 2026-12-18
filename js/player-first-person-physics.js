@@ -231,7 +231,8 @@ export function stepPlayerDeckPhysics(st, boat, input = {}, rawDt = 1 / 60) {
     const vScale = vesselVerticalScale(boat);
     const curDeckY = modelDeck(boat, curZ, curX) * vScale;
     if (!st.torquePlaced || (!tc.getUpActive && Math.hypot(tc.state.pos[0] - rx, tc.state.pos[2] - rz) > 2.8)) {
-      initDeckTorqueStance(tc, { x: rx, z: rz, yaw: actorYaw, groundY: curDeckY, gravity: inertial.gEffHull, seaSwell: 0.20 });
+      const initSurf = samplers.sampleSurface(rx, rz);
+      initDeckTorqueStance(tc, { x: rx, z: rz, yaw: actorYaw, groundY: Number.isFinite(initSurf?.y) ? initSurf.y : curDeckY, surface: initSurf, gravity: inertial.gEffHull, seaSwell: 0.20 });
       st.torquePlaced = true;
     }
     const mag = Math.hypot(fwdRaw, strRaw);
