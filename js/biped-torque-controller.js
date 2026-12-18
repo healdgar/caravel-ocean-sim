@@ -32,6 +32,7 @@ import {
   BIPED_OBS_DIM,
   BIPED_ACT_DIM,
   BIPED_ACT_SCALE,
+  bipedActionScale,
   bipedPelvisHeading,
   bipedGaitFrequencyHz,
   bipedSpinalCpgQ,
@@ -443,6 +444,10 @@ export function stepBipedTorqueController(ctrl, input = {}, rawDt = 1 / 60) {
 
     const isRecovering = Boolean(st.fallen && !passive && ctrl.getUpActive);
     subEnv.recovering = isRecovering;
+    // Active abdominal / IAP core bracing (Cholewicki & McGill 1996): 1.0 Valsalva plank rigidity during floor push-up/downward-dog/stand-up (stages >= 3),
+    // gentle 0.20 during floor log-roll (stages 0..2), physiological 0.28..0.46 postural core tone during gait (ramping up in deck swells), 0 when passive!
+    const getUpStg = ctrl.rightingState?.stage ?? -1;
+    subEnv.coreBrace = passive ? 0 : (isRecovering ? (getUpStg >= 3 ? 1.0 : 0.20) : ctrlClamp(0.45 + Math.min(effSpd, 1.65) * 0.12 + ctrl.seaSwell * 1.4, 0.45, 0.85));
 
     if (!passive && !st.fallen) {
       packBipedObservations(st, {
@@ -459,7 +464,7 @@ export function stepBipedTorqueController(ctrl, input = {}, rawDt = 1 / 60) {
         const aC = ctrlClamp(ctrl.rawAct[k], -1.15, 1.15);
         ctrl.filtAct[k] = 0.65 * aC + 0.35 * ctrl.filtAct[k];
         const sp = BIPED_JOINT_SPECS[k];
-        const qT = ctrl.baseQ[k] + ctrl.filtAct[k] * BIPED_ACT_SCALE[k];
+        const qT = ctrl.baseQ[k] + ctrl.filtAct[k] * bipedActionScale(k, ctrl.filtAct[k], stepCmdSpeed, tickYawRate, ctrl.seaSwell);
         // Soft target overdrive (+/-0.30 rad) lets straight knees & elbows recruit full muscle torque against stiff unilateral ligament stops!
         ctrl.targetQ[k] = ctrlClamp(qT, sp.min - 0.30, sp.max + 0.30);
       }
@@ -601,11 +606,11 @@ export function stepBipedTorqueController(ctrl, input = {}, rawDt = 1 / 60) {
       const cD = Math.hypot(st.comWorld[0] - (fx + gSlopeX * pelvH * 0.72), st.comWorld[2] - (fz + gSlopeZ * pelvH * 0.72));
       const mg = st.model.totalMass * WORLD_GRAVITY_MPS2;
       const kneeM = 0.5 * (st.q[BIPED_J.KNEE_L] + st.q[BIPED_J.KNEE_R]);
-      if (pelvH > standY * 0.88 && pelvH < standY * 1.14 && headH > standY * 1.56 && pelvUp > 0.92 && thUp > 0.90 && kneeM < 0.34
+      if (pelvH > standY * 0.88 && pelvH < standY * 1.14 && headH > standY * 1.56 && pelvUp > 0.92 && thUp > 0.90 && kneeM < 0.40
         && cD < (0.075 + waveTilt * 0.35) && comSpd < (0.20 + waveTilt * 0.9) && vy < 0.20
         && st.footContactL && st.footContactR && st.footForceL > mg * 0.26 && st.footForceR > mg * 0.26) {
         ctrl.getUpStoodStreak++;
-        if (ctrl.getUpStoodStreak >= 10) {
+        if (ctrl.getUpStoodStreak >= 7) {
           st.fallen = false;
           st.fallTime = 0;
           ctrl.getUpActive = false;
@@ -705,7 +710,7 @@ export function packBipedTorquePosePayload(ctrl, actorOrigin, actorYaw, scale = 
   // 14 anatomical keypoints directly from 47-DOF Featherstone ABA rigid bodies
   bodyLocalPt(BIPED_BODY.PELVIS, 0, 0, 0, 0);                              // 0: pelvis
   bodyLocalPt(BIPED_BODY.LUMBAR, 0, m.lumbarLen * 0.95, 0, 3);             // 1: lumbar (L1-L5 top)
-  bodyLocalPt(BIPED_BODY.THORAX, 0, m.thoraxLen * 0.92, -0.012, 6);        // 2: thorax (T1-T12 top)
+  bodyLocalPt(BIPED_BODY.THORAX, 0, m.thoraxLen * 0.92, 0.0, 6);           // 2: thorax (T1-T12 top)
   bodyLocalPt(BIPED_BODY.HEAD, 0, m.neckLen + 0.05, 0.01, 9);              // 3: head crown
   bodyLocalPt(BIPED_BODY.UPPERARM_L, 0, 0, 0, 12);                         // 4: shoulder L (post-clavicle!)
   bodyLocalPt(BIPED_BODY.ELBOW_L, 0, 0, 0, 15);                            // 5: elbow L

@@ -1123,6 +1123,11 @@ export function applyBipedTorquePose(a, s, ctrl) {
     if (Math.hypot(...wantHead) > 0.03) crewPhysRotateBoneWorldDir(a, m.neck, crewPhysSub(headP, nape), wantHead);
     const hBasis = quatBasis(qHead);
     const headUp = crewPhysUnit(hBasis[1]);
+    const hw0 = a.world[m.head];
+    const headCurUp = crewPhysUnit([hw0[4], hw0[5], hw0[6]]);
+    if (Math.hypot(...headUp) > 1e-4 && Math.hypot(...headCurUp) > 1e-4) {
+      crewPhysRotateBoneWorldDir(a, m.head, headCurUp, headUp);
+    }
     const hw = a.world[m.head];
     const headCurLeftRaw = [hw[0], hw[1], hw[2]];
     const dW = crewPhysDot(hBasis[0], headUp), dC = crewPhysDot(headCurLeftRaw, headUp);

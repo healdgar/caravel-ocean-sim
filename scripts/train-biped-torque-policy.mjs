@@ -39,6 +39,7 @@ import {
   BIPED_H2,
   BIPED_ACT_DIM,
   BIPED_ACT_SCALE,
+  bipedActionScale,
   BIPED_OFF_MEAN,
   BIPED_OFF_INVSTD,
   BIPED_OFF_W1,
@@ -233,11 +234,24 @@ function computeBipedReward(st, cmd, act, prevAct) {
   const dPx = R0[1] - ugx, dPz = R0[7] - ugz;
   const pelvFwdLean = dPx * sh + dPz * ch;
   const pelvLatLean = dPx * ch - dPz * sh;
+  // Abdominal / IAP Core-Braced Neutral Spine Alignment (smooth & bounded so critic value stays calibrated!):
+  // Eliminates backward pelvis tilt, lumbar backward hyperextension (-12..-18 deg), and thoracic hunch (+20 deg)!
+  const qLumP = st.q[BIPED_J.LUMBAR_PITCH];
+  const qThP  = st.q[BIPED_J.THORAX_PITCH];
+  const wantSpine = 0.045 + Math.min(0.075, 0.018 * cmdSpeed);
+  const spineAlignPen = Math.min(3.0,
+    Math.max(0, -0.01 - qLumP) * 5.5
+    + Math.max(0, -0.01 - pelvFwdLean) * 4.5
+    + (qThP - qLumP) ** 2 * 4.5
+    + Math.max(0, qThP - (wantSpine + 0.12)) ** 2 * 5.0
+  );
+  const rSpineAlign = Math.exp(-12.0 * (qLumP - wantSpine) ** 2 - 12.0 * (qThP - wantSpine) ** 2) * 1.45;
   const rPosture = (
     Math.exp(-8.0 * (torsoFwdLean - targetLean) ** 2 - 12.0 * torsoLatLean ** 2) * 1.15
     + Math.exp(-18.0 * (pelvFwdLean - targetLean * 0.45) ** 2 - 14.0 * pelvLatLean ** 2) * 1.10
     + Math.exp(-9.0 * (1.0 - torsoUpGrav) ** 2) * 0.55
-  ) * moveGate;
+    + rSpineAlign
+  ) * moveGate - spineAlignPen;
 
   // 3. Natural pelvis clearance height (scaled to each physique's exact standPelvisY; wider moving band lets CoM bob 3-5 cm!)
   const standY = st.model.standPelvisY;
@@ -315,28 +329,29 @@ function computeBipedReward(st, cmd, act, prevAct) {
       let u = phi % TWO_PI;
       if (u < 0) u += TWO_PI;
       let sc = 0;
-      // (a) Heel-strike window (u near 0 or 2*pi): extended lead knee + heel contact!
+      // (a) Heel-strike window (u near 0 or 2*pi): crisp extended lead knee (~8-16 deg, ZERO 45 deg injured limp!) + heel contact!
       const dHS = Math.min(u, TWO_PI - u);
-      if (dHS < 0.24 * Math.PI) {
-        const w = 1 - dHS / (0.24 * Math.PI);
-        const kWant = 0.16 + 0.08 * runFrac;
-        sc += w * Math.exp(-7.0 * (qKnee - kWant) ** 2) * 0.85;
-        if (heelC) sc += w * 0.45;
+      if (dHS < 0.22 * Math.PI) {
+        const w = 1 - dHS / (0.22 * Math.PI);
+        const kWant = 0.14 + 0.08 * runFrac;
+        sc += w * Math.exp(-10.0 * (qKnee - kWant) ** 2) * 1.15;
+        if (qKnee > 0.34) sc -= w * (qKnee - 0.34) * 2.4;
+        if (heelC) sc += w * 0.50;
       }
       // (b) Mid-stance vault (u in [0.42pi, 0.72pi]): tall stance knee (~10-18 deg)
       if (u > 0.42 * Math.PI && u < 0.72 * Math.PI) {
-        const kWant = 0.16 + 0.10 * runFrac;
+        const kWant = 0.15 + 0.10 * runFrac;
         sc += Math.exp(-6.0 * (qKnee - kWant) ** 2) * 0.55;
       }
-      // (c) Terminal-stance HEEL-OFF + BALL-OF-FOOT FLEX (u in [0.76pi, 1.12pi]):
+      // (c) Terminal-stance HEEL-OFF + BALL-OF-FOOT FLEX (u in [0.72pi, 1.04pi]):
       //     Reward grounded forefoot push-off with heel lifted, ankle plantarflexed, and MTP ball flexed 35-52 deg!
-      if (u > 0.76 * Math.PI && u < 1.12 * Math.PI) {
-        const toeWant = 0.58 + 0.18 * runFrac;
-        const ankWant = -0.34 - 0.16 * runFrac;
+      if (u > 0.72 * Math.PI && u < 1.04 * Math.PI) {
+        const toeWant = 0.62 + 0.16 * runFrac;
+        const ankWant = -0.36 - 0.16 * runFrac;
         if (foreC) {
-          sc += Math.exp(-5.0 * (qToe - toeWant) ** 2) * 1.15;
-          sc += Math.exp(-5.0 * (qAnk - ankWant) ** 2) * 0.75;
-          if (!heelC) sc += 0.65; // True physical heel-off over planted ball & toes!
+          sc += Math.exp(-5.0 * (qToe - toeWant) ** 2) * 1.25;
+          sc += Math.exp(-5.0 * (qAnk - ankWant) ** 2) * 0.85;
+          if (!heelC) sc += 0.75; // True physical heel-off over planted ball & toes!
         }
       }
       // (d) Mid-swing knee fold (u in [1.18pi, 1.60pi]): crisp 60-78 deg knee bend!
@@ -392,7 +407,15 @@ function computeBipedReward(st, cmd, act, prevAct) {
   const penR = (Math.abs(hRzAll) < 0.18 && hRy < 0.14) ? Math.max(0, minHandLat - hRx) : 0;
   const handClipPen = (penL + penR) * 12.0;
   const clipPen = Math.min(4.0, (st.armTrunkClipPeakForce || 0) / 25.0) * 3.2 + handClipPen;
-  const rArms = (rOppose + rAngMom) * moveGate - wingPen - clipPen;
+  // Athletic sprint elbow pumping (~70-88 deg bent arms pumping opposite the thighs when sprinting!)
+  const runElbowFrac = moving ? Math.max(0, Math.min(1, (cmdSpeed - 2.2) / 1.5)) : 0;
+  const rSprintPump = runElbowFrac > 0.05
+    ? runElbowFrac * 0.65 * (
+      Math.exp(-4.0 * (st.q[BIPED_J.ELBOW_L] - 1.32) ** 2)
+      + Math.exp(-4.0 * (st.q[BIPED_J.ELBOW_R] - 1.32) ** 2)
+    ) * 0.5
+    : 0;
+  const rArms = (rOppose + rAngMom + rSprintPump) * moveGate - wingPen - clipPen;
 
   // 8. Biological metabolic economy (mechanical work + normalized torque^2 + smoothness)
   let tauSq = 0, power = 0, actDiffSq = 0, actMagSq = 0;
@@ -771,7 +794,7 @@ if (!isMainThread) {
           lp -= 0.5 * diff * diff * invVar[k];
           const aC = a < -1.15 ? -1.15 : (a > 1.15 ? 1.15 : a);
           filtAct[k] = 0.65 * aC + 0.35 * filtAct[k];
-          const qT = baseQ[k] + filtAct[k] * BIPED_ACT_SCALE[k];
+          const qT = baseQ[k] + filtAct[k] * bipedActionScale(k, filtAct[k], epCfg.cmdSpeed, epCfg.cmdYawRate, epCfg.seaSwell);
           targetQ[k] = qT < sp.min - 0.30 ? sp.min - 0.30 : (qT > sp.max + 0.30 ? sp.max + 0.30 : qT);
         }
         actBuf.set(actSample, t * BIPED_ACT_DIM);
@@ -781,7 +804,8 @@ if (!isMainThread) {
         applyBipedVestibularNeckQ(st, ugx, ugy, ugz, heading + gazeOffset, 0, targetQ);
 
         st.gaitPhase = (st.gaitPhase + bipedGaitFrequencyHz(epCfg.cmdSpeed) * 2 * Math.PI * BIPED_CONTROL_DT) % (Math.PI * 2);
-        stepBipedTorqueControl(st, targetQ, { gravity: grav, sampleSurface, externalForcePelvis: extPush }, BIPED_CONTROL_DT);
+        const epCoreBrace = Math.min(0.85, Math.max(0.45, 0.45 + Math.min(epCfg.cmdSpeed, 1.65) * 0.12 + epCfg.seaSwell * 1.4));
+        stepBipedTorqueControl(st, targetQ, { gravity: grav, sampleSurface, externalForcePelvis: extPush, coreBrace: epCoreBrace }, BIPED_CONTROL_DT);
 
         const postGroundY = sx * st.pos[0] + sz * st.pos[2];
         cmd.groundY = postGroundY;
@@ -1027,6 +1051,14 @@ if (isMainThread) {
         obsVar[i] = 1 / (inv * inv);
       }
       obsCount = 2000000;
+      if (process.argv.includes('--reset-spine')) {
+        for (const j of [BIPED_J.LUMBAR_PITCH, BIPED_J.THORAX_PITCH]) {
+          P[BIPED_OFF_B3 + j] = 0;
+          const row = BIPED_OFF_W3 + j * BIPED_H2;
+          for (let h = 0; h < BIPED_H2; h++) P[row + h] *= 0.12;
+        }
+        console.log('Desaturated LUMBAR_PITCH & THORAX_PITCH actor rows for clean ab-braced neutral spine!');
+      }
       for (let k = 0; k < BIPED_ACT_DIM; k++) P[OFF_LOGSTD + k] = Math.log(ACTIVE_MASK[k] ? (INIT_STD > 0 ? INIT_STD : 0.09) : 0.06);
       criticWarmupEnd = 30;
       console.log(`Resumed actor weights from ${outPath} (critic warmup = ${criticWarmupEnd} updates)`);
@@ -1093,6 +1125,7 @@ if (isMainThread) {
       let alive = 0, spdSum = 0, yawRateSum = 0, heelEarlyZ = 0, run4sZ = 0, endSpdSum = 0, endSpdN = 0;
       let oppXY = 0, oppXX = 0, oppYY = 0, maxShRoll = 0, minWalkY = 9;
       let minHandLat = 9, maxGroundedToe = 0, minKnee = 9, maxKnee = 0;
+      let lumSum = 0, thSum = 0, thRelZSum = 0, spN = 0, hsKnMin = 9, prevHeelL = false;
       const maxSteps = sc.stopAt != null ? 270 : 240; // Full 4.8s (or 2.6s post-stop for wStop!) from true standstill!
       for (let k = 0; k < maxSteps; k++) {
         const wantSpdNow = (sc.stopAt != null && k >= sc.stopAt) ? 0.0 : sc.spd;
@@ -1133,15 +1166,17 @@ if (isMainThread) {
         for (let j = 0; j < BIPED_ACT_DIM; j++) {
           evalFA[j] = 0.65 * evalM[j] + 0.35 * evalFA[j];
           const sp = BIPED_JOINT_SPECS[j];
-          const q = evalBaseQ[j] + evalFA[j] * BIPED_ACT_SCALE[j];
+          const q = evalBaseQ[j] + evalFA[j] * bipedActionScale(j, evalFA[j], wantSpdNow, cmdYawRate, scSeaSwell);
           evalTQ[j] = q < sp.min - 0.30 ? sp.min - 0.30 : (q > sp.max + 0.30 ? sp.max + 0.30 : q);
         }
         const evalGazeH = sc.cmdYawR != null ? (h + sc.cmdYawR * 0.30) : 0;
         applyBipedVestibularNeckQ(evalSt, ugxE, ugyE, ugzE, evalGazeH, 0, evalTQ);
         evalSt.gaitPhase = (evalSt.gaitPhase + bipedGaitFrequencyHz(effSpd) * 2 * Math.PI * BIPED_CONTROL_DT) % (Math.PI * 2);
+        const evalCoreBrace = Math.min(0.85, Math.max(0.45, 0.45 + Math.min(effSpd, 1.65) * 0.12 + scSeaSwell * 1.4));
         stepBipedTorqueControl(evalSt, evalTQ, {
           gravity: grav,
           sampleSurface: (wx, wz) => { surf.y = sc.slopeP * wz; return surf; },
+          coreBrace: evalCoreBrace,
         }, BIPED_CONTROL_DT);
         if (evalSt.fallen || (evalSt.pos[1] - sc.slopeP * evalSt.pos[2]) < 0.52 || evalSt.R_w[4] < 0.55) break;
         alive++;
@@ -1153,6 +1188,14 @@ if (isMainThread) {
           const vwz = evalSt.R_w[6] * evalSt.v0[3] + evalSt.R_w[7] * evalSt.v0[4] + evalSt.R_w[8] * evalSt.v0[5];
           spdSum += sc.cmdYawR != null ? (vwx * sh + vwz * ch) : vwz;
           yawRateSum += evalSt.v0[1];
+          lumSum += evalSt.q[BIPED_J.LUMBAR_PITCH];
+          thSum += evalSt.q[BIPED_J.THORAX_PITCH];
+          const dtxE = evalSt.p_w[BIPED_BODY.THORAX * 3 + 0] - evalSt.pos[0];
+          const dtzE = evalSt.p_w[BIPED_BODY.THORAX * 3 + 2] - evalSt.pos[2];
+          thRelZSum += dtxE * sh + dtzE * ch;
+          spN++;
+          if (evalSt.heelContactL && !prevHeelL) hsKnMin = Math.min(hsKnMin, evalSt.q[BIPED_J.KNEE_L]);
+          prevHeelL = evalSt.heelContactL;
           if (sc.stopAt != null && k >= sc.stopAt + 60) { endSpdSum += Math.hypot(vwx, vwz); endSpdN++; }
           if (sc.spd >= 1.2 && sc.stopAt == null) {
             const legD = ((evalSt.footPosL[0] - evalSt.footPosR[0]) * sh + (evalSt.footPosL[2] - evalSt.footPosR[2]) * ch);
@@ -1191,6 +1234,18 @@ if (isMainThread) {
       const stHeelBonus = (sc.name === 'standW' && alive >= maxSteps) ? 4.5 : 0;
       const shRollDeg = Math.round(maxShRoll * 180 / Math.PI);
       const kneeRange = Math.max(0, maxKnee - minKnee);
+      const meanLum = spN > 0 ? lumSum / spN : 0;
+      const meanTh  = spN > 0 ? thSum / spN : 0;
+      const meanThZ = spN > 0 ? thRelZSum / spN : 0;
+      const spineAlignBonus = (sc.name === 'stand' || sc.name === 'walk' || sc.name === 'run') && alive >= maxSteps
+        ? (Math.exp(-22.0 * (meanLum - 0.055) ** 2 - 22.0 * (meanTh - 0.055) ** 2) * 4.5
+          + (meanThZ >= 0.0 ? 2.2 : meanThZ * 32.0)
+          - Math.max(0, -0.01 - meanLum) * 18.0
+          - Math.max(0, meanTh - 0.18) * 14.0)
+        : 0;
+      const hsKneeBonus = (sc.name === 'walk' || sc.name === 'run') && hsKnMin < 8
+        ? (hsKnMin < 0.34 ? 2.2 : -(hsKnMin - 0.34) * 5.0)
+        : 0;
       const walkPostureBonus = (sc.name === 'walk' || sc.name === 'run')
         ? (Math.max(-0.5, -armCorr) * 1.5
           + (maxShRoll < 0.38 ? 1.2 : -2.0)
@@ -1199,16 +1254,19 @@ if (isMainThread) {
           + (minKnee < 0.30 && kneeRange > 0.65 ? 2.0 : (kneeRange * 1.5 - Math.max(0, minKnee - 0.30) * 4.0))
           + (minWalkY > 0.86 ? 1.2 : (minWalkY > 0.82 ? 0.4 : -1.2))
           + (sc.name === 'walk' && meanSpd > 1.30 ? 1.5 : 0)
-          + (sc.name === 'run' ? (run4sZ > 6.5 ? 3.5 : (run4sZ > 6.1 ? 2.0 : (run4sZ - 6.0) * 2.0)) : 0))
+          + (sc.name === 'run' ? (run4sZ > 6.5 ? 3.5 : (run4sZ > 6.1 ? 2.0 : (run4sZ - 6.0) * 2.0)) : 0)
+          + hsKneeBonus)
         : 0;
-      // Strongly reward full survival across ALL regimes + tall proud standing + crisp braking + natural tucked opposite arms!
-      score += (frac * frac) * (1.2 + 2.6 * Math.exp(-1.1 * err * err) + yawBonus + heelFwdBonus + walkPostureBonus) + standTallBonus + stopBonus + stHeelBonus;
+      // Strongly reward full survival across ALL regimes + tall proud ab-braced spine + crisp braking + tucked opposite arms!
+      score += (frac * frac) * (1.2 + 2.6 * Math.exp(-1.1 * err * err) + yawBonus + heelFwdBonus + walkPostureBonus) + standTallBonus + stopBonus + stHeelBonus + spineAlignBonus;
+      const tzCm = Math.round(meanThZ * 100);
+      const hkDeg = hsKnMin < 8 ? Math.round(hsKnMin * 180 / Math.PI) : -1;
       report[sc.name] = sc.cmdYawR != null
         ? `${(frac * 100).toFixed(0)}%@${meanSpd.toFixed(2)}/y${meanYawR.toFixed(2)}`
         : ((sc.name === 'walk' || sc.name === 'run')
-          ? `${(frac * 100).toFixed(0)}%@${meanSpd.toFixed(2)}/r${armCorr.toFixed(2)}/sr${shRollDeg}`
+          ? `${(frac * 100).toFixed(0)}%@${meanSpd.toFixed(2)}/tz${tzCm}/hk${hkDeg}/r${armCorr.toFixed(2)}`
           : (sc.name === 'stand'
-            ? `${(frac * 100).toFixed(0)}%@${meanSpd.toFixed(2)}/h${evalSt.pos[1].toFixed(2)}/k${kneeDegEnd}`
+            ? `${(frac * 100).toFixed(0)}%@${meanSpd.toFixed(2)}/h${evalSt.pos[1].toFixed(2)}/tz${tzCm}/t${Math.round(meanTh * 57.3)}`
             : (sc.name === 'wStop'
               ? `${(frac * 100).toFixed(0)}%@${endStopSpd.toFixed(2)}/h${evalSt.pos[1].toFixed(2)}`
               : (sc.name === 'heel'

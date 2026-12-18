@@ -183,18 +183,18 @@ const mkSpec = (
 };
 
 export const BIPED_JOINT_SPECS = Object.freeze([
-  // 0..2: Lumbar spine (L1-L5) — slow-twitch Type I postural core (+flex abs, -ext stronger erector spinae)
-  mkSpec('lumbar_pitch',  -0.42, 0.78, 250, 32,  175, 230, 122, 168, 0.014,  0.02,  8.5,  8.0,  0.15, 1.35,  0.25, 1.35, 1200, 'trunk'),
-  mkSpec('lumbar_roll',   -0.42, 0.42, 225, 28,  175, 175, 126, 126, 0.012,  0.00,  8.0,  8.0,  0.00, 1.20,  0.00, 1.20, 1200, 'trunk'),
-  mkSpec('lumbar_yaw',    -0.45, 0.45, 145, 19,  115, 115,  82,  82, 0.010,  0.00,  9.0,  9.0,  0.00, 1.25,  0.00, 1.25, 1000, 'trunk'),
-  // 3..5: Thoracic ribcage (T1-T12)
-  mkSpec('thorax_pitch',  -0.38, 0.62, 220, 28,  155, 195, 108, 142, 0.012,  0.02,  8.5,  8.0,  0.12, 1.30,  0.20, 1.30, 1200, 'trunk'),
-  mkSpec('thorax_roll',   -0.42, 0.42, 200, 25,  155, 155, 112, 112, 0.010,  0.00,  8.0,  8.0,  0.00, 1.20,  0.00, 1.20, 1200, 'trunk'),
-  mkSpec('thorax_yaw',    -0.58, 0.58, 135, 18,  105, 105,  74,  74, 0.009,  0.00,  9.5,  9.5,  0.00, 1.35,  0.00, 1.35, 1000, 'trunk'),
-  // 6..8: Cervical spine & skull (C1-C7; Vasavada 2001)
-  mkSpec('neck_pitch',    -0.60, 0.70,  34, 4.6,  30,  42,  19,  27, 0.0025, -0.02, 11.0, 11.0,  0.05, 1.25, -0.05, 1.25,  320, 'neck'),
-  mkSpec('neck_roll',     -0.48, 0.48,  30, 4.2,  28,  28,  18,  18, 0.0025,  0.00, 11.0, 11.0,  0.00, 1.15,  0.00, 1.15,  320, 'neck'),
-  mkSpec('neck_yaw',      -1.15, 1.15,  22, 3.2,  15,  15,   9,   9, 0.0020,  0.00, 12.0, 12.0,  0.00, 1.65,  0.00, 1.65,  320, 'neck'),
+  // 0..2: Lumbar spine (L1-L5) — slow-twitch postural core (+flex rectus abdominis/obliques + IAP, -ext erector spinae; anatomical ALL/facet limit -15 deg)
+  mkSpec('lumbar_pitch',  -0.26, 0.78, 340, 44,  215, 245, 152, 178, 0.014,  0.02,  8.5,  8.0,  0.14, 1.35,  0.22, 1.35, 1400, 'trunk'),
+  mkSpec('lumbar_roll',   -0.40, 0.40, 290, 36,  190, 190, 138, 138, 0.012,  0.00,  8.0,  8.0,  0.00, 1.20,  0.00, 1.20, 1300, 'trunk'),
+  mkSpec('lumbar_yaw',    -0.45, 0.45, 175, 22,  125, 125,  90,  90, 0.010,  0.00,  9.0,  9.0,  0.00, 1.25,  0.00, 1.25, 1100, 'trunk'),
+  // 3..5: Thoracic ribcage (T1-T12) — ribcage & spinous processes physically limit backward extension to -8 deg (-0.14 rad)!
+  mkSpec('thorax_pitch',  -0.14, 0.58, 310, 40,  185, 210, 130, 152, 0.012,  0.02,  8.5,  8.0,  0.12, 1.30,  0.18, 1.30, 1400, 'trunk'),
+  mkSpec('thorax_roll',   -0.38, 0.38, 260, 32,  170, 170, 124, 124, 0.010,  0.00,  8.0,  8.0,  0.00, 1.20,  0.00, 1.20, 1300, 'trunk'),
+  mkSpec('thorax_yaw',    -0.55, 0.55, 160, 20,  115, 115,  82,  82, 0.009,  0.00,  9.5,  9.5,  0.00, 1.35,  0.00, 1.35, 1100, 'trunk'),
+  // 6..8: Cervical spine & skull (C1-C7; Vasavada 2001 — deep neck flexors + sternocleidomastoid + splenius capitis)
+  mkSpec('neck_pitch',    -0.52, 0.62,  48, 6.2,  34,  46,  22,  30, 0.0025,  0.00, 11.0, 11.0,  0.04, 1.25, -0.04, 1.25,  380, 'neck'),
+  mkSpec('neck_roll',     -0.46, 0.46,  42, 5.5,  30,  30,  20,  20, 0.0025,  0.00, 11.0, 11.0,  0.00, 1.15,  0.00, 1.15,  380, 'neck'),
+  mkSpec('neck_yaw',      -1.15, 1.15,  30, 4.2,  18,  18,  12,  12, 0.0020,  0.00, 12.0, 12.0,  0.00, 1.65,  0.00, 1.65,  360, 'neck'),
   // 9..15: Left leg (Anderson 2007 directional qOpt & vMax; +hip flex, -hip glute ext; +knee ham flex, -knee quad ext; +ankle dorsi, -ankle plantar!)
   mkSpec('hip_l_pitch',   -0.36, 2.25, 210, 24,  155, 220, 128, 185, 0.014,  0.08, 16.0, 15.0, -0.20, 1.75,  1.05, 1.85, 1200, 'leg'),
   mkSpec('hip_l_roll',    -0.36, 0.88, 175, 20,  142, 152, 110, 118, 0.011,  0.02, 12.5, 12.5,  0.05, 1.35,  0.15, 1.35, 1200, 'leg'),
@@ -211,23 +211,23 @@ export const BIPED_JOINT_SPECS = Object.freeze([
   mkSpec('ankle_r_p',     -0.88, 0.68, 155, 16,   44, 158,  29, 110, 0.005,  0.095,12.0, 12.5, -0.22, 0.90,  0.30, 0.95,  800, 'ankle'),
   mkSpec('ankle_r_r',     -0.46, 0.46,  72, 8.5,  40,  36,  28,  25, 0.003,  0.00, 13.0, 13.0,  0.00, 1.05,  0.00, 1.05,  500, 'ankle'),
   mkSpec('toe_r_pitch',   -0.22, 0.96,  26, 2.8,  10,  24,   7,  17, 0.00022,0.00, 15.0, 15.0,  0.25, 1.15,  0.45, 1.15,  280, 'ankle'),
-  // 23..31: Left arm (Danneskiold-Samsøe 2009 athletic active baseline; true distal armatures!)
-  mkSpec('clav_l_elev',   -0.18, 0.42,  46, 5.2,  54,  50,  36,  34, 0.0025,  0.00, 12.0, 12.0,  0.10, 1.00,  0.10, 1.00,  400, 'arm'),
-  mkSpec('clav_l_protr',  -0.28, 0.34,  42, 4.8,  50,  48,  34,  32, 0.0025,  0.02, 12.0, 12.0,  0.05, 1.00,  0.05, 1.00,  400, 'arm'),
-  mkSpec('sh_l_pitch',    -1.30, 2.85,  66, 7.0,  76,  94,  48,  58, 0.0040,  0.04, 18.0, 18.0,  0.50, 2.00,  0.90, 2.00, 1200, 'arm'),
-  mkSpec('sh_l_roll',     -0.22, 2.25,  56, 6.0,  66,  92,  42,  54, 0.0040,  0.18, 17.0, 17.0,  0.45, 1.75,  0.80, 1.75, 1200, 'arm'),
-  mkSpec('sh_l_yaw',      -1.35, 1.35,  36, 4.0,  36,  58,  22,  34, 0.0020, -0.06, 19.0, 19.0,  0.00, 1.70,  0.00, 1.70,  900, 'arm'),
-  mkSpec('elbow_l',        0.00, 2.45,  62, 6.5,  70,  56,  42,  34, 0.0025,  0.22, 20.0, 20.0,  1.45, 1.50,  1.25, 1.60, 2000, 'arm'),
+  // 23..31: Left arm (athletic sailor/adult isometric baseline — supports true rigid-abs push-up & sail hauling!)
+  mkSpec('clav_l_elev',   -0.18, 0.42,  52, 5.8,  58,  54,  40,  38, 0.0025,  0.00, 12.0, 12.0,  0.10, 1.00,  0.10, 1.00,  400, 'arm'),
+  mkSpec('clav_l_protr',  -0.28, 0.34,  48, 5.4,  54,  52,  38,  36, 0.0025,  0.02, 12.0, 12.0,  0.05, 1.00,  0.05, 1.00,  400, 'arm'),
+  mkSpec('sh_l_pitch',    -1.30, 2.85,  96, 10.5, 92, 112,  64,  78, 0.0040,  0.04, 18.0, 18.0,  0.50, 2.00,  0.90, 2.00, 1200, 'arm'),
+  mkSpec('sh_l_roll',     -0.22, 2.25,  88,  9.5, 82, 115,  58,  78, 0.0040,  0.18, 17.0, 17.0,  0.45, 1.75,  0.80, 1.75, 1200, 'arm'),
+  mkSpec('sh_l_yaw',      -1.35, 1.35,  46,  5.0, 44,  66,  30,  44, 0.0020, -0.06, 19.0, 19.0,  0.00, 1.70,  0.00, 1.70,  900, 'arm'),
+  mkSpec('elbow_l',        0.00, 2.45,  92,  9.5, 78,  76,  54,  52, 0.0025,  0.22, 20.0, 20.0,  1.45, 1.50,  1.25, 1.60, 2000, 'arm'),
   mkSpec('forearm_l_tw',  -1.45, 1.45,  11, 1.4,  11,  11,   7,   7, 0.00040,-0.16, 22.0, 22.0,  0.00, 1.85,  0.00, 1.85,  300, 'distal'),
   mkSpec('wrist_l_pitch', -1.15, 1.15,  14, 1.6,  22,  13,  13,   8, 0.00028, 0.04, 24.0, 24.0,  0.10, 1.45, -0.10, 1.45,  320, 'distal'),
   mkSpec('wrist_l_roll',  -0.55, 0.42,  11, 1.3,  13,  13,   8,   8, 0.00028, 0.00, 24.0, 24.0,  0.00, 1.15,  0.00, 1.15,  300, 'distal'),
   // 32..40: Right arm (exact bilateral mirror)
-  mkSpec('clav_r_elev',   -0.18, 0.42,  46, 5.2,  54,  50,  36,  34, 0.0025,  0.00, 12.0, 12.0,  0.10, 1.00,  0.10, 1.00,  400, 'arm'),
-  mkSpec('clav_r_protr',  -0.28, 0.34,  42, 4.8,  50,  48,  34,  32, 0.0025,  0.02, 12.0, 12.0,  0.05, 1.00,  0.05, 1.00,  400, 'arm'),
-  mkSpec('sh_r_pitch',    -1.30, 2.85,  66, 7.0,  76,  94,  48,  58, 0.0040,  0.04, 18.0, 18.0,  0.50, 2.00,  0.90, 2.00, 1200, 'arm'),
-  mkSpec('sh_r_roll',     -0.22, 2.25,  56, 6.0,  66,  92,  42,  54, 0.0040,  0.18, 17.0, 17.0,  0.45, 1.75,  0.80, 1.75, 1200, 'arm'),
-  mkSpec('sh_r_yaw',      -1.35, 1.35,  36, 4.0,  36,  58,  22,  34, 0.0020, -0.06, 19.0, 19.0,  0.00, 1.70,  0.00, 1.70,  900, 'arm'),
-  mkSpec('elbow_r',        0.00, 2.45,  62, 6.5,  70,  56,  42,  34, 0.0025,  0.22, 20.0, 20.0,  1.45, 1.50,  1.25, 1.60, 2000, 'arm'),
+  mkSpec('clav_r_elev',   -0.18, 0.42,  52, 5.8,  58,  54,  40,  38, 0.0025,  0.00, 12.0, 12.0,  0.10, 1.00,  0.10, 1.00,  400, 'arm'),
+  mkSpec('clav_r_protr',  -0.28, 0.34,  48, 5.4,  54,  52,  38,  36, 0.0025,  0.02, 12.0, 12.0,  0.05, 1.00,  0.05, 1.00,  400, 'arm'),
+  mkSpec('sh_r_pitch',    -1.30, 2.85,  96, 10.5, 92, 112,  64,  78, 0.0040,  0.04, 18.0, 18.0,  0.50, 2.00,  0.90, 2.00, 1200, 'arm'),
+  mkSpec('sh_r_roll',     -0.22, 2.25,  88,  9.5, 82, 115,  58,  78, 0.0040,  0.18, 17.0, 17.0,  0.45, 1.75,  0.80, 1.75, 1200, 'arm'),
+  mkSpec('sh_r_yaw',      -1.35, 1.35,  46,  5.0, 44,  66,  30,  44, 0.0020, -0.06, 19.0, 19.0,  0.00, 1.70,  0.00, 1.70,  900, 'arm'),
+  mkSpec('elbow_r',        0.00, 2.45,  92,  9.5, 78,  76,  54,  52, 0.0025,  0.22, 20.0, 20.0,  1.45, 1.50,  1.25, 1.60, 2000, 'arm'),
   mkSpec('forearm_r_tw',  -1.45, 1.45,  11, 1.4,  11,  11,   7,   7, 0.00040,-0.16, 22.0, 22.0,  0.00, 1.85,  0.00, 1.85,  300, 'distal'),
   mkSpec('wrist_r_pitch', -1.15, 1.15,  14, 1.6,  22,  13,  13,   8, 0.00028, 0.04, 24.0, 24.0,  0.10, 1.45, -0.10, 1.45,  320, 'distal'),
   mkSpec('wrist_r_roll',  -0.55, 0.42,  11, 1.3,  13,  13,   8,   8, 0.00028, 0.00, 24.0, 24.0,  0.00, 1.15,  0.00, 1.15,  300, 'distal'),
@@ -1855,15 +1855,55 @@ export function stepBipedTorqueSubstep(st, targetQ, env = null) {
   passRhs.fill(0);
   passImp.fill(0);
 
-  // Conservative potential-derived passive biarticular & uniarticular tissue coupling per leg (Silder 2007 / Riener & Edrich 1999)
-  // Derived from one potential U(q) so energy transfer between hip, knee & ankle is strictly conservative!
+  // Conservative potential-derived passive biarticular & uniarticular tissue coupling (Silder 2007 / Riener & Edrich 1999 /
+  // Cholewicki & McGill 1996 / Hicks 1954 Windlass): derived from scalar potentials U(q) so energy transfer is strictly conservative!
   const passScale = ligScale;
-  for (const [jH, jK, jA] of [
-    [BIPED_J.HIP_L_PITCH, BIPED_J.KNEE_L, BIPED_J.ANKLE_L_PITCH],
-    [BIPED_J.HIP_R_PITCH, BIPED_J.KNEE_R, BIPED_J.ANKLE_R_PITCH],
+
+  // A. Spinal Intervertebral Discs (Annulus Fibrosus) + Anterior Longitudinal Ligament (ALL) + Thoracolumbar Fascia:
+  //    Centers lumbar & thoracic spine elastically toward neutral upright alignment and sharply resists backward swayback hyperextension!
+  const qLumP = st.q[BIPED_J.LUMBAR_PITCH], qdLumP = st.qd[BIPED_J.LUMBAR_PITCH];
+  const qThP  = st.q[BIPED_J.THORAX_PITCH], qdThP  = st.qd[BIPED_J.THORAX_PITCH];
+  for (const [jSp, q0Sp, kDisc, qAllLo, qFlexHi] of [
+    [BIPED_J.LUMBAR_PITCH, 0.04, 12.0, -0.08, 0.46],
+    [BIPED_J.THORAX_PITCH, 0.04, 10.0, -0.02, 0.36],
+    // Cervical discs + anterior cervical ligament + posterior nuchal ligament (prevents chin-sky whiplash & bobblehead!)
+    [BIPED_J.NECK_PITCH,   0.00,  5.5, -0.26, 0.36],
   ]) {
-    const qH = st.q[jH], qK = st.q[jK], qA = st.q[jA];
-    const qdH = st.qd[jH], qdK = st.qd[jK], qdA = st.qd[jA];
+    const qS = st.q[jSp], qdS = st.qd[jSp];
+    const kD = passScale * kDisc;
+    passRhs[jSp] += -kD * (qS - q0Sp) - dt * kD * qdS;
+    passImp[jSp] += dt * dt * kD;
+    // Anterior Longitudinal Ligament (ALL) + posterior facet stop against backward hyperextension
+    const isNeck = jSp === BIPED_J.NECK_PITCH;
+    const allGain = isNeck ? 0.45 : 1.40;
+    const tlGain  = isNeck ? 0.45 : 1.00;
+    const sAll = -8.5 * (qS - qAllLo);
+    const eAll = passScale * allGain * softExpVal(sAll);
+    const kAll = passScale * allGain * 8.5 * softExpDeriv(sAll);
+    passRhs[jSp] += eAll - dt * kAll * qdS;
+    passImp[jSp] += dt * dt * kAll;
+    // Supraspinous / nuchal ligament & thoracolumbar fascia against deep slump flexion
+    const sTl = 6.0 * (qS - qFlexHi);
+    const eTl = passScale * tlGain * softExpVal(sTl);
+    const kTl = passScale * tlGain * 6.0 * softExpDeriv(sTl);
+    passRhs[jSp] -= eTl + dt * kTl * qdS;
+    passImp[jSp] += dt * dt * kTl;
+  }
+  for (const [jSp, kDisc] of [
+    [BIPED_J.LUMBAR_ROLL, 6.0], [BIPED_J.THORAX_ROLL, 5.0], [BIPED_J.NECK_ROLL, 4.0],
+    [BIPED_J.LUMBAR_YAW,  4.5], [BIPED_J.THORAX_YAW,  4.0], [BIPED_J.NECK_YAW,  2.5],
+  ]) {
+    const kD = passScale * kDisc;
+    passRhs[jSp] += -kD * st.q[jSp] - dt * kD * st.qd[jSp];
+    passImp[jSp] += dt * dt * kD;
+  }
+
+  for (const [jH, jHR, jK, jA, jT] of [
+    [BIPED_J.HIP_L_PITCH, BIPED_J.HIP_L_ROLL, BIPED_J.KNEE_L, BIPED_J.ANKLE_L_PITCH, BIPED_J.TOE_L_PITCH],
+    [BIPED_J.HIP_R_PITCH, BIPED_J.HIP_R_ROLL, BIPED_J.KNEE_R, BIPED_J.ANKLE_R_PITCH, BIPED_J.TOE_R_PITCH],
+  ]) {
+    const qH = st.q[jH], qHR = st.q[jHR], qK = st.q[jK], qA = st.q[jA], qT = st.q[jT];
+    const qdH = st.qd[jH], qdHR = st.qd[jHR], qdK = st.qd[jK], qdA = st.qd[jA], qdT = st.qd[jT];
     // 1. Hamstrings: resists hip flexion combined with straight knee
     const sHam = 5.1 * (qH - 0.538) - 3.9 * qK;
     const eHam = passScale * 0.65 * softExpVal(sHam);
@@ -1894,15 +1934,48 @@ export function stepBipedTorqueSubstep(st, targetQ, env = null) {
     passImp[jA] += dt * dt * kGas * 4.5;
     passImp[jK] += dt * dt * kGas * (2.2 * 2.2 / 4.5);
 
-    // 4. Uniarticular hip flexors (resists hip hyperextension) & knee extensors (deep flexion stretch)
+    // 4. Plantar Fascia Windlass Mechanism (Hicks 1954) + Achilles Tendon Elastic Recoil (true slack lengths ~14-20 deg):
+    //    Ball-of-foot dorsiflexion (qT > 0.24) winds the plantar aponeurosis tight & transfers springy plantarflexion recoil to ankle!
+    const sWind = 3.5 * (qT - 0.24) + 2.2 * (qA - 0.24);
+    const eWind = passScale * 0.28 * softExpVal(sWind);
+    const kWind = passScale * 0.28 * softExpDeriv(sWind);
+    const vWind = 3.5 * qdT + 2.2 * qdA;
+    passRhs[jT] -= (eWind + dt * kWind * vWind) * 1.0;
+    passRhs[jA] -= (eWind + dt * kWind * vWind) * (2.2 / 3.5);
+    passImp[jT] += dt * dt * kWind * 3.5;
+    passImp[jA] += dt * dt * kWind * (2.2 * 2.2 / 3.5);
+
+    const sAch = 4.2 * (qA - 0.34);
+    const eAch = passScale * 0.45 * softExpVal(sAch), kAch = passScale * 0.45 * 4.2 * softExpDeriv(sAch);
+    passRhs[jA] -= eAch + dt * kAch * qdA; passImp[jA] += dt * dt * kAch;
+
+    // 5. Psoas Major (Lumbo-Pelvic-Hip Biarticular Coupling): checks combined trailing-hip extension + lumbar swayback!
+    const sPsoas = -3.8 * (qLumP + 0.04) - 2.4 * (qH + 0.10);
+    const ePsoas = passScale * 0.50 * softExpVal(sPsoas);
+    const kPsoas = passScale * 0.50 * softExpDeriv(sPsoas);
+    const vPsoas = -3.8 * qdLumP - 2.4 * qdH;
+    passRhs[BIPED_J.LUMBAR_PITCH] += (ePsoas + dt * kPsoas * vPsoas) * 1.0;
+    passRhs[jH] += (ePsoas + dt * kPsoas * vPsoas) * (2.4 / 3.8);
+    passImp[BIPED_J.LUMBAR_PITCH] += dt * dt * kPsoas * 3.8;
+    passImp[jH] += dt * dt * kPsoas * (2.4 * 2.4 / 3.8);
+
+    // 6. Iliofemoral ("Y") Ligament & IT-Band Lateral Hip Fascia (stops hip hyperextension & Trendelenburg pelvic drop!)
     const sHF = -5.1 * (qH + 0.24);
-    const eHF = passScale * 0.60 * softExpVal(sHF), kHF = passScale * 0.60 * 5.1 * softExpDeriv(sHF);
+    const eHF = passScale * 0.65 * softExpVal(sHF), kHF = passScale * 0.65 * 5.1 * softExpDeriv(sHF);
     passRhs[jH] += eHF - dt * kHF * qdH; passImp[jH] += dt * dt * kHF;
+
+    const sITB = -6.0 * (qHR + 0.18);
+    const eITB = passScale * 0.55 * softExpVal(sITB), kITB = passScale * 0.55 * 6.0 * softExpDeriv(sITB);
+    passRhs[jHR] += eITB - dt * kITB * qdHR; passImp[jHR] += dt * dt * kITB;
 
     const sKE = 3.5 * (qK - 1.92);
     const eKE = passScale * 0.45 * softExpVal(sKE), kKE = passScale * 0.45 * 3.5 * softExpDeriv(sKE);
     passRhs[jK] -= eKE + dt * kKE * qdK; passImp[jK] += dt * dt * kKE;
   }
+
+  // Abdominal Wall + Intra-Abdominal Pressure (IAP) Core Co-Contraction (Cholewicki & McGill 1996):
+  // Strictly 0 when passive === true or uncommanded (open-loop); scales spinal rigidity & core tone only when actively commanded!
+  const coreBrace = passive ? 0 : Math.max(0, Math.min(1, env?.coreBrace ?? 0));
 
   for (let j = 0; j < BIPED_NUM_JOINTS; j++) {
     const sp = specs[j];
@@ -1930,8 +2003,13 @@ export function stepBipedTorqueSubstep(st, targetQ, env = null) {
       // Scale PD servo gains proportionally to joint strength; allow ±0.60 rad soft target overdrive past ROM
       // so straight knees/elbows recruit 100% physiological extension torque while progressive ROM stops hold < 3 deg!
       const gainScale = (female ? (sp.maxTauPosF + sp.maxTauNegF) / Math.max(1, sp.maxTauPos + sp.maxTauNeg) : 1.0) * musScale;
-      const kpJ = sp.kp * gainScale;
-      const kdJ = sp.kd * gainScale;
+      const isCorePitch = j === BIPED_J.LUMBAR_PITCH || j === BIPED_J.THORAX_PITCH;
+      const isCoreLat   = j <= BIPED_J.THORAX_YAW && !isCorePitch;
+      const isNeck = j >= BIPED_J.NECK_PITCH && j <= BIPED_J.NECK_YAW;
+      const coreKpAdd = isCorePitch ? (1.35 * coreBrace) : (isCoreLat ? ((env?.recovering ? 1.15 : 0.35) * coreBrace) : (isNeck ? 0.55 * coreBrace : 0));
+      const coreKdAdd = isCorePitch ? (1.15 * coreBrace) : (isCoreLat ? ((env?.recovering ? 0.95 : 0.30) * coreBrace) : (isNeck ? 0.55 * coreBrace : 0));
+      const kpJ = sp.kp * gainScale * (1.0 + coreKpAdd);
+      const kdJ = sp.kd * gainScale * (1.0 + coreKdAdd);
       const rawT = targetQ[j];
       const qDes = rawT !== rawT ? sp.def : Math.max(sp.min - 0.60, Math.min(sp.max + 0.60, rawT));
       const tRhs = kpJ * (qDes - qj - dt * qdj) - kdJ * qdj;
@@ -1945,8 +2023,8 @@ export function stepBipedTorqueSubstep(st, targetQ, env = null) {
       actPos[j] += (ePos - actPos[j]) * (ePos > actPos[j] ? aRise : aDecay);
       actNeg[j] += (eNeg - actNeg[j]) * (eNeg > actNeg[j] ? aRise : aDecay);
 
-      // Low realistic tonic floor (0.04-0.05) — ZERO 32% instant torque reserve!
-      const srs = sp.srsFloor;
+      // Low realistic tonic floor (0.04-0.05) + active abdominal/erector IAP core co-contraction tone on spine (0..5)!
+      const srs = (isCorePitch || (isCoreLat && env?.recovering)) ? (sp.srsFloor + 0.50 * coreBrace) : (isCoreLat ? (sp.srsFloor + 0.18 * coreBrace) : sp.srsFloor);
       const hi = Math.min(capPos, (actPos[j] + srs) * capPos);
       const lo = -Math.min(capNeg, (actNeg[j] + srs) * capNeg);
 

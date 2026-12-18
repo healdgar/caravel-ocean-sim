@@ -246,7 +246,7 @@ test('Trained 91-DOF zero-clip policy sustains standing, walk, run, turning, wav
 
   // 3. Standstill-initiated athletic running (v=0 -> 3.6 m/s over 4.0 s!)
   const runCtrl = createBipedTorqueController({ sex: 'male', x: 0, z: 0, yaw: 0 });
-  let rOppXY = 0, rOppXX = 0, rOppYY = 0;
+  let rOppXY = 0, rOppXX = 0, rOppYY = 0, rElbSum = 0, rLumSum = 0, rN = 0;
   for (let k = 0; k < 240; k++) {
     stepBipedTorqueController(runCtrl, { cmdSpeed: 3.6, desiredHeading: 0 }, 1 / 60);
     if (k >= 90) {
@@ -255,12 +255,19 @@ test('Trained 91-DOF zero-clip policy sustains standing, walk, run, turning, wav
       const legD = (rs.footPosL[0] - rs.footPosR[0]) * rsh + (rs.footPosL[2] - rs.footPosR[2]) * rch;
       const armD = (rs.handPosL[0] - rs.handPosR[0]) * rsh + (rs.handPosL[2] - rs.handPosR[2]) * rch;
       rOppXY += legD * armD; rOppXX += legD * legD; rOppYY += armD * armD;
+      rElbSum += 0.5 * (rs.q[BIPED_J.ELBOW_L] + rs.q[BIPED_J.ELBOW_R]);
+      rLumSum += rs.q[BIPED_J.LUMBAR_PITCH];
+      rN++;
     }
   }
   const runArmCorr = rOppXY / Math.sqrt(Math.max(1e-6, rOppXX * rOppYY));
+  const runElbDeg = (rElbSum / rN) * 180 / Math.PI;
+  const runLumDeg = (rLumSum / rN) * 180 / Math.PI;
   assert.equal(runCtrl.state.fallen, false, 'Trained policy must sustain athletic running from standstill');
   assert.ok(runCtrl.state.pos[2] > 6.0, `Run must cover > 6.0 m forward in 4 s, got ${runCtrl.state.pos[2].toFixed(2)} m`);
   assert.ok(runArmCorr < -0.60, `Running arms must pump in natural opposition to legs (expected r < -0.60, got ${runArmCorr.toFixed(3)})`);
+  assert.ok(runElbDeg >= 55, `Sprinting elbows must bend athletically >= 55 deg for arm pumping, got ${runElbDeg.toFixed(1)} deg`);
+  assert.ok(runLumDeg > -3.0, `Sprinting lumbar spine must stay ab-braced forward (> -3 deg, zero swayback), got ${runLumDeg.toFixed(1)} deg`);
 
   // 4. Rolling ship-deck wave balancing (±7 deg swell!)
   const waveCtrl = createBipedTorqueController({ sex: 'male', x: 0, z: 0, yaw: 0 });
@@ -357,16 +364,26 @@ test('Zero-teleport physical Judo/Yoga self-righting recovers from all 8 canonic
     assert.ok(st.pos[1] < 0.30, `${label}: body must settle flat on floor before get-up, got y=${st.pos[1].toFixed(2)}`);
 
     let holdTicks = 0, stood = false, maxDeltaPos = 0;
+    let minLumGetUp = 9, minThGetUp = 9, peakDogY = 0;
     for (let tick = 0; tick < 525; tick++) {
       const px0 = st.pos[0], py0 = st.pos[1], pz0 = st.pos[2];
       stepBipedTorqueController(ctrl, { passive: false, cmdSpeed: 0, sampleSurface: flatSurf }, BIPED_CONTROL_DT);
       const dPos = Math.hypot(st.pos[0] - px0, st.pos[1] - py0, st.pos[2] - pz0);
       if (dPos > maxDeltaPos) maxDeltaPos = dPos;
+      const stg = ctrl.rightingState?.stage ?? -1;
+      if (st.fallen && stg >= 3 && stg <= 6) {
+        minLumGetUp = Math.min(minLumGetUp, st.q[BIPED_J.LUMBAR_PITCH]);
+        minThGetUp = Math.min(minThGetUp, st.q[BIPED_J.THORAX_PITCH]);
+      }
+      if (st.fallen && (stg === 4 || stg === 5)) peakDogY = Math.max(peakDogY, st.pos[1]);
       if (!st.fallen) { stood = true; holdTicks++; }
       else if (stood) { holdTicks = 0; }
     }
     assert.ok(maxDeltaPos < 0.14, `${label}: zero-teleport check failed (max 20ms root step ${maxDeltaPos.toFixed(3)} m)`);
     assert.equal(st.fallen, false, `${label}: must physically self-right to fallen=false`);
+    assert.ok(minLumGetUp * 180 / Math.PI >= -4.0 && minThGetUp * 180 / Math.PI >= -4.0,
+      `${label}: rigid-abs push-up/Downward Dog must prevent Cobra sag (minLum=${(minLumGetUp * 180 / Math.PI).toFixed(1)} deg, minTh=${(minThGetUp * 180 / Math.PI).toFixed(1)} deg)`);
+    assert.ok(peakDogY >= 0.45, `${label}: Downward Dog pike must elevate hips >= 0.45 m, got ${peakDogY.toFixed(2)} m`);
     assert.ok(st.pos[1] > 0.82, `${label}: pelvis height must recover > 0.82 m, got ${st.pos[1].toFixed(2)}`);
     assert.ok(st.headHeight > 1.50, `${label}: head height must recover > 1.50 m, got ${st.headHeight.toFixed(2)}`);
     assert.ok(st.R_w[4] > 0.90, `${label}: pelvis must be upright (upY > 0.90), got ${st.R_w[4].toFixed(2)}`);
@@ -733,15 +750,19 @@ test('Ashore sharp turns (10/10), curved rolling ship decks (8/8), knee/ball-of-
     }
   }
 
-  // 3. Visible human knee bend, grounded ball-of-foot push-off & unified flesh+cloth arm clearance
+  // 3. Visible human knee bend, grounded ball-of-foot push-off, ab-braced upright spine & unified flesh+cloth arm clearance
   for (const [sex, minLatReq] of [['male', 0.20], ['female', 0.18]]) {
     const ctrl = createBipedTorqueController({ sex });
-    let minK = 9, maxK = 0, maxGToe = 0, minHandLatHip = 9, maxShRoll = 0;
+    let minK = 9, maxK = 0, maxGToe = 0, minHandLatHip = 9, maxShRoll = 0, lumSum = 0, thSum = 0, nkSum = 0, spN = 0;
     for (let k = 0; k < 240; k++) {
       stepBipedTorqueController(ctrl, { cmdSpeed: 1.6, desiredHeading: 0 }, 1 / 60);
       if (k >= 90) {
         const st = ctrl.state;
         const h = Math.atan2(st.R_w[2], st.R_w[8]), ch = Math.cos(h), sh = Math.sin(h);
+        lumSum += st.q[BIPED_J.LUMBAR_PITCH];
+        thSum += st.q[BIPED_J.THORAX_PITCH];
+        nkSum += st.q[BIPED_J.NECK_PITCH];
+        spN++;
         minK = Math.min(minK, st.q[BIPED_J.KNEE_L], st.q[BIPED_J.KNEE_R]);
         maxK = Math.max(maxK, st.q[BIPED_J.KNEE_L], st.q[BIPED_J.KNEE_R]);
         if (st.forefootContactL && !st.heelContactL) maxGToe = Math.max(maxGToe, st.q[BIPED_J.TOE_L_PITCH]);
@@ -755,7 +776,12 @@ test('Ashore sharp turns (10/10), curved rolling ship decks (8/8), knee/ball-of-
         if (Math.abs(hRz) < 0.18 && (st.handPosR[1] - st.pos[1]) < 0.14) minHandLatHip = Math.min(minHandLatHip, hRx);
       }
     }
+    const meanLumDeg = (lumSum / spN) * 180 / Math.PI;
+    const meanThDeg = (thSum / spN) * 180 / Math.PI;
+    const meanNkDeg = (nkSum / spN) * 180 / Math.PI;
     assert.equal(ctrl.state.fallen, false, `${sex} steady walk must stay upright`);
+    assert.ok(meanLumDeg >= -6.0 && meanThDeg <= 16.0, `${sex} ab-braced walking spine must avoid -17/+21 deg S-buckle (got lum=${meanLumDeg.toFixed(1)} deg, th=${meanThDeg.toFixed(1)} deg)`);
+    assert.ok(Math.abs(meanNkDeg) < 10.0, `${sex} walking neck must stay level (< 10 deg), got ${meanNkDeg.toFixed(1)} deg`);
     assert.ok((maxK - minK) * 180 / Math.PI >= 45, `${sex} walk knee excursion must be >= 45 deg, got ${((maxK - minK) * 180 / Math.PI).toFixed(1)} deg`);
     assert.ok(minK * 180 / Math.PI < 18, `${sex} walk stance knee must extend cleanly < 18 deg, got ${(minK * 180 / Math.PI).toFixed(1)} deg`);
     assert.ok(maxGToe * 180 / Math.PI >= 32, `${sex} grounded ball-of-foot push-off must flex >= 32 deg while forefoot is planted and heel lifted, got ${(maxGToe * 180 / Math.PI).toFixed(1)} deg`);

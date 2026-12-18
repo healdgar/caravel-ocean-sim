@@ -672,6 +672,10 @@ fn torquePose(k: u32) {
   }
   let hMat = turned(qHead, vec3f(1.0));
   let headUp = unit(hMat[1]);
+  let headCurUp = unit(world(head)[1]);
+  if (length(headUp) > 1e-4 && length(headCurUp) > 1e-4) {
+    turn(head, headCurUp, headUp);
+  }
   let headLeftWant = hMat[0] - headUp * dot(hMat[0], headUp);
   let headCurLeftRaw = world(head)[0];
   let headCurLeft = headCurLeftRaw - headUp * dot(headCurLeftRaw, headUp);

@@ -75,12 +75,11 @@ const gClamp = (v, lo, hi) => (v < lo ? lo : (v > hi ? hi : v));
 // orientation & proprioception smoothly through physics-discovered Judo & Yoga postures:
 //   Stage 0/1: Judo Ukemi Roll (Supine/Side -> Chest-Down)
 //   Stage 2:   Square Flat Prone (level hips/shoulders & uncross limbs)
-//   Stage 3:   Push-Up Tuck (elbows beside ribs, chin up, palms planted)
-//   Stage 4:   Yoga High Cobra / Upward-Facing Dog (chest & skull lifted ~0.68 m)
-//   Stage 5:   Yoga High Push-Up Plank (pelvis lifted on palms + boots)
-//   Stage 6:   Yoga All-Fours Tabletop (knees & shins drawn under hips)
-//   Stage 7:   Yoga Upright Seiza / Squat Push (torso upright ~0.95 m, CoM over feet)
-//   Stage 8:   Standing Capture Basin (Tadasana — full neural stand/brake authority!)
+//   Stage 3:   Braced Push-Up Ready (palms beside ribs, elbows bent, abs locked rigid)
+//   Stage 4:   Rigid-Abs Push-Up to Bear Tabletop (chest & pelvis rise together — ZERO Cobra sag!)
+//   Stage 5:   Yoga Downward-Facing Dog (Adho Mukha Svanasana — straight legs, hips high ~0.64 m!)
+//   Stage 6/7: Downward-Dog Walk-Hands-Back -> Flat-Sole Malasana Squat Push-Off (closed-loop hand replant until cD < 0.16!)
+//   Stage 8/9: Standing Capture Basin (Tadasana — full closed-loop Nashner + neural stand/brake!)
 // ============================================================================
 
 const SYM_GROUPS = [
@@ -99,12 +98,52 @@ const ASYM_GROUPS = [
   [BIPED_J.SHOULDER_R_PITCH], [BIPED_J.SHOULDER_R_ROLL], [BIPED_J.SHOULDER_R_YAW], [BIPED_J.ELBOW_R],
 ];
 
-// Physics-native Phase II 1.0x Newtonian Judo & Yoga intermediary joint vectors (normalized [-1, 1] with +/-0.25 rad overdrive)
-const REFLEX_PRONE_VEC = [
-  -0.7892, -0.7418, -0.8547,  0.1362,  0.0524,  0.5864,  0.7700, -0.8454, -0.7433,  0.1632,  0.9138, // WP0: Push-Up Tuck
-  -0.9945, -0.9893, -0.9865,  0.9612,  0.4532,  0.2390,  0.7775, -0.0072,  0.2653,  0.3744, -0.8685, // WP1: High Cobra (palms planted, thUp=0.99!)
-   0.0015,  0.1676, -0.3448, -0.5519,  0.9174,  0.5299,  0.6213,  0.3916, -0.1670,  0.4537, -0.4457, // WP2: High Plank -> Tuck
-   1.0000,  0.2722,  0.9526, -0.2892,  0.9756,  0.9224,  0.8497,  0.9311,  0.4229, -0.1239, -0.5128, // WP3: Shoulder-Width Flat-Sole Malasana Squat
+// Physics-native Phase II 1.0x Newtonian Rigid-Core Abdominal Push-Up -> Downward Dog -> Flat-Boot Squat waypoints:
+// Every floor transition keeps ABS BRACED RIGID (coreBrace = 1.0, lumbar & thorax neutral/hollow >= +0.04 rad —
+// ZERO sagging backward Cobra hyperextension!) lifting chest & pelvis together into Downward Dog (~0.64 m) -> Stand!
+const mkGetupPose = (ov) => {
+  const q = new Float32Array(BIPED_NUM_JOINTS);
+  for (let j = 0; j < BIPED_NUM_JOINTS; j++) q[j] = BIPED_JOINT_SPECS[j].def;
+  for (const [k, v] of Object.entries(ov)) q[BIPED_J[k]] = v;
+  return q;
+};
+const Q_WP = [
+  // WP0 (Stage 3): Palms planted cleanly beside chest (shP=+0.02, shR=0.30 clears ribs 100%), elbows bent, ABS BRACED RIGID!
+  mkGetupPose({
+    LUMBAR_PITCH: 0.062, THORAX_PITCH: 0.094, NECK_PITCH: -0.38,
+    HIP_L_PITCH: -0.112, HIP_R_PITCH: -0.112, HIP_L_ROLL: 0.100, HIP_R_ROLL: 0.100,
+    KNEE_L: 1.279, KNEE_R: 1.279, ANKLE_L_PITCH: 0.425, ANKLE_R_PITCH: 0.425, TOE_L_PITCH: 0.85, TOE_R_PITCH: 0.85,
+    SHOULDER_L_PITCH: 0.020, SHOULDER_R_PITCH: 0.020, SHOULDER_L_ROLL: 0.300, SHOULDER_R_ROLL: 0.300,
+    SHOULDER_L_YAW: 0.35, SHOULDER_R_YAW: 0.35, ELBOW_L: 2.290, ELBOW_R: 2.290,
+    WRIST_L_PITCH: -0.75, WRIST_R_PITCH: -0.75, CLAVICLE_L_PROTRACT: 0.26, CLAVICLE_R_PROTRACT: 0.26,
+  }),
+  // WP1 (Stage 4): Rigid-Core Abdominal Push-Up straight onto Bear Tabletop (chest & pelvis rise TOGETHER, ZERO Cobra!)
+  mkGetupPose({
+    LUMBAR_PITCH: 0.040, THORAX_PITCH: 0.059, NECK_PITCH: -0.38,
+    HIP_L_PITCH: 0.961, HIP_R_PITCH: 0.961, HIP_L_ROLL: 0.280, HIP_R_ROLL: 0.280,
+    KNEE_L: 1.191, KNEE_R: 1.191, ANKLE_L_PITCH: 0.367, ANKLE_R_PITCH: 0.367, TOE_L_PITCH: 0.85, TOE_R_PITCH: 0.85,
+    SHOULDER_L_PITCH: 2.058, SHOULDER_R_PITCH: 2.058, SHOULDER_L_ROLL: 0.115, SHOULDER_R_ROLL: 0.115,
+    SHOULDER_L_YAW: 0.15, SHOULDER_R_YAW: 0.15, ELBOW_L: -0.250, ELBOW_R: -0.250,
+    WRIST_L_PITCH: -0.75, WRIST_R_PITCH: -0.75, CLAVICLE_L_PROTRACT: 0.26, CLAVICLE_R_PROTRACT: 0.26,
+  }),
+  // WP2 (Stage 5): Yoga Downward-Facing Dog (Adho Mukha Svanasana — straight legs, hips pike to ~0.65 m, boots plant flat!)
+  mkGetupPose({
+    LUMBAR_PITCH: 0.294, THORAX_PITCH: 0.253, NECK_PITCH: -0.22,
+    HIP_L_PITCH: 1.634, HIP_R_PITCH: 1.634, HIP_L_ROLL: 0.260, HIP_R_ROLL: 0.260,
+    KNEE_L: 0.150, KNEE_R: 0.150, ANKLE_L_PITCH: 0.744, ANKLE_R_PITCH: 0.744, ANKLE_L_ROLL: -0.18, ANKLE_R_ROLL: -0.18, TOE_L_PITCH: 0.85, TOE_R_PITCH: 0.85,
+    SHOULDER_L_PITCH: 1.765, SHOULDER_R_PITCH: 1.765, SHOULDER_L_ROLL: 0.199, SHOULDER_R_ROLL: 0.199,
+    SHOULDER_L_YAW: 0.0, SHOULDER_R_YAW: 0.0, ELBOW_L: -0.250, ELBOW_R: -0.250,
+    WRIST_L_PITCH: -0.75, WRIST_R_PITCH: -0.75, CLAVICLE_L_PROTRACT: 0.26, CLAVICLE_R_PROTRACT: 0.26,
+  }),
+  // WP3 (Stage 6): Shoulder-Width Flat-Sole Malasana Squat Push-Off (100% weight over flat boots -> Stage 8 Stand!)
+  mkGetupPose({
+    LUMBAR_PITCH: 1.014, THORAX_PITCH: 0.441, NECK_PITCH: -0.08,
+    HIP_L_PITCH: 2.485, HIP_R_PITCH: 2.485, HIP_L_ROLL: 0.280, HIP_R_ROLL: 0.280,
+    KNEE_L: 2.482, KNEE_R: 2.482, ANKLE_L_PITCH: 0.894, ANKLE_R_PITCH: 0.894, TOE_L_PITCH: 0.75, TOE_R_PITCH: 0.75,
+    SHOULDER_L_PITCH: 2.709, SHOULDER_R_PITCH: 2.709, SHOULDER_L_ROLL: 0.683, SHOULDER_R_ROLL: 0.683,
+    SHOULDER_L_YAW: 0.0, SHOULDER_R_YAW: 0.0, ELBOW_L: -0.050, ELBOW_R: -0.050,
+    WRIST_L_PITCH: -0.75, WRIST_R_PITCH: -0.75, CLAVICLE_L_PROTRACT: 0.26, CLAVICLE_R_PROTRACT: 0.26,
+  }),
 ];
 // Verified closed-loop Nashner Ankle/Hip/Lateral-Knee standing capture reflex gains (Phase II 1.0x Newtonian ABA!)
 const RISE_GAINS = Object.freeze({
@@ -152,17 +191,19 @@ const Q_SUP0_L = decodeReflexPose(REFLEX_SUP_VEC, 0, ASYM_GROUPS, false, 0.0);
 const Q_SUP1_L = decodeReflexPose(REFLEX_SUP_VEC, 1, ASYM_GROUPS, false, 0.0);
 const Q_SUP0_R = decodeReflexPose(REFLEX_SUP_VEC, 0, ASYM_GROUPS, true, 0.0);
 const Q_SUP1_R = decodeReflexPose(REFLEX_SUP_VEC, 1, ASYM_GROUPS, true, 0.0);
-const Q_WP     = [0, 1, 2, 3].map((w) => {
-  const q = decodeReflexPose(REFLEX_PRONE_VEC, w, SYM_GROUPS, false, 0.25);
-  if (w >= 2) {
-    q[BIPED_J.HIP_L_ROLL] = gClamp(q[BIPED_J.HIP_L_ROLL], -0.05, 0.28);
-    q[BIPED_J.HIP_R_ROLL] = gClamp(q[BIPED_J.HIP_R_ROLL], -0.05, 0.28);
-  }
-  return q;
-});
 // Clean balanced Phase II Malasana Squat (neural residual adds live asymmetric wave/terrain adaptation!)
 const Q_WP3_L = Q_WP[3];
 const Q_WP3_R = Q_WP[3];
+// Stage 7: Closed-loop "Walk Hands Back Toward Feet" replant from Downward-Dog / Squat when arms max out (shP > 2.45, cD > 0.22):
+// Keeps feet/knees/hips anchored while tucking elbows & replanting palms 30 cm closer to boots for a fresh backward push stroke!
+const Q_WALK_HANDS = mkGetupPose({
+  LUMBAR_PITCH: 0.65, THORAX_PITCH: 0.28, NECK_PITCH: -0.15,
+  HIP_L_PITCH: 2.38, HIP_R_PITCH: 2.38, HIP_L_ROLL: 0.28, HIP_R_ROLL: 0.28,
+  KNEE_L: 2.35, KNEE_R: 2.35, ANKLE_L_PITCH: 0.86, ANKLE_R_PITCH: 0.86, TOE_L_PITCH: 0.75, TOE_R_PITCH: 0.75,
+  SHOULDER_L_PITCH: 0.92, SHOULDER_R_PITCH: 0.92, SHOULDER_L_ROLL: 0.38, SHOULDER_R_ROLL: 0.38,
+  SHOULDER_L_YAW: 0.15, SHOULDER_R_YAW: 0.15, ELBOW_L: 1.92, ELBOW_R: 1.92,
+  WRIST_L_PITCH: -0.75, WRIST_R_PITCH: -0.75, CLAVICLE_L_PROTRACT: 0.26, CLAVICLE_R_PROTRACT: 0.26,
+});
 
 // Textbook Judo / PT supine-to-prone log-roll: bottom arm extended straight overhead (never traps ribcage!),
 // top elbow/foot push off floor while twisting spine toward belly!
@@ -266,14 +307,28 @@ export function stepBipedRightingReflexQ(st, rState, groundY = 0, gravity = null
   const pelvUp = R[1] * ugx + R[4] * ugy + R[7] * ugz;
   const fUpM = 0.5 * ((R[BIPED_BODY.FOOT_L * 9 + 1] * ugx + R[BIPED_BODY.FOOT_L * 9 + 4] * ugy + R[BIPED_BODY.FOOT_L * 9 + 7] * ugz)
     + (R[BIPED_BODY.FOOT_R * 9 + 1] * ugx + R[BIPED_BODY.FOOT_R * 9 + 4] * ugy + R[BIPED_BODY.FOOT_R * 9 + 7] * ugz));
-  const inSquatBasin = (curStage === 6 && cD < 0.170 && pelvH > 0.36 && pelvUp > 0.72 && footLoadFrac > 0.84 && fUpM > 0.88 && st.footContactL && st.footContactR);
+  const rn0 = Math.hypot(R[0], R[6]) || 1;
+  const rx0 = R[0] / rn0, rz0 = R[6] / rn0;
+  const vLat0 = st.comVelWorld[0] * rx0 + st.comVelWorld[2] * rz0;
+  const cFwd0 = (st.comWorld[0] - fx) * (-rz0) + (st.comWorld[2] - fz) * rx0;
+  const inSquatBasin = ((curStage === 6 || curStage === 7) && cD < 0.155 && cFwd0 < 0.115 && pelvH > sY * 0.36 && pelvUp > 0.72 && Math.abs(pelvSideX) < 0.15 && Math.abs(vLat0) < 0.28 && footLoadFrac > 0.74 && fUpM > 0.88 && st.footContactL && st.footContactR);
   if (inSquatBasin
     || (cD < 0.22 && headH > 0.85 && thUp > 0.86 && st.footContactL && st.footContactR)
     || (cD < 0.20 && pelvH > 0.54 && pelvUp > 0.78 && (st.footContactL || st.footContactR))
     || (curStage >= 8 && (pelvH > 0.28 || headH > 0.62))) {
     if (curStage < 8) {
-      // Entering Standing Capture Basin: initialize slew from live joint state for zero jerk!
+      // Entering Standing Capture Basin: initialize slew from live joint state, symmetrizing L/R legs
+      // so an entry knee/hip asymmetry never locks one leg shorter during the rise!
       for (let j = 0; j < BIPED_NUM_JOINTS; j++) rState.qFilt[j] = st.q[j];
+      for (const [jL, jR] of [
+        [BIPED_J.HIP_L_PITCH, BIPED_J.HIP_R_PITCH],
+        [BIPED_J.HIP_L_ROLL, BIPED_J.HIP_R_ROLL],
+        [BIPED_J.KNEE_L, BIPED_J.KNEE_R],
+        [BIPED_J.ANKLE_L_PITCH, BIPED_J.ANKLE_R_PITCH],
+      ]) {
+        const m = 0.5 * (st.q[jL] + st.q[jR]);
+        rState.qFilt[jL] = m; rState.qFilt[jR] = m;
+      }
       nextStage = (pelvH > sY * 0.62 && (st.footContactL || st.footContactR)) ? 9 : 8;
     } else if (curStage === 8) {
       if ((pelvH > sY * RISE_GAINS.ySw && (st.footContactL || st.footContactR) && cD < 0.26)
@@ -288,7 +343,7 @@ export function stepBipedRightingReflexQ(st, rState, groundY = 0, gravity = null
     rState.stage = nextStage;
     rState.rollDir = 0;
     const riseTarget = Q_DEF;
-    const riseRate = nextStage === 8 ? RISE_GAINS.r5 : RISE_GAINS.r6;
+    const riseRate = nextStage === 8 ? 0.072 : 0.068;
     const qF = rState.qFilt;
     let maxD = 0;
     for (let j = 0; j < BIPED_NUM_JOINTS; j++) { const d = Math.abs(riseTarget[j] - qF[j]); if (d > maxD) maxD = d; }
@@ -314,34 +369,61 @@ export function stepBipedRightingReflexQ(st, rState, groundY = 0, gravity = null
       const pelvFwd = -(R[2] * ugx + R[5] * ugy + R[8] * ugz);
       const hPend = 0.72 * pelvH;
       const waveMag = Math.hypot(gFwd, gLat);
-      const cBiasEff = pelvH > sY * 0.72 ? RISE_GAINS.cBias : 0.0;
-      const errFwd = (comFwd - cBiasEff) + RISE_GAINS.kAnkV * vFwd - gFwd * hPend;
+      const cBiasEff = pelvH > sY * 0.86 ? 0.014 : (pelvH > sY * 0.72 ? RISE_GAINS.cBias : 0.0);
+      const errFwd = (comFwd - cBiasEff) + 0.36 * vFwd - gFwd * hPend;
       const bwdSave = (pelvH > sY * 0.52) ? Math.max(0, -errFwd) : 0;
-      const fwdSave = Math.max(0, errFwd - 0.05);
-      const dAnk = standW * (-RISE_GAINS.kAnkP * errFwd - 3.5 * fwdSave);
-      const dHip = standW * (-RISE_GAINS.kHipP * (comFwd - cBiasEff - gFwd * hPend) - RISE_GAINS.kHipV * vFwd - RISE_GAINS.kPitchD * pelvFwd + RISE_GAINS.kKneeBwd * 0.85 * bwdSave - 2.2 * fwdSave);
-      const dSh  = standW * (-RISE_GAINS.kShP * errFwd + RISE_GAINS.kKneeBwd * 0.92 * bwdSave - 3.0 * fwdSave);
+      const kneeBwdScale = pelvH > sY * 0.86 ? 0.35 : 1.0;
+      const fwdSave = Math.max(0, errFwd - 0.04);
+      const dAnk = standW * (-5.8 * errFwd - 2.6 * fwdSave);
+      const dHip = standW * (-RISE_GAINS.kHipP * (comFwd - cBiasEff - gFwd * hPend) - RISE_GAINS.kHipV * vFwd - RISE_GAINS.kPitchD * pelvFwd + RISE_GAINS.kKneeBwd * 0.85 * bwdSave - 1.2 * fwdSave);
+      const dSh  = standW * (-0.35 * errFwd + RISE_GAINS.kKneeBwd * 0.92 * bwdSave - 2.4 * fwdSave);
       addClamp(BIPED_J.ANKLE_L_PITCH, dAnk); addClamp(BIPED_J.ANKLE_R_PITCH, dAnk);
+      // Keep boots flat during low crouch rise, smoothly unlocking full calf plantarflexion torque
+      // above 62% height whenever tipping forward (errFwd > 0.04) so CoM brakes cleanly back over arches!
+      const ankMin = -0.36 - 0.36 * gClamp((errFwd - 0.04) / 0.10, 0, 1) * gClamp((pelvH - sY * 0.60) / (sY * 0.18), 0, 1);
+      outBaseQ[BIPED_J.ANKLE_L_PITCH] = Math.max(ankMin, outBaseQ[BIPED_J.ANKLE_L_PITCH]);
+      outBaseQ[BIPED_J.ANKLE_R_PITCH] = Math.max(ankMin, outBaseQ[BIPED_J.ANKLE_R_PITCH]);
       addClamp(BIPED_J.HIP_L_PITCH, dHip);   addClamp(BIPED_J.HIP_R_PITCH, dHip);
-      addClamp(BIPED_J.KNEE_L, standW * RISE_GAINS.kKneeBwd * bwdSave);
-      addClamp(BIPED_J.KNEE_R, standW * RISE_GAINS.kKneeBwd * bwdSave);
-      addClamp(BIPED_J.LUMBAR_PITCH, -standW * RISE_GAINS.kPitchD * 0.36 * pelvFwd + standW * RISE_GAINS.kKneeBwd * 0.28 * bwdSave - standW * 1.2 * fwdSave);
+      outBaseQ[BIPED_J.HIP_L_PITCH] = Math.max(-0.18, outBaseQ[BIPED_J.HIP_L_PITCH]);
+      outBaseQ[BIPED_J.HIP_R_PITCH] = Math.max(-0.18, outBaseQ[BIPED_J.HIP_R_PITCH]);
+      addClamp(BIPED_J.KNEE_L, standW * RISE_GAINS.kKneeBwd * kneeBwdScale * bwdSave);
+      addClamp(BIPED_J.KNEE_R, standW * RISE_GAINS.kKneeBwd * kneeBwdScale * bwdSave);
+      addClamp(BIPED_J.LUMBAR_PITCH, -standW * RISE_GAINS.kPitchD * 0.36 * pelvFwd + standW * RISE_GAINS.kKneeBwd * 0.28 * bwdSave - standW * 0.9 * fwdSave);
+      outBaseQ[BIPED_J.LUMBAR_PITCH] = Math.max(0.0, outBaseQ[BIPED_J.LUMBAR_PITCH]);
       addClamp(BIPED_J.SHOULDER_L_PITCH, dSh); addClamp(BIPED_J.SHOULDER_R_PITCH, dSh);
+      outBaseQ[BIPED_J.SHOULDER_L_PITCH] = Math.max(-0.45, outBaseQ[BIPED_J.SHOULDER_L_PITCH]);
+      outBaseQ[BIPED_J.SHOULDER_R_PITCH] = Math.max(-0.45, outBaseQ[BIPED_J.SHOULDER_R_PITCH]);
 
-      // Exact lateral balance signs (+X = LEFT): errLat > 0 means CoM leaning LEFT ->
-      // invert/push LEFT ankle & adduct LEFT hip (-), abduct RIGHT hip (+), gentle knee leveling!
-      const errLat = comLat + RISE_GAINS.kLatV * vLat - gLat * hPend;
+      // Measured 200 Hz ABA negative-feedback lateral balance across deep squat -> tall stand:
+      //   +HIP_L_PITCH -> cL=+0.008, pSX=-0.066 (dominant squat hip/pelvis leveler!)
+      //   +KNEE_L      -> cL=+0.004, pSX=-0.018 (straightening downhill knee jacks pelvis level & pushes CoM back!)
+      //   +ANKLE_L_ROLL-> cL=+0.008, pSX=-0.016 (negative feedback is -ANKLE_L_ROLL / +ANKLE_R_ROLL!)
+      //   +HIP_L_ROLL  -> cL=-0.098 at stand (abducts downhill leg smoothly!)
+      const errLat = gClamp(comLat + 0.44 * vLat - gLat * hPend, -0.28, 0.28);
       const seaStance = Math.min(0.16, waveMag * 0.85);
-      addClamp(BIPED_J.ANKLE_L_ROLL, -standW * RISE_GAINS.kLatA * errLat);
-      addClamp(BIPED_J.ANKLE_R_ROLL, +standW * RISE_GAINS.kLatA * errLat);
-      addClamp(BIPED_J.KNEE_L,       -standW * 0.75 * errLat);
-      addClamp(BIPED_J.KNEE_R,       +standW * 0.75 * errLat);
-      addClamp(BIPED_J.HIP_L_ROLL,   0.04 + seaStance - standW * 1.15 * errLat);
-      addClamp(BIPED_J.HIP_R_ROLL,   0.04 + seaStance + standW * 1.15 * errLat);
+      const tallW = gClamp((pelvH - sY * 0.45) / (sY * 0.30), 0.35, 1.0);
+      const squatW = 1.0 - 0.60 * tallW;
+      const latDrive = gClamp(standW * (2.20 * errLat - 0.85 * pelvSideX), -0.38, 0.38);
+      addClamp(BIPED_J.ANKLE_L_ROLL, -standW * 1.25 * errLat);
+      addClamp(BIPED_J.ANKLE_R_ROLL, +standW * 1.25 * errLat);
+      addClamp(BIPED_J.HIP_L_PITCH,  -squatW * 1.35 * latDrive);
+      addClamp(BIPED_J.HIP_R_PITCH,  +squatW * 1.35 * latDrive);
+      addClamp(BIPED_J.KNEE_L,       -1.15 * latDrive);
+      addClamp(BIPED_J.KNEE_R,       +1.15 * latDrive);
+      const dHipLat = gClamp(standW * tallW * 1.25 * errLat, -0.22, 0.22);
+      // Maintain a shoulder-width athletic base during squat rise (never slide boots together!)
+      const riseStance = 0.22 * (1.0 - 0.60 * gClamp((pelvH - sY * 0.72) / (sY * 0.20), 0, 1)) + seaStance;
+      addClamp(BIPED_J.HIP_L_ROLL,   riseStance + dHipLat);
+      addClamp(BIPED_J.HIP_R_ROLL,   riseStance - dHipLat);
+      outBaseQ[BIPED_J.HIP_L_ROLL] = Math.max(0.14, outBaseQ[BIPED_J.HIP_L_ROLL]);
+      outBaseQ[BIPED_J.HIP_R_ROLL] = Math.max(0.14, outBaseQ[BIPED_J.HIP_R_ROLL]);
+      addClamp(BIPED_J.LUMBAR_ROLL,  -standW * 1.75 * errLat);
+      addClamp(BIPED_J.THORAX_ROLL,  -standW * 1.55 * errLat);
     }
+    // Positive LUMBAR/THORAX_ROLL tilts torso LEFT (+X), making sideX < 0; thus +tilt restores upright vertical!
     const tilt = 0.55 * sideX + 0.45 * pelvSideX + 0.12 * st.v0[2];
-    addClamp(BIPED_J.LUMBAR_ROLL, -0.45 * tilt);
-    addClamp(BIPED_J.THORAX_ROLL, -0.45 * tilt);
+    addClamp(BIPED_J.LUMBAR_ROLL, +0.55 * tilt);
+    addClamp(BIPED_J.THORAX_ROLL, +0.55 * tilt);
     return nextStage;
   }
 
@@ -364,36 +446,50 @@ export function stepBipedRightingReflexQ(st, rState, groundY = 0, gravity = null
       // On side or tilted past 25 deg -> textbook overhead-arm Judo floor-push roll!
       nextStage = 1; targetQ = rightDown ? Q_LOG_R : Q_LOG_L; rate = 0.92;
     } else if (curStage === 0) {
-      if (chestUp > 0.65 && kDrive < 0.90) { nextStage = 0; targetQ = Q0; rate = 0.34; }
-      else { nextStage = 1; targetQ = Q1; rate = 0.30; }
+      if (chestUp > 0.65 && kDrive < 0.90) { nextStage = 0; targetQ = Q0; rate = 0.78; }
+      else { nextStage = 1; targetQ = Q1; rate = 0.72; }
     } else if (curStage === 1) {
-      if (chestUp > 0.90 && Math.abs(pelvSideX) < 0.45 && kDrive < 0.65) { nextStage = 0; targetQ = Q0; rate = 0.34; }
-      else { nextStage = 1; targetQ = Q1; rate = 0.30; }
+      if (chestUp > 0.90 && Math.abs(pelvSideX) < 0.45 && kDrive < 0.65) { nextStage = 0; targetQ = Q0; rate = 0.78; }
+      else { nextStage = 1; targetQ = Q1; rate = 0.72; }
     } else {
-      nextStage = 0; targetQ = Q0; rate = 0.34;
+      nextStage = 0; targetQ = Q0; rate = 0.78;
     }
   } else {
     rState.rollDir = 0;
-    const shRM = 0.5 * (Math.abs(st.q[BIPED_J.SHOULDER_L_ROLL]) + Math.abs(st.q[BIPED_J.SHOULDER_R_ROLL]));
-    const flatSettled = curStage === 2 && (rState.stallTicks || 0) >= 14 && chestUp < -0.45 && Math.abs(sideX) < 0.45;
-    if (curStage <= 2 && !flatSettled && (Math.abs(sideX) > 0.14 || Math.abs(pelvSideX) > 0.15 || chestUp > -0.78 || angSpd > 0.45)) {
-      // Stage 2: T-pose arm-clearing flat-prone alignment so chest settles flush & level before Push-Up Tuck!
-      nextStage = 2; targetQ = Q_FLAT; rate = 0.55;
-    } else if ((!floorStalled && curStage === 6 && ((pelvH > 0.16 && (headH > 0.05 || pelvUp > 0.35)) || headH > 0.24) && !((rState.stageTicks || 0) > 25 && pelvH < 0.23))
-      || (curStage === 5 && kneeM > 2.28 && shPM > 0.86 && headH < 0.62 && thUp < 0.54 && cD < 0.40)) {
-      // Stage 6: WP3 Shoulder-Width Flat-Sole Malasana Squat
-      nextStage = 6; targetQ = rState.leadSide > 0 ? Q_WP3_R : Q_WP3_L; rate = 0.14;
-    } else if ((!floorStalled && curStage === 5 && (headH > 0.24 || pelvH > 0.14))
-      || (curStage === 4 && headH > 0.75 && thUp > 0.92 && elbM < 0.18 && kneeM > 1.05)) {
-      // Stage 5: WP2 High Plank -> Knee/Shin Tuck
-      nextStage = 5; targetQ = Q_WP[2]; rate = 0.14;
-    } else if ((!floorStalled && curStage === 4 && headH > 0.24)
-      || (curStage === 3 && shPM < -1.00 && shRM < 0.35 && elbM > 2.25 && headH > 0.32 && thUp > 0.45 && angSpd < 0.85)) {
-      // Stage 4: WP1 Yoga High Cobra / Upward-Facing Dog (palms planted, head 0.85 m, thUp=0.99!)
-      nextStage = 4; targetQ = Q_WP[1]; rate = 0.12;
+    const shRMin = Math.min(st.q[BIPED_J.SHOULDER_L_ROLL], st.q[BIPED_J.SHOULDER_R_ROLL]);
+    const shRMax = Math.max(Math.abs(st.q[BIPED_J.SHOULDER_L_ROLL]), Math.abs(st.q[BIPED_J.SHOULDER_R_ROLL]));
+    const shPMax = Math.max(st.q[BIPED_J.SHOULDER_L_PITCH], st.q[BIPED_J.SHOULDER_R_PITCH]);
+    const shPAsym = Math.abs(st.q[BIPED_J.SHOULDER_L_PITCH] - st.q[BIPED_J.SHOULDER_R_PITCH]);
+    const elbMin = Math.min(st.q[BIPED_J.ELBOW_L], st.q[BIPED_J.ELBOW_R]);
+    const legAsym = Math.abs(st.q[BIPED_J.HIP_L_PITCH] - st.q[BIPED_J.HIP_R_PITCH])
+      + Math.abs(st.q[BIPED_J.KNEE_L] - st.q[BIPED_J.KNEE_R]);
+    const bodyStraight = Math.abs(st.q[BIPED_J.LUMBAR_ROLL]) + Math.abs(st.q[BIPED_J.THORAX_ROLL]) < 0.14
+      && Math.min(st.q[BIPED_J.HIP_L_ROLL], st.q[BIPED_J.HIP_R_ROLL]) > -0.02;
+    const flatSettled = curStage === 2 && (rState.stallTicks || 0) >= 22 && shRMin > 0.90 && shPMax < 0.22 && chestUp < -0.65 && Math.abs(sideX) < 0.20;
+    const armsClear = shRMin > 1.20 && elbM < 0.38 && shPMax < 0.14 && shPAsym < 0.18 && legAsym < 0.22 && bodyStraight && (rState.stageTicks || 0) >= 16;
+    if (curStage <= 2 && !flatSettled && (!armsClear || Math.abs(sideX) > 0.05 || Math.abs(pelvSideX) > 0.05 || chestUp > -0.85 || angSpd > 0.35)) {
+      // Stage 2: T-pose arm-clearing flat-prone alignment so BOTH arms sweep wide clear & chest settles level before Push-Up!
+      nextStage = 2; targetQ = Q_FLAT; rate = 0.62;
+    } else if (!floorStalled && ((curStage === 7 && pelvH > 0.24 && cD > 0.17 && (elbM < 1.45 || shPM > 1.40) && (rState.stageTicks || 0) < 16)
+      || (curStage === 6 && pelvH > 0.32 && (shPM > 2.28 || (rState.stallTicks || 0) >= 10) && cD > 0.17 && (rState.stageTicks || 0) >= 13))) {
+      // Stage 7: Walk Hands Back Toward Feet — tuck elbows & replant palms 35 cm closer to boots for another clean push!
+      nextStage = 7; targetQ = Q_WALK_HANDS; rate = 0.42;
+    } else if ((!floorStalled && ((curStage === 6 && (pelvH > 0.20 || (rState.stageTicks || 0) < 35))
+      || (curStage === 7 && pelvH > 0.22)))
+      || (curStage === 5 && pelvH > sY * 0.41 && kneeM < 0.55 && (rState.stageTicks || 0) >= 28)) {
+      // Stage 6: WP3 Shoulder-Width Flat-Sole Malasana Squat Push-Off into Stage 8 Standing Basin!
+      nextStage = 6; targetQ = rState.leadSide > 0 ? Q_WP3_R : Q_WP3_L; rate = 0.286;
+    } else if ((!floorStalled && curStage === 5 && (pelvH > 0.22 || (rState.stageTicks || 0) < 34))
+      || (curStage === 4 && pelvH > 0.26 && elbM < 0.30 && (rState.stageTicks || 0) >= 34)) {
+      // Stage 5: WP2 Yoga Downward-Facing Dog (hips pike high ~0.65 m, knees extend off floor, boots plant flat!)
+      nextStage = 5; targetQ = Q_WP[2]; rate = 0.20;
+    } else if ((!floorStalled && curStage === 4 && (headH > 0.14 || pelvH > 0.14 || (rState.stageTicks || 0) < 40))
+      || (curStage === 3 && elbMin > 1.88 && shRMax < 0.48 && shPAsym < 0.22 && (rState.stageTicks || 0) >= 22)) {
+      // Stage 4: WP1 Rigid-Core Abdominal Push-Up to Bear Tabletop (palms planted, abs hold spine straight!)
+      nextStage = 4; targetQ = Q_WP[1]; rate = 0.18;
     } else {
-      // Stage 3: WP0 Push-Up Tuck (elbows tucked beside ribs, palms ready to press!)
-      nextStage = 3; targetQ = Q_WP[0]; rate = 0.18;
+      // Stage 3: WP0 Braced Push-Up Ready (palms planted beside ribs, abs braced rigid!)
+      nextStage = 3; targetQ = Q_WP[0]; rate = 0.24;
     }
   }
 
@@ -419,8 +515,10 @@ export function stepBipedRightingReflexQ(st, rState, groundY = 0, gravity = null
     outBaseQ[j] = qF[j];
   }
 
-  // Closed-loop vestibular roll leveling across Cobra -> High Plank -> Early Squat Tuck (while still hand-supported before both boots carry weight!):
-  if ((nextStage >= 4 && nextStage <= 5) || (nextStage === 6 && footLoadFrac < 0.70)) {
+  // Closed-loop vestibular roll leveling across Push-Up -> Downward Dog -> Squat Push -> Hand Walk:
+  // Measured directly in 200 Hz Stage-6 ABA: +SHOULDER_L_ROLL -> pSX=-0.044/tSX=-0.069, +HIP_L_ROLL -> pSX=-0.043/tSX=-0.032,
+  // +LUMBAR_YAW -> tSX=+0.235/pSX=-0.128. So when tilt < 0 (pSX/tSX < 0), +SHOULDER_R_ROLL & +HIP_R_ROLL restore +pSX/+tSX!
+  if ((nextStage >= 4 && nextStage <= 5) || (nextStage === 6 && footLoadFrac < 0.78) || nextStage === 7) {
     const tilt = 0.60 * sideX + 0.40 * pelvSideX + 0.14 * st.v0[2];
     const addClamp = (j, d) => {
       const sp = BIPED_JOINT_SPECS[j];
@@ -431,25 +529,52 @@ export function stepBipedRightingReflexQ(st, rState, groundY = 0, gravity = null
       addClamp(BIPED_J.ELBOW_R, -2.0 * tilt);
       addClamp(BIPED_J.HIP_L_PITCH, -0.4 * tilt);
       addClamp(BIPED_J.HIP_R_PITCH, +0.4 * tilt);
+      if (nextStage === 5) {
+        // Stage 5 Downward Dog: same verified negative-feedback roll sign as Stage 6 (prevents amplifying 2-deg tilt!)
+        addClamp(BIPED_J.SHOULDER_L_ROLL, +0.60 * tilt);
+        addClamp(BIPED_J.SHOULDER_R_ROLL, -0.60 * tilt);
+        addClamp(BIPED_J.HIP_L_ROLL, +0.60 * tilt);
+        addClamp(BIPED_J.HIP_R_ROLL, -0.60 * tilt);
+      } else {
+        addClamp(BIPED_J.SHOULDER_R_ROLL, +1.0 * Math.max(0, tilt));
+        addClamp(BIPED_J.SHOULDER_L_ROLL, +1.0 * Math.max(0, -tilt));
+        addClamp(BIPED_J.HIP_R_ROLL, +0.8 * Math.max(0, tilt));
+        addClamp(BIPED_J.HIP_L_ROLL, +0.8 * Math.max(0, -tilt));
+      }
+      addClamp(BIPED_J.LUMBAR_ROLL, +0.5 * tilt);
+      addClamp(BIPED_J.THORAX_ROLL, +0.5 * tilt);
     } else {
-      // Stage 6 hand-supported tuck: keep elbows extended and widen/push the downhill shoulder & spine so body stays square!
-      addClamp(BIPED_J.SHOULDER_L_PITCH, -0.75 * tilt);
-      addClamp(BIPED_J.SHOULDER_R_PITCH, +0.75 * tilt);
+      // Stage 6 & 7 (verified Stage-6 Jacobian signs: moderate negative feedback damps any sideL/walkCol roll cleanly!):
+      if (nextStage === 6) {
+        addClamp(BIPED_J.SHOULDER_L_ROLL, +0.55 * tilt);
+        addClamp(BIPED_J.SHOULDER_R_ROLL, -0.55 * tilt);
+        outBaseQ[BIPED_J.SHOULDER_L_ROLL] = Math.max(0.12, outBaseQ[BIPED_J.SHOULDER_L_ROLL]);
+        outBaseQ[BIPED_J.SHOULDER_R_ROLL] = Math.max(0.12, outBaseQ[BIPED_J.SHOULDER_R_ROLL]);
+      }
+      addClamp(BIPED_J.HIP_L_ROLL, +0.55 * tilt);
+      addClamp(BIPED_J.HIP_R_ROLL, -0.55 * tilt);
+      outBaseQ[BIPED_J.HIP_L_ROLL] = Math.max(0.04, outBaseQ[BIPED_J.HIP_L_ROLL]);
+      outBaseQ[BIPED_J.HIP_R_ROLL] = Math.max(0.04, outBaseQ[BIPED_J.HIP_R_ROLL]);
+      const twistErr = sideX - pelvSideX;
+      addClamp(BIPED_J.LUMBAR_YAW, -0.45 * twistErr);
+      addClamp(BIPED_J.THORAX_YAW, -0.45 * twistErr);
     }
-    addClamp(BIPED_J.SHOULDER_R_ROLL, +1.2 * Math.max(0, tilt));
-    addClamp(BIPED_J.SHOULDER_L_ROLL, +1.2 * Math.max(0, -tilt));
-    addClamp(BIPED_J.HIP_R_ROLL, +1.0 * Math.max(0, tilt));
-    addClamp(BIPED_J.HIP_L_ROLL, +1.0 * Math.max(0, -tilt));
-    addClamp(BIPED_J.LUMBAR_ROLL, +0.5 * tilt);
-    addClamp(BIPED_J.THORAX_ROLL, +0.5 * tilt);
   }
 
-  // Stage 6 post-pushoff torso uncurl: once the fingertip push-off has completed (shPM > 2.35) and >75% body weight
-  // is loaded onto BOTH flat boots (fUpM > 0.90), gently lift the chest so CoM finishes settling over the arches even at mu=0.80-0.85!
-  if (nextStage === 6 && shPM > 2.35 && footLoadFrac > 0.75 && fUpM > 0.90 && st.footContactL && st.footContactR && cD > 0.15) {
-    const lift = gClamp((cD - 0.15) / 0.10, 0, 1);
-    outBaseQ[BIPED_J.LUMBAR_PITCH] = outBaseQ[BIPED_J.LUMBAR_PITCH] * (1 - 0.60 * lift) + 0.35 * (0.60 * lift);
-    outBaseQ[BIPED_J.THORAX_PITCH] = outBaseQ[BIPED_J.THORAX_PITCH] * (1 - 0.60 * lift) + 0.20 * (0.60 * lift);
+  // Stage 6 smooth post-pushoff torso uncurl + lateral leveling: once >80% body weight is loaded onto BOTH flat boots
+  // (fUpM > 0.88) within 19 cm of arches, smoothly blend chest upright and bring arms forward without any sudden 1-tick jerk!
+  if (nextStage === 6 && footLoadFrac > 0.80 && fUpM > 0.88 && st.footContactL && st.footContactR && cD < 0.19) {
+    const u = gClamp((0.19 - cD) / 0.06, 0.20, 0.85);
+    const lerpJ = (j, v) => { outBaseQ[j] = outBaseQ[j] * (1 - u) + v * u; };
+    lerpJ(BIPED_J.LUMBAR_PITCH, 0.18);
+    lerpJ(BIPED_J.THORAX_PITCH, 0.08);
+    lerpJ(BIPED_J.HIP_L_PITCH, 2.32); lerpJ(BIPED_J.HIP_R_PITCH, 2.32);
+    lerpJ(BIPED_J.KNEE_L, 2.36);      lerpJ(BIPED_J.KNEE_R, 2.36);
+    lerpJ(BIPED_J.ANKLE_L_PITCH, 0.84); lerpJ(BIPED_J.ANKLE_R_PITCH, 0.84);
+    lerpJ(BIPED_J.SHOULDER_L_PITCH, 0.85); lerpJ(BIPED_J.SHOULDER_R_PITCH, 0.85);
+    const tiltSq = 0.55 * sideX + 0.45 * pelvSideX + 0.12 * st.v0[2];
+    outBaseQ[BIPED_J.LUMBAR_ROLL] = gClamp(outBaseQ[BIPED_J.LUMBAR_ROLL] + 0.60 * tiltSq, -0.45, 0.45);
+    outBaseQ[BIPED_J.THORAX_ROLL] = gClamp(outBaseQ[BIPED_J.THORAX_ROLL] + 0.60 * tiltSq, -0.45, 0.45);
   }
 
   // Flat-palm wrist & clavicle bracing reflex while hands are supporting weight near the floor
@@ -531,15 +656,20 @@ export function packBipedGetUpObservations(st, { groundY = 0, gravity = null, st
 export function mapGetUpActionToTargetQ(st, groundY, baseQ, stage, filtAct, outTargetQ) {
   const specs = BIPED_JOINT_SPECS;
   for (let j = 0; j < BIPED_NUM_JOINTS; j++) outTargetQ[j] = baseQ[j];
-  // Stages 0..2 execute Judo log-roll & flat-prone alignment; Stages 3..7 grant bounded floor-stage neural residual
-  // authority (wave/slip/sex adaptation!), and Stages 8..9 grant full standing-capture & braking authority!
-  if (stage < 3) return outTargetQ;
-  const scales = stage >= 8 ? GETUP_ACT_SCALE_STAND : GETUP_ACT_SCALE_FLOOR;
+  // Stages 0..7 execute Judo log-roll, Rigid-Abs Push-Up, Downward Dog & Walk-Hands-Back Squat;
+  // Stages 8..9 blend bounded neural capture residual that fades cleanly once standing tall (>80% height) so knees fully extend!
+  if (stage < 8) return outTargetQ;
+  const pelvH = st.pos[1] - groundY;
+  const sY = st.model.standPelvisY;
+  const standFade = stage >= 9
+    ? gClamp((sY * 0.80 - pelvH) / (sY * 0.20), 0.0, 0.10)
+    : 0.10;
+  const scales = GETUP_ACT_SCALE_STAND;
   for (let k = 0; k < GETUP_ACT_DIM; k++) {
     const jIdx = GETUP_JOINT_INDICES[k];
     const sp = specs[jIdx];
     const a = gClamp(filtAct[k], -1.0, 1.0);
-    outTargetQ[jIdx] = gClamp(baseQ[jIdx] + a * scales[k], sp.min - 0.25, sp.max + 0.25);
+    outTargetQ[jIdx] = gClamp(baseQ[jIdx] + a * scales[k] * standFade, sp.min - 0.25, sp.max + 0.25);
   }
   return outTargetQ;
 }
