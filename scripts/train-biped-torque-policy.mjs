@@ -61,6 +61,42 @@ import { WORLD_GRAVITY_MPS2, COBBLE_FRICTION } from '../js/world-physics-core.js
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+// Load real human iPhone 18 Pro Spatial 3D mocap biomechanical targets (DeepMimic imitation reference!)
+const MOCAP_REF = (() => {
+  const fallback = {
+    stand: { lum: 0.054, th: 0.066, elb: 0.464, shR: 0.265 },
+    walk:  { lum: 0.073, th: 0.091, elb: 0.605, shR: 0.314 },
+    run:   { lum: 0.080, th: 0.098, elb: 1.335, shR: 0.360 },
+  };
+  try {
+    const p = path.resolve(__dirname, '../assets/mocap/spatial-human-ref-01.json');
+    if (!fs.existsSync(p)) return fallback;
+    const raw = JSON.parse(fs.readFileSync(p, 'utf8'));
+    const hs = raw.humanStats || {};
+    const d2r = Math.PI / 180;
+    return {
+      stand: {
+        lum: (hs.stand_quiet?.lumDeg ?? 3.1) * d2r,
+        th:  (hs.stand_quiet?.thDeg ?? 3.8) * d2r,
+        elb: (hs.stand_quiet?.elbMeanDeg ?? 26.6) * d2r,
+        shR: (hs.stand_quiet?.shRollMeanDeg ?? 15.2) * d2r,
+      },
+      walk: {
+        lum: (hs.walk_side?.lumDeg ?? 4.2) * d2r,
+        th:  (hs.walk_side?.thDeg ?? 5.2) * d2r,
+        elb: (hs.walk_side?.elbMeanDeg ?? 34.7) * d2r,
+        shR: (hs.walk_side?.shRollMeanDeg ?? 18.0) * d2r,
+      },
+      run: {
+        lum: (hs.sprint_drive?.lumDeg ?? 4.6) * d2r,
+        th:  (hs.sprint_drive?.thDeg ?? 5.6) * d2r,
+        elb: (hs.sprint_drive?.elbMeanDeg ?? 76.5) * d2r,
+        shR: (hs.sprint_drive?.shRollMeanDeg ?? 24.0) * d2r,
+      },
+    };
+  } catch { return fallback; }
+})();
 const ROOT = path.resolve(__dirname, '..');
 
 // Shared flat parameter layout:
@@ -407,15 +443,19 @@ function computeBipedReward(st, cmd, act, prevAct) {
   const penR = (Math.abs(hRzAll) < 0.18 && hRy < 0.14) ? Math.max(0, minHandLat - hRx) : 0;
   const handClipPen = (penL + penR) * 12.0;
   const clipPen = Math.min(4.0, (st.armTrunkClipPeakForce || 0) / 25.0) * 3.2 + handClipPen;
-  // Athletic sprint elbow pumping (~70-88 deg bent arms pumping opposite the thighs when sprinting!)
-  const runElbowFrac = moving ? Math.max(0, Math.min(1, (cmdSpeed - 2.2) / 1.5)) : 0;
-  const rSprintPump = runElbowFrac > 0.05
-    ? runElbowFrac * 0.65 * (
-      Math.exp(-4.0 * (st.q[BIPED_J.ELBOW_L] - 1.32) ** 2)
-      + Math.exp(-4.0 * (st.q[BIPED_J.ELBOW_R] - 1.32) ** 2)
-    ) * 0.5
-    : 0;
-  const rArms = (rOppose + rAngMom + rSprintPump) * moveGate - wingPen - clipPen;
+  // Real Human Spatial 3D Mocap DeepMimic Imitation Reward (assets/mocap/spatial-human-ref-01.json):
+  // Matches measured unified spinal column (lum ~ +3..5 deg, th ~ +4..6 deg, <2 deg split) and natural speed-scaled elbow carry/pump!
+  const walkBlend = moving ? Math.min(1, cmdSpeed / 1.6) : 0;
+  const runElbowFrac = moving ? Math.max(0, Math.min(1, (cmdSpeed - 2.0) / 1.6)) : 0;
+  const refLum = MOCAP_REF.stand.lum * (1 - walkBlend) + (MOCAP_REF.walk.lum * (1 - runElbowFrac) + MOCAP_REF.run.lum * runElbowFrac) * walkBlend;
+  const refTh  = MOCAP_REF.stand.th  * (1 - walkBlend) + (MOCAP_REF.walk.th  * (1 - runElbowFrac) + MOCAP_REF.run.th  * runElbowFrac) * walkBlend;
+  const refElb = MOCAP_REF.stand.elb * (1 - walkBlend) + (MOCAP_REF.walk.elb * (1 - runElbowFrac) + MOCAP_REF.run.elb * runElbowFrac) * walkBlend;
+  const rMocapSpine = Math.exp(-16.0 * (st.q[BIPED_J.LUMBAR_PITCH] - refLum) ** 2 - 16.0 * (st.q[BIPED_J.THORAX_PITCH] - refTh) ** 2) * 0.95;
+  const rMocapElb = 0.70 * 0.5 * (
+    Math.exp(-4.5 * (st.q[BIPED_J.ELBOW_L] - refElb) ** 2)
+    + Math.exp(-4.5 * (st.q[BIPED_J.ELBOW_R] - refElb) ** 2)
+  );
+  const rArms = (rOppose + rAngMom + rMocapElb + rMocapSpine) * moveGate - wingPen - clipPen;
 
   // 8. Biological metabolic economy (mechanical work + normalized torque^2 + smoothness)
   let tauSq = 0, power = 0, actDiffSq = 0, actMagSq = 0;
@@ -1402,9 +1442,9 @@ export const HUMAN_BIPED_TORQUE_WEIGHTS = decodeBipedTorqueWeights(BIPED_TORQUE_
     }
     lrCritic = Math.max(lrActor * 3.0, upd <= criticWarmupEnd ? 6e-4 : 0);
 
-    // 3. Update bilaterally-symmetric running observation normalizer AFTER PPO epochs (frozen during critic warmup on --resume!)
+    // 3. Update bilaterally-symmetric running observation normalizer AFTER PPO epochs (frozen on --resume to prevent OOD drift!)
     if (PROFILE) console.log(`  [profile upd ${upd}] collect=${(_tp1 - _tp0).toFixed(0)}ms grad+adam=${(performance.now() - _tp1).toFixed(0)}ms`);
-    if (upd > criticWarmupEnd) {
+    if (!RESUME && upd > criticWarmupEnd) {
       const nB = BATCH_STEPS;
       const tot = obsCount + nB;
       for (let i = 0; i < BIPED_OBS_DIM; i++) {
