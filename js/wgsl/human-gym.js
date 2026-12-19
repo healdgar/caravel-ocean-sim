@@ -308,6 +308,7 @@ const Q_HI = ${fArr(spec.hi)};
 const Q_STAND = ${fArr(Float32Array.from(model.anatomicalPose))};
 const Q_QUAD = ${fArr(quadPose)};   // hands and knees, palms flat: the end posture the crawl task shows
 const TEACH_CAP = ${fArr(Float32Array.from(teachCap))};
+const JOINT_SEEN = ${fArr(spec.jointSeen)};   // 0 for the finger and thumb joints (see js/human-policy.js)
 const LEG_JOINT = ${fArr(Float32Array.from(legMask))};
 const EP_STEPS = array<f32, 8>(300.0, 300.0, 300.0, 400.0, 400.0, 400.0, 500.0, 150.0);
 const WEIGHT: f32 = ${model.weight}; const THIGH_LEN: f32 = ${thighLen}; const STAND_Y: f32 = ${standY}; const STAND_HEAD: f32 = ${standHead};
@@ -339,7 +340,7 @@ fn packObs(e: i32, x: ptr<function, array<f32, ${G.OBS}>>) {
   (*x)[0] = clamp(pos.y - 0.5, -1.0, 1.0);
   (*x)[1] = O[o + O_R + 3]; (*x)[2] = O[o + O_R + 4]; (*x)[3] = O[o + O_R + 5];
   for (var k = 0; k < 3; k++) { (*x)[4 + k] = clamp(O[o + O_V0 + 3 + k] / 3.0, -2.5, 2.5); (*x)[7 + k] = clamp(O[o + O_V0 + k] / 4.0, -2.5, 2.5); }
-  for (var j = 0; j < NJ; j++) { (*x)[OB_Q + j] = clamp(O[o + O_Q + j], -3.0, 3.0); (*x)[OB_QD + j] = clamp(O[o + O_QD + j] / 12.0, -2.5, 2.5); }
+  for (var j = 0; j < NJ; j++) { (*x)[OB_Q + j] = JOINT_SEEN[j] * clamp(O[o + O_Q + j], -3.0, 3.0); (*x)[OB_QD + j] = JOINT_SEEN[j] * clamp(O[o + O_QD + j] / 12.0, -2.5, 2.5); }
   for (var k = 0; k < 6; k++) { (*x)[OB_F + k] = clamp(O[o + O_F + k] / WEIGHT, 0.0, 2.5); }
   let r0 = vec3f(O[o + O_R], O[o + O_R + 3], O[o + O_R + 6]);
   let r1 = vec3f(O[o + O_R + 1], O[o + O_R + 4], O[o + O_R + 7]);
@@ -355,10 +356,11 @@ fn packObs(e: i32, x: ptr<function, array<f32, ${G.OBS}>>) {
     let d = length(g);
     if (d > 1e-4) { let sc = min(1.0, d) / d; (*x)[OB_GOAL] = dot(r0, g) * sc; (*x)[OB_GOAL + 1] = dot(r1, g) * sc; (*x)[OB_GOAL + 2] = dot(r2, g) * sc; }
   }
+  for (var k = OB_POSE; k < OBS; k++) { (*x)[k] = 0.0; }   // (before the blocks below: after them it blanked what they showed)
   if (i32(EP[ep + E_TASK]) == T_CRAWL) {
     // Shown, not done for it: the hands-and-knees posture as goal-minus-present joint angles and where up points in
     // that posture's pelvis frame. (The direction to travel is in the goal slots already.)
-    for (var j = 0; j < NJ; j++) { (*x)[OB_POSE + j] = clamp(Q_QUAD[j] - O[o + O_Q + j], -3.0, 3.0); }
+    for (var j = 0; j < NJ; j++) { (*x)[OB_POSE + j] = JOINT_SEEN[j] * clamp(Q_QUAD[j] - O[o + O_Q + j], -3.0, 3.0); }
     (*x)[OB_POSEUP + 1] = cos(QUAD_PITCH); (*x)[OB_POSEUP + 2] = -sin(QUAD_PITCH);
   }
   if (i32(EP[ep + E_TASK]) == T_ONEFOOT) {
@@ -366,16 +368,15 @@ fn packObs(e: i32, x: ptr<function, array<f32, ${G.OBS}>>) {
     // its foot is off the ground) as goal-minus-present joint angles, upright, and which foot it is.
     let lift = EP[ep + E_GOALX];
     (*x)[OB_GOAL] = lift;
-    for (var j = 0; j < NJ; j++) { (*x)[OB_POSE + j] = clamp(liftGoal(j, lift) - O[o + O_Q + j], -3.0, 3.0); }
+    for (var j = 0; j < NJ; j++) { (*x)[OB_POSE + j] = JOINT_SEEN[j] * clamp(liftGoal(j, lift) - O[o + O_Q + j], -3.0, 3.0); }
     (*x)[OB_POSEUP + 1] = 1.0;
     (*x)[OB_TIME] = clamp((EP[ep + E_GOALZ] - EP[ep + E_STEP]) / 100.0, 0.0, 3.0);
   }
   (*x)[OB_SPEED] = select(clamp(EP[ep + E_SPEED], 0.0, 3.0), 0.0, i32(EP[ep + E_TASK]) == T_POSE);   // the pose task keeps its own count there
   let task = i32(EP[ep + E_TASK]);
   for (var k = 0; k < NTASK; k++) { (*x)[OB_TASK + k] = select(0.0, 1.0, k == task); }
-  for (var k = OB_POSE; k < OBS; k++) { (*x)[k] = 0.0; }
   if (task == T_POSE) {
-    for (var j = 0; j < NJ; j++) { (*x)[OB_POSE + j] = clamp(EP[ep + E_GOALQ + j] - O[o + O_Q + j], -3.0, 3.0); }
+    for (var j = 0; j < NJ; j++) { (*x)[OB_POSE + j] = JOINT_SEEN[j] * clamp(EP[ep + E_GOALQ + j] - O[o + O_Q + j], -3.0, 3.0); }
     for (var k = 0; k < 3; k++) { (*x)[OB_POSEUP + k] = EP[ep + E_GOALUP + k]; }
     (*x)[OB_TIME] = clamp((EP[ep + E_MAXSTEPS] - EP[ep + E_STEP]) / 100.0, 0.0, 3.0);
     // How the goal's pelvis is travelling (its own frame), in the slots the travel tasks use for their goal direction.

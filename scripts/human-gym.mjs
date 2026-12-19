@@ -99,7 +99,7 @@ export async function runHumanGym(cfg) {
   gym.restartAll();
 
   if (cfg.profile) {
-    for (let k = 0; k < 6; k++) await gym.rollout();
+    for (let k = 0; k < 6; k++) await gym.rollout(cfg.evalOnly ? 2 : 0);
     return { profile: await gym.profile(), steps: 0, seconds: 0 };
   }
   const perm = new Uint32Array(T * N);
@@ -113,7 +113,7 @@ export async function runHumanGym(cfg) {
   for (let upd = 1; upd <= cfg.updates; upd++) {
     const tr = performance.now();
     gym.setSeed((cfg.seed * 2654435761 + (updBase + upd) * 40503) >>> 0);
-    const sum = await gym.rollout();
+    const sum = await gym.rollout(cfg.evalOnly ? 2 : 0);
     steps += T * N; advStd = sum.advStd;
     for (let i = 0; i < N; i++) { const o = i * E.STAT_STRIDE; for (let k = 0; k < DEV_NUM_TASKS * E.STAT_FIELDS; k++) acc[k] += sum.stats[o + k]; }
     // Running observation normaliser (body state only; goal, speed and task inputs stay raw), kept left/right symmetric.
@@ -140,7 +140,7 @@ export async function runHumanGym(cfg) {
     // After a fresh value network (a repaired checkpoint) the policy holds still while it learns to judge.
     const heldLr = gym.hyper.lrA, hold = badCritic > 0 && upd <= 10;
     if (hold) gym.hyper.lrA = 0;
-    for (let e = 0; e < EPOCHS && !stop; e++) {
+    for (let e = 0; e < EPOCHS && !stop && !cfg.evalOnly; e++) {   // --eval: mean actions, nothing learned
       for (let i = T * N - 1; i > 0; i--) { const j = Math.floor(rng.rand() * (i + 1)); const tmp = perm[i]; perm[i] = perm[j]; perm[j] = tmp; }
       gym.writePerm(perm);
       const nMb = Math.floor(T * N / B);
@@ -160,7 +160,7 @@ export async function runHumanGym(cfg) {
     learnMs += performance.now() - tl;
 
     const report = upd % cfg.reportEvery === 0 || upd === cfg.updates;
-    const save = upd % cfg.saveEvery === 0 || upd === cfg.updates;
+    const save = !cfg.evalOnly && (upd % cfg.saveEvery === 0 || upd === cfg.updates);
     const tasks = {};
     if (report) {
       for (let k = 0; k < DEV_NUM_TASKS; k++) {

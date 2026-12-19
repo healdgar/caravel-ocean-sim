@@ -40,7 +40,7 @@ const resume = !args.includes('--fresh') && fs.existsSync(ckptPath) ? JSON.parse
 const cfg = {
   bodies: num('--bodies', 4096), horizon: num('--horizon', 32), minibatch: num('--minibatch', 16384), epochs: num('--epochs', 2), solverPasses: num('--solver-passes', 4),
   updates: num('--updates', 200), lr: num('--lr', 3e-4), lrMax: num('--lr-max', 1e-3), entCoef: num('--ent', 0.0005),
-  targetKl: num('--kl', 0.016), levelMin: num('--level-min', 0), poseSubjects: str('--pose-subjects', null)?.split(',').map(Number) ?? null, initStd: num('--std', 0.35), maxStd: num('--max-std', 0.6), resetStd: num('--reset-std', 0), seed: num('--seed', 20261218),
+  evalOnly: args.includes('--eval'), targetKl: num('--kl', 0.016), levelMin: num('--level-min', 0), poseSubjects: str('--pose-subjects', null)?.split(',').map(Number) ?? null, initStd: num('--std', 0.35), maxStd: num('--max-std', 0.6), resetStd: num('--reset-std', 0), seed: num('--seed', 20261218),
   profile: args.includes('--profile'), reportEvery: num('--report', 5), saveEvery: num('--save', 25), taskWeights, resume, levels: null,
 };
 if (str('--levels', null)) { cfg.levels = new Array(DEV_NUM_TASKS).fill(null); for (const part of str('--levels').split(',')) { const [n, v] = part.split(':'); cfg.levels[DEV_TASK_NAMES.indexOf(n)] = Number(v); } }

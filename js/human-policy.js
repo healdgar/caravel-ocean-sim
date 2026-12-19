@@ -37,9 +37,12 @@ export function humanPolicySpec(model) {
   for (let j = 0; j < NJ; j++) ref[j] = Math.max(lo[j], Math.min(hi[j], ref[j]));
   const P_MEAN = 0, P_INVSTD = OBS, P_W1 = 2 * OBS, P_B1 = P_W1 + OBS * H1, P_W2 = P_B1 + H1, P_B2 = P_W2 + H1 * H2, P_W3 = P_B2 + H2, P_B3 = P_W3 + H2 * ACT;
   const WEIGHTS = P_B3 + ACT;
+  // Finger and thumb joints are not yet steered (they ride on passive tissue) and their light segments rattle
+  // differently on every solver, so their angles and rates are kept out of the observation until the hands are.
+  const jointSeen = Float32Array.from(model.joints, (j) => (/^(index|middle|ring|pinky|thumb)_/.test(j.name) ? 0 : 1));
   const seg = (n) => model.segBody[model.json.segments.findIndex((s) => s.name === n)];
   const key = { footL: seg('foot_l'), footR: seg('foot_r'), handL: seg('hand_l'), handR: seg('hand_r'), head: seg('head') };
-  return { OBS, ACT, ACT_STIFF, actSign, ref, lo, hi, H1, H2, NJ, NG, O_Q, O_QD, O_F, O_KEY, O_GOAL, O_SPEED, O_TASK, O_POSE, O_POSEUP, O_TIME, OBS_STATE: O_GOAL, obsMirror, obsSign, actMirror, P_MEAN, P_INVSTD, P_W1, P_B1, P_W2, P_B2, P_W3, P_B3, WEIGHTS, key };
+  return { jointSeen, OBS, ACT, ACT_STIFF, actSign, ref, lo, hi, H1, H2, NJ, NG, O_Q, O_QD, O_F, O_KEY, O_GOAL, O_SPEED, O_TASK, O_POSE, O_POSEUP, O_TIME, OBS_STATE: O_GOAL, obsMirror, obsSign, actMirror, P_MEAN, P_INVSTD, P_W1, P_B1, P_W2, P_B2, P_W3, P_B3, WEIGHTS, key };
 }
 
 const cl = (x, lo, hi) => (x < lo ? lo : (x > hi ? hi : x));
@@ -50,7 +53,7 @@ export function packHumanObservation(spec, st, cmd, out = new Float32Array(spec.
   out[0] = cl(st.pos[1] - 0.5, -1, 1);
   out[1] = R[3]; out[2] = R[4]; out[3] = R[5];
   for (let k = 0; k < 3; k++) { out[4 + k] = cl(st.v0[3 + k] / 3, -2.5, 2.5); out[7 + k] = cl(st.v0[k] / 4, -2.5, 2.5); }
-  for (let j = 0; j < spec.NJ; j++) { out[spec.O_Q + j] = cl(st.q[j], -3, 3); out[spec.O_QD + j] = cl(st.qd[j] / 12, -2.5, 2.5); }
+  for (let j = 0; j < spec.NJ; j++) { out[spec.O_Q + j] = spec.jointSeen[j] * cl(st.q[j], -3, 3); out[spec.O_QD + j] = spec.jointSeen[j] * cl(st.qd[j] / 12, -2.5, 2.5); }
   const F = spec.O_F;
   out[F] = cl(st.footForceL / W, 0, 2.5); out[F + 1] = cl(st.footForceR / W, 0, 2.5); out[F + 2] = cl(st.palmForceL / W, 0, 2.5); out[F + 3] = cl(st.palmForceR / W, 0, 2.5);
   out[F + 4] = cl(st.handBackForce / W, 0, 2.5); out[F + 5] = cl(st.otherForce / W, 0, 2.5);
@@ -71,7 +74,7 @@ export function packHumanObservation(spec, st, cmd, out = new Float32Array(spec.
   for (let k = 0; k < HUMAN_NUM_TASKS; k++) out[spec.O_TASK + k] = cmd.task === k ? 1 : 0;
   for (let k = spec.O_POSE; k < spec.OBS; k++) out[k] = 0;
   if (cmd.pose) {
-    for (let j = 0; j < spec.NJ; j++) out[spec.O_POSE + j] = cl(cmd.pose.q[j] - st.q[j], -3, 3);
+    for (let j = 0; j < spec.NJ; j++) out[spec.O_POSE + j] = spec.jointSeen[j] * cl(cmd.pose.q[j] - st.q[j], -3, 3);
     for (let k = 0; k < 3; k++) out[spec.O_POSEUP + k] = cmd.pose.up[k];
     out[spec.O_TIME] = cl(cmd.pose.stepsLeft / 100, 0, 3);
     if (cmd.pose.vel) for (let k = 0; k < 3; k++) out[spec.O_GOAL + k] = cl(cmd.pose.vel[k] / 3, -1.5, 1.5);

@@ -31,7 +31,7 @@ export function createHumanBodyGpu(device, model, count, { nSub = Math.round(HB_
     params: device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | CD }),
     model: mk(model.data.length, SU | CD),
     state: mk(count * L.ST, SU | CD | CS),
-    control: mk(count * L.CT, SU | CD),
+    control: mk(count * L.CT, SU | CD | CS),
     out: mk(count * L.OU, SU | CS),
     xa: mk(count * L.XAS, SU),
     xb: mk(count * L.XBS, SU),
