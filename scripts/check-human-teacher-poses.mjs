@@ -5,7 +5,7 @@ import fs from 'node:fs';
 const R = new URL('..', import.meta.url).pathname;
 const { buildHumanBody } = await import(R + 'js/human-body.js');
 const sim = await import(R + 'js/human-body-sim.js');
-const { createMuscleTeacher, muscleTeacherStep } = await import(R + 'js/human-muscle-teacher.js');
+const { createMuscleTeacher, stepHumanControlTeacher } = await import(R + 'js/human-muscle-teacher.js');
 const body = sim.calibrateHumanBody(buildHumanBody(JSON.parse(fs.readFileSync(R + 'assets/crew/human-body/body-male.json'))));
 const lib = JSON.parse(fs.readFileSync(R + 'assets/mocap/human-pose-library.json'));
 const data = new Float32Array(fs.readFileSync(R + 'assets/mocap/human-pose-library.bin').buffer.slice(0));
@@ -20,7 +20,7 @@ for (let n = 0; n < N; n++) {
   sim.resetHumanState(st, { y: 2, q: body.anatomicalPose });
   sim.stepHumanControl(st, null, { gravity: [0, 0, 0] });
   let e = null;
-  for (let k = 0; k < 125; k++) { e = muscleTeacherStep(teacher, st, tgt); sim.stepHumanControl(st, e, { gravity: [0, 0, 0] }); }
+  for (let k = 0; k < 125; k++) { e = stepHumanControlTeacher(teacher, st, tgt, {}, { gravity: [0, 0, 0] }); }
   let m = 0; for (let g = 0; g < body.layout.NG; g++) m += e[g]; exc += m / body.layout.NG;
   let big = 0, bn = 0;
   body.joints.forEach((j, i) => { for (const [k, re] of Object.entries(regions)) if (re.test(j.name)) { const d = (st.q[i] - tgt[i]) * 57.3; sum[k][0] += d * d; sum[k][1]++; big += d * d; bn++; } });

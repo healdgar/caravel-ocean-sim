@@ -366,7 +366,9 @@ fn poseTeacher() {
 fn muscles(dt: f32, firstSub: bool) {
   muscleGeometry();
   let teach = C[eC + C_MODE] > 0.5;
-  if (teach && firstSub) { poseTeacher(); }
+  // The teacher answers at the physics rate. At the control rate (50 Hz) its damper is unstable on light segments:
+  // commands chattered between off and full and feet sat 20 degrees from where they were asked to be.
+  if (teach) { poseTeacher(); }
   let aRise = 1.0 - exp(-dt / TAU_ACT); let aFall = 1.0 - exp(-dt / TAU_DEACT);
   for (var g = 0; g < NG; g++) {
     var e = C[eC + C_EXC + g];

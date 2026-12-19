@@ -10,7 +10,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildHumanBody, HB_LS, HB_PS, HB_CS } from '../js/human-body.js';
 import * as sim from '../js/human-body-sim.js';
-import { createMuscleTeacher, muscleTeacherStep } from '../js/human-muscle-teacher.js';
+import { createMuscleTeacher, stepHumanControlTeacher } from '../js/human-muscle-teacher.js';
 import { packHumanPoseLibrary, humanPoseStride } from '../js/human-pose-library.js';
 import { humanPolicySpec, packHumanObservation, evaluateHumanPolicy, humanJointTarget, humanStiffness, HUMAN_TASK_NAMES } from '../js/human-policy.js';
 
@@ -107,8 +107,7 @@ for (let k = 0; k < steps; k++) {
   if (args.includes('--zero')) act.fill(0); else evaluateHumanPolicy(spec, obs, W, act);   // --zero: no policy, the pose teacher alone
   for (let j = 0; j < spec.ACT; j++) fa[j] = 0.65 * Math.max(-1.15, Math.min(1.15, act[j])) + 0.35 * fa[j];
   for (let j = 0; j < L.NJ; j++) target[j] = humanJointTarget(spec, j, Math.max(-1, Math.min(1, fa[j])), goal ? Array.from(goal.q, (g, i) => Math.max(-3, Math.min(3, g - st.q[i])) + st.q[i]) : null);
-  const e = muscleTeacherStep(teacher, st, target, { stiffness: humanStiffness(fa[spec.ACT_STIFF]) });
-  sim.stepHumanControl(st, e, { maxIter: 4 });
+  const e = stepHumanControlTeacher(teacher, st, target, { stiffness: humanStiffness(fa[spec.ACT_STIFF]) }, { maxIter: 4 });
   let m = 0; for (let g = 0; g < L.NG; g++) m += e[g]; exc += m / L.NG; n++;
   backF += st.handBackForce; palmF += st.palmForceL + st.palmForceR;
   maxPelv = Math.max(maxPelv, st.pos[1]); maxHead = Math.max(maxHead, st.p_w[spec.key.head * 3 + 1]);

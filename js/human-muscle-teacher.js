@@ -6,7 +6,7 @@
 // by projected gradient steps and warm-started from the last answer. Used to move the body through poses and to
 // teach the motor network; it holds no pose data of its own.
 import { HB_LS, HB_XS, HB_JS, HB_BS } from './human-body.js';
-import { HB_ACT_MIN, createHumanState, resetHumanState, stepHumanSubstep } from './human-body-sim.js';
+import { HB_ACT_MIN, HB_CONTROL_DT, HB_SUBSTEP_DT, createHumanState, resetHumanState, stepHumanSubstep } from './human-body-sim.js';
 
 export function createMuscleTeacher(model) {
   const L = model.layout, M = model.data;
@@ -67,13 +67,15 @@ export function createMuscleTeacher(model) {
 
 /**
  * Excitations that drive state `st` toward joint angles `target` (st must have been stepped at least once, so its
- * moment arms and muscle capacities are current). `effort` weighs excitation against torque error. Returns teacher.exc.
+ * moment arms and muscle capacities are current). `effort` weighs excitation against torque error; `rate` is the
+ * target's joint rates when it is moving. Returns teacher.exc.
  */
-export function muscleTeacherStep(teacher, st, target, { iterations = 6, effort = 0.002, stiffness = 1 } = {}) {
+export function muscleTeacherStep(teacher, st, target, { iterations = 6, effort = 0.002, stiffness = 1, rate = null } = {}) {
   const { model, kp, kd, cap, exc, tauWant, tauPass, B, res, grad, tone } = teacher;
   const L = model.layout, M = model.data, NJ = L.NJ, NG = L.NG;
   for (let j = 0; j < NJ; j++) {
-    tauWant[j] = stiffness * kp[j] * (target[j] - st.q[j]) - kd[j] * st.qd[j];
+    // The damper works on the difference from the target's own rate (zero when the target is a pose to hold).
+    tauWant[j] = stiffness * kp[j] * (target[j] - st.q[j]) + kd[j] * ((rate ? rate[j] : 0) - st.qd[j]);
     tauPass[j] = 0;
   }
   // Torque of line m at joint j per unit activation of its muscle, and the passive pull that is there regardless.
@@ -114,4 +116,15 @@ export function muscleTeacherStep(teacher, st, target, { iterations = 6, effort 
   for (let j = 0; j < NJ; j++) err += res[j] * res[j];
   teacher.residual = Math.sqrt(err / NJ);
   return exc;
+}
+
+/**
+ * One control period (HB_CONTROL_DT) toward `target`, the teacher answering every physics substep, as the GPU solver
+ * runs it. `env` goes to the solver (gravity, maxIter ...); `opts` to muscleTeacherStep. Returns the last excitations.
+ */
+export function stepHumanControlTeacher(teacher, st, target, opts = {}, env = {}) {
+  const nSub = Math.max(1, Math.round(HB_CONTROL_DT / HB_SUBSTEP_DT));
+  let e = null;
+  for (let s = 0; s < nSub; s++) { e = muscleTeacherStep(teacher, st, target, opts); stepHumanSubstep(st, e, { ...env, dt: HB_CONTROL_DT / nSub }); }
+  return e;
 }
