@@ -80,7 +80,7 @@ export function packHumanObservation(spec, st, cmd, out = new Float32Array(spec.
 }
 
 /** Filtered action in [-1, 1] to the joint's target angle: around the standing posture, or around the goal pose in the pose task. */
-/** Hip and knee flexion of the lifted leg in the one-foot task (rad): the centre the policy acts around. */
+/** Hip and knee flexion of the lifted leg in the end pose the one-foot task shows (rad). */
 export const HUMAN_LIFT_POSE = Object.freeze({ thigh: 0.6, calf: 1.0 });
 export function humanJointTarget(spec, j, a, goal = null) { const ref = goal ? cl(goal[j], spec.lo[j], spec.hi[j]) : spec.ref[j]; return ref + (a >= 0 ? a * (spec.hi[j] - ref) : a * (ref - spec.lo[j])); }
 /** Filtered stiffness action to the scale on the teacher's joint springs. */

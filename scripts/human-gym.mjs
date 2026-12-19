@@ -27,7 +27,7 @@ const b64 = (f32) => { const u = new Uint8Array(f32.buffer, f32.byteOffset, f32.
 const unb64 = (s) => { const bin = atob(s), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new Float32Array(u.buffer); };
 
 export async function runHumanGym(cfg) {
-  const N = cfg.bodies, T = cfg.horizon, B = cfg.minibatch, EPOCHS = cfg.epochs, TARGET_KL = 0.016;
+  const N = cfg.bodies, T = cfg.horizon, B = cfg.minibatch, EPOCHS = cfg.epochs, TARGET_KL = cfg.targetKl ?? 0.016;
   const device = await requestBipedPhysicsDevice();
   const gpuErrors = [];
   device.addEventListener('uncapturederror', (e) => { if (gpuErrors.length < 5) gpuErrors.push(String(e.error.message).slice(0, 800)); });
