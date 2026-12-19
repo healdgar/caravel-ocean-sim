@@ -58,6 +58,11 @@ export async function runHumanGym(cfg) {
     P.set(unb64(cfg.resume.params));
     obsMean.set(cfg.resume.obsMean); obsVar.set(cfg.resume.obsVar); obsCount = cfg.resume.obsCount;
     levels.set(cfg.resume.levels); updBase = cfg.resume.updates;
+    // Carry on at the step size the run had settled to (a restart at the default was three times larger and shook
+    // loose what had been learned: standing fell from 55% to 0% across one restart), halved while the optimiser's
+    // running averages rebuild.
+    if (cfg.resume.lr > 0) { gym.hyper.lrA = 0.5 * cfg.resume.lr; gym.hyper.lrC = Math.max(3 * gym.hyper.lrA, 5e-4); }
+    else { gym.hyper.lrA = Math.min(cfg.lr, 5e-5); }
     if (cfg.resetStd > 0) for (let k = 0; k < ACT; k++) P[G.P_LOGSTD + k] = Math.log(cfg.resetStd);
     // A checkpoint whose value network has gone non-finite (one bad return once poisoned it) gets a fresh value
     // network; the policy itself must be finite.
@@ -178,7 +183,7 @@ export async function runHumanGym(cfg) {
       const el = (performance.now() - t0) / 1000;
       await window.devReport({ upd: updBase + upd, of: updBase + cfg.updates, sec: el, stepsPerSec: steps / el, kl: lastKl, lr: gym.hyper.lrA, std: Math.exp(ls / ACT), advStd, rollMs: rollMs / upd, learnMs: learnMs / upd, tasks, gpuErrors: gpuErrors.splice(0) });
     }
-    if (save) await window.devCheckpoint({ params: b64(P), obsMean: Array.from(obsMean), obsVar: Array.from(obsVar), obsCount, levels: Array.from(levels), updates: updBase + upd });
+    if (save) await window.devCheckpoint({ params: b64(P), obsMean: Array.from(obsMean), obsVar: Array.from(obsVar), obsCount, levels: Array.from(levels), updates: updBase + upd, lr: gym.hyper.lrA });
   }
   return { steps, seconds: (performance.now() - t0) / 1000 };
 }

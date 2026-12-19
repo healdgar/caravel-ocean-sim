@@ -176,6 +176,31 @@ Last updated 2026-12-18 by the previous agent. Read this before touching `js/bip
        forward onto its face within a second.
      - Chained goals (written, next run): above level 0.5 a pose episode follows 1..25 goals of the clip on the
        capture's clock (`E_GOALX/GOALZ/SPEED/STARTDIST` reused as goal index, gap, goals left, switch tick).
+   - **2026-12-19 small hours.**
+     - **Learner fault found and fixed:** a body whose state blew up for one tick gave a non-finite observation; the
+       value network took it and went non-finite for good; the policy then got no signal and drifted (standing
+       87% -> 45%, log shows kl ~0 and lr at its ceiling). Guards now on observations, values, returns, advantages
+       and the normaliser; the loader re-initialises a non-finite value network and holds the policy 10 updates;
+       `adv=` in the log line is the advantage spread (NaN = this fault). Difficulty levels no longer move in the
+       first 30 updates after a start; the learning rate is saved in the checkpoint and resumed at half (a restart
+       at the default 3e-4 knocked standing from 55% to 0%).
+     - Walking: single goal + hold is ill-posed on a mid-stride pose (nobody can hold one) -> chains: above pose
+       level 0.5 an episode follows 1..N goals on the capture's clock and is judged as it arrives at the last
+       (`--pose-subjects=7,35,69,16 --levels=pose:0.6 --level-min=0.6` = walking clips, chains up to ~2.4 s).
+       With the 50 Hz teacher: 25% pass / 57% fall -> 43% / 44% in ~900 updates, then flat. Clip: follows three goals
+       (0.6 s), then both feet stay planted while the goal's leg swings, and it tips forward.
+     - **Teacher now runs every physics substep (200 Hz)** on GPU and CPU (`stepHumanControlTeacher`). At 50 Hz its
+       damper was unstable on light segments (15% of muscle commands jumped by over half each tick). 40 weightless
+       poses: ankle+toes 22.1 -> 2.1 deg, knee 3.0 -> 0.6, hip 4.4 -> 3.9, elbow 6.2 -> 4.6, shoulder 9.4, wrist
+       16.2; walking clips teacher-only: legs 13.1 -> 9.4 deg off. Gym speed 23k -> 19k body-steps/s.
+       Policies trained on the 50 Hz teacher do not stand on the 200 Hz one without retraining.
+     - Tried and rejected for the teacher (measured worse or no gain): capping demand at muscle capacity; softer
+       springs on joints weak one way (ankle sagged); side axes weighed less in the muscle solve (shoulder 10 ->
+       25 deg); goal joint rates in the damper (no change).
+     - **Muscle defects seen at a walking instant (not fixed):** tibialis anterior saturated yet gives ~22 N.m of
+       dorsiflexion (moment arm ~1.9 cm; real ~4) -> foot drop; gluteus maximus 553+444+312 N at ~2.5 cm = ~25 N.m
+       of hip extension (real: well over 100); long head of biceps femoris working at a quarter of its peak force.
+       These limit push-off and swing; they need path/volume work in `build-human-musculature.py`.
    - Next: (1) hand: finger extensors/intrinsics so the hand can open against the flexors; shoulder paths; the 7 wrong
      actions. (2) Teacher on the GPU (inside the physics pass, using its moment arms) with a target-pose control mode.
      (3) Pose library: CMU mocap (crawl, roll, tumble, martial arts, walk) retargeted to the 104 joints -- needs the
