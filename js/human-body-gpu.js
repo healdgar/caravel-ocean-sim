@@ -12,6 +12,7 @@ export function packHumanState(st, L, out, base) {
   out[base + L.S_TIME] = st.time;
   for (let j = 0; j < L.NJ; j++) { out[base + L.S_Q + j] = st.q[j]; out[base + L.S_QD + j] = st.qd[j]; }
   for (let g = 0; g < L.NG; g++) out[base + L.S_ACT + g] = st.act[g];
+  for (let g = 0; g < L.NG; g++) out[base + L.S_TEXC + g] = 0.01;
   for (let c = 0; c < L.NC; c++) { out[base + L.S_CSTK + c] = st.cStuck[c]; for (let k = 0; k < 3; k++) out[base + L.S_CDEF + c * 3 + k] = st.cDefl[c * 3 + k]; }
 }
 

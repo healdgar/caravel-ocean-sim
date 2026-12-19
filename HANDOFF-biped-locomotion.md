@@ -98,6 +98,17 @@ Last updated 2026-12-18 by the previous agent. Read this before touching `js/bip
      2.8, elbow 6.1, shoulder 8.8 (was 18.7), hip 9.2, knee 12.4, wrist 19.6, ankle+toes 24.5 deg rms.
      Still wrong: semimembranosus and sartorius at the knee, short head of biceps (no elbow arm), spinal deltoid,
      latissimus abduction sign at arm-down, internal oblique.
+   - **Ligaments** are passive spring lines (no fibres, slack at the neutral posture, rated tension at 6% stretch;
+     line table slot 10 = 0); first one is the plantar fascia (heel -> under metatarsal heads -> toe bases), per the
+     owner: "ligaments may act as springs, like the plantar". Toes still extend ~26 deg too far when the long toe
+     extensors are recruited to dorsiflex the ankle (short toe flexors are weak in this data).
+   - **Pose teacher on the GPU**: inside `js/wgsl/human-body-physics.js` (control `C_MODE = 1`: the control record's
+     first NJ values are target joint angles, `C_STIFF` scales the springs; warm start in state `S_TEXC`). Lines are
+     now grouped per muscle (`M_GRP`), teacher gains live in the body table (`M_TEACH`, written by
+     `createMuscleTeacher`). `node scripts/check-human-teacher-gpu.mjs`: same errors as the CPU teacher on 40 poses
+     (spine 2.8, shoulder 8.7, elbow 5.7, hip 9.1, knee 12.2, wrist 18.7, ankle+toes 21.5 deg).
+     Plan: the gym's policy outputs target poses (plus stiffness) and this teacher is the muscle layer; distilling the
+     teacher into network weights comes after, not before, RL works.
    - Next: (1) hand: finger extensors/intrinsics so the hand can open against the flexors; shoulder paths; the 7 wrong
      actions. (2) Teacher on the GPU (inside the physics pass, using its moment arms) with a target-pose control mode.
      (3) Pose library: CMU mocap (crawl, roll, tumble, martial arts, walk) retargeted to the 104 joints -- needs the

@@ -59,7 +59,9 @@ export function createMuscleTeacher(model) {
   // Resting tone: the floor every muscle's excitation is held above.
   const tone = new Float32Array(L.NG).fill(HB_ACT_MIN);
   const groupLines = Array.from({ length: L.NG }, () => []);
-  for (let m = 0; m < L.NM; m++) groupLines[M[L.M_LINE + m * HB_LS] | 0].push(m);
+  for (let m = 0; m < L.NM; m++) if (M[L.M_LINE + m * HB_LS + 10] > 0) groupLines[M[L.M_LINE + m * HB_LS] | 0].push(m);
+  // The same gains go into the body table for the GPU solver's own copy of the teacher.
+  for (let j = 0; j < L.NJ; j++) { M[L.M_TEACH + j * 3] = kp[j]; M[L.M_TEACH + j * 3 + 1] = kd[j]; M[L.M_TEACH + j * 3 + 2] = cap[j]; }
   return { model, kp, kd, cap, capPos, capNeg, inertia, tone, groupLines, exc: new Float32Array(L.NG).fill(HB_ACT_MIN), tauWant: new Float64Array(L.NJ), tauPass: new Float64Array(L.NJ), B: new Float64Array(L.NX), res: new Float64Array(L.NJ), grad: new Float64Array(L.NG), residual: 0 };
 }
 

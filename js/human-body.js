@@ -51,7 +51,9 @@ export function buildHumanBody(json) {
   });
   const groupIdx = new Map(), groups = [];
   const lines = [], points = [], lineJoints = [];
-  for (const m of json.muscles) {
+  // Muscles first, each muscle's lines together (the solvers walk a muscle's lines as one run), ligaments last.
+  const ordered = json.muscles.map((m, i) => [m, i]).sort((x, y) => (x[0].ligament ? 1 : 0) - (y[0].ligament ? 1 : 0) || (x[0].name < y[0].name ? -1 : x[0].name > y[0].name ? 1 : x[1] - y[1])).map(([m]) => m);
+  for (const m of ordered) {
     // A ligament has no fibres to excite: it joins no muscle group and gets no place in the policy's output.
     if (!m.ligament && !groupIdx.has(m.name)) { groupIdx.set(m.name, groups.length); groups.push({ name: m.name, side: m.side, lines: 0, fmax: 0 }); }
     const g = m.ligament ? 0 : groupIdx.get(m.name);
@@ -78,7 +80,9 @@ export function buildHumanBody(json) {
     NB, NJ, NC, NM, NG, NP, NX,
     M_HEAD: 0, M_BODY: 16, M_JOINT: 16 + NB * HB_BS,
   };
-  L.M_CT = L.M_JOINT + NJ * HB_JS; L.M_LINE = L.M_CT + NC * HB_CS; L.M_PT = L.M_LINE + NM * HB_LS; L.M_LJ = L.M_PT + NP * HB_PS; L.MS = L.M_LJ + NX * HB_XS;
+  L.M_CT = L.M_JOINT + NJ * HB_JS; L.M_LINE = L.M_CT + NC * HB_CS; L.M_PT = L.M_LINE + NM * HB_LS; L.M_LJ = L.M_PT + NP * HB_PS;
+  // First line of each muscle group (NG + 1 entries), then the pose teacher's joint spring, damper and strength (3 per joint).
+  L.M_GRP = L.M_LJ + NX * HB_XS; L.M_TEACH = L.M_GRP + NG + 1; L.MS = L.M_TEACH + NJ * 3;
   const M = new Float32Array(L.MS);
   M[0] = json.totalMass;
   bodies.forEach((b, i) => {
@@ -105,6 +109,7 @@ export function buildHumanBody(json) {
   lines.forEach((l, i) => { const o = L.M_LINE + i * HB_LS; M.set([l.group, l.fmax, l.fibre, l.tendon, l.cosPen, l.nPoints, l.firstPoint, l.nJoints, l.firstJoint, 1, l.ligament ? 0 : 1], o); });
   points.forEach((p, i) => { const o = L.M_PT + i * HB_PS; M[o] = p.body; M.set(p.l, o + 1); });
   lineJoints.forEach((x, i) => { const o = L.M_LJ + i * HB_XS; M[o] = x.body; M[o + 1] = x.mask; });
+  { let g = -1; lines.forEach((l, i) => { if (!l.ligament && l.group !== g) { if (l.group !== g + 1) throw new Error('muscle lines are not grouped in order'); g = l.group; M[L.M_GRP + g] = i; } }); M[L.M_GRP + NG] = lines.findIndex((l) => l.ligament) < 0 ? NM : lines.findIndex((l) => l.ligament); }
   // Left/right mirror maps for an exactly symmetric policy.
   const swap = (n) => n.replace(/_l(\.|$)/, '_R$1').replace(/_r(\.|$)/, '_l$1').replace(/_R(\.|$)/, '_l$1'.replace('_l', '_r'));
   const swapName = (n) => (/_l(\.|$)/.test(n) ? n.replace(/_l(\.|$)/, '_r$1') : (/_r(\.|$)/.test(n) ? n.replace(/_r(\.|$)/, '_l$1') : n));

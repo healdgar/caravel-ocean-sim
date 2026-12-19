@@ -11,16 +11,22 @@ export const HB_MAX_LINE_JOINTS = 24;
 export function humanBodyGpuLayout(model) {
   const { NB, NJ, NC, NG } = model.layout;
   const S_POS = 0, S_QUAT = 3, S_V0 = 7, S_TIME = 13, S_FRESH = 14, S_Q = 16, S_QD = S_Q + NJ, S_ACT = S_QD + NJ, S_CSTK = S_ACT + NG, S_CDEF = S_CSTK + NC;
-  const ST = S_CDEF + NC * 3;
-  const C_EXC = 0, C_GRAV = NG, C_EXTF = NG + 3, C_MU = NG + 6, C_SLOPE = NG + 7, CT = NG + 12;
+  // S_TEXC: the pose teacher's last excitations (its warm start), one a muscle group.
+  const S_TEXC = S_CDEF + NC * 3;
+  const ST = S_TEXC + NG;
+  // Control: C_EXC holds excitations (one a muscle), or, when C_MODE is 1, target joint angles for the pose teacher
+  // (the first NJ entries) with C_STIFF scaling its joint springs.
+  const C_EXC = 0, C_GRAV = NG, C_EXTF = NG + 3, C_MU = NG + 6, C_SLOPE = NG + 7, C_MODE = NG + 9, C_STIFF = NG + 10, CT = NG + 12;
   const O_POS = 0, O_R = 3, O_V0 = 12, O_Q = 18, O_QD = O_Q + NJ, O_TAU = O_QD + NJ, O_F = O_TAU + NJ, O_FLAGS = O_F + 7, O_COM = O_FLAGS + 4, O_COMV = O_COM + 3, O_CLAMP = O_COMV + 3, O_PW = O_CLAMP + 1;
   const OU = O_PW + NB * 3;
   const XAS = NB * 36 * 2;
   const B_RW = 0, B_PW = B_RW + NB * 9, B_V = B_PW + NB * 3, B_A = B_V + NB * 6, B_RIP = B_A + NB * 6, B_CB = B_RIP + NB * 9, B_FEXT = B_CB + NB * 6;
-  const B_PA = B_FEXT + NB * 6, B_PAB = B_PA + NB * 6, B_U = B_PAB + NB * 6, B_D = B_U + NB * 6, B_UU = B_D + NB, B_J = B_UU + NB, B_AC = B_J + 7 * NJ, NACF = 30;
-  const XBS = B_AC + NACF * HB_ACCAP;
-  return { ...model.layout, S_POS, S_QUAT, S_V0, S_TIME, S_FRESH, S_Q, S_QD, S_ACT, S_CSTK, S_CDEF, ST, C_EXC, C_GRAV, C_EXTF, C_MU, C_SLOPE, CT,
-    O_POS, O_R, O_V0, O_Q, O_QD, O_TAU, O_F, O_FLAGS, O_COM, O_COMV, O_CLAMP, O_PW, OU, XAS, B_RW, B_PW, B_V, B_A, B_RIP, B_CB, B_FEXT, B_PA, B_PAB, B_U, B_D, B_UU, B_J, B_AC, NACF, XBS };
+  const B_PA = B_FEXT + NB * 6, B_PAB = B_PA + NB * 6, B_U = B_PAB + NB * 6, B_D = B_U + NB * 6, B_UU = B_D + NB, B_J = B_UU + NB, B_AC = B_J + 9 * NJ, NACF = 30;
+  // Muscle geometry of the current pose: moment arms (one a line-joint), six values a line, the teacher's matrix.
+  const B_ARM = B_AC + NACF * HB_ACCAP, B_LN = B_ARM + model.layout.NX, B_TB = B_LN + 6 * model.layout.NM;
+  const XBS = B_TB + model.layout.NX;
+  return { ...model.layout, S_POS, S_QUAT, S_V0, S_TIME, S_FRESH, S_Q, S_QD, S_ACT, S_CSTK, S_CDEF, S_TEXC, ST, C_EXC, C_GRAV, C_EXTF, C_MU, C_SLOPE, C_MODE, C_STIFF, CT,
+    O_POS, O_R, O_V0, O_Q, O_QD, O_TAU, O_F, O_FLAGS, O_COM, O_COMV, O_CLAMP, O_PW, OU, XAS, B_RW, B_PW, B_V, B_A, B_RIP, B_CB, B_FEXT, B_PA, B_PAB, B_U, B_D, B_UU, B_J, B_AC, NACF, B_ARM, B_LN, B_TB, XBS };
 }
 
 export function humanBodyPhysicsWgsl(model) {
@@ -32,7 +38,7 @@ export function humanBodyPhysicsWgsl(model) {
 ${consts}
 const BS: i32 = ${HB_BS}; const JS: i32 = ${HB_JS}; const CS: i32 = ${HB_CS}; const LS: i32 = ${HB_LS}; const PS: i32 = ${HB_PS}; const XS: i32 = ${HB_XS};
 const ACCAP: i32 = ${HB_ACCAP}; const MAXP: i32 = ${HB_MAX_POINTS};
-const JR_PASSR: i32 = 0; const JR_PASSI: i32 = 1; const JR_ROMR: i32 = 2; const JR_ROMI: i32 = 3; const JR_ROMS: i32 = 4; const JR_QDD: i32 = 5; const JR_TAU: i32 = 6;
+const JR_PASSR: i32 = 0; const JR_PASSI: i32 = 1; const JR_ROMR: i32 = 2; const JR_ROMI: i32 = 3; const JR_ROMS: i32 = 4; const JR_QDD: i32 = 5; const JR_TAU: i32 = 6; const JR_RES: i32 = 7; const JR_TPAS: i32 = 8;
 const AF_BODY: i32 = 0; const AF_CT: i32 = 1; const AF_MODE: i32 = 2; const AF_SLIM: i32 = 3; const AF_SDEN: i32 = 4;
 const AF_L: i32 = 5; const AF_N: i32 = 8; const AF_NB: i32 = 11; const AF_VW: i32 = 14; const AF_CW: i32 = 17; const AF_DEFL: i32 = 20;
 const AF_FNRHS: i32 = 23; const AF_MN: i32 = 24; const AF_FT: i32 = 25; const AF_MT: i32 = 28; const AF_KT: i32 = 29;
@@ -260,15 +266,9 @@ fn muscleFVSlope(v: f32) -> f32 {
 }
 const PE_DEN: f32 = 53.598150033144236; // exp(4) - 1
 
-// Muscles: activation dynamics, then each line's length, its moment arm at every joint it spans, and its Hill tension.
-fn muscles(dt: f32) {
-  let aRise = 1.0 - exp(-dt / TAU_ACT); let aFall = 1.0 - exp(-dt / TAU_DEACT);
-  for (var g = 0; g < NG; g++) {
-    let e = clamp(C[eC + C_EXC + g], ACT_MIN, 1.0);
-    let a = S[eS + S_ACT + g];
-    S[eS + S_ACT + g] = a + (e - a) * select(aFall, aRise, e > a);
-  }
-  var pt: array<vec3f, ${HB_MAX_POINTS}>; var su: array<vec3f, ${HB_MAX_POINTS}>; var arm: array<f32, ${HB_MAX_LINE_JOINTS}>;
+// Muscle geometry in the current pose: each line's length, its moment arm at every joint it spans, and its Hill terms.
+fn muscleGeometry() {
+  var pt: array<vec3f, ${HB_MAX_POINTS}>; var su: array<vec3f, ${HB_MAX_POINTS}>;
   for (var m = 0; m < NM; m++) {
     let o = M_LINE + m * LS;
     let np = i32(M[o + 5]); let p0 = i32(M[o + 6]); let nj = i32(M[o + 7]); let j0 = i32(M[o + 8]);
@@ -294,11 +294,10 @@ fn muscles(dt: f32) {
         let k = select(i, i + 1, b == 1u);
         r += select(-1.0, 1.0, b == 1u) * dot(su[i], cross(axW, pt[k] - org));
       }
-      arm[x] = r; lenDot += r * S[eS + S_QD + jb - 1]; armSum += abs(r);
+      X[eB + B_ARM + j0 + x] = r; lenDot += r * S[eS + S_QD + jb - 1]; armSum += abs(r);
     }
     let fmax = M[o + 1]; let lopt = M[o + 2]; let tendon = M[o + 3]; let cosP = M[o + 4];
-    let act = S[eS + S_ACT + i32(M[o])];
-    let share = M[o + 9];
+    let share = M[o + 9]; let isMuscle = M[o + 10];
     let nf = max(0.05, 1.0 + ((len - tendon) / (cosP * lopt) - 1.0) * share);
     let vf = share * lenDot / (cosP * lopt * VMAX);
     let u = (nf - 1.0) / FL_WIDTH;
@@ -309,13 +308,82 @@ fn muscles(dt: f32) {
       fp = min(2.0, (ex - 1.0) / PE_DEN);
       if (fp < 2.0) { fpS = (4.0 / 0.6) * ex / PE_DEN; }
     }
-    let isMuscle = M[o + 10];
-    let force = fmax * (isMuscle * act * fl * muscleFV(vf) + fp) * cosP;
-    let cDamp = isMuscle * share * fmax * act * fl * muscleFVSlope(vf) / (lopt * VMAX);
-    let kPass = share * fmax * fpS / lopt;
+    let ln = eB + B_LN + m * 6;
+    X[ln] = isMuscle * fmax * fl * muscleFV(vf) * cosP;                              // tension per unit activation
+    X[ln + 1] = fmax * fp * cosP;                                                     // passive tension
+    X[ln + 2] = isMuscle * share * fmax * fl * muscleFVSlope(vf) / (lopt * VMAX);     // damping per unit activation
+    X[ln + 3] = share * fmax * fpS / lopt;                                            // passive stiffness
+    X[ln + 4] = lenDot; X[ln + 5] = armSum;
+  }
+}
+
+// Pose teacher (js/human-muscle-teacher.js): the least-effort excitations whose pulls give each joint the torque of
+// a spring and damper toward its target angle, by coordinate descent from the last answer.
+fn poseTeacher() {
+  let stiff = C[eC + C_STIFF];
+  for (var j = 0; j < NJ; j++) {
+    let t = M_TEACH + j * 3;
+    let want = stiff * M[t] * (C[eC + C_EXC + j] - S[eS + S_Q + j]) - M[t + 1] * S[eS + S_QD + j];
+    X[jr(JR_RES, j)] = -want / M[t + 2]; X[jr(JR_TPAS, j)] = 0.0;
+  }
+  for (var m = 0; m < NM; m++) {
+    let o = M_LINE + m * LS; let nj = i32(M[o + 7]); let j0 = i32(M[o + 8]);
+    let ln = eB + B_LN + m * 6;
+    let isMuscle = M[o + 10] > 0.5;
+    var a = 0.0;
+    if (isMuscle) { a = S[eS + S_TEXC + i32(M[o])]; }
     for (var x = 0; x < nj; x++) {
       let j = i32(M[M_LJ + (j0 + x) * XS]) - 1;
-      let r = arm[x];
+      let r = X[eB + B_ARM + j0 + x]; let cap = M[M_TEACH + j * 3 + 2];
+      let b = -r * X[ln] / cap;
+      X[eB + B_TB + j0 + x] = b;
+      X[jr(JR_RES, j)] += b * a + (-r * X[ln + 1]) / cap;       // muscles as they are, plus the passive pull
+    }
+  }
+  let effort = 0.002;
+  for (var it = 0; it < 6; it++) {
+    for (var g = 0; g < NG; g++) {
+      let m0 = i32(M[M_GRP + g]); let m1 = i32(M[M_GRP + g + 1]);
+      var gr = 0.0; var col = 0.0;
+      for (var m = m0; m < m1; m++) {
+        let o = M_LINE + m * LS; let nj = i32(M[o + 7]); let j0 = i32(M[o + 8]);
+        for (var x = 0; x < nj; x++) { let b = X[eB + B_TB + j0 + x]; gr += b * X[jr(JR_RES, i32(M[M_LJ + (j0 + x) * XS]) - 1)]; col += b * b; }
+      }
+      let old = S[eS + S_TEXC + g];
+      let a = clamp(old - (gr + effort * old) / (col + effort + 1e-12), ACT_MIN, 1.0);
+      let d = a - old;
+      if (d == 0.0) { continue; }
+      S[eS + S_TEXC + g] = a;
+      for (var m = m0; m < m1; m++) {
+        let o = M_LINE + m * LS; let nj = i32(M[o + 7]); let j0 = i32(M[o + 8]);
+        for (var x = 0; x < nj; x++) { X[jr(JR_RES, i32(M[M_LJ + (j0 + x) * XS]) - 1)] += X[eB + B_TB + j0 + x] * d; }
+      }
+    }
+  }
+}
+
+// Activation dynamics, then every line's tension onto the joints it spans.
+fn muscles(dt: f32, firstSub: bool) {
+  muscleGeometry();
+  let teach = C[eC + C_MODE] > 0.5;
+  if (teach && firstSub) { poseTeacher(); }
+  let aRise = 1.0 - exp(-dt / TAU_ACT); let aFall = 1.0 - exp(-dt / TAU_DEACT);
+  for (var g = 0; g < NG; g++) {
+    var e = C[eC + C_EXC + g];
+    if (teach) { e = S[eS + S_TEXC + g]; }
+    e = clamp(e, ACT_MIN, 1.0);
+    let a = S[eS + S_ACT + g];
+    S[eS + S_ACT + g] = a + (e - a) * select(aFall, aRise, e > a);
+  }
+  for (var m = 0; m < NM; m++) {
+    let o = M_LINE + m * LS; let nj = i32(M[o + 7]); let j0 = i32(M[o + 8]);
+    let ln = eB + B_LN + m * 6;
+    let act = S[eS + S_ACT + i32(M[o])];
+    let force = act * X[ln] + X[ln + 1];
+    let cDamp = act * X[ln + 2]; let kPass = X[ln + 3]; let lenDot = X[ln + 4]; let armSum = X[ln + 5];
+    for (var x = 0; x < nj; x++) {
+      let j = i32(M[M_LJ + (j0 + x) * XS]) - 1;
+      let r = X[eB + B_ARM + j0 + x];
       X[jr(JR_PASSR, j)] += -r * force - dt * kPass * r * lenDot;
       X[jr(JR_TAU, j)] += -r * force;
       X[jr(JR_PASSI, j)] += (dt * cDamp + dt * dt * kPass) * abs(r) * armSum;
@@ -528,7 +596,7 @@ fn finishSubstep(dt: f32) {
   S[eS + S_TIME] += dt;
 }
 
-fn substep(dt: f32) {
+fn substep(dt: f32, firstSub: bool) {
   kinematics();
   let g = vec3f(C[eC + C_GRAV], C[eC + C_GRAV + 1], C[eC + C_GRAV + 2]);
   for (var i = 0; i < NB; i++) {
@@ -557,7 +625,7 @@ fn substep(dt: f32) {
   if (dot(ef, ef) > 0.0) { let fb = rotWT(0, ef); X[eB + B_PAB + 3] -= fb.x; X[eB + B_PAB + 4] -= fb.y; X[eB + B_PAB + 5] -= fb.z; }
   collectContacts(dt);
   jointTissue(dt);
-  muscles(dt);
+  muscles(dt, firstSub);
   solve(dt);
   finishSubstep(dt);
 }
@@ -585,7 +653,7 @@ fn writeOut(f: array<f32, 7>, flags: vec4f) {
   var flags = vec4f(0.0);
   clampCount = 0.0;
   for (var s = 0; s < nSub; s++) {
-    substep(params.dt);
+    substep(params.dt, s == 0);
     f[0] += fFootL; f[1] += fFootR; f[2] += fPalmL; f[3] += fPalmR; f[4] += fBack; f[5] += fOther; f[6] += fTotal;
     flags = max(flags, vec4f(select(0.0, 1.0, fFootL > 15.0), select(0.0, 1.0, fFootR > 15.0), select(0.0, 1.0, fPalmL > 8.0), select(0.0, 1.0, fPalmR > 8.0)));
   }
