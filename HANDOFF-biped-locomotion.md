@@ -214,6 +214,18 @@ Last updated 2026-12-18 by the previous agent. Read this before touching `js/bip
        --level-min=0.7 --updates=450 --report=10 --save=20 --bodies=8192 --horizon=16` (resumes
        `js/models/.human-motor-ckpt.json`; ~50 min per 450 updates at 19k body-steps/s). Render:
        `node scripts/render-human.mjs pose --trial=69_01 --from=3 --gap=1 --chain=14` and `... stand --seconds=8`.
+     - **State at 07:45 on 2026-12-19.** Best checkpoint = end of the first travel-scored stretch (update 3460):
+       live in `js/models/.human-motor-ckpt.json` and `js/models/human-motor-weights.js` (neither committed; copy
+       `captures/human-motor-weights-0650.js`). Training figures: stand L1.00 (~180 N pushes) 63%; walking chains to
+       4 s with travel scored 22% pass / 22% fall. Clips: `captures/human_stand.mp4` (upright 8 s),
+       `captures/human_pose_walk_16_15.mp4` (upright 3.5 s, carries 0.44 m on its starting momentum, then stops at
+       ~0.02 m/s while the goal walks at ~1.1 m/s), 69_01 (stays put), 35_01 (0.9 m in the first second, then down).
+       **It does not step.** Tried last: fall cost 1.5 + travel weight 0.6 -> no more travel, more falls, standing
+       63% -> 25% in 350 updates; reverted.
+     - Candidates for why it will not step, none tested: (a) hip extension and dorsiflexion leverage (muscle
+       defects above); (b) the teacher's error on walking legs is still 9 deg with no policy; (c) episodes start
+       mid-stride with momentum but the policy has never been made to produce a step from rest; (d) one 256x256
+       network for stand + all walking at 19k steps/s may simply need days, not hours.
    - Next: (1) hand: finger extensors/intrinsics so the hand can open against the flexors; shoulder paths; the 7 wrong
      actions. (2) Teacher on the GPU (inside the physics pass, using its moment arms) with a target-pose control mode.
      (3) Pose library: CMU mocap (crawl, roll, tumble, martial arts, walk) retargeted to the 104 joints -- needs the
