@@ -98,7 +98,7 @@ let camU = 0, exc = 0, backF = 0, palmF = 0, n = 0, maxPelv = 0, maxHead = 0;
 const track = [];
 sim.stepHumanControl(st, null, { maxIter: 4 });
 let goalsLeft = chain, steps = Math.round(seconds / sim.HB_CONTROL_DT), since = 0, best = 9, err0 = 0;
-const poseErr = () => { let se = 0, sw = 0; for (let j = 0; j < L.NJ; j++) if (M[L.M_TEACH + j * 3] > 0 && !/^(ball|hand)_/.test(body.joints[j].name)) { const d = goal.q[j] - st.q[j]; se += d * d; sw++; } const u = st.R_w[3] * goal.up[0] + st.R_w[4] * goal.up[1] + st.R_w[5] * goal.up[2]; return Math.sqrt(se / sw) + 0.5 * (1 - Math.max(-1, Math.min(1, u))) + Math.abs(st.pos[1] - goal.h) + 0.3 * Math.min(3, Math.hypot(st.v0[3] - goal.vel[0], st.v0[4] - goal.vel[1], st.v0[5] - goal.vel[2])); };
+const poseErr = () => { let se = 0, sw = 0; for (let j = 0; j < L.NJ; j++) if (M[L.M_TEACH + j * 3] > 0 && !/^(ball|hand)_/.test(body.joints[j].name)) { const d = goal.q[j] - st.q[j]; se += d * d; sw++; } const u = st.R_w[3] * goal.up[0] + st.R_w[4] * goal.up[1] + st.R_w[5] * goal.up[2]; return Math.sqrt(se / sw) + 0.5 * (1 - Math.max(-1, Math.min(1, u))) + Math.abs(st.pos[1] - goal.h) + 0.6 * Math.min(3, Math.hypot(st.v0[3] - goal.vel[0], st.v0[4] - goal.vel[1], st.v0[5] - goal.vel[2])); };
 const placeGhost = () => { sim.resetHumanState(ghost, { q: goal.q, quat: goal.quat, y: goal.h }); const dx = st.pos[0] - ghost.pos[0], dz = st.pos[2] - ghost.pos[2]; for (let b = 0; b < L.NB; b++) { ghost.p_w[b * 3] += dx; ghost.p_w[b * 3 + 2] += dz; } };
 if (goal) { steps = deadline * (1 + chain) + 50; err0 = poseErr(); }
 for (let k = 0; k < steps; k++) {
@@ -123,7 +123,7 @@ for (let k = 0; k < steps; k++) {
 }
 if (ff) { ff.stdin.end(); await new Promise((r) => ff.on('close', r)); execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', `${outBase}.mp4`, '-vf', `select='not(mod(n\\,${Math.max(1, Math.floor(n / 2 / 12))}))',scale=480:-1,tile=4x3`, '-frames:v', '1', `${outBase}_sheet.png`]); }
 const moved = (st.pos[0] - x0) * fwd[0] + (st.pos[2] - z0) * fwd[1];
-if (goal) console.log(`pose ${opt('--trial', '140_01')}: last goal started ${err0.toFixed(2)} away (rad of joint error + pelvis tilt + metres of height), came within ${best.toFixed(2)} (pass under ${(0.20 + 0.3 * err0).toFixed(2)}); mean muscle excitation ${(exc / n).toFixed(2)}`);
+if (goal) console.log(`pose ${opt('--trial', '140_01')}: last goal started ${err0.toFixed(2)} away (rad of joint error + pelvis tilt + metres of height), came within ${best.toFixed(2)} (pass under ${(0.25 + 0.3 * err0).toFixed(2)}); mean muscle excitation ${(exc / n).toFixed(2)}`);
 else console.log(`${taskName}: ${seconds} s, moved ${moved.toFixed(2)} m toward the goal (${(moved / seconds).toFixed(2)} m/s), mean muscle excitation ${(exc / n).toFixed(2)}, mean weight on palms ${(palmF / n / body.weight).toFixed(2)} and on backs of hands ${(backF / n / body.weight).toFixed(2)} x body weight, pelvis up to ${maxPelv.toFixed(2)} m, head up to ${maxHead.toFixed(2)} m, clamps ${st.clampCount}`);
 console.log(track.join('\n'));
 if (ff) console.log(`wrote ${outBase}.mp4 and ${outBase}_sheet.png`);

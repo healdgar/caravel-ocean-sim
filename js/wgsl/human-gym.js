@@ -621,7 +621,7 @@ fn criticAt(e: i32) -> f32 {
     let hd = pelvisH - EP[ep + E_GOALH];
     // Travelling as the goal's pelvis travels (pelvis frame): a walk followed on the spot is not the walk.
     let dvel = vec3f(O[o + O_V0 + 3], O[o + O_V0 + 4], O[o + O_V0 + 5]) - vec3f(EP[ep + E_GOALV], EP[ep + E_GOALV + 1], EP[ep + E_GOALV + 2]);
-    let err = rms + 0.5 * (1.0 - clamp(upDot, -1.0, 1.0)) + abs(hd) + 0.3 * min(length(dvel), 3.0);
+    let err = rms + 0.5 * (1.0 - clamp(upDot, -1.0, 1.0)) + abs(hd) + 0.6 * min(length(dvel), 3.0);
     // Paid mostly for closing the distance to the goal this tick (the sum over an episode is how much closer it
     // got, whatever pose pair it drew: how far a pair starts apart is luck, and paying for it buries the learner
     // in noise), and a little for being there (0.1 rad off: 0.78 of that; 0.2: 0.37).
@@ -673,7 +673,8 @@ fn criticAt(e: i32) -> f32 {
     EP[ep + E_METRIC] += toward / speed; EP[ep + E_METRICN] += 1.0;
   }
   EP[ep + E_STEP] += 1.0;
-  var rew = r - pen - select(0.0, 5.0, fell);
+  // A fall costs less in the pose task: at the full price, standing still beside a walk was the safe way to score.
+  var rew = r - pen - select(0.0, select(5.0, 1.5, task == T_POSE), fell);
   let sane = pos.y > -50.0 && pos.y < 50.0 && rew > -1e6 && rew < 1e6;
   if (!sane) { fell = true; rew = -5.0; }
   rew *= tp.rewardScale;
@@ -693,7 +694,7 @@ fn criticAt(e: i32) -> f32 {
       success = select(0.0, 1.0, stood && EP[ep + E_STOODSTEPS] >= 25.0);
       metric = select(9.0, EP[ep + E_STOODAT] * 0.02, stood);
     } else if (task == T_WALK) { success = select(0.0, 1.0, !fell && mean >= 0.7); }
-    else if (task == T_POSE) { metric = EP[ep + E_BEST]; success = select(0.0, 1.0, !fell && metric < 0.20 + 0.3 * EP[ep + E_POSE0]); }   // within 0.20 (joints, tilt, height, travel) plus 30% of the distance it had to go
+    else if (task == T_POSE) { metric = EP[ep + E_BEST]; success = select(0.0, 1.0, !fell && metric < 0.25 + 0.3 * EP[ep + E_POSE0]); }   // within 0.25 (joints, tilt, height, travel) plus 30% of the distance it had to go
     else { success = select(1.0, 0.0, fell); metric = EP[ep + E_STEP] * 0.02; }
     let so = e * E_STAT_STRIDE + task * E_STAT_FIELDS;
     STATS[so] += 1.0; STATS[so + 1] += success; STATS[so + 2] += metric; STATS[so + 3] += EP[ep + E_EPRET]; STATS[so + 4] += EP[ep + E_STEP]; STATS[so + 5] += select(0.0, 1.0, fell);
