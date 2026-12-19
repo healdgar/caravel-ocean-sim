@@ -1,0 +1,153 @@
+// Browser-side training loop of the developmental motor curriculum for the musculoskeletal body, run in a headless
+// page by scripts/train-human.mjs. Everything per body and per tick is a GPU pass (js/human-gym-gpu.js):
+// physics, policy, scoring, episode restarts and the learner. This loop only steers: task mix, difficulty
+// levels, learning rate, the observation normaliser and checkpoints, from one summary read-back an update.
+import { requestBipedPhysicsDevice } from '../js/biped-physics-gpu.js';
+import { buildHumanBody } from '../js/human-body.js';
+import { calibrateHumanBody } from '../js/human-body-sim.js';
+import { createMuscleTeacher } from '../js/human-muscle-teacher.js';
+import { humanPolicySpec, HUMAN_NUM_TASKS as DEV_NUM_TASKS, HUMAN_TASK_NAMES as DEV_TASK_NAMES } from '../js/human-policy.js';
+import { createHumanGymGpu } from '../js/human-gym-gpu.js';
+
+function makeRng(seed) {
+  let a = seed >>> 0;
+  const rand = () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  let spare = null;
+  const randn = () => {
+    if (spare !== null) { const v = spare; spare = null; return v; }
+    let u = 0; while (u < 1e-12) u = rand();
+    const v = rand(), m = Math.sqrt(-2 * Math.log(u));
+    spare = m * Math.sin(6.283185307 * v);
+    return m * Math.cos(6.283185307 * v);
+  };
+  return { rand, randn };
+}
+const b64 = (f32) => { const u = new Uint8Array(f32.buffer, f32.byteOffset, f32.byteLength); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
+const unb64 = (s) => { const bin = atob(s), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new Float32Array(u.buffer); };
+
+export async function runHumanGym(cfg) {
+  const N = cfg.bodies, T = cfg.horizon, B = cfg.minibatch, EPOCHS = cfg.epochs, TARGET_KL = 0.016;
+  const device = await requestBipedPhysicsDevice();
+  const gpuErrors = [];
+  device.addEventListener('uncapturederror', (e) => { if (gpuErrors.length < 5) gpuErrors.push(String(e.error.message).slice(0, 800)); });
+  const model = calibrateHumanBody(buildHumanBody(await (await fetch('/assets/crew/human-body/body-male.json')).json()));
+  createMuscleTeacher(model); // installs the pose teacher's joint gains in the body table the GPU reads
+  const spec = humanPolicySpec(model);
+  const gym = createHumanGymGpu(device, model, spec, { count: N, horizon: T, minibatch: B, solverPasses: cfg.solverPasses });
+  const G = gym.layout, E = { STAT_FIELDS: gym.episode.STAT_FIELDS, STAT_STRIDE: gym.episode.STAT_STRIDE, OBSSTAT_STRIDE: gym.obsStatStride };
+  const OBS = spec.OBS, H1 = spec.H1, H2 = spec.H2, ACT = spec.ACT, DEV_OBS_GOAL = spec.OBS_STATE;
+  const DEV_OFF_MEAN = spec.P_MEAN, DEV_OFF_INVSTD = spec.P_INVSTD, DEV_OFF_W1 = spec.P_W1, DEV_OFF_W2 = spec.P_W2, DEV_OFF_W3 = spec.P_W3;
+  const DEV_OBS_MIRROR_IDX = spec.obsMirror, DEV_OBS_MIRROR_SIGN = spec.obsSign;
+  gym.hyper.lrA = cfg.lr; gym.hyper.lrC = Math.max(3 * cfg.lr, 5e-4);
+  gym.hyper.entCoef = cfg.entCoef; gym.hyper.maxLs = Math.log(cfg.maxStd);
+  const rng = makeRng(cfg.seed);
+
+  const P = new Float32Array(G.P_TOTAL);
+  const obsMean = new Float64Array(OBS), obsVar = new Float64Array(OBS).fill(1);
+  let obsCount = 1, updBase = 0;
+  const levels = new Float64Array(DEV_NUM_TASKS);
+  if (cfg.resume) {
+    P.set(unb64(cfg.resume.params));
+    obsMean.set(cfg.resume.obsMean); obsVar.set(cfg.resume.obsVar); obsCount = cfg.resume.obsCount;
+    levels.set(cfg.resume.levels); updBase = cfg.resume.updates;
+    if (cfg.resetStd > 0) for (let k = 0; k < ACT; k++) P[G.P_LOGSTD + k] = Math.log(cfg.resetStd);
+  } else {
+    const fill = (off, rows, cols, scale) => { const s = scale / Math.sqrt(cols); for (let i = 0; i < rows * cols; i++) P[off + i] = rng.randn() * s; };
+    for (let i = 0; i < OBS; i++) { P[DEV_OFF_MEAN + i] = 0; P[DEV_OFF_INVSTD + i] = 1; }
+    fill(DEV_OFF_W1, H1, OBS, 1.0); fill(DEV_OFF_W2, H2, H1, 1.0); fill(DEV_OFF_W3, ACT, H2, 0.02);
+    for (let k = 0; k < ACT; k++) P[G.P_LOGSTD + k] = Math.log(cfg.initStd);
+    fill(G.P_VW1, H1, OBS, 1.0); fill(G.P_VW2, H2, H1, 1.0); fill(G.P_VW3, 1, H2, 0.2);
+  }
+  if (cfg.levels) for (let k = 0; k < DEV_NUM_TASKS; k++) if (cfg.levels[k] != null) levels[k] = cfg.levels[k];
+  gym.writeParams(P);
+  gym.resetAdam();
+  { let s = 0; for (let k = 0; k < DEV_NUM_TASKS; k++) s += cfg.taskWeights[k]; let c = 0; for (let k = 0; k < DEV_NUM_TASKS; k++) { c += cfg.taskWeights[k] / s; gym.task.cdf[k] = c; } gym.task.cdf[DEV_NUM_TASKS] = 2; }
+  const pushLevels = () => { for (let k = 0; k < DEV_NUM_TASKS; k++) gym.task.levels[k] = levels[k]; };
+  pushLevels();
+  gym.setSeed((cfg.seed * 2654435761) >>> 0);
+  gym.restartAll();
+
+  if (cfg.profile) {
+    for (let k = 0; k < 6; k++) await gym.rollout();
+    return { profile: await gym.profile(), steps: 0, seconds: 0 };
+  }
+  const perm = new Uint32Array(T * N);
+  for (let i = 0; i < T * N; i++) perm[i] = i;
+  const acc = new Float64Array(DEV_NUM_TASKS * E.STAT_FIELDS);
+  const succEma = new Float64Array(DEV_NUM_TASKS).fill(-1);
+  const bSum = new Float64Array(DEV_OBS_GOAL), bSq = new Float64Array(DEV_OBS_GOAL);
+  const norm = new Float32Array(OBS * 2);
+  const t0 = performance.now();
+  let lastKl = 0, steps = 0, rollMs = 0, learnMs = 0, advStd = 0;
+  for (let upd = 1; upd <= cfg.updates; upd++) {
+    const tr = performance.now();
+    gym.setSeed((cfg.seed * 2654435761 + (updBase + upd) * 40503) >>> 0);
+    const sum = await gym.rollout();
+    steps += T * N; advStd = sum.advStd;
+    for (let i = 0; i < N; i++) { const o = i * E.STAT_STRIDE; for (let k = 0; k < DEV_NUM_TASKS * E.STAT_FIELDS; k++) acc[k] += sum.stats[o + k]; }
+    // Running observation normaliser (body state only; goal, speed and task inputs stay raw), kept left/right symmetric.
+    {
+      bSum.fill(0); bSq.fill(0);
+      for (let i = 0; i < gym.statN; i++) { const o = i * E.OBSSTAT_STRIDE; for (let k = 0; k < DEV_OBS_GOAL; k++) { bSum[k] += sum.obsStat[o + k]; bSq[k] += sum.obsStat[o + DEV_OBS_GOAL + k]; } }
+      const nB = gym.statN * T, tot = Math.min(obsCount + nB, 5e6), oc = tot - nB;
+      for (let k = 0; k < DEV_OBS_GOAL; k++) {
+        const bm = bSum[k] / nB, bv = Math.max(0, bSq[k] / nB - bm * bm), d = bm - obsMean[k];
+        obsVar[k] = (obsVar[k] * oc + bv * nB + d * d * (oc * nB / tot)) / tot;
+        obsMean[k] += d * (nB / tot);
+      }
+      obsCount = tot;
+      for (let k = 0; k < DEV_OBS_GOAL; k++) {
+        const mi = DEV_OBS_MIRROR_IDX[k], ms = DEV_OBS_MIRROR_SIGN[k];
+        if (mi === k && ms < 0) obsMean[k] = 0;
+        else if (mi > k) { const am = 0.5 * (obsMean[k] + ms * obsMean[mi]), av = 0.5 * (obsVar[k] + obsVar[mi]); obsMean[k] = am; obsMean[mi] = ms * am; obsVar[k] = av; obsVar[mi] = av; }
+      }
+      for (let k = 0; k < OBS; k++) { norm[k] = k < DEV_OBS_GOAL ? obsMean[k] : 0; norm[OBS + k] = k < DEV_OBS_GOAL ? 1 / Math.sqrt(obsVar[k] + 1e-4) : 1; }
+    }
+    const tl = performance.now();
+    rollMs += tl - tr;
+    let stop = false;
+    for (let e = 0; e < EPOCHS && !stop; e++) {
+      for (let i = T * N - 1; i > 0; i--) { const j = Math.floor(rng.rand() * (i + 1)); const tmp = perm[i]; perm[i] = perm[j]; perm[j] = tmp; }
+      gym.writePerm(perm);
+      const nMb = Math.floor(T * N / B);
+      for (let mb = 0; mb < nMb; mb++) {
+        const st = await gym.learn(mb * B, mb === nMb - 1);
+        if (st) {
+          lastKl = st.kl;
+          if (lastKl > TARGET_KL * 2.0) { gym.hyper.lrA = Math.max(2e-5, gym.hyper.lrA * 0.7); stop = true; }
+          else if (lastKl < TARGET_KL * 0.5) gym.hyper.lrA = Math.min(cfg.lrMax, gym.hyper.lrA * 1.08);
+          gym.hyper.lrC = Math.max(3 * gym.hyper.lrA, 5e-4);
+        }
+      }
+    }
+    // The normaliser moves only after the learner has used this rollout's stored observations.
+    gym.writeParamRange(0, norm);
+    learnMs += performance.now() - tl;
+
+    const report = upd % cfg.reportEvery === 0 || upd === cfg.updates;
+    const save = upd % cfg.saveEvery === 0 || upd === cfg.updates;
+    const tasks = {};
+    if (report) {
+      for (let k = 0; k < DEV_NUM_TASKS; k++) {
+        const o = k * E.STAT_FIELDS, n = acc[o];
+        if (n < 1) continue;
+        const s = acc[o + 1] / n;
+        succEma[k] = succEma[k] < 0 ? s : 0.5 * succEma[k] + 0.5 * s;
+        // Curriculum: a task's difficulty rises while it keeps succeeding.
+        if (succEma[k] > 0.7) levels[k] = Math.min(1, levels[k] + 0.04);
+        else if (succEma[k] < 0.25) levels[k] = Math.max(0, levels[k] - 0.02);
+        tasks[DEV_TASK_NAMES[k]] = { n, success: s, metric: acc[o + 2] / n, ret: acc[o + 3] / n, len: acc[o + 4] / n, fell: acc[o + 5] / n, level: levels[k] };
+      }
+      acc.fill(0);
+      pushLevels();
+    }
+    if (report || save) { await gym.readParams(); P.set(gym.params); }
+    if (report) {
+      let ls = 0; for (let k = 0; k < ACT; k++) ls += P[G.P_LOGSTD + k];
+      const el = (performance.now() - t0) / 1000;
+      await window.devReport({ upd: updBase + upd, of: updBase + cfg.updates, sec: el, stepsPerSec: steps / el, kl: lastKl, lr: gym.hyper.lrA, std: Math.exp(ls / ACT), advStd, rollMs: rollMs / upd, learnMs: learnMs / upd, tasks, gpuErrors: gpuErrors.splice(0) });
+    }
+    if (save) await window.devCheckpoint({ params: b64(P), obsMean: Array.from(obsMean), obsVar: Array.from(obsVar), obsCount, levels: Array.from(levels), updates: updBase + upd });
+  }
+  return { steps, seconds: (performance.now() - t0) / 1000 };
+}

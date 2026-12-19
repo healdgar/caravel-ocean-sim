@@ -512,5 +512,9 @@ export function calibrateHumanBody(model) {
     model.lines[m].fibre = fibre; model.lines[m].tendon = M[o + 3]; model.lines[m].refLength = len;
   }
   model.calibration = { shortened };
+  // Pelvis and head height when standing in the anatomical posture, feet on the ground.
+  resetHumanState(st, { q: model.anatomicalPose });
+  model.standPelvisY = st.pos[1];
+  model.standHeadY = st.p_w[model.segBody[model.json.segments.findIndex((sg) => sg.name === 'head')] * 3 + 1];
   return model;
 }

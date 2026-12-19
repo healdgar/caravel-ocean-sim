@@ -72,3 +72,4 @@ js/models/.biped-develop-*.json
 # Regenerable: node scripts/build-human-pose-library.mjs (from .cache/cmu-mocap/allasfamc.zip)
 assets/mocap/human-pose-library.bin
 assets/mocap/human-pose-library.json
+js/models/.human-motor-*.json

@@ -1,0 +1,676 @@
+// Copyright (c) 2026 Six Cailloux, LLC. MIT License; see LICENSE.
+// GPU motor-learning gym for the musculoskeletal human body: policy, PPO learner, task scoring, episode restarts,
+// observation packing and advantage estimation as compute passes, generated for the body and policy they are given.
+// Same design as the 47-DOF gym (js/wgsl/biped-gym.js, js/wgsl/biped-gym-tasks.js), which stays as its verified
+// reference. The policy's output is a target pose and a stiffness; the physics pass's pose teacher makes muscles do it.
+import { HUMAN_NUM_TASKS } from '../human-policy.js';
+import { humanBodyGpuLayout } from './human-body-physics.js';
+
+export const HEP = Object.freeze({
+  TASK: 0, LEVEL: 1, STEP: 2, MAXSTEPS: 3, GOALX: 4, GOALZ: 5, SPEED: 6, STARTDIST: 7, HASGOAL: 8,
+  PUSHT: 9, PUSHNEXT: 10, PUSHF: 11, PUSHMAX: 14, METRIC: 15, METRICN: 16, STOODSTEPS: 17, STOODAT: 18, AIRL: 19, AIRR: 20,
+  EPRET: 21, FRESH: 22, EPCOUNT: 23, PROGRESS: 24, STRIDE: 28, STAT_FIELDS: 6, STAT_STRIDE: HUMAN_NUM_TASKS * 6, REW_STRIDE: 3,
+});
+
+const iArr = (a) => `array<i32, ${a.length}>(${Array.from(a).join(', ')})`;
+const fArr = (a) => `array<f32, ${a.length}>(${Array.from(a, (v) => (Number.isInteger(v) ? v.toFixed(1) : String(v))).join(', ')})`;
+
+export function humanGymLayout(model, spec) {
+  const { OBS, H1, H2, ACT } = spec, RAW = OBS + 1;
+  const P_LOGSTD = spec.WEIGHTS, P_VW1 = P_LOGSTD + ACT, P_VB1 = P_VW1 + OBS * H1, P_VW2 = P_VB1 + H1, P_VB2 = P_VW2 + H1 * H2, P_VW3 = P_VB2 + H2, P_VB3 = P_VW3 + H2;
+  const P_TOTAL = P_VB3 + 1, TRAIN0 = spec.P_W1, TRAIN = P_TOTAL - TRAIN0;
+  const AR = 2 * H1 + 2 * H2 + ACT, R_X = 0, R_A0 = OBS, R_C = R_A0 + 2 * AR, R_GLS = R_C + 2 * H1 + 2 * H2 + 2, R_KL = R_GLS + ACT, R_CLIP = R_KL + 1, ROWS = R_CLIP + 1;
+  return { OBS, H1, H2, ACT, NJ: spec.NJ, RAW, P_LOGSTD, P_VW1, P_VB1, P_VW2, P_VB2, P_VW3, P_VB3, P_TOTAL, TRAIN0, TRAIN, AR, R_X, R_A0, R_C, R_GLS, R_KL, R_CLIP, ROWS, OBS_STATE: spec.OBS_STATE };
+}
+
+export function humanGymWgsl(model, spec) {
+  const G = humanGymLayout(model, spec), L = humanBodyGpuLayout(model), E = HEP;
+  const J = (n) => { const j = model.jointIndex(n); if (j == null) throw new Error(`no joint ${n}`); return j; };
+  const segBody = (n) => model.segBody[model.json.segments.findIndex((s) => s.name === n)];
+  const segs = model.json.segments, seg = (n) => segs.find((s) => s.name === n);
+  const dist = (a, b) => Math.hypot(a.centre[0] - b.centre[0], a.centre[1] - b.centre[1], a.centre[2] - b.centre[2]);
+  const thighLen = dist(seg('thigh_l'), seg('calf_l'));
+  const standY = model.standPelvisY, standHead = model.standHeadY;
+  const legMask = model.joints.map((j) => (/^(thigh|calf|foot|ball)_/.test(j.name) ? 1 : 0));
+  const teachCap = Array.from({ length: L.NJ }, (_, j) => Math.max(1e-3, Math.min(1e5, model.data[L.M_TEACH + j * 3 + 2])));
+
+  const COMMON = /* wgsl */`
+const OBS: i32 = ${G.OBS}; const H1: i32 = ${G.H1}; const H2: i32 = ${G.H2}; const ACT: i32 = ${G.ACT}; const NJ: i32 = ${G.NJ}; const RAW: i32 = ${G.RAW};
+const P_MEAN: i32 = ${spec.P_MEAN}; const P_INVSTD: i32 = ${spec.P_INVSTD};
+const P_W1: i32 = ${spec.P_W1}; const P_B1: i32 = ${spec.P_B1}; const P_W2: i32 = ${spec.P_W2}; const P_B2: i32 = ${spec.P_B2};
+const P_W3: i32 = ${spec.P_W3}; const P_B3: i32 = ${spec.P_B3}; const P_LOGSTD: i32 = ${G.P_LOGSTD};
+const P_VW1: i32 = ${G.P_VW1}; const P_VB1: i32 = ${G.P_VB1}; const P_VW2: i32 = ${G.P_VW2}; const P_VB2: i32 = ${G.P_VB2};
+const P_VW3: i32 = ${G.P_VW3}; const P_VB3: i32 = ${G.P_VB3};
+const TRAIN0: i32 = ${G.TRAIN0}; const TRAIN: i32 = ${G.TRAIN};
+const OBS_MIDX = ${iArr(spec.obsMirror)};
+const OBS_MSGN = ${fArr(spec.obsSign)};
+const ACT_MIDX = ${iArr(spec.actMirror)};
+const ACT_MSGN = ${fArr(spec.actSign)};
+struct GP {
+  count: u32, tick: u32, seed: u32, mode: u32,
+  mbStart: u32, B: u32, T: u32, adamOn: u32,
+  lrA: f32, lrC: f32, b1c: f32, b2c: f32,
+  clipEps: f32, entCoef: f32, minLs: f32, maxLs: f32,
+  advMean: f32, advInv: f32, pad0: f32, pad1: f32,
+};
+`;
+  const nets = (P) => /* wgsl */`
+fn actorFwd(x: ptr<function, array<f32, ${G.OBS}>>, h1: ptr<function, array<f32, ${G.H1}>>, h2: ptr<function, array<f32, ${G.H2}>>, m: ptr<function, array<f32, ${G.ACT}>>) {
+  for (var j = 0; j < H1; j++) { var s = ${P}[P_B1 + j]; let row = P_W1 + j * OBS; for (var i = 0; i < OBS; i++) { s += ${P}[row + i] * (*x)[i]; } (*h1)[j] = tanh(s); }
+  for (var j = 0; j < H2; j++) { var s = ${P}[P_B2 + j]; let row = P_W2 + j * H1; for (var i = 0; i < H1; i++) { s += ${P}[row + i] * (*h1)[i]; } (*h2)[j] = tanh(s); }
+  for (var k = 0; k < ACT; k++) { var s = ${P}[P_B3 + k]; let row = P_W3 + k * H2; for (var j = 0; j < H2; j++) { s += ${P}[row + j] * (*h2)[j]; } (*m)[k] = tanh(s); }
+}
+fn criticFwd(x: ptr<function, array<f32, ${G.OBS}>>, h1: ptr<function, array<f32, ${G.H1}>>, h2: ptr<function, array<f32, ${G.H2}>>) -> f32 {
+  for (var j = 0; j < H1; j++) { var s = ${P}[P_VB1 + j]; let row = P_VW1 + j * OBS; for (var i = 0; i < OBS; i++) { s += ${P}[row + i] * (*x)[i]; } (*h1)[j] = tanh(s); }
+  for (var j = 0; j < H2; j++) { var s = ${P}[P_VB2 + j]; let row = P_VW2 + j * H1; for (var i = 0; i < H1; i++) { s += ${P}[row + i] * (*h1)[i]; } (*h2)[j] = tanh(s); }
+  var v = ${P}[P_VB3];
+  for (var j = 0; j < H2; j++) { v += ${P}[P_VW3 + j] * (*h2)[j]; }
+  return v;
+}
+`;
+  const RNG = /* wgsl */`
+var<private> rs: u32;
+fn pcg(v: u32) -> u32 { let s = v * 747796405u + 2891336453u; let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
+fn rand() -> f32 { rs = pcg(rs); return f32(rs >> 8u) / 16777216.0; }
+`;
+
+  // ---- policy: observe -> target pose + stiffness -> control record ------------------------------------------------
+  const policy = /* wgsl */`
+${COMMON}
+const CT: i32 = ${L.CT}; const C_EXC: i32 = ${L.C_EXC}; const C_STIFF: i32 = ${L.C_STIFF}; const C_MODE: i32 = ${L.C_MODE};
+const Q_LO = ${fArr(spec.lo)};
+const Q_HI = ${fArr(spec.hi)};
+const Q_REF = ${fArr(spec.ref)};
+@group(0) @binding(0) var<uniform> gp: GP;
+@group(0) @binding(1) var<storage, read> P: array<f32>;
+@group(0) @binding(2) var<storage, read> OBSRAW: array<f32>;
+@group(0) @binding(3) var<storage, read_write> OBSN: array<f32>;
+@group(0) @binding(4) var<storage, read_write> ACTS: array<f32>;
+@group(0) @binding(5) var<storage, read_write> LOGPVAL: array<f32>;
+@group(0) @binding(6) var<storage, read_write> FA: array<f32>;
+@group(0) @binding(7) var<storage, read_write> C: array<f32>;
+${nets('P')}
+fn pcg(v: u32) -> u32 { let s = v * 747796405u + 2891336453u; let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
+fn randn(e: u32, k: u32) -> f32 {
+  let a = pcg(pcg(pcg(gp.seed ^ (gp.tick * 0x9E3779B9u)) ^ e) ^ (k * 2u));
+  let b = pcg(a ^ 0x85EBCA6Bu);
+  return sqrt(-2.0 * log((f32(a >> 8u) + 1.0) / 16777217.0)) * cos(6.283185307 * f32(b >> 8u) / 16777216.0);
+}
+@compute @workgroup_size(64) fn act(@builtin(global_invocation_id) gid: vec3u) {
+  if (gid.x >= gp.count) { return; }
+  let e = i32(gid.x);
+  let slot = i32(gp.tick) * i32(gp.count) + e;
+  var x: array<f32, ${G.OBS}>; var xM: array<f32, ${G.OBS}>;
+  for (var i = 0; i < OBS; i++) { x[i] = clamp((OBSRAW[e * RAW + i] - P[P_MEAN + i]) * P[P_INVSTD + i], -5.0, 5.0); }
+  for (var i = 0; i < OBS; i++) { xM[i] = x[OBS_MIDX[i]] * OBS_MSGN[i]; }
+  var h1: array<f32, ${G.H1}>; var h2: array<f32, ${G.H2}>;
+  LOGPVAL[slot * 2 + 1] = 0.5 * (criticFwd(&x, &h1, &h2) + criticFwd(&xM, &h1, &h2));
+  if (gp.mode == 1u) { return; }
+  for (var i = 0; i < OBS; i++) { OBSN[slot * OBS + i] = x[i]; }
+  var m1: array<f32, ${G.ACT}>; var m2: array<f32, ${G.ACT}>;
+  actorFwd(&x, &h1, &h2, &m1);
+  actorFwd(&xM, &h1, &h2, &m2);
+  let fresh = OBSRAW[e * RAW + OBS] > 0.5;
+  var lp = 0.0;
+  for (var k = 0; k < ACT; k++) {
+    let mean = 0.5 * (m1[k] + ACT_MSGN[k] * m2[ACT_MIDX[k]]);
+    let ls = P[P_LOGSTD + k];
+    let noise = select(randn(u32(e), u32(k)), 0.0, gp.mode == 2u);
+    let a = mean + exp(ls) * noise;
+    ACTS[slot * ACT + k] = a;
+    lp -= 0.5 * noise * noise + ls + 0.9189385332;
+    let fa = 0.65 * clamp(a, -1.15, 1.15) + 0.35 * select(FA[e * ACT + k], 0.0, fresh);
+    FA[e * ACT + k] = fa;
+    if (k < NJ) {
+      let f = clamp(fa, -1.0, 1.0);
+      C[e * CT + C_EXC + k] = Q_REF[k] + select(f * (Q_REF[k] - Q_LO[k]), f * (Q_HI[k] - Q_REF[k]), f >= 0.0);
+    } else {
+      C[e * CT + C_STIFF] = clamp(1.0 + 0.75 * fa, 0.25, 1.75);
+    }
+  }
+  C[e * CT + C_MODE] = 1.0;
+  LOGPVAL[slot * 2] = lp;
+}
+`;
+
+  // ---- learner (same two passes as the 47-DOF gym) ----------------------------------------------------------------
+  const ROWC = `const AR: i32 = ${G.AR}; const R_X: i32 = ${G.R_X}; const R_A0: i32 = ${G.R_A0}; const R_C: i32 = ${G.R_C}; const R_GLS: i32 = ${G.R_GLS}; const R_KL: i32 = ${G.R_KL}; const R_CLIP: i32 = ${G.R_CLIP};`;
+  const backward = /* wgsl */`
+${COMMON}
+${ROWC}
+@group(0) @binding(0) var<uniform> gp: GP;
+@group(0) @binding(1) var<storage, read> P: array<f32>;
+@group(0) @binding(2) var<storage, read> OBSN: array<f32>;
+@group(0) @binding(3) var<storage, read> ACTS: array<f32>;
+@group(0) @binding(4) var<storage, read> LOGPVAL: array<f32>;
+@group(0) @binding(5) var<storage, read> ADVRET: array<f32>;
+@group(0) @binding(6) var<storage, read> PERM: array<u32>;
+@group(0) @binding(7) var<storage, read_write> SCR: array<f32>;
+${nets('P')}
+var<private> Bn: i32; var<private> sb: i32;
+fn put(row: i32, v: f32) { SCR[row * Bn + sb] = v; }
+fn backActor(base: i32, h1: ptr<function, array<f32, ${G.H1}>>, h2: ptr<function, array<f32, ${G.H2}>>, m: ptr<function, array<f32, ${G.ACT}>>, d: ptr<function, array<f32, ${G.ACT}>>) {
+  var dz3: array<f32, ${G.ACT}>;
+  for (var k = 0; k < ACT; k++) { dz3[k] = (*d)[k] * (1.0 - (*m)[k] * (*m)[k]); put(base + 2 * H1 + 2 * H2 + k, dz3[k]); }
+  var dz2: array<f32, ${G.H2}>;
+  for (var j = 0; j < H2; j++) {
+    var s = 0.0;
+    for (var k = 0; k < ACT; k++) { s += dz3[k] * P[P_W3 + k * H2 + j]; }
+    dz2[j] = s * (1.0 - (*h2)[j] * (*h2)[j]);
+    put(base + 2 * H1 + H2 + j, dz2[j]); put(base + H1 + j, (*h2)[j]);
+  }
+  for (var i = 0; i < H1; i++) {
+    var s = 0.0;
+    for (var j = 0; j < H2; j++) { s += dz2[j] * P[P_W2 + j * H1 + i]; }
+    put(base + H1 + H2 + i, s * (1.0 - (*h1)[i] * (*h1)[i])); put(base + i, (*h1)[i]);
+  }
+}
+@compute @workgroup_size(64) fn backward(@builtin(global_invocation_id) gid: vec3u) {
+  if (gid.x >= gp.B) { return; }
+  Bn = i32(gp.B); sb = i32(gid.x);
+  let s = i32(PERM[gp.mbStart + gid.x]);
+  let invB = 1.0 / f32(gp.B);
+  var x: array<f32, ${G.OBS}>; var xM: array<f32, ${G.OBS}>;
+  for (var i = 0; i < OBS; i++) { x[i] = OBSN[s * OBS + i]; put(R_X + i, x[i]); }
+  for (var i = 0; i < OBS; i++) { xM[i] = x[OBS_MIDX[i]] * OBS_MSGN[i]; }
+  var h1a: array<f32, ${G.H1}>; var h2a: array<f32, ${G.H2}>; var m1: array<f32, ${G.ACT}>;
+  var h1b: array<f32, ${G.H1}>; var h2b: array<f32, ${G.H2}>; var m2: array<f32, ${G.ACT}>;
+  actorFwd(&x, &h1a, &h2a, &m1);
+  actorFwd(&xM, &h1b, &h2b, &m2);
+  var diff: array<f32, ${G.ACT}>; var invVar: array<f32, ${G.ACT}>;
+  var newLp = 0.0;
+  for (var k = 0; k < ACT; k++) {
+    let mean = 0.5 * (m1[k] + ACT_MSGN[k] * m2[ACT_MIDX[k]]);
+    let ls = P[P_LOGSTD + k];
+    invVar[k] = exp(-2.0 * ls);
+    diff[k] = ACTS[s * ACT + k] - mean;
+    newLp -= 0.5 * diff[k] * diff[k] * invVar[k] + ls + 0.9189385332;
+  }
+  let logRatio = newLp - LOGPVAL[s * 2];
+  let ratio = exp(clamp(logRatio, -6.0, 6.0));
+  put(R_KL, (ratio - 1.0) - logRatio);
+  put(R_CLIP, select(0.0, 1.0, abs(ratio - 1.0) > gp.clipEps));
+  let adv = (ADVRET[s * 2] - gp.advMean) * gp.advInv;
+  let clipped = clamp(ratio, 1.0 - gp.clipEps, 1.0 + gp.clipEps);
+  var dL = 0.0;
+  if (ratio * adv <= clipped * adv) { dL = -ratio * adv * invB; }
+  var gSym: array<f32, ${G.ACT}>;
+  for (var k = 0; k < ACT; k++) {
+    gSym[k] = dL * diff[k] * invVar[k];
+    put(R_GLS + k, dL * (diff[k] * diff[k] * invVar[k] - 1.0) - gp.entCoef * invB);
+  }
+  var d1: array<f32, ${G.ACT}>; var d2: array<f32, ${G.ACT}>;
+  for (var k = 0; k < ACT; k++) { d1[k] = 0.5 * gSym[k]; d2[k] = 0.5 * ACT_MSGN[k] * gSym[ACT_MIDX[k]]; }
+  backActor(R_A0, &h1a, &h2a, &m1, &d1);
+  backActor(R_A0 + AR, &h1b, &h2b, &m2, &d2);
+  let useM = (gid.x & 1u) == 1u;
+  var pred: f32;
+  if (useM) { pred = criticFwd(&xM, &h1a, &h2a); } else { pred = criticFwd(&x, &h1a, &h2a); }
+  let dv = (pred - ADVRET[s * 2 + 1]) * invB;
+  put(R_C + 2 * H1 + 2 * H2, dv); put(R_C + 2 * H1 + 2 * H2 + 1, select(0.0, 1.0, useM));
+  var dz2: array<f32, ${G.H2}>;
+  for (var j = 0; j < H2; j++) { dz2[j] = dv * P[P_VW3 + j] * (1.0 - h2a[j] * h2a[j]); put(R_C + 2 * H1 + H2 + j, dz2[j]); put(R_C + H1 + j, h2a[j]); }
+  for (var i = 0; i < H1; i++) {
+    var sm = 0.0;
+    for (var j = 0; j < H2; j++) { sm += dz2[j] * P[P_VW2 + j * H1 + i]; }
+    put(R_C + H1 + H2 + i, sm * (1.0 - h1a[i] * h1a[i])); put(R_C + i, h1a[i]);
+  }
+}
+`;
+  const apply = /* wgsl */`
+${COMMON}
+${ROWC}
+@group(0) @binding(0) var<uniform> gp: GP;
+@group(0) @binding(1) var<storage, read_write> P: array<f32>;
+@group(0) @binding(2) var<storage, read_write> ADAM: array<f32>;
+@group(0) @binding(3) var<storage, read> SCR: array<f32>;
+var<private> Bn: i32;
+fn dotRows(a: i32, b: i32) -> f32 { var s = 0.0; let ao = a * Bn; let bo = b * Bn; for (var i = 0; i < Bn; i++) { s += SCR[ao + i] * SCR[bo + i]; } return s; }
+fn sumRow(a: i32) -> f32 { var s = 0.0; let ao = a * Bn; for (var i = 0; i < Bn; i++) { s += SCR[ao + i]; } return s; }
+@compute @workgroup_size(64) fn apply(@builtin(global_invocation_id) gid: vec3u) {
+  if (i32(gid.x) >= TRAIN) { return; }
+  Bn = i32(gp.B);
+  let w = i32(gid.x);
+  let p = TRAIN0 + w;
+  var g = 0.0;
+  var critic = false;
+  let aDZ1 = R_A0 + H1 + H2; let aDZ2 = R_A0 + 2 * H1 + H2; let aDZ3 = R_A0 + 2 * H1 + 2 * H2;
+  let cDZ1 = R_C + H1 + H2; let cDZ2 = R_C + 2 * H1 + H2; let cDV = R_C + 2 * H1 + 2 * H2;
+  if (p < P_B1) { let j = (p - P_W1) / OBS; let i = (p - P_W1) % OBS; g = dotRows(aDZ1 + j, R_X + i) + OBS_MSGN[i] * dotRows(aDZ1 + AR + j, R_X + OBS_MIDX[i]); }
+  else if (p < P_W2) { let j = p - P_B1; g = sumRow(aDZ1 + j) + sumRow(aDZ1 + AR + j); }
+  else if (p < P_B2) { let j = (p - P_W2) / H1; let i = (p - P_W2) % H1; g = dotRows(aDZ2 + j, R_A0 + i) + dotRows(aDZ2 + AR + j, R_A0 + AR + i); }
+  else if (p < P_W3) { let j = p - P_B2; g = sumRow(aDZ2 + j) + sumRow(aDZ2 + AR + j); }
+  else if (p < P_B3) { let k = (p - P_W3) / H2; let j = (p - P_W3) % H2; g = dotRows(aDZ3 + k, R_A0 + H1 + j) + dotRows(aDZ3 + AR + k, R_A0 + AR + H1 + j); }
+  else if (p < P_LOGSTD) { let k = p - P_B3; g = sumRow(aDZ3 + k) + sumRow(aDZ3 + AR + k); }
+  else if (p < P_VW1) { g = sumRow(R_GLS + (p - P_LOGSTD)); }
+  else {
+    critic = true;
+    if (p < P_VB1) {
+      let j = (p - P_VW1) / OBS; let i = (p - P_VW1) % OBS;
+      let ao = (cDZ1 + j) * Bn; let xo = (R_X + i) * Bn; let xm = (R_X + OBS_MIDX[i]) * Bn; let so = (cDV + 1) * Bn;
+      let sg = OBS_MSGN[i];
+      for (var s = 0; s < Bn; s++) { g += SCR[ao + s] * select(SCR[xo + s], sg * SCR[xm + s], SCR[so + s] > 0.5); }
+    } else if (p < P_VW2) { g = sumRow(cDZ1 + (p - P_VB1)); }
+    else if (p < P_VB2) { let j = (p - P_VW2) / H1; let i = (p - P_VW2) % H1; g = dotRows(cDZ2 + j, R_C + i); }
+    else if (p < P_VW3) { g = sumRow(cDZ2 + (p - P_VB2)); }
+    else if (p < P_VB3) { g = dotRows(cDV, R_C + H1 + (p - P_VW3)); }
+    else { g = sumRow(cDV); }
+  }
+  ADAM[2 * TRAIN + w] = g;
+  if (gp.adamOn == 0u) { return; }
+  let lr = select(gp.lrA, gp.lrC, critic);
+  if (lr <= 0.0) { return; }
+  let m = 0.9 * ADAM[w] + 0.1 * g;
+  let v = 0.999 * ADAM[TRAIN + w] + 0.001 * g * g;
+  ADAM[w] = m; ADAM[TRAIN + w] = v;
+  var np = P[p] - lr * (m / gp.b1c) / (sqrt(v / gp.b2c) + 1e-8);
+  if (p >= P_LOGSTD && p < P_VW1) { np = clamp(np, gp.minLs, gp.maxLs); }
+  P[p] = np;
+}
+`;
+
+  // ---- tasks -------------------------------------------------------------------------------------------------------
+  const lay = (re) => Object.entries(L).filter(([k]) => re.test(k)).map(([k, v]) => `const ${k}: i32 = ${v};`).join(' ');
+  const jc = (name, n) => `const ${name}: i32 = ${J(n)};`;
+  const SHARED = /* wgsl */`
+${COMMON}
+const OU: i32 = ${L.OU}; const ST: i32 = ${L.ST}; const CT: i32 = ${L.CT};
+${lay(/^(O_|S_|C_)/)}
+${Object.entries(E).map(([k, v]) => `const E_${k}: i32 = ${v};`).join(' ')}
+const NTASK: i32 = ${HUMAN_NUM_TASKS}; const OBS_STATE: i32 = ${G.OBS_STATE}; const NG: i32 = ${L.NG};
+const OB_Q: i32 = ${spec.O_Q}; const OB_QD: i32 = ${spec.O_QD}; const OB_F: i32 = ${spec.O_F}; const OB_KEY: i32 = ${spec.O_KEY}; const OB_GOAL: i32 = ${spec.O_GOAL}; const OB_SPEED: i32 = ${spec.O_SPEED}; const OB_TASK: i32 = ${spec.O_TASK};
+const T_DRAG: i32 = 0; const T_CRAWL: i32 = 1; const T_RIGID: i32 = 2; const T_STANDUP: i32 = 3; const T_BRACED: i32 = 4; const T_STAND: i32 = 5; const T_WALK: i32 = 6;
+const Q_LO = ${fArr(spec.lo)};
+const Q_HI = ${fArr(spec.hi)};
+const Q_STAND = ${fArr(Float32Array.from(model.anatomicalPose))};
+const TEACH_CAP = ${fArr(Float32Array.from(teachCap))};
+const LEG_JOINT = ${fArr(Float32Array.from(legMask))};
+const EP_STEPS = array<f32, 7>(300.0, 300.0, 300.0, 400.0, 400.0, 400.0, 500.0);
+const WEIGHT: f32 = ${model.weight}; const THIGH_LEN: f32 = ${thighLen}; const STAND_Y: f32 = ${standY}; const STAND_HEAD: f32 = ${standHead};
+const B_HEAD: i32 = ${segBody('head')}; const B_THORAX: i32 = ${segBody('spine_05')}; const B_HAND_L: i32 = ${segBody('hand_l')}; const B_HAND_R: i32 = ${segBody('hand_r')};
+const B_FOOT_L: i32 = ${segBody('foot_l')}; const B_FOOT_R: i32 = ${segBody('foot_r')}; const B_KNEE_L: i32 = ${segBody('calf_l')}; const B_KNEE_R: i32 = ${segBody('calf_r')};
+const B_ELBOW_L: i32 = ${segBody('lowerarm_l')}; const B_ELBOW_R: i32 = ${segBody('lowerarm_r')}; const B_SHOULDER_L: i32 = ${segBody('upperarm_l')}; const B_SHOULDER_R: i32 = ${segBody('upperarm_r')};
+struct TP {
+  count: u32, tick: u32, seed: u32, T: u32,
+  rewardScale: f32, statN: f32, gamma: f32, lambda: f32,
+  cdf: array<vec4f, 2>,
+  levels: array<vec4f, 2>,
+};
+fn tpCdf(k: i32) -> f32 { return tp.cdf[k / 4][k % 4]; }
+fn tpLevel(k: i32) -> f32 { return tp.levels[k / 4][k % 4]; }
+`;
+  const PACK = /* wgsl */`
+fn ob3(o: i32) -> vec3f { return vec3f(O[o], O[o + 1], O[o + 2]); }
+// Observation of body e from its output record, identical to packHumanObservation (js/human-policy.js).
+fn packObs(e: i32, x: ptr<function, array<f32, ${G.OBS}>>) {
+  let o = e * OU; let ep = e * E_STRIDE;
+  let pos = ob3(o + O_POS);
+  (*x)[0] = clamp(pos.y - 0.5, -1.0, 1.0);
+  (*x)[1] = O[o + O_R + 3]; (*x)[2] = O[o + O_R + 4]; (*x)[3] = O[o + O_R + 5];
+  for (var k = 0; k < 3; k++) { (*x)[4 + k] = clamp(O[o + O_V0 + 3 + k] / 3.0, -2.5, 2.5); (*x)[7 + k] = clamp(O[o + O_V0 + k] / 4.0, -2.5, 2.5); }
+  for (var j = 0; j < NJ; j++) { (*x)[OB_Q + j] = clamp(O[o + O_Q + j], -3.0, 3.0); (*x)[OB_QD + j] = clamp(O[o + O_QD + j] / 12.0, -2.5, 2.5); }
+  for (var k = 0; k < 6; k++) { (*x)[OB_F + k] = clamp(O[o + O_F + k] / WEIGHT, 0.0, 2.5); }
+  let r0 = vec3f(O[o + O_R], O[o + O_R + 3], O[o + O_R + 6]);
+  let r1 = vec3f(O[o + O_R + 1], O[o + O_R + 4], O[o + O_R + 7]);
+  let r2 = vec3f(O[o + O_R + 2], O[o + O_R + 5], O[o + O_R + 8]);
+  let keys = array<i32, 5>(B_FOOT_L, B_FOOT_R, B_HAND_L, B_HAND_R, B_HEAD);
+  for (var k = 0; k < 5; k++) {
+    let d = ob3(o + O_PW + keys[k] * 3) - pos;
+    (*x)[OB_KEY + k * 3] = clamp(dot(r0, d), -1.5, 1.5); (*x)[OB_KEY + k * 3 + 1] = clamp(dot(r1, d), -1.5, 1.5); (*x)[OB_KEY + k * 3 + 2] = clamp(dot(r2, d), -1.5, 1.5);
+  }
+  (*x)[OB_GOAL] = 0.0; (*x)[OB_GOAL + 1] = 0.0; (*x)[OB_GOAL + 2] = 0.0;
+  if (EP[ep + E_HASGOAL] > 0.5) {
+    let g = vec3f(EP[ep + E_GOALX] - pos.x, 0.0, EP[ep + E_GOALZ] - pos.z);
+    let d = length(g);
+    if (d > 1e-4) { let sc = min(1.0, d) / d; (*x)[OB_GOAL] = dot(r0, g) * sc; (*x)[OB_GOAL + 1] = dot(r1, g) * sc; (*x)[OB_GOAL + 2] = dot(r2, g) * sc; }
+  }
+  (*x)[OB_SPEED] = clamp(EP[ep + E_SPEED], 0.0, 3.0);
+  let task = i32(EP[ep + E_TASK]);
+  for (var k = 0; k < NTASK; k++) { (*x)[OB_TASK + k] = select(0.0, 1.0, k == task); }
+}
+`;
+  const pair = (n) => `${J(n.replace('*', 'l'))}, ${J(n.replace('*', 'r'))}`;
+  const task = /* wgsl */`
+${SHARED}
+@group(0) @binding(0) var<uniform> tp: TP;
+@group(0) @binding(1) var<storage, read> P: array<f32>;
+@group(0) @binding(2) var<storage, read> O: array<f32>;
+@group(0) @binding(3) var<storage, read> FA: array<f32>;
+@group(0) @binding(4) var<storage, read_write> PREVFA: array<f32>;
+@group(0) @binding(5) var<storage, read_write> EP: array<f32>;
+@group(0) @binding(6) var<storage, read_write> S: array<f32>;
+@group(0) @binding(7) var<storage, read_write> REW: array<f32>;
+@group(0) @binding(8) var<storage, read_write> STATS: array<f32>;
+${nets('P')}
+${PACK}
+${RNG}
+fn setLR(s: i32, jl: i32, jr: i32, v: f32) { S[s + S_Q + jl] = v; S[s + S_Q + jr] = v; }
+fn poseProne(s: i32) {
+  let a = (rand() - 0.5) * 0.5;
+  S[s + S_Q + ${J('upperarm_l.abduct')}] = 1.1 + a; S[s + S_Q + ${J('upperarm_r.abduct')}] = 1.1 - a;
+  setLR(s, ${pair('upperarm_*.forward')}, 0.25);
+  setLR(s, ${pair('lowerarm_*.flex')}, 0.5 + rand() * 0.6);
+  setLR(s, ${pair('radius_*.pronate')}, 0.0);
+  setLR(s, ${pair('hand_*.flex')}, -0.4);
+  setLR(s, ${pair('calf_*.flex')}, 0.05 + rand() * 0.15);
+}
+fn poseQuadruped(s: i32) {
+  let d = (rand() - 0.5) * 0.4;
+  S[s + S_Q + ${J('thigh_l.flex')}] = 1.45 - d; S[s + S_Q + ${J('thigh_r.flex')}] = 1.45 + d;
+  setLR(s, ${pair('calf_*.flex')}, 1.55 + (rand() - 0.5) * 0.16);
+  setLR(s, ${pair('foot_*.dorsiflex')}, -0.6);
+  setLR(s, ${pair('upperarm_*.abduct')}, 0.0);
+  S[s + S_Q + ${J('upperarm_l.forward')}] = 1.45 + d; S[s + S_Q + ${J('upperarm_r.forward')}] = 1.45 - d;
+  setLR(s, ${pair('lowerarm_*.flex')}, 0.12);
+  setLR(s, ${pair('radius_*.pronate')}, 0.0);
+  setLR(s, ${pair('hand_*.flex')}, -1.15);
+}
+fn posePlank(s: i32) {
+  setLR(s, ${pair('thigh_*.flex')}, 0.02 + (rand() - 0.5) * 0.10);
+  setLR(s, ${pair('calf_*.flex')}, 0.04);
+  setLR(s, ${pair('foot_*.dorsiflex')}, 0.40);
+  setLR(s, ${pair('ball_*.extend')}, 0.8);
+  setLR(s, ${pair('upperarm_*.abduct')}, 0.0);
+  setLR(s, ${pair('upperarm_*.forward')}, 1.35 + (rand() - 0.5) * 0.10);
+  setLR(s, ${pair('lowerarm_*.flex')}, 0.10);
+  setLR(s, ${pair('radius_*.pronate')}, 0.0);
+  setLR(s, ${pair('hand_*.flex')}, -1.15);
+}
+fn poseCrouch(s: i32, depth: f32) {
+  setLR(s, ${pair('calf_*.flex')}, 0.10 + depth * 1.95);
+  setLR(s, ${pair('thigh_*.flex')}, 0.05 + depth * 1.75);
+  setLR(s, ${pair('foot_*.dorsiflex')}, min(0.42, 0.05 + depth * 0.45));
+  S[s + S_Q + ${J('spine_01.flex')}] = depth * 0.12; S[s + S_Q + ${J('spine_02.flex')}] = depth * 0.12;
+  setLR(s, ${pair('upperarm_*.forward')}, depth * 0.9);
+}
+fn startEpisode(e: i32) {
+  let s = e * ST; let ep = e * E_STRIDE;
+  let r = rand();
+  var task = NTASK - 1;
+  for (var k = NTASK - 1; k >= 0; k--) { if (r < tpCdf(k)) { task = k; } }
+  let level = tpLevel(task);
+  for (var k = 0; k < ST; k++) { S[s + k] = 0.0; }
+  for (var j = 0; j < NJ; j++) { S[s + S_Q + j] = Q_STAND[j]; }
+  for (var g = 0; g < NG; g++) { S[s + S_ACT + g] = 0.01; S[s + S_TEXC + g] = 0.01; }
+  let count = EP[ep + E_EPCOUNT];
+  for (var k = 0; k < E_STRIDE; k++) { EP[ep + k] = 0.0; }
+  EP[ep + E_EPCOUNT] = count + 1.0;
+  EP[ep + E_TASK] = f32(task); EP[ep + E_LEVEL] = level; EP[ep + E_MAXSTEPS] = EP_STEPS[task];
+  EP[ep + E_STOODAT] = -1.0; EP[ep + E_PUSHNEXT] = 99999.0; EP[ep + E_FRESH] = 1.0;
+  var pitch = 0.0; var roll = 0.0; var goalDist = 0.0; var goalSpread = 0.0;
+  if (task == T_DRAG) {
+    poseProne(s); pitch = 1.48 + (rand() - 0.5) * 0.1; roll = (rand() - 0.5) * 0.2;
+    goalDist = 5.0; goalSpread = 0.15 + 1.2 * level; EP[ep + E_SPEED] = 0.3;
+  } else if (task == T_CRAWL) {
+    if (rand() < 0.25 + 0.35 * level) { poseProne(s); pitch = 1.48; } else { poseQuadruped(s); pitch = 1.40; }
+    goalDist = 6.0; goalSpread = 0.15 + 1.2 * level; EP[ep + E_SPEED] = 0.5;
+  } else if (task == T_RIGID) {
+    if (rand() < 0.35 * level) { poseQuadruped(s); pitch = 1.40; } else { posePlank(s); pitch = 1.15; }
+    EP[ep + E_PUSHMAX] = 30.0 + 120.0 * level; EP[ep + E_PUSHNEXT] = 40.0 + floor(rand() * 60.0);
+  } else if (task == T_STANDUP) {
+    let tiers = min(4, i32(floor(level * 5.0)));
+    var tier = tiers;
+    if (rand() >= 0.55) { tier = i32(floor(rand() * f32(tiers + 1))); }
+    if (tier == 0) { poseCrouch(s, 0.15 + rand() * 0.45); }
+    else if (tier == 1) { poseCrouch(s, 0.6 + rand() * 0.4); pitch = 0.15; }
+    else if (tier == 2) { poseQuadruped(s); pitch = 1.40; }
+    else if (tier == 3) { poseProne(s); pitch = 1.48; }
+    else { pitch = select(1.48, -1.48, rand() < 0.7); roll = (rand() - 0.5) * 2.4; }
+  } else if (task == T_BRACED || task == T_STAND) {
+    poseCrouch(s, rand() * 0.10);
+    pitch = (rand() - 0.5) * 0.08; roll = (rand() - 0.5) * 0.06;
+    EP[ep + E_PUSHMAX] = 20.0 + 160.0 * level; EP[ep + E_PUSHNEXT] = 50.0 + floor(rand() * 60.0);
+  } else {
+    poseCrouch(s, rand() * 0.08);
+    goalDist = 30.0; goalSpread = 0.2 + 1.3 * level;
+    EP[ep + E_SPEED] = 0.7 + rand() * (0.5 + 0.9 * level);
+    EP[ep + E_PUSHMAX] = 80.0 * level; EP[ep + E_PUSHNEXT] = 80.0 + floor(rand() * 80.0);
+  }
+  let yaw = (rand() - 0.5) * 6.28;
+  let cy = cos(yaw * 0.5); let sy = sin(yaw * 0.5); let cp = cos(pitch * 0.5); let sp = sin(pitch * 0.5); let cr = cos(roll * 0.5); let sr = sin(roll * 0.5);
+  let q = normalize(vec4f(cy * sp * cr + sy * cp * sr, sy * cp * cr - cy * sp * sr, cy * cp * sr - sy * sp * cr, cy * cp * cr + sy * sp * sr));
+  S[s + S_QUAT] = q.x; S[s + S_QUAT + 1] = q.y; S[s + S_QUAT + 2] = q.z; S[s + S_QUAT + 3] = q.w;
+  S[s + S_POS + 1] = 1.0;
+  S[s + S_FRESH] = 1.0;
+  let up = 1.0 - 2.0 * (q.x * q.x + q.z * q.z);
+  var f = vec2f(2.0 * (q.x * q.y - q.w * q.z), 2.0 * (q.y * q.z + q.w * q.x));
+  if (up > 0.6) { f = vec2f(2.0 * (q.x * q.z + q.w * q.y), 1.0 - 2.0 * (q.x * q.x + q.y * q.y)); }
+  let fl = length(f);
+  if (fl > 1e-6) { f /= fl; } else { f = vec2f(0.0, 1.0); }
+  if (goalDist > 0.0) {
+    let a = (rand() - 0.5) * 2.0 * goalSpread;
+    let d = vec2f(f.x * cos(a) - f.y * sin(a), f.x * sin(a) + f.y * cos(a));
+    EP[ep + E_HASGOAL] = 1.0; EP[ep + E_GOALX] = d.x * goalDist; EP[ep + E_GOALZ] = d.y * goalDist; EP[ep + E_STARTDIST] = goalDist;
+  }
+  for (var k = 0; k < ACT; k++) { PREVFA[e * ACT + k] = 0.0; }
+}
+fn criticAt(e: i32) -> f32 {
+  var x: array<f32, ${G.OBS}>; var xm: array<f32, ${G.OBS}>;
+  packObs(e, &x);
+  for (var i = 0; i < OBS; i++) { x[i] = clamp((x[i] - P[P_MEAN + i]) * P[P_INVSTD + i], -5.0, 5.0); }
+  for (var i = 0; i < OBS; i++) { xm[i] = x[OBS_MIDX[i]] * OBS_MSGN[i]; }
+  var h1: array<f32, ${G.H1}>; var h2: array<f32, ${G.H2}>;
+  return 0.5 * (criticFwd(&x, &h1, &h2) + criticFwd(&xm, &h1, &h2));
+}
+@compute @workgroup_size(64) fn score(@builtin(global_invocation_id) gid: vec3u) {
+  if (gid.x >= tp.count) { return; }
+  let e = i32(gid.x);
+  let o = e * OU; let ep = e * E_STRIDE;
+  rs = pcg(pcg(tp.seed ^ (tp.tick * 0x9E3779B9u)) ^ (gid.x * 0x85EBCA6Bu + 0x27D4EB2Fu));
+  let task = i32(EP[ep + E_TASK]);
+  let pos = ob3(o + O_POS);
+  let up = O[o + O_R + 4]; let faceDown = -O[o + O_R + 5];
+  let pelvisH = pos.y;
+  let thoraxH = O[o + O_PW + B_THORAX * 3 + 1]; let headH = O[o + O_PW + B_HEAD * 3 + 1];
+  let cv = ob3(o + O_COMV);
+  let spd = length(cv.xz);
+  let footF = O[o + O_F] + O[o + O_F + 1]; let palmF = O[o + O_F + 2] + O[o + O_F + 3];
+  let backF = O[o + O_F + 4]; let otherF = O[o + O_F + 5];
+  var effort = 0.0; var legN = 0.0; var qdN = 0.0; var rate = 0.0; var limN = 0.0;
+  for (var j = 0; j < NJ; j++) {
+    let t = clamp(O[o + O_TAU + j] / TEACH_CAP[j], -2.0, 2.0); effort += t * t; legN += LEG_JOINT[j] * t * t;
+    let v = O[o + O_QD + j] / 12.0; qdN += v * v;
+    let half = 0.5 * (Q_HI[j] - Q_LO[j]); let mid = 0.5 * (Q_HI[j] + Q_LO[j]);
+    let ex = abs(O[o + O_Q + j] - mid) - 0.96 * half;
+    if (ex > 0.0) { limN += ex * ex; }
+  }
+  for (var k = 0; k < ACT; k++) { let d = FA[e * ACT + k] - PREVFA[e * ACT + k]; rate += d * d; PREVFA[e * ACT + k] = FA[e * ACT + k]; }
+  effort /= f32(NJ); legN /= 14.0; qdN /= f32(NJ); rate /= f32(ACT);
+  let stiff = clamp(1.0 + 0.75 * FA[e * ACT + NJ], 0.25, 1.75);
+  // Common costs: muscle effort, jerky commands, joints pressed into their end stops, stiffness, and weight on the backs of the hands.
+  var pen = 0.25 * effort + 0.35 * rate + 2.0 * min(1.0, limN) + 0.03 * stiff + 0.5 * min(1.0, backF / (0.08 * WEIGHT));
+  var toward = 0.0; var dist = 1.0;
+  var gdir = vec2f(0.0, 1.0);
+  if (EP[ep + E_HASGOAL] > 0.5) {
+    let g = vec2f(EP[ep + E_GOALX] - pos.x, EP[ep + E_GOALZ] - pos.z);
+    dist = max(length(g), 1e-6);
+    gdir = g / dist;
+    toward = dot(cv.xz, gdir);
+    EP[ep + E_PROGRESS] = EP[ep + E_STARTDIST] - dist;
+  }
+  let speed = EP[ep + E_SPEED];
+  let footL = O[o + O_FLAGS] > 0.5; let footR = O[o + O_FLAGS + 1] > 0.5; let palmL = O[o + O_FLAGS + 2] > 0.5; let palmR = O[o + O_FLAGS + 3] > 0.5;
+  let feet = select(0.0, 0.5, footL) + select(0.0, 0.5, footR);
+  let palms = select(0.0, 0.5, palmL) + select(0.0, 0.5, palmR);
+  var r = 0.0; var fell = false;
+  if (task == T_DRAG) {
+    let face = clamp(faceDown, 0.0, 1.0);
+    r = clamp(toward / speed, -0.3, 1.0) * face + 0.25 * face + 0.10 * select(0.0, 1.0, pelvisH < 0.30) + 0.10 * palms - 0.5 * min(1.0, legN * 3.0);
+    pen += 0.05 * qdN;
+    EP[ep + E_METRIC] += toward; EP[ep + E_METRICN] += 1.0;
+  } else if (task == T_CRAWL) {
+    let face = clamp((faceDown - 0.2) / 0.5, 0.0, 1.0);
+    let hT = THIGH_LEN + 0.03;
+    let rH = clamp((pelvisH - 0.13) / (hT - 0.13), 0.0, 1.0) - clamp((pelvisH - hT - 0.08) / 0.15, 0.0, 1.0);
+    let tH = clamp((thoraxH - 0.13) / (hT - 0.13), 0.0, 1.0) - clamp((thoraxH - hT - 0.12) / 0.15, 0.0, 1.0);
+    let lv = (pelvisH - thoraxH) / 0.10;
+    let kneeL = ob3(o + O_PW + B_KNEE_L * 3); let kneeR = ob3(o + O_PW + B_KNEE_R * 3);
+    let kneeLow = clamp(1.0 - (max(kneeL.y, kneeR.y) - 0.12) / 0.15, 0.0, 1.0);
+    let headUp = clamp((headH - thoraxH + 0.05) / 0.15, 0.0, 1.0);
+    let posture = max(0.0, rH) * max(0.0, tH) * exp(-lv * lv) * kneeLow * (0.5 + 0.5 * headUp);
+    let dHv = ob3(o + O_PW + B_HAND_L * 3) - ob3(o + O_PW + B_HAND_R * 3); let dKv = kneeL - kneeR;
+    let diag = clamp(-dot(dHv.xz, gdir) * dot(dKv.xz, gdir) / 0.02, 0.0, 1.0);
+    r = clamp(toward / speed, -0.3, 1.0) * posture * face + 0.40 * posture * face + 0.10 * face + 0.15 * diag * posture * face + 0.10 * palms * posture;
+    pen += 0.05 * qdN;
+    EP[ep + E_METRIC] += toward * select(0.0, 1.0, pelvisH > 0.28 && thoraxH > 0.28 && kneeLow > 0.5 && headH > thoraxH - 0.05); EP[ep + E_METRICN] += 1.0;
+  } else if (task == T_RIGID) {
+    let sh = 0.5 * (ob3(o + O_PW + B_SHOULDER_L * 3) + ob3(o + O_PW + B_SHOULDER_R * 3));
+    let ft = 0.5 * (ob3(o + O_PW + B_FOOT_L * 3) + ob3(o + O_PW + B_FOOT_R * 3));
+    let a = pos - sh; let b = ft - pos;
+    let den = length(a) * length(b);
+    let c = dot(a, b) / select(1.0, den, den > 0.0);
+    let straight = clamp((c - 0.75) / 0.23, 0.0, 1.0);
+    let face = clamp((faceDown - 0.3) / 0.4, 0.0, 1.0);
+    let hP = clamp((pelvisH - 0.13) / 0.17, 0.0, 1.0);
+    let clean = exp(-otherF / (0.08 * WEIGHT));
+    let still = exp(-4.0 * (spd * spd + cv.y * cv.y));
+    r = face * (0.55 * straight * hP * clean + 0.20 * hP * clean + 0.15 * palms * feet + 0.20 * still * straight * hP);
+    pen += 0.08 * qdN;
+    EP[ep + E_METRIC] += select(0.0, 1.0, straight > 0.8 && hP > 0.8 && otherF < 0.05 * WEIGHT && faceDown > 0.5); EP[ep + E_METRICN] += 1.0;
+  } else if (task == T_STANDUP) {
+    let hh = clamp((headH - 0.15) / (STAND_HEAD - 0.15), 0.0, 1.0);
+    let ph = clamp((pelvisH - 0.10) / (STAND_Y * 0.97 - 0.10), 0.0, 1.0);
+    let upr = clamp(up, 0.0, 1.0);
+    let isUp = ph > 0.9 && upr > 0.9;
+    r = 0.35 * hh + 0.30 * ph + 0.20 * upr * ph + 0.15 * feet * ph;
+    if (isUp) { r += 0.5 * exp(-3.0 * spd * spd) * exp(-(otherF + palmF) / (0.05 * WEIGHT)); }
+    pen += 0.20 * qdN;
+    if (isUp && spd < 0.35) {
+      EP[ep + E_STOODSTEPS] += 1.0;
+      if (EP[ep + E_STOODSTEPS] == 25.0 && EP[ep + E_STOODAT] < 0.0) { EP[ep + E_STOODAT] = EP[ep + E_STEP]; }
+    } else { EP[ep + E_STOODSTEPS] = 0.0; }
+  } else if (task == T_STAND || task == T_BRACED) {
+    fell = pelvisH < 0.55 * STAND_Y || up < 0.5;
+    var msd = 0.0;
+    for (var j = 0; j < NJ; j++) { let d = O[o + O_Q + j] - Q_STAND[j]; msd += d * d; }
+    let upr = clamp(up, 0.0, 1.0);
+    let hd = (pelvisH - STAND_Y) / 0.06;
+    r = 0.30 * upr * upr + 0.25 * exp(-hd * hd) + 0.20 * exp(-4.0 * spd * spd) + 0.20 * exp(-0.4 * msd) + 0.10 * feet - min(0.3, (otherF + palmF) / WEIGHT);
+    pen += 0.05 * qdN;
+    EP[ep + E_METRIC] += 1.0; EP[ep + E_METRICN] += 1.0;
+  } else {
+    fell = pelvisH < 0.55 * STAND_Y || up < 0.5;
+    let upr = clamp(up, 0.0, 1.0);
+    let fz = vec2f(O[o + O_R + 2], O[o + O_R + 8]);
+    let fn_ = length(fz);
+    let facing = dot(fz, gdir) / select(1.0, fn_, fn_ > 0.0);
+    let lat = cv.x * gdir.y - cv.z * gdir.x;
+    let hd = (pelvisH - (STAND_Y - 0.02)) / 0.08;
+    var stepR = 0.0;
+    if (footL) { if (EP[ep + E_AIRL] > 0.0) { stepR += clamp(EP[ep + E_AIRL] * 0.02 - 0.20, -0.2, 0.30) * 4.0; } EP[ep + E_AIRL] = 0.0; } else { EP[ep + E_AIRL] += 1.0; }
+    if (footR) { if (EP[ep + E_AIRR] > 0.0) { stepR += clamp(EP[ep + E_AIRR] * 0.02 - 0.20, -0.2, 0.30) * 4.0; } EP[ep + E_AIRR] = 0.0; } else { EP[ep + E_AIRR] += 1.0; }
+    let sv = (toward - speed) / 0.35;
+    r = 0.9 * exp(-sv * sv) + 0.25 * clamp(facing, -1.0, 1.0) + 0.25 * upr * upr + 0.15 * exp(-hd * hd)
+      + stepR - 0.4 * min(1.0, lat * lat) - select(0.0, 0.15, !footL && !footR) - min(0.3, (otherF + palmF) / WEIGHT);
+    pen += 0.03 * qdN;
+    EP[ep + E_METRIC] += toward / speed; EP[ep + E_METRICN] += 1.0;
+  }
+  EP[ep + E_STEP] += 1.0;
+  var rew = r - pen - select(0.0, 5.0, fell);
+  let sane = pos.y > -50.0 && pos.y < 50.0 && rew > -1e6 && rew < 1e6;
+  if (!sane) { fell = true; rew = -5.0; }
+  rew *= tp.rewardScale;
+  EP[ep + E_EPRET] += rew;
+  let timeout = !fell && EP[ep + E_STEP] >= EP[ep + E_MAXSTEPS];
+  let k = (i32(tp.tick) * i32(tp.count) + e) * E_REW_STRIDE;
+  REW[k] = rew; REW[k + 1] = select(select(0.0, 2.0, timeout), 1.0, fell); REW[k + 2] = 0.0;
+  if (fell || timeout) {
+    let mN = EP[ep + E_METRICN];
+    let mean = select(0.0, EP[ep + E_METRIC] / mN, mN > 0.0);
+    var success = 0.0; var metric = mean;
+    if (task == T_DRAG) { success = select(0.0, 1.0, mean >= 0.12); }
+    else if (task == T_CRAWL) { success = select(0.0, 1.0, mean >= 0.20); }
+    else if (task == T_RIGID) { success = select(0.0, 1.0, mean >= 0.70); }
+    else if (task == T_STANDUP) {
+      let stood = EP[ep + E_STOODAT] >= 0.0;
+      success = select(0.0, 1.0, stood && EP[ep + E_STOODSTEPS] >= 25.0);
+      metric = select(9.0, EP[ep + E_STOODAT] * 0.02, stood);
+    } else if (task == T_WALK) { success = select(0.0, 1.0, !fell && mean >= 0.7); }
+    else { success = select(1.0, 0.0, fell); metric = EP[ep + E_STEP] * 0.02; }
+    let so = e * E_STAT_STRIDE + task * E_STAT_FIELDS;
+    STATS[so] += 1.0; STATS[so + 1] += success; STATS[so + 2] += metric; STATS[so + 3] += EP[ep + E_EPRET]; STATS[so + 4] += EP[ep + E_STEP]; STATS[so + 5] += select(0.0, 1.0, fell);
+    if (timeout) { REW[k + 2] = criticAt(e); }
+    startEpisode(e);
+  }
+}
+@compute @workgroup_size(64) fn restart(@builtin(global_invocation_id) gid: vec3u) {
+  if (gid.x >= tp.count) { return; }
+  rs = pcg(pcg(tp.seed ^ 0x51ED270Bu) ^ (gid.x * 0x85EBCA6Bu + 0x27D4EB2Fu));
+  let e = i32(gid.x);
+  startEpisode(e);
+  let ep = e * E_STRIDE;
+  EP[ep + E_MAXSTEPS] = 30.0 + floor(rand() * (EP[ep + E_MAXSTEPS] - 30.0));
+}
+`;
+  const observe = /* wgsl */`
+${SHARED}
+@group(0) @binding(0) var<uniform> tp: TP;
+@group(0) @binding(1) var<storage, read> O: array<f32>;
+@group(0) @binding(2) var<storage, read_write> EP: array<f32>;
+@group(0) @binding(3) var<storage, read_write> OBSRAW: array<f32>;
+@group(0) @binding(4) var<storage, read_write> C: array<f32>;
+@group(0) @binding(5) var<storage, read_write> OBSSTAT: array<f32>;
+${PACK}
+${RNG}
+@compute @workgroup_size(64) fn observe(@builtin(global_invocation_id) gid: vec3u) {
+  if (gid.x >= tp.count) { return; }
+  let e = i32(gid.x);
+  let ep = e * E_STRIDE; let c = e * CT;
+  rs = pcg(pcg(tp.seed ^ (tp.tick * 0x9E3779B9u) ^ 0xA511E9B3u) ^ (gid.x * 0x85EBCA6Bu + 0x27D4EB2Fu));
+  var x: array<f32, ${G.OBS}>;
+  packObs(e, &x);
+  for (var i = 0; i < OBS; i++) { OBSRAW[e * RAW + i] = x[i]; }
+  OBSRAW[e * RAW + OBS] = EP[ep + E_FRESH];
+  EP[ep + E_FRESH] = 0.0;
+  if (f32(e) < tp.statN) {
+    let so = e * OBS_STATE * 2;
+    let clear = tp.tick == 0u;
+    for (var i = 0; i < OBS_STATE; i++) {
+      OBSSTAT[so + i] = select(OBSSTAT[so + i], 0.0, clear) + x[i];
+      OBSSTAT[so + OBS_STATE + i] = select(OBSSTAT[so + OBS_STATE + i], 0.0, clear) + x[i] * x[i];
+    }
+  }
+  // The rest of the control record for the coming tick (the policy pass fills the target pose and stiffness).
+  for (var k = C_GRAV; k < CT; k++) { C[c + k] = 0.0; }
+  C[c + C_GRAV + 1] = -9.80665; C[c + C_MU] = 0.85; C[c + C_MODE] = 1.0; C[c + C_STIFF] = 1.0;
+  if (EP[ep + E_PUSHMAX] > 0.0) {
+    if (EP[ep + E_STEP] == EP[ep + E_PUSHNEXT]) {
+      let a = rand() * 6.283; let mag = EP[ep + E_PUSHMAX] * (0.4 + 0.6 * rand());
+      EP[ep + E_PUSHF] = cos(a) * mag; EP[ep + E_PUSHF + 1] = 0.0; EP[ep + E_PUSHF + 2] = sin(a) * mag;
+      EP[ep + E_PUSHT] = 10.0;
+      EP[ep + E_PUSHNEXT] = EP[ep + E_STEP] + 60.0 + floor(rand() * 90.0);
+    }
+    if (EP[ep + E_PUSHT] > 0.0) {
+      EP[ep + E_PUSHT] -= 1.0;
+      C[c + C_EXTF] = EP[ep + E_PUSHF]; C[c + C_EXTF + 1] = EP[ep + E_PUSHF + 1]; C[c + C_EXTF + 2] = EP[ep + E_PUSHF + 2];
+    }
+  }
+}
+`;
+  const gae = /* wgsl */`
+${SHARED}
+@group(0) @binding(0) var<uniform> tp: TP;
+@group(0) @binding(1) var<storage, read> REW: array<f32>;
+@group(0) @binding(2) var<storage, read> LOGPVAL: array<f32>;
+@group(0) @binding(3) var<storage, read_write> ADVRET: array<f32>;
+@group(0) @binding(4) var<storage, read_write> ADVSUM: array<f32>;
+@compute @workgroup_size(64) fn gae(@builtin(global_invocation_id) gid: vec3u) {
+  if (gid.x >= tp.count) { return; }
+  let e = i32(gid.x); let N = i32(tp.count); let T = i32(tp.T);
+  var g = 0.0; var sum = 0.0; var sq = 0.0;
+  for (var t = T - 1; t >= 0; t--) {
+    let k = t * N + e;
+    let v = LOGPVAL[k * 2 + 1];
+    let flag = REW[k * E_REW_STRIDE + 1];
+    var next = LOGPVAL[((t + 1) * N + e) * 2 + 1];
+    if (flag == 1.0) { next = 0.0; } else if (flag == 2.0) { next = REW[k * E_REW_STRIDE + 2]; }
+    let delta = REW[k * E_REW_STRIDE] + tp.gamma * next - v;
+    g = delta + select(tp.gamma * tp.lambda * g, 0.0, flag > 0.5);
+    ADVRET[k * 2] = g; ADVRET[k * 2 + 1] = g + v;
+    sum += g; sq += g * g;
+  }
+  ADVSUM[e * 2] = sum; ADVSUM[e * 2 + 1] = sq;
+}
+`;
+  return { G, L, E, policy, backward, apply, task, observe, gae };
+}
