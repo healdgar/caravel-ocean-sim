@@ -244,6 +244,36 @@ Last updated 2026-12-18 by the previous agent. Read this before touching `js/bip
        extension, head nod forward 2. Teacher on 40 poses: shoulder 7.7, elbow 5.5, hip 3.9, knee 0.6, ankle+toes
        1.5, wrist 17.3 deg. Muscle actions 54/60 (same six). GPU/CPU parity holds.
      - Build order unchanged: body -> pose library -> muscle reach. Policies from before this change need retraining.
+   - **2026-12-19 later (owner steering live).**
+     - Corrected body: the old policy stood at once (98% at L0.58); walking chains 21% pass / 19% fall.
+     - Owner: train **one foot then the other** as a step toward walking -> task 4 `onefoot` (was `braced`): lift
+       schedule in the episode record (GOALX = foot to lift, GOALZ = next change tick, STARTDIST = next foot), fading
+       brace + harness on the pelvis (gone at level 0.6). First version set the lifted pose as the muscle layer's
+       default: owner: **"If you lift its leg for it, it will not learn; you need to show it the end result, and
+       reward the end result."** -> rule now for every task: the default target stays plain standing; the wanted
+       posture goes in the observation (the pose block: goal minus present angles) and the pay is for the end
+       state. (The pose-following task still centres actions on the goal pose: same crutch, not yet removed.)
+       One-foot under that rule: 0% after 40 updates, then stopped for crawling.
+     - Owner: **crawl first, per the original plan.** Found: (1) "backs of hands" in my reports was a bookkeeping
+       fault (fingertips and hand edges counted as dorsal; fixed in `js/human-body.js`: only normals pointing dorsally
+       are back); (2) the hands-and-knees start had the wrists 10 cm off the floor (this body's arm is 0.46 m
+       shoulder to wrist; hips stand 0.50 m on the knees) -> solved start pose in `poseQuadruped` (pitch 1.75, thigh
+       1.31, calf 1.67, arm forward 1.00, elbow 0.05, pronate -0.41, wrist -1.5; wrist extension range now 90 deg).
+       Hold test (`render-human.mjs crawl --zero --hold`): holds 4 s, palms 0.30 x weight, backs 0.01.
+       Crawl reward: joint likeness to the shown posture + up on hands and knees + travel on hands and knees.
+     - Training crawl beside stand wiped out standing within ~50 updates both times (shared 2x256 network).
+       Now crawl alone (`--tasks=crawl:1 --reset-std=0.3 --kl=0.05 --lr=3e-4`): return 1.0 -> 7.5 in 110 updates;
+       the clip still drops to the floor in the first second. Standing policy is safe in scratch
+       `ckpt-m1-partial.json` / committed weights at 678d7509 (older body) -- retrain standing after crawl.
+     - **Owner's direction on the model:** one large motion model covering everything, not a policy per pose; at
+       least the size of professional robotics motion models (the game's limit is the body physics, not the
+       policy); room for manual dexterity, and facial expression and speech may belong in it too. Plan stated to
+       him: small specialists per skill as teachers, merged into one large goal-driven model (~3x1024), every skill
+       expressed as a shown goal, trained interleaved. Not started.
+     - Owner wants in-game screen reels later (needs the musculoskeletal body in the game runtime driving the crew
+       skin; `scripts/capture-biped-clips.mjs` is the earlier agent's capture script) and prefers the line-drawing
+       clips for diagnosis.
+     - `--kl=<target>` and `--pose-subjects=` are launcher options; `--level-min` applies to the pose task only.
    - Next: (1) hand: finger extensors/intrinsics so the hand can open against the flexors; shoulder paths; the 7 wrong
      actions. (2) Teacher on the GPU (inside the physics pass, using its moment arms) with a target-pose control mode.
      (3) Pose library: CMU mocap (crawl, roll, tumble, martial arts, walk) retargeted to the 104 joints -- needs the

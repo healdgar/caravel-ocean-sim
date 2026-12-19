@@ -618,7 +618,12 @@ fn criticAt(e: i32) -> f32 {
     // Paid for the end results: being up on hands and knees with the trunk level, and travelling toward the goal
     // that way (some pay for travel in any face-down posture, so a collapsed body still has a reason to move;
     // nothing for lying flat).
-    r = 0.5 * posture * face + 2.0 * clamp(toward / speed, -0.3, 1.0) * face * (0.3 + 0.7 * posture * (1.0 + 0.15 * diag + 0.10 * palms));
+    // ... and, graded from the first try, for how nearly its joints are in the posture it is shown (hips, knees,
+    // shoulders, elbows, wrists, spine: the joints the muscle layer steers, less toes and fingers).
+    var qe = 0.0; var qw = 0.0;
+    for (var j = 0; j < NJ; j++) { let d = Q_QUAD[j] - O[o + O_Q + j]; qe += TEACH_ON[j] * d * d; qw += TEACH_ON[j]; }
+    let like = exp(-6.0 * qe / qw);
+    r = 0.4 * like * face + 0.5 * posture * face + 2.0 * clamp(toward / speed, -0.3, 1.0) * face * (0.3 + 0.7 * posture * (1.0 + 0.15 * diag + 0.10 * palms));
     pen += 0.05 * qdN;
     EP[ep + E_METRIC] += toward * select(0.0, 1.0, pelvisH > 0.28 && thoraxH > 0.28 && kneeLow > 0.5 && headH > thoraxH - 0.10); EP[ep + E_METRICN] += 1.0;
   } else if (task == T_RIGID) {
