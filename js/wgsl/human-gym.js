@@ -630,10 +630,11 @@ fn criticAt(e: i32) -> f32 {
     // The hand that bears weight lies flat: fingertips as low as the wrist (it had been propping on the heel of the
     // palm with the wrist jammed back and the fingers in the air).
     let tipL = O[o + O_PW + B_TIP_L * 3 + 1] - O[o + O_PW + B_HAND_L * 3 + 1]; let tipR = O[o + O_PW + B_TIP_R * 3 + 1] - O[o + O_PW + B_HAND_R * 3 + 1];
-    // ... and the knuckles as low as the wrist too (with only the fingertips counted it tented the hand: fingertips
-    // curled down to the floor, knuckles still in the air).
-    let knuL = O[o + O_PW + B_KNU_L * 3 + 1] - O[o + O_PW + B_HAND_L * 3 + 1]; let knuR = O[o + O_PW + B_KNU_R * 3 + 1] - O[o + O_PW + B_HAND_R * 3 + 1];
-    let flat = 0.5 * (select(0.0, exp(-(tipL * tipL + 2.0 * knuL * knuL) / 0.0006), palmL) + select(0.0, exp(-(tipR * tipR + 2.0 * knuR * knuR) / 0.0006), palmR));
+    // Arched fingers are fine (owner: "arched fingers isn't the end of the world; walking on fingertips would be
+    // weird"): what counts is the heel of the palm down (wrist within 4.5 cm of the ground) with the fingertips
+    // down as well, not the knuckles.
+    let heelL = O[o + O_PW + B_HAND_L * 3 + 1] < 0.045; let heelR = O[o + O_PW + B_HAND_R * 3 + 1] < 0.045;
+    let flat = 0.5 * (select(0.0, exp(-(tipL * tipL) / 0.0006), palmL && heelL) + select(0.0, exp(-(tipR * tipR) / 0.0006), palmR && heelR));
     // Knees kept under the hips rather than a leg trailing out behind.
     let kL = length((kneeL - pos).xz); let kR = length((kneeR - pos).xz);
     let tuck = 0.5 * (clamp(1.0 - (kL - 0.22) / 0.20, 0.0, 1.0) + clamp(1.0 - (kR - 0.22) / 0.20, 0.0, 1.0));
