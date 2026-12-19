@@ -3,8 +3,8 @@
 // by a task one-hot. It sees the body in the pelvis frame (valid in any posture) and outputs a target pose and a
 // stiffness, which the pose teacher realises with muscles. Exactly left/right symmetric by construction.
 
-export const HUMAN_TASK = Object.freeze({ DRAG: 0, CRAWL: 1, RIGID: 2, STANDUP: 3, BRACED: 4, STAND: 5, WALK: 6, POSE: 7 });
-export const HUMAN_TASK_NAMES = Object.freeze(['drag', 'crawl', 'rigid', 'standup', 'braced', 'stand', 'walk', 'pose']);
+export const HUMAN_TASK = Object.freeze({ DRAG: 0, CRAWL: 1, RIGID: 2, STANDUP: 3, ONEFOOT: 4, STAND: 5, WALK: 6, POSE: 7 });
+export const HUMAN_TASK_NAMES = Object.freeze(['drag', 'crawl', 'rigid', 'standup', 'onefoot', 'stand', 'walk', 'pose']);
 export const HUMAN_NUM_TASKS = 8;
 export const HUMAN_H1 = 256, HUMAN_H2 = 256;
 
@@ -65,6 +65,8 @@ export function packHumanObservation(spec, st, cmd, out = new Float32Array(spec.
     const gx = cmd.goalX - st.pos[0], gz = cmd.goalZ - st.pos[2], d = Math.hypot(gx, gz);
     if (d > 1e-4) { const sc = Math.min(1, d) / d; out[g] = (R[0] * gx + R[6] * gz) * sc; out[g + 1] = (R[1] * gx + R[7] * gz) * sc; out[g + 2] = (R[2] * gx + R[8] * gz) * sc; }
   }
+  // One-foot task: which foot is to be off the ground (+1 left, -1 right, 0 both down), in the first goal slot.
+  if (cmd.lift != null) out[g] = cmd.lift;
   out[spec.O_SPEED] = cl(cmd.speed ?? 0, 0, 3);
   for (let k = 0; k < HUMAN_NUM_TASKS; k++) out[spec.O_TASK + k] = cmd.task === k ? 1 : 0;
   for (let k = spec.O_POSE; k < spec.OBS; k++) out[k] = 0;
@@ -78,6 +80,8 @@ export function packHumanObservation(spec, st, cmd, out = new Float32Array(spec.
 }
 
 /** Filtered action in [-1, 1] to the joint's target angle: around the standing posture, or around the goal pose in the pose task. */
+/** Hip and knee flexion of the lifted leg in the one-foot task (rad): the centre the policy acts around. */
+export const HUMAN_LIFT_POSE = Object.freeze({ thigh: 0.6, calf: 1.0 });
 export function humanJointTarget(spec, j, a, goal = null) { const ref = goal ? cl(goal[j], spec.lo[j], spec.hi[j]) : spec.ref[j]; return ref + (a >= 0 ? a * (spec.hi[j] - ref) : a * (ref - spec.lo[j])); }
 /** Filtered stiffness action to the scale on the teacher's joint springs. */
 export function humanStiffness(a) { return cl(1 + 0.75 * a, 0.25, 1.75); }

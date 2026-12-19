@@ -90,6 +90,8 @@ const CT: i32 = ${L.CT}; const C_EXC: i32 = ${L.C_EXC}; const C_STIFF: i32 = ${L
 const Q_LO = ${fArr(spec.lo)};
 const Q_HI = ${fArr(spec.hi)};
 const Q_REF = ${fArr(spec.ref)};
+const J_THIGH_L: i32 = ${J('thigh_l.flex')}; const J_THIGH_R: i32 = ${J('thigh_r.flex')}; const J_CALF_L: i32 = ${J('calf_l.flex')}; const J_CALF_R: i32 = ${J('calf_r.flex')};
+const LIFT_THIGH: f32 = 0.6; const LIFT_CALF: f32 = 1.0;
 @group(0) @binding(0) var<uniform> gp: GP;
 @group(0) @binding(1) var<storage, read> P: array<f32>;
 @group(0) @binding(2) var<storage, read> OBSRAW: array<f32>;
@@ -123,6 +125,7 @@ fn randn(e: u32, k: u32) -> f32 {
   actorFwd(&xM, &h1, &h2, &m2);
   let fresh = OBSRAW[e * RAW + OBS] > 0.5;
   let poseTask = OBSRAW[e * RAW + ${spec.O_TASK + 7}] > 0.5;
+  let liftSide = select(0.0, OBSRAW[e * RAW + ${spec.O_GOAL}], OBSRAW[e * RAW + ${spec.O_TASK + 4}] > 0.5);
   var lp = 0.0;
   for (var k = 0; k < ACT; k++) {
     let mean = 0.5 * (m1[k] + ACT_MSGN[k] * m2[ACT_MIDX[k]]);
@@ -137,6 +140,11 @@ fn randn(e: u32, k: u32) -> f32 {
       let f = clamp(fa, -1.0, 1.0);
       // Action 0 is the standing posture, or in the pose task the goal pose itself (the policy corrects around it).
       var centre = Q_REF[k];
+      if (liftSide != 0.0) {
+        // One-foot task: the commanded leg's hip and knee are centred on the lifted pose.
+        if (k == select(J_THIGH_R, J_THIGH_L, liftSide > 0.0)) { centre = LIFT_THIGH; }
+        if (k == select(J_CALF_R, J_CALF_L, liftSide > 0.0)) { centre = LIFT_CALF; }
+      }
       if (poseTask) { centre = clamp(OBSRAW[e * RAW + ${spec.O_Q} + k] + OBSRAW[e * RAW + ${spec.O_POSE} + k], Q_LO[k], Q_HI[k]); }
       C[e * CT + C_EXC + k] = centre + select(f * (centre - Q_LO[k]), f * (Q_HI[k] - centre), f >= 0.0);
     } else {
@@ -296,7 +304,7 @@ ${lay(/^(O_|S_|C_)/)}
 ${Object.entries(E).map(([k, v]) => `const E_${k}: i32 = ${v};`).join(' ')}
 const NTASK: i32 = ${HUMAN_NUM_TASKS}; const OBS_STATE: i32 = ${G.OBS_STATE}; const NG: i32 = ${L.NG};
 const OB_Q: i32 = ${spec.O_Q}; const OB_QD: i32 = ${spec.O_QD}; const OB_F: i32 = ${spec.O_F}; const OB_KEY: i32 = ${spec.O_KEY}; const OB_GOAL: i32 = ${spec.O_GOAL}; const OB_SPEED: i32 = ${spec.O_SPEED}; const OB_TASK: i32 = ${spec.O_TASK};
-const T_DRAG: i32 = 0; const T_CRAWL: i32 = 1; const T_RIGID: i32 = 2; const T_STANDUP: i32 = 3; const T_BRACED: i32 = 4; const T_STAND: i32 = 5; const T_WALK: i32 = 6; const T_POSE: i32 = 7;
+const T_DRAG: i32 = 0; const T_CRAWL: i32 = 1; const T_RIGID: i32 = 2; const T_STANDUP: i32 = 3; const T_ONEFOOT: i32 = 4; const T_STAND: i32 = 5; const T_WALK: i32 = 6; const T_POSE: i32 = 7;
 const OB_POSE: i32 = ${spec.O_POSE}; const OB_POSEUP: i32 = ${spec.O_POSEUP}; const OB_TIME: i32 = ${spec.O_TIME}; const POSE_STRIDE: i32 = ${POSE_STRIDE}; const PL_QUAT: i32 = ${spec.NJ}; const PL_QD: i32 = ${spec.NJ + 4}; const PL_V0: i32 = ${2 * spec.NJ + 4}; const PL_H: i32 = ${2 * spec.NJ + 10}; const PL_LEFT: i32 = ${2 * spec.NJ + 11}; const PL_ORDER: i32 = ${2 * spec.NJ + 12};
 const TEACH_ON = ${fArr(Float32Array.from(poseOn))};
 const Q_LO = ${fArr(spec.lo)};
@@ -344,6 +352,7 @@ fn packObs(e: i32, x: ptr<function, array<f32, ${G.OBS}>>) {
     let d = length(g);
     if (d > 1e-4) { let sc = min(1.0, d) / d; (*x)[OB_GOAL] = dot(r0, g) * sc; (*x)[OB_GOAL + 1] = dot(r1, g) * sc; (*x)[OB_GOAL + 2] = dot(r2, g) * sc; }
   }
+  if (i32(EP[ep + E_TASK]) == T_ONEFOOT) { (*x)[OB_GOAL] = EP[ep + E_GOALX]; }   // which foot is to be off the ground
   (*x)[OB_SPEED] = select(clamp(EP[ep + E_SPEED], 0.0, 3.0), 0.0, i32(EP[ep + E_TASK]) == T_POSE);   // the pose task keeps its own count there
   let task = i32(EP[ep + E_TASK]);
   for (var k = 0; k < NTASK; k++) { (*x)[OB_TASK + k] = select(0.0, 1.0, k == task); }
@@ -484,7 +493,14 @@ fn startEpisode(e: i32) {
     EP[ep + E_BEST] = 9.0;
     EP[ep + E_POSE0] = sqrt(d0 / w0) + 0.5 * (1.0 - clamp(EP[ep + E_UP0], -1.0, 1.0)) + EP[ep + E_H0];
     EP[ep + E_METRIC] = EP[ep + E_POSE0];   // in this task: the distance from the goal a tick ago
-  } else if (task == T_BRACED || task == T_STAND) {
+  } else if (task == T_ONEFOOT) {
+    // Stand, then lift the commanded foot and hold, set it down, lift the other: the weight shift a step needs.
+    poseCrouch(s, rand() * 0.06);
+    pitch = (rand() - 0.5) * 0.06; roll = (rand() - 0.5) * 0.05;
+    EP[ep + E_GOALX] = 0.0;                                   // foot to lift now: +1 left, -1 right, 0 both down
+    EP[ep + E_GOALZ] = 30.0 + floor(rand() * 30.0);           // tick of the next change
+    EP[ep + E_STARTDIST] = select(-1.0, 1.0, rand() < 0.5);   // the foot that lifts next
+  } else if (task == T_STAND) {
     poseCrouch(s, rand() * 0.10);
     pitch = (rand() - 0.5) * 0.08; roll = (rand() - 0.5) * 0.06;
     EP[ep + E_PUSHMAX] = 20.0 + 160.0 * level; EP[ep + E_PUSHNEXT] = 50.0 + floor(rand() * 60.0);
@@ -646,7 +662,24 @@ fn criticAt(e: i32) -> f32 {
       EP[ep + E_GOALX] = f32(gi); EP[ep + E_SPEED] -= 1.0; EP[ep + E_STARTDIST] += EP[ep + E_GOALZ] * 10.0;
       EP[ep + E_METRIC] = -1.0;   // no pay or charge for the jump in distance when the goal changes
     }
-  } else if (task == T_STAND || task == T_BRACED) {
+  } else if (task == T_ONEFOOT) {
+    fell = pelvisH < 0.55 * STAND_Y || up < 0.5;
+    let lift = EP[ep + E_GOALX];
+    let upr = clamp(up, 0.0, 1.0);
+    let hd = (pelvisH - STAND_Y) / 0.06;
+    let liftedF = select(O[o + O_F + 1], O[o + O_F], lift > 0.0); let stanceF = select(O[o + O_F], O[o + O_F + 1], lift > 0.0);
+    // On one foot: the lifted foot carries nothing and the other carries the body. With both down: both carry.
+    var footing = min(1.0, footF / WEIGHT) * feet * 2.0 * 0.5;
+    if (lift != 0.0) { footing = exp(-liftedF / (0.03 * WEIGHT)) * clamp(stanceF / (0.8 * WEIGHT), 0.0, 1.0); }
+    r = 0.25 * upr * upr + 0.20 * exp(-hd * hd) + 0.15 * exp(-4.0 * spd * spd) + 0.40 * footing - min(0.3, (otherF + palmF) / WEIGHT);
+    pen += 0.05 * qdN;
+    if (lift != 0.0) { EP[ep + E_METRICN] += 1.0; if (liftedF < 0.02 * WEIGHT && stanceF > 0.5 * WEIGHT) { EP[ep + E_METRIC] += 1.0; } }
+    // The schedule: hold a lift for 1 s (3 s at the top level), stand on both for half a second, change feet.
+    if (EP[ep + E_STEP] + 1.0 >= EP[ep + E_GOALZ]) {
+      if (lift != 0.0) { EP[ep + E_GOALX] = 0.0; EP[ep + E_STARTDIST] = -lift; EP[ep + E_GOALZ] += 25.0; }
+      else { EP[ep + E_GOALX] = EP[ep + E_STARTDIST]; EP[ep + E_GOALZ] += 50.0 + floor(100.0 * EP[ep + E_LEVEL]); }
+    }
+  } else if (task == T_STAND) {
     fell = pelvisH < 0.55 * STAND_Y || up < 0.5;
     var msd = 0.0;
     for (var j = 0; j < NJ; j++) { let d = O[o + O_Q + j] - Q_STAND[j]; msd += d * d; }
@@ -696,6 +729,7 @@ fn criticAt(e: i32) -> f32 {
       metric = select(9.0, EP[ep + E_STOODAT] * 0.02, stood);
     } else if (task == T_WALK) { success = select(0.0, 1.0, !fell && mean >= 0.7); }
     else if (task == T_POSE) { metric = EP[ep + E_BEST]; success = select(0.0, 1.0, !fell && metric < 0.20 + 0.3 * EP[ep + E_POSE0]); }   // within 0.20 (joints, tilt, height, travel) plus 30% of the distance it had to go
+    else if (task == T_ONEFOOT) { success = select(0.0, 1.0, !fell && mean >= 0.6); }   // on the right single foot 60% of the lift time
     else { success = select(1.0, 0.0, fell); metric = EP[ep + E_STEP] * 0.02; }
     let so = e * E_STAT_STRIDE + task * E_STAT_FIELDS;
     STATS[so] += 1.0; STATS[so + 1] += success; STATS[so + 2] += metric; STATS[so + 3] += EP[ep + E_EPRET]; STATS[so + 4] += EP[ep + E_STEP]; STATS[so + 5] += select(0.0, 1.0, fell);

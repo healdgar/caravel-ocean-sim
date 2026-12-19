@@ -12,6 +12,7 @@ import { buildHumanBody, HB_LS, HB_PS, HB_CS } from '../js/human-body.js';
 import * as sim from '../js/human-body-sim.js';
 import { createMuscleTeacher, stepHumanControlTeacher } from '../js/human-muscle-teacher.js';
 import { packHumanPoseLibrary, humanPoseStride } from '../js/human-pose-library.js';
+import { HUMAN_LIFT_POSE } from '../js/human-policy.js';
 import { humanPolicySpec, packHumanObservation, evaluateHumanPolicy, humanJointTarget, humanStiffness, HUMAN_TASK_NAMES } from '../js/human-policy.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -92,6 +93,8 @@ function draw(camU) {
 }
 
 const ff = args.includes('--no-video') ? null : spawn('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', `${Wd}x${Hd}`, '-r', '50', '-i', '-', '-pix_fmt', 'yuv420p', '-r', '25', `${outBase}.mp4`], { stdio: ['pipe', 'inherit', 'inherit'] });
+const liftCentre = (lift) => { if (!lift) return null; const c = Array.from(spec.ref), sd = lift > 0 ? 'l' : 'r'; c[J(`thigh_${sd}.flex`)] = HUMAN_LIFT_POSE.thigh; c[J(`calf_${sd}.flex`)] = HUMAN_LIFT_POSE.calf; return c; };
+let oneN = 0, oneOk = 0;
 const obs = new Float32Array(spec.OBS), act = new Float32Array(spec.ACT), fa = new Float32Array(spec.ACT), target = new Float64Array(L.NJ);
 const x0 = st.pos[0], z0 = st.pos[2];
 let camU = 0, exc = 0, backF = 0, palmF = 0, n = 0, maxPelv = 0, maxHead = 0;
@@ -102,11 +105,13 @@ const poseErr = () => { let se = 0, sw = 0; for (let j = 0; j < L.NJ; j++) if (M
 const placeGhost = () => { sim.resetHumanState(ghost, { q: goal.q, quat: goal.quat, y: goal.h }); const dx = st.pos[0] - ghost.pos[0], dz = st.pos[2] - ghost.pos[2]; for (let b = 0; b < L.NB; b++) { ghost.p_w[b * 3] += dx; ghost.p_w[b * 3 + 2] += dz; } };
 if (goal) { steps = deadline * (1 + chain) + 50; err0 = poseErr(); }
 for (let k = 0; k < steps; k++) {
+  // One-foot task: both feet for 0.8 s, then lift left 2 s, both 0.5 s, lift right 2 s, and round again.
+  if (taskName === 'onefoot') { const t = (k * 0.02 - 0.8) % 5; cmd.lift = k * 0.02 < 0.8 ? 0 : (t < 2 ? 1 : (t < 2.5 ? 0 : (t < 4.5 ? -1 : 0))); }
   if (goal) { cmd.pose = { q: goal.q, up: goal.up, stepsLeft: steps - k, vel: goal.vel }; placeGhost(); }
   packHumanObservation(spec, st, cmd, obs);
   if (args.includes('--zero')) act.fill(0); else evaluateHumanPolicy(spec, obs, W, act);   // --zero: no policy, the pose teacher alone
   for (let j = 0; j < spec.ACT; j++) fa[j] = 0.65 * Math.max(-1.15, Math.min(1.15, act[j])) + 0.35 * fa[j];
-  for (let j = 0; j < L.NJ; j++) target[j] = humanJointTarget(spec, j, Math.max(-1, Math.min(1, fa[j])), goal ? Array.from(goal.q, (g, i) => Math.max(-3, Math.min(3, g - st.q[i])) + st.q[i]) : null);
+  for (let j = 0; j < L.NJ; j++) target[j] = humanJointTarget(spec, j, Math.max(-1, Math.min(1, fa[j])), goal ? Array.from(goal.q, (g, i) => Math.max(-3, Math.min(3, g - st.q[i])) + st.q[i]) : liftCentre(cmd.lift));
   const e = stepHumanControlTeacher(teacher, st, target, { stiffness: humanStiffness(fa[spec.ACT_STIFF]) }, { maxIter: 4 });
   let m = 0; for (let g = 0; g < L.NG; g++) m += e[g]; exc += m / L.NG; n++;
   backF += st.handBackForce; palmF += st.palmForceL + st.palmForceR;
@@ -118,12 +123,17 @@ for (let k = 0; k < steps; k++) {
     if (goalsLeft === 0 && since >= gap * 10) best = Math.min(best, er);
     if (k % 25 === 0) track.push(`${(k * 0.02).toFixed(1)}s: travelled ${Math.hypot(st.pos[0] - x0, st.pos[2] - z0).toFixed(2)} m at ${Math.hypot(st.comVelWorld[0], st.comVelWorld[2]).toFixed(2)} m/s (goal ${Math.hypot(goal.vel[0], goal.vel[2]).toFixed(2)}), pose error ${er.toFixed(2)}, pelvis ${st.pos[1].toFixed(2)} m (goal ${ghost.pos[1].toFixed(2)}), feet ${((st.footForceL + st.footForceR) / body.weight).toFixed(2)} palms ${((st.palmForceL + st.palmForceR) / body.weight).toFixed(2)} other ${(st.otherForce / body.weight).toFixed(2)} x weight`);
     if (since >= deadline && goalsLeft > 0) { goalsLeft--; track.push(`   goal ${poseAt + gap}: started ${err0.toFixed(2)} away, now ${er.toFixed(2)} away as the next goal takes over`); poseAt += gap; setGoal(poseAt + gap); since = 0; best = 9; err0 = poseErr(); }
+  } else if (taskName === 'onefoot') {
+    const lf = cmd.lift > 0 ? st.footForceL : st.footForceR, sf = cmd.lift > 0 ? st.footForceR : st.footForceL;
+    if (cmd.lift) { oneN++; if (lf < 0.02 * body.weight && sf > 0.5 * body.weight) oneOk++; }
+    if (k % 25 === 0) track.push(`${(k * 0.02).toFixed(1)}s: ${cmd.lift > 0 ? 'lift LEFT ' : (cmd.lift < 0 ? 'lift RIGHT' : 'both down ')} left foot ${(st.footForceL / body.weight).toFixed(2)} right foot ${(st.footForceR / body.weight).toFixed(2)} x weight, pelvis ${st.pos[1].toFixed(2)} m, upright ${st.R_w[4].toFixed(2)}`);
   } else if (k % 50 === 0) track.push(`${(k * 0.02).toFixed(0)}s: moved ${u.toFixed(2)} m, pelvis ${st.pos[1].toFixed(2)} m, head ${st.p_w[spec.key.head * 3 + 1].toFixed(2)} m, face-down ${(-st.R_w[5]).toFixed(2)}, palms ${((st.palmForceL + st.palmForceR) / body.weight).toFixed(2)} backs of hands ${(st.handBackForce / body.weight).toFixed(2)} feet ${((st.footForceL + st.footForceR) / body.weight).toFixed(2)} x weight`);
   if (ff) { draw(camU); if (!ff.stdin.write(frame)) await new Promise((r) => ff.stdin.once('drain', r)); }
 }
 if (ff) { ff.stdin.end(); await new Promise((r) => ff.on('close', r)); execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', `${outBase}.mp4`, '-vf', `select='not(mod(n\\,${Math.max(1, Math.floor(n / 2 / 12))}))',scale=480:-1,tile=4x3`, '-frames:v', '1', `${outBase}_sheet.png`]); }
 const moved = (st.pos[0] - x0) * fwd[0] + (st.pos[2] - z0) * fwd[1];
 if (goal) console.log(`pose ${opt('--trial', '140_01')}: last goal started ${err0.toFixed(2)} away (rad of joint error + pelvis tilt + metres of height), came within ${best.toFixed(2)} (pass under ${(0.20 + 0.3 * err0).toFixed(2)}); mean muscle excitation ${(exc / n).toFixed(2)}`);
+else if (taskName === 'onefoot') console.log(`onefoot: ${seconds} s; on the commanded single foot ${(100 * oneOk / Math.max(1, oneN)).toFixed(0)}% of the lift time; pelvis ended at ${st.pos[1].toFixed(2)} m, upright ${st.R_w[4].toFixed(2)}`);
 else console.log(`${taskName}: ${seconds} s, moved ${moved.toFixed(2)} m toward the goal (${(moved / seconds).toFixed(2)} m/s), mean muscle excitation ${(exc / n).toFixed(2)}, mean weight on palms ${(palmF / n / body.weight).toFixed(2)} and on backs of hands ${(backF / n / body.weight).toFixed(2)} x body weight, pelvis up to ${maxPelv.toFixed(2)} m, head up to ${maxHead.toFixed(2)} m, clamps ${st.clampCount}`);
 console.log(track.join('\n'));
 if (ff) console.log(`wrote ${outBase}.mp4 and ${outBase}_sheet.png`);
