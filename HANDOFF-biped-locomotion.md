@@ -93,6 +93,11 @@ Last updated 2026-12-18 by the previous agent. Read this before touching `js/bip
      elbow/forearm 6.4, hip 9.6, knee 10.4, shoulder 18.7, wrist 18.7, ankle+toes 22 deg rms (toes extend 25 deg too
      far: no plantar fascia or working short toe flexors; wrist deviation one-sided; shoulder paths). GPU/CPU parity
      with the elastic tendon: <= 1e-4 rad at 25 ticks in all six scenarios.
+   - Path points beside a bone end that have not passed that bone's joint now ride the segment before the joint
+     (127 points; `build-human-body.py`). Muscle check 54 of 60 (gluteus maximus fixed). Teacher on 40 poses: spine
+     2.8, elbow 6.1, shoulder 8.8 (was 18.7), hip 9.2, knee 12.4, wrist 19.6, ankle+toes 24.5 deg rms.
+     Still wrong: semimembranosus and sartorius at the knee, short head of biceps (no elbow arm), spinal deltoid,
+     latissimus abduction sign at arm-down, internal oblique.
    - Next: (1) hand: finger extensors/intrinsics so the hand can open against the flexors; shoulder paths; the 7 wrong
      actions. (2) Teacher on the GPU (inside the physics pass, using its moment arms) with a target-pose control mode.
      (3) Pose library: CMU mocap (crawl, roll, tumble, martial arts, walk) retargeted to the 104 joints -- needs the

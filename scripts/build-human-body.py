@@ -391,6 +391,14 @@ def main():
 
     # ---- muscles ------------------------------------------------------------------------------------------------
     mus = json.loads((ROOT / "assets/crew/musculature/muscles.json").read_text())["muscles"]
+    # Long axis of each limb segment: from its joint toward the next joint down the limb.
+    seg_axis, moved_pts = {}, [0]
+    name_to = {sg["name"]: i for i, sg in enumerate(segs)}
+    for a_name, b_name in [("thigh", "calf"), ("calf", "foot"), ("foot", "ball"), ("upperarm", "lowerarm"), ("lowerarm", "hand"), ("radius", "hand")]:
+        for sd in "lr":
+            ia, ib = name_to[f"{a_name}_{sd}"], name_to[f"{b_name}_{sd}"]
+            d = segs[ib]["centre"] - segs[ia]["centre"]
+            seg_axis[ia] = d / np.linalg.norm(d)
     out_m, fmax_tot, n_table = [], 0.0, 0
     for m in mus:
         base = re.sub(r"\b(left|right) ", "", m["name"])
@@ -407,6 +415,17 @@ def main():
             n_table += src == "table"
             fmax_tot += fmax
             pts = [dict(seg=int(bone_seg[p["bone"]]), bone=p["bone"], p=p["p"]) for p in ln["points"]]
+            # A point of the path that lies beside a bone but has not yet passed that bone's joint (the part of
+            # gluteus maximus over the hip, a hamstring above the knee) rides the segment before the joint: the
+            # muscle slides over the bone end there, it is not fixed to it.
+            for p in pts[1:-1]:
+                while True:
+                    sg = segs[p["seg"]]
+                    if sg["parent"] < 0 or p["seg"] not in seg_axis:
+                        break
+                    if float((np.asarray(p["p"]) - sg["centre"]) @ seg_axis[p["seg"]]) >= 0.012:
+                        break
+                    p["seg"] = sg["parent"]; moved_pts[0] += 1
             if len({p["seg"] for p in pts}) < 2:
                 continue  # both ends on one rigid segment: it cannot move anything in this body
             out_m.append(dict(name=m["name"], side=m["side"], fmax=round(fmax, 1), fibre=round(lf, 4), pennation=round(pen, 4),
@@ -436,6 +455,7 @@ def main():
     for k, v in measured.items():
         if k.endswith("_l"):
             print(f"  {k}: {v}")
+    print(f"  path points moved to the segment before their joint: {moved_pts[0]}")
     print(f"  total peak muscle force {fmax_tot / 1000:.0f} kN across {len(out_m)} lines; e.g. " + "; ".join(f"{m['name']} {m['fmax']:.0f} N" for m in out_m if m["name"] in ("left soleus", "left vastus lateralis", "left gluteus maximus", "long head of left biceps brachii"))[:400])
     print(f"wrote {out} ({out.stat().st_size // 1024} KB)")
 
