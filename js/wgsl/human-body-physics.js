@@ -298,8 +298,9 @@ fn muscles(dt: f32) {
     }
     let fmax = M[o + 1]; let lopt = M[o + 2]; let tendon = M[o + 3]; let cosP = M[o + 4];
     let act = S[eS + S_ACT + i32(M[o])];
-    let nf = max(0.05, (len - tendon) / (cosP * lopt));
-    let vf = lenDot / (cosP * lopt * VMAX);
+    let share = M[o + 9];
+    let nf = max(0.05, 1.0 + ((len - tendon) / (cosP * lopt) - 1.0) * share);
+    let vf = share * lenDot / (cosP * lopt * VMAX);
     let u = (nf - 1.0) / FL_WIDTH;
     let fl = exp(-u * u);
     var fp = 0.0; var fpS = 0.0;
@@ -309,8 +310,8 @@ fn muscles(dt: f32) {
       if (fp < 2.0) { fpS = (4.0 / 0.6) * ex / PE_DEN; }
     }
     let force = fmax * (act * fl * muscleFV(vf) + fp) * cosP;
-    let cDamp = fmax * act * fl * muscleFVSlope(vf) / (lopt * VMAX);
-    let kPass = fmax * fpS / lopt;
+    let cDamp = share * fmax * act * fl * muscleFVSlope(vf) / (lopt * VMAX);
+    let kPass = share * fmax * fpS / lopt;
     for (var x = 0; x < nj; x++) {
       let j = i32(M[M_LJ + (j0 + x) * XS]) - 1;
       let r = arm[x];

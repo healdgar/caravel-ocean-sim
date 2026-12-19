@@ -262,11 +262,13 @@ export function stepHumanSubstep(st, excitation, env = null) {
       armOf[x] = r; st.arm[j0 + x] = r; lenDot += r * st.qd[jb - 1]; armSum += Math.abs(r);
     }
     const fmax = M[o + 1], lopt = M[o + 2], tendon = M[o + 3], cosP = M[o + 4], act = st.act[M[o] | 0];
-    const nf = Math.max(0.05, (len - tendon) / (cosP * lopt)), vf = lenDot / (cosP * lopt * HB_VMAX);
+    // The tendon is elastic and takes its share of every change in length (M[o + 9] is the fibres' share).
+    const share = M[o + 9];
+    const nf = Math.max(0.05, 1 + ((len - tendon) / (cosP * lopt) - 1) * share), vf = share * lenDot / (cosP * lopt * HB_VMAX);
     const fl = muscleForceLength(nf), fv = muscleForceVelocity(vf), fp = musclePassive(nf);
     const force = fmax * (act * fl * fv + fp) * cosP;
-    const cDamp = fmax * act * fl * muscleForceVelocitySlope(vf) / (lopt * HB_VMAX);
-    const kPass = fmax * musclePassiveSlope(nf) / lopt;
+    const cDamp = share * fmax * act * fl * muscleForceVelocitySlope(vf) / (lopt * HB_VMAX);
+    const kPass = share * fmax * musclePassiveSlope(nf) / lopt;
     st.lineLength[m] = len; st.lineForce[m] = force; st.lineCap[m] = fmax * fl * fv * cosP; st.linePassive[m] = fmax * fp * cosP;
     for (let x = 0; x < nj; x++) {
       const j = (M[L.M_LJ + (j0 + x) * HB_XS] | 0) - 1, r = armOf[x];
@@ -468,15 +470,28 @@ export function humanLineLength(st, m) {
 }
 
 /**
- * Sets every tendon's slack length from the model's own geometry: in the anatomical posture (standing, arms at the
- * sides) each muscle's fibres sit at their optimal length, so tendon = line length there - fibre length along it.
+ * Sets every tendon's slack length from the model's own geometry: each muscle's fibres sit at their optimal length
+ * in the neutral body posture, the half-curled posture a relaxed body takes when nothing loads it (hips, knees and
+ * elbows part flexed, forearms mid-way between palm up and palm down, fingers part closed). Muscles then work on
+ * both sides of optimal across the joints' ranges. Calibrating at the standing anatomical posture was tried first
+ * and left hip, shoulder and forearm muscles so stretched in ordinary flexed poses that their passive pull beat
+ * the muscles opposing them (scripts/check-human-teacher-poses.mjs).
  * A muscle shorter than its fibre length keeps a tenth of its length as tendon and its fibres are shortened to fit.
  */
 export function calibrateHumanBody(model) {
-  const L = model.layout, M = model.data;
+  const L = model.layout, M = model.data, D = Math.PI / 180;
   const st = createHumanState(model);
-  const q = new Float64Array(L.NJ);
-  for (const s of ['l', 'r']) { q[model.jointIndex(`upperarm_${s}.abduct`)] = -80 * Math.PI / 180; q[model.jointIndex(`radius_${s}.pronate`)] = -90 * Math.PI / 180; }
+  const set = (q, o) => { for (const k in o) for (const s of k.includes('*') ? ['l', 'r'] : ['']) { const j = model.jointIndex(k.replace('*', s)); if (j != null) q[j] = o[k] * D; } return q; };
+  // Standing with the arms at the sides, palms forward: the posture tasks call "standing".
+  model.anatomicalPose = set(new Float64Array(L.NJ), { 'upperarm_*.abduct': -80, 'radius_*.pronate': -90 });
+  const fingers = {};
+  for (const f of ['index', 'middle', 'ring', 'pinky']) Object.assign(fingers, { [`${f}_01_*.flex`]: 30, [`${f}_02_*.flex`]: 35, [`${f}_03_*.flex`]: 15 });
+  const q = set(new Float64Array(L.NJ), {
+    'thigh_*.flex': 35, 'calf_*.flex': 45, 'foot_*.dorsiflex': 5, 'upperarm_*.abduct': -50, 'upperarm_*.forward': 25, 'lowerarm_*.flex': 70,
+    'radius_*.pronate': -45, 'hand_*.flex': -10, 'thumb_01_*.flex': 10, 'thumb_02_*.flex': 15, 'thumb_03_*.flex': 15,
+    'spine_01.flex': 3, 'spine_02.flex': 3, 'spine_03.flex': 2, ...fingers,
+  });
+  model.neutralPose = q;
   resetHumanState(st, { q });
   let shortened = 0;
   for (let m = 0; m < L.NM; m++) {
@@ -484,9 +499,11 @@ export function calibrateHumanBody(model) {
     let fibre = M[o + 2];
     if (fibre * M[o + 4] > 0.9 * len) { M[o + 1] *= fibre / (0.9 * len / M[o + 4]); fibre = 0.9 * len / M[o + 4]; M[o + 2] = fibre; shortened++; }
     M[o + 3] = len - fibre * M[o + 4];
+    // Series elasticity, linearised: a tendon strains 4.9% at the muscle's peak force (Zajac 1989) while the fibres'
+    // passive curve reaches peak force at 60% strain, so of any change in length the fibres take 1 / (1 + ratio).
+    M[o + 9] = 1 / (1 + (0.049 * M[o + 3]) / (0.6 * fibre));
     model.lines[m].fibre = fibre; model.lines[m].tendon = M[o + 3]; model.lines[m].refLength = len;
   }
-  model.anatomicalPose = q;
   model.calibration = { shortened };
   return model;
 }

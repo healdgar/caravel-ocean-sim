@@ -12,7 +12,7 @@ const G = 9.80665;
 export const HB_BS = 48;   // body: parent, offset[3], axis[3], mass, com[3], segment, I6[36]
 export const HB_JS = 8;    // joint: min, max, stop stiffness, armature, disc stiffness, damping, segment, pad
 export const HB_CS = 16;   // contact: body, l[3], radius, ks, kb, hs, cn, kt, ctD, isFoot, isToe, isPalm, side, isHand
-export const HB_LS = 12;   // line: group, fmax, fibre, tendon, cos(pennation), nPoints, firstPoint, nJoints, firstJoint, pad...
+export const HB_LS = 12;   // line: group, fmax, fibre, tendon, cos(pennation), nPoints, firstPoint, nJoints, firstJoint, fibres' share of stretch
 export const HB_PS = 4;    // point: body, local[3]
 export const HB_XS = 2;    // line joint: body whose joint the line spans, bitmask of the line's points beyond that joint
 export const HB_MAX_POINTS = 16;
@@ -101,7 +101,7 @@ export function buildHumanBody(json) {
     M[o] = c.body; M.set(c.l, o + 1); M[o + 4] = c.radius; M[o + 5] = c.ks; M[o + 6] = c.kb; M[o + 7] = c.hs; M[o + 8] = c.cn; M[o + 9] = c.kt; M[o + 10] = c.ctD;
     M[o + 11] = c.isFoot; M[o + 12] = c.isToe; M[o + 13] = c.isPalm; M[o + 14] = c.side; M[o + 15] = c.isHand;
   });
-  lines.forEach((l, i) => { const o = L.M_LINE + i * HB_LS; M.set([l.group, l.fmax, l.fibre, l.tendon, l.cosPen, l.nPoints, l.firstPoint, l.nJoints, l.firstJoint], o); });
+  lines.forEach((l, i) => { const o = L.M_LINE + i * HB_LS; M.set([l.group, l.fmax, l.fibre, l.tendon, l.cosPen, l.nPoints, l.firstPoint, l.nJoints, l.firstJoint, 1], o); });
   points.forEach((p, i) => { const o = L.M_PT + i * HB_PS; M[o] = p.body; M.set(p.l, o + 1); });
   lineJoints.forEach((x, i) => { const o = L.M_LJ + i * HB_XS; M[o] = x.body; M[o + 1] = x.mask; });
   // Left/right mirror maps for an exactly symmetric policy.

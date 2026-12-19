@@ -86,6 +86,13 @@ Last updated 2026-12-18 by the previous agent. Read this before touching `js/bip
      between captured and retargeted limb directions 7.2 deg. `scripts/render-human-poses.mjs <subject>_<trial>` draws
      them on the body's skeleton. No plain hands-and-knees crawl found by name; no yoga (owner's own spatial video).
      Fingers are driven only by CMU's single finger-curl bone. Root height is not stored (place by lowest contact).
+   - **Committed 2026-12-18 on branch `musculoskeletal-gym`** (owner said "commit and keep going"; three commits).
+   - After the commit: tendon slack is calibrated at a neutral half-curled body posture (not standing), and tendons
+     are series-elastic (linearised: fibres take 1/(1 + 0.049*tendon/(0.6*fibre)) of any length change; line table
+     slot 9, both solvers). `scripts/check-human-teacher-poses.mjs` on 40 library poses, weightless: spine 2.8,
+     elbow/forearm 6.4, hip 9.6, knee 10.4, shoulder 18.7, wrist 18.7, ankle+toes 22 deg rms (toes extend 25 deg too
+     far: no plantar fascia or working short toe flexors; wrist deviation one-sided; shoulder paths). GPU/CPU parity
+     with the elastic tendon: <= 1e-4 rad at 25 ticks in all six scenarios.
    - Next: (1) hand: finger extensors/intrinsics so the hand can open against the flexors; shoulder paths; the 7 wrong
      actions. (2) Teacher on the GPU (inside the physics pass, using its moment arms) with a target-pose control mode.
      (3) Pose library: CMU mocap (crawl, roll, tumble, martial arts, walk) retargeted to the 104 joints -- needs the
