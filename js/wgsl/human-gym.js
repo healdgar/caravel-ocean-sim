@@ -641,7 +641,7 @@ fn criticAt(e: i32) -> f32 {
     let ahead = dot(cv.xz, hdir); let sideways = abs(cv.x * hdir.y - cv.z * hdir.x);
     r = 0.4 * like * face + 0.5 * posture * face * (0.6 + 0.4 * tuck) + 0.08 * flat * posture * face + 0.30 * heading * posture * face
       + 2.0 * clamp(ahead / speed, -0.3, 1.0) * face * posture * heading * heading * (1.0 + 0.30 * diag + 0.10 * palms)
-      - 0.4 * min(1.0, sideways / 0.25) * posture;
+      - 0.4 * min(1.0, max(0.0, sideways - 0.15) / 0.25) * posture;   // some sideways drift is free while it works out how to move
     // Down on the floor ends the try (travel paid in any face-down posture was earned by diving off the hands and
     // knees and lying there; the time is better spent on the first second, staying up).
     // ... but only once it has stayed down 0.8 s: a touch it pushes back up from is part of learning to stay up.
