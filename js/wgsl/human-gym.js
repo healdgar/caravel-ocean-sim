@@ -466,6 +466,7 @@ fn startEpisode(e: i32) {
     EP[ep + E_MAXSTEPS] = f32(gap) * 15.0 + 50.0;
     EP[ep + E_BEST] = 9.0;
     EP[ep + E_POSE0] = sqrt(d0 / w0) + 0.5 * (1.0 - clamp(EP[ep + E_UP0], -1.0, 1.0)) + EP[ep + E_H0];
+    EP[ep + E_METRIC] = EP[ep + E_POSE0];   // in this task: the distance from the goal a tick ago
   } else if (task == T_BRACED || task == T_STAND) {
     poseCrouch(s, rand() * 0.10);
     pitch = (rand() - 0.5) * 0.08; roll = (rand() - 0.5) * 0.06;
@@ -601,11 +602,15 @@ fn criticAt(e: i32) -> f32 {
     let upDot = O[o + O_R + 3] * EP[ep + E_GOALUP] + O[o + O_R + 4] * EP[ep + E_GOALUP + 1] + O[o + O_R + 5] * EP[ep + E_GOALUP + 2];
     let facing = clamp(upDot, 0.0, 1.0);
     let hd = pelvisH - EP[ep + E_GOALH];
-    r = exp(-6.0 * rms * rms) * (0.3 + 0.7 * facing * facing) * (0.4 + 0.6 * exp(-(hd * hd) / 0.0144));
+    let err = rms + 0.5 * (1.0 - clamp(upDot, -1.0, 1.0)) + abs(hd);
+    // Paid mostly for closing the distance to the goal this tick (the sum over an episode is how much closer it
+    // got, whatever pose pair it drew: how far a pair starts apart is luck, and paying for it buries the learner
+    // in noise), and a little for being there (0.1 rad off: 0.78 of that; 0.2: 0.37).
+    r = 5.0 * (EP[ep + E_METRIC] - err) + 0.25 * exp(-25.0 * rms * rms) * (0.3 + 0.7 * facing * facing) * (0.4 + 0.6 * exp(-(hd * hd) / 0.0144));
+    EP[ep + E_METRIC] = err;
     pen += 0.02 * qdN;
     // Lost it: the pelvis has gone well further from the goal's height or facing than where it began.
     fell = abs(hd) > EP[ep + E_H0] + 0.25 || upDot < EP[ep + E_UP0] - 0.5;
-    let err = rms + 0.5 * (1.0 - clamp(upDot, -1.0, 1.0)) + abs(hd);
     // Judged on the closest it comes once the movement's own time has passed (its 0.2 s a step).
     if (EP[ep + E_STEP] >= 0.667 * (EP[ep + E_MAXSTEPS] - 50.0)) { EP[ep + E_BEST] = min(EP[ep + E_BEST], err); }
   } else if (task == T_STAND || task == T_BRACED) {

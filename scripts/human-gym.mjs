@@ -149,7 +149,7 @@ export async function runHumanGym(cfg) {
         succEma[k] = succEma[k] < 0 ? s : 0.5 * succEma[k] + 0.5 * s;
         // Curriculum: a task's difficulty rises while it keeps succeeding.
         if (succEma[k] > 0.7) levels[k] = Math.min(1, levels[k] + 0.04);
-        else if (succEma[k] < 0.25) levels[k] = Math.max(0, levels[k] - 0.02);
+        else if (succEma[k] < 0.25) levels[k] = Math.max(cfg.levelMin ?? 0, levels[k] - 0.02);
         tasks[DEV_TASK_NAMES[k]] = { n, success: s, metric: acc[o + 2] / n, ret: acc[o + 3] / n, len: acc[o + 4] / n, fell: acc[o + 5] / n, level: levels[k] };
       }
       acc.fill(0);
