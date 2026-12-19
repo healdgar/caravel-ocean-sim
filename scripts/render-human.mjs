@@ -51,7 +51,7 @@ if (task === TASK_POSE) {
 } else sim.resetHumanState(st, { q, pitch, yaw: (rnd() - 0.5) * 0.3 });
 const up0 = st.R_w[4], fwd = (() => { const fx = up0 > 0.6 ? st.R_w[2] : st.R_w[1], fz = up0 > 0.6 ? st.R_w[8] : st.R_w[7], n = Math.hypot(fx, fz) || 1; return [fx / n, fz / n]; })();
 const hasGoal = task === 0 || task === 1 || task === 6;
-const cmd = { task, goalX: hasGoal ? fwd[0] * 5 : null, goalZ: hasGoal ? fwd[1] * 5 : null, speed: task === 0 ? 0.3 : (task === 1 ? 0.5 : 0) };
+const cmd = { task, goalX: hasGoal ? fwd[0] * 5 : null, goalZ: hasGoal ? fwd[1] * 5 : null, speed: task === 0 ? 0.3 : (task === 1 ? 0.2 + 0.3 * Number(opt('--level', 0)) : 0) };
 
 const Wd = 960, Hd = 540, SIDE = 620, S = 250, GY = 470;
 const frame = Buffer.alloc(Wd * Hd * 3);

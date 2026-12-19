@@ -460,7 +460,8 @@ fn startEpisode(e: i32) {
     goalDist = 5.0; goalSpread = 0.15 + 1.2 * level; EP[ep + E_SPEED] = 0.3;
   } else if (task == T_CRAWL) {
     poseQuadruped(s); pitch = QUAD_PITCH;
-    goalDist = 6.0; goalSpread = 0.15 + 1.2 * level; EP[ep + E_SPEED] = 0.5;
+    // A first crawl is slow: 0.2 m/s asked at the start, 0.5 at the top level (0.5 from the start was met by lunging).
+    goalDist = 6.0; goalSpread = 0.15 + 1.2 * level; EP[ep + E_SPEED] = 0.2 + 0.3 * level;
   } else if (task == T_RIGID) {
     if (rand() < 0.35 * level) { poseQuadruped(s); pitch = QUAD_PITCH; } else { posePlank(s); pitch = 1.15; }
     EP[ep + E_PUSHMAX] = 30.0 + 120.0 * level; EP[ep + E_PUSHNEXT] = 40.0 + floor(rand() * 60.0);
@@ -625,7 +626,9 @@ fn criticAt(e: i32) -> f32 {
     r = 0.4 * like * face + 0.5 * posture * face + 2.0 * clamp(toward / speed, -0.3, 1.0) * face * posture * (1.0 + 0.15 * diag + 0.10 * palms);
     // Down on the floor ends the try (travel paid in any face-down posture was earned by diving off the hands and
     // knees and lying there; the time is better spent on the first second, staying up).
-    fell = pelvisH < 0.22 || thoraxH < 0.16;
+    // ... but only once it has stayed down 0.8 s: a touch it pushes back up from is part of learning to stay up.
+    if (pelvisH < 0.22 || thoraxH < 0.16) { EP[ep + E_STOODSTEPS] += 1.0; } else { EP[ep + E_STOODSTEPS] = 0.0; }
+    fell = EP[ep + E_STOODSTEPS] >= 40.0;
     pen += 0.05 * qdN;
     EP[ep + E_METRIC] += toward * select(0.0, 1.0, pelvisH > 0.28 && thoraxH > 0.28 && kneeLow > 0.5 && headH > thoraxH - 0.10); EP[ep + E_METRICN] += 1.0;
   } else if (task == T_RIGID) {
@@ -756,7 +759,7 @@ fn criticAt(e: i32) -> f32 {
     let mean = select(0.0, EP[ep + E_METRIC] / mN, mN > 0.0);
     var success = 0.0; var metric = mean;
     if (task == T_DRAG) { success = select(0.0, 1.0, mean >= 0.12); }
-    else if (task == T_CRAWL) { success = select(0.0, 1.0, !fell && mean >= 0.20); }
+    else if (task == T_CRAWL) { success = select(0.0, 1.0, !fell && mean >= 0.6 * EP[ep + E_SPEED]); }
     else if (task == T_RIGID) { success = select(0.0, 1.0, mean >= 0.70); }
     else if (task == T_STANDUP) {
       let stood = EP[ep + E_STOODAT] >= 0.0;
