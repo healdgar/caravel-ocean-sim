@@ -670,7 +670,13 @@ fn criticAt(e: i32) -> f32 {
     let liftedF = select(O[o + O_F + 1], O[o + O_F], lift > 0.0); let stanceF = select(O[o + O_F], O[o + O_F + 1], lift > 0.0);
     // On one foot: the lifted foot carries nothing and the other carries the body. With both down: both carry.
     var footing = min(1.0, footF / WEIGHT) * feet * 2.0 * 0.5;
-    if (lift != 0.0) { footing = exp(-liftedF / (0.03 * WEIGHT)) * clamp(stanceF / (0.8 * WEIGHT), 0.0, 1.0); }
+    if (lift != 0.0) {
+      // Paid all the way there: first for the share of the load moved onto the standing foot, then for the lifted
+      // foot coming clear (a pay that begins only once the foot is nearly unloaded gave nothing to climb: the body
+      // stood on both feet and ignored the command).
+      let share = stanceF / max(stanceF + liftedF, 1.0);
+      footing = 0.6 * clamp((share - 0.5) * 2.0, 0.0, 1.0) * clamp(footF / (0.8 * WEIGHT), 0.0, 1.0) + 0.4 * exp(-liftedF / (0.03 * WEIGHT)) * clamp(stanceF / (0.8 * WEIGHT), 0.0, 1.0);
+    }
     r = 0.25 * upr * upr + 0.20 * exp(-hd * hd) + 0.15 * exp(-4.0 * spd * spd) + 0.40 * footing - min(0.3, (otherF + palmF) / WEIGHT);
     pen += 0.05 * qdN;
     if (lift != 0.0) { EP[ep + E_METRICN] += 1.0; if (liftedF < 0.02 * WEIGHT && stanceF > 0.5 * WEIGHT) { EP[ep + E_METRIC] += 1.0; } }
@@ -778,6 +784,17 @@ ${RNG}
   // The rest of the control record for the coming tick (the policy pass fills the target pose and stiffness).
   for (var k = C_GRAV; k < CT; k++) { C[c + k] = 0.0; }
   C[c + C_GRAV + 1] = -9.80665; C[c + C_MU] = 0.85; C[c + C_MODE] = 1.0; C[c + C_STIFF] = 1.0;
+  // One-foot task, braced: a steadying hold on the pelvis (a spring and damper to where it started, sideways and
+  // fore-aft, and a harness upward) lets it lift a foot before it can balance on one. The hold fades as the level rises and is gone
+  // at level 0.6, by when it has to carry its own weight over the standing foot.
+  if (i32(EP[ep + E_TASK]) == T_ONEFOOT) {
+    let hold = 900.0 * max(0.0, 1.0 - EP[ep + E_LEVEL] / 0.6);
+    let o = e * OU;
+    C[c + C_EXTF] = -hold * O[o + O_POS] - 0.1 * hold * O[o + O_COMV];
+    C[c + C_EXTF + 2] = -hold * O[o + O_POS + 2] - 0.1 * hold * O[o + O_COMV + 2];
+    // and a harness: it takes weight as the pelvis sinks below standing height (a baby held under the arms).
+    C[c + C_EXTF + 1] = max(0.0, 3.0 * hold * (STAND_Y - O[o + O_POS + 1]) - 0.3 * hold * O[o + O_COMV + 1]);
+  }
   if (EP[ep + E_PUSHMAX] > 0.0) {
     if (EP[ep + E_STEP] == EP[ep + E_PUSHNEXT]) {
       let a = rand() * 6.283; let mag = EP[ep + E_PUSHMAX] * (0.4 + 0.6 * rand());

@@ -112,7 +112,10 @@ for (let k = 0; k < steps; k++) {
   if (args.includes('--zero')) act.fill(0); else evaluateHumanPolicy(spec, obs, W, act);   // --zero: no policy, the pose teacher alone
   for (let j = 0; j < spec.ACT; j++) fa[j] = 0.65 * Math.max(-1.15, Math.min(1.15, act[j])) + 0.35 * fa[j];
   for (let j = 0; j < L.NJ; j++) target[j] = humanJointTarget(spec, j, Math.max(-1, Math.min(1, fa[j])), goal ? Array.from(goal.q, (g, i) => Math.max(-3, Math.min(3, g - st.q[i])) + st.q[i]) : liftCentre(cmd.lift));
-  const e = stepHumanControlTeacher(teacher, st, target, { stiffness: humanStiffness(fa[spec.ACT_STIFF]) }, { maxIter: 4 });
+  // One-foot task: the brace of the gym at --level (a hold on the pelvis that is gone at level 0.6).
+  const hold = taskName === 'onefoot' ? 900 * Math.max(0, 1 - Number(opt('--level', 0)) / 0.6) : 0;
+  const env = hold > 0 ? { maxIter: 4, externalForcePelvis: [-hold * (st.pos[0] - x0) - 0.1 * hold * st.comVelWorld[0], Math.max(0, 3 * hold * (body.standPelvisY - st.pos[1]) - 0.3 * hold * st.comVelWorld[1]), -hold * (st.pos[2] - z0) - 0.1 * hold * st.comVelWorld[2]] } : { maxIter: 4 };
+  const e = stepHumanControlTeacher(teacher, st, target, { stiffness: humanStiffness(fa[spec.ACT_STIFF]) }, env);
   let m = 0; for (let g = 0; g < L.NG; g++) m += e[g]; exc += m / L.NG; n++;
   backF += st.handBackForce; palmF += st.palmForceL + st.palmForceR;
   maxPelv = Math.max(maxPelv, st.pos[1]); maxHead = Math.max(maxHead, st.p_w[spec.key.head * 3 + 1]);

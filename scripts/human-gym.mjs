@@ -171,7 +171,7 @@ export async function runHumanGym(cfg) {
         // Curriculum: a task's difficulty rises while it keeps succeeding.
         if (upd < 30) { /* the first episodes after a start are cut to random lengths: they say nothing */ }
         else if (succEma[k] > 0.7) levels[k] = Math.min(1, levels[k] + 0.04);
-        else if (succEma[k] < 0.25) levels[k] = Math.max(cfg.levelMin ?? 0, levels[k] - 0.02);
+        else if (succEma[k] < 0.25) levels[k] = Math.max(DEV_TASK_NAMES[k] === 'pose' ? (cfg.levelMin ?? 0) : 0, levels[k] - 0.02);   // the floor is the pose task's (it keeps chains on)
         tasks[DEV_TASK_NAMES[k]] = { n, success: s, metric: acc[o + 2] / n, ret: acc[o + 3] / n, len: acc[o + 4] / n, fell: acc[o + 5] / n, level: levels[k] };
       }
       acc.fill(0);
