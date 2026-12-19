@@ -1,7 +1,7 @@
 // Rolls the motor policy out on the CPU solver of the musculoskeletal body (mean action; the pose teacher fires the
 // muscles) and draws it: bones as dark lines joint to joint, every muscle line coloured by how hard it is firing
 // (grey at rest to red at full), the skin contact spheres the physics collides with, side view and front view. Prints what it achieved.
-//   node scripts/render-human.mjs <drag|crawl|stand> [--seed=1] [--seconds=8] [--out=captures/human_<task>]
+//   node scripts/render-human.mjs <drag|crawl|stand> [--seed=1] [--seconds=8] [--out=captures/human_<task>] [--weights=<file>]
 //   node scripts/render-human.mjs pose [--trial=140_01] [--from=0] [--gap=5]   start and goal from the pose library;
 //     the goal pose is drawn as a blue ghost at the pelvis; --chain=N then follows the next N goals of the clip in the capture's own time.
 import fs from 'node:fs';
@@ -20,7 +20,7 @@ const taskName = args.find((a) => !a.startsWith('--')) || 'drag', task = HUMAN_T
 const seconds = Number(opt('--seconds', 8)), outBase = path.resolve(ROOT, opt('--out', `captures/human_${taskName}`));
 const body = sim.calibrateHumanBody(buildHumanBody(JSON.parse(fs.readFileSync(path.join(ROOT, 'assets/crew/human-body/body-male.json')))));
 const teacher = createMuscleTeacher(body), spec = humanPolicySpec(body), L = body.layout, M = body.data;
-const { HUMAN_MOTOR_WEIGHTS: W } = await import(`${pathToFileURL(path.join(ROOT, 'js/models/human-motor-weights.js')).href}?t=${Date.now()}`);
+const { HUMAN_MOTOR_WEIGHTS: W } = await import(`${pathToFileURL(path.resolve(ROOT, opt('--weights', 'js/models/human-motor-weights.js'))).href}?t=${Date.now()}`);
 let s0 = Number(opt('--seed', 1)) >>> 0;
 const rnd = () => { s0 = (s0 + 0x6D2B79F5) >>> 0; let t = s0; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 const J = (n) => body.jointIndex(n), q = Float64Array.from(body.anatomicalPose);

@@ -474,7 +474,10 @@ fn startEpisode(e: i32) {
     EP[ep + E_GOALH] = POSES[b + PL_H];
     EP[ep + E_H0] = abs(POSES[a + PL_H] - POSES[b + PL_H]);
     EP[ep + E_UP0] = dot(sUp, gUp);
-    EP[ep + E_MAXSTEPS] = f32(goals * gap) * 10.0 + 50.0;
+    // A single goal is reached and held for a second; a chain is a movement, judged as it arrives at its last goal.
+    let tail = select(50.0, 10.0, goals > 1);
+    EP[ep + E_PUSHF] = tail;                    //            ticks allowed after the last goal's time
+    EP[ep + E_MAXSTEPS] = f32(goals * gap) * 10.0 + tail;
     EP[ep + E_BEST] = 9.0;
     EP[ep + E_POSE0] = sqrt(d0 / w0) + 0.5 * (1.0 - clamp(EP[ep + E_UP0], -1.0, 1.0)) + EP[ep + E_H0];
     EP[ep + E_METRIC] = EP[ep + E_POSE0];   // in this task: the distance from the goal a tick ago
@@ -623,7 +626,7 @@ fn criticAt(e: i32) -> f32 {
     // Lost it: the pelvis has gone well further from the goal's height or facing than where it began.
     fell = abs(hd) > EP[ep + E_H0] + 0.25 || upDot < EP[ep + E_UP0] - 0.5;
     // Judged on the closest it comes once the movement's own time has passed (its 0.2 s a step).
-    if (EP[ep + E_SPEED] < 0.5 && EP[ep + E_STEP] >= EP[ep + E_MAXSTEPS] - 50.0) { EP[ep + E_BEST] = min(EP[ep + E_BEST], err); }
+    if (EP[ep + E_SPEED] < 0.5 && EP[ep + E_STEP] >= EP[ep + E_MAXSTEPS] - EP[ep + E_PUSHF] - 5.0) { EP[ep + E_BEST] = min(EP[ep + E_BEST], err); }
     // The next goal of the chain takes over on the capture's clock.
     if (EP[ep + E_SPEED] > 0.5 && EP[ep + E_STEP] + 1.0 >= EP[ep + E_STARTDIST]) {
       let gi = i32(EP[ep + E_GOALX]) + i32(EP[ep + E_GOALZ]); let b = gi * POSE_STRIDE;

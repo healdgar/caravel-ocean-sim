@@ -6,11 +6,11 @@
 export const humanPoseStride = (NJ) => 2 * NJ + 13;
 
 /**
- * meta: the library's JSON; raw: Float32Array of its .bin. Returns { data: Float32Array of meta.poses.length records,
+ * meta: the library's JSON; raw: Float32Array of its .bin; subjects: optional list of capture subjects. Returns { data: Float32Array of meta.poses.length records,
  * heights: pelvis heights of the poses that can start an episode, ascending }. Record slot 2NJ+12 of row k is the index
  * of the k-th lowest such pose, so drawing k below a count picks a start pose under a height ceiling.
  */
-export function packHumanPoseLibrary(meta, raw, NJ) {
+export function packHumanPoseLibrary(meta, raw, NJ, { subjects = null } = {}) {
   // GPU record per pose: joint angles, pelvis quaternion, joint rates, pelvis velocity (angular then linear, in the
   // pelvis frame), pelvis height, poses left in its clip. Rates are differences to the clip's next pose (0.2 s on).
   const n = meta.poses.length, ST = 2 * NJ + 13, RS = meta.stride, dt = (meta.every ?? 24) / 120;
@@ -37,7 +37,8 @@ export function packHumanPoseLibrary(meta, raw, NJ) {
     poses[o + 2 * NJ + 7] = R[0] * vx + R[3] * vy + R[6] * vz; poses[o + 2 * NJ + 8] = R[1] * vx + R[4] * vy + R[7] * vz; poses[o + 2 * NJ + 9] = R[2] * vx + R[5] * vy + R[8] * vz;
   }
   const starts = [];
-  for (let i = 0; i < n; i++) if (poses[i * ST + 2 * NJ + 11] >= 1) starts.push(i);
+  // `subjects`: capture subjects whose clips episodes may start in (all when null); goals stay within the clip.
+  for (let i = 0; i < n; i++) if (poses[i * ST + 2 * NJ + 11] >= 1 && (!subjects || subjects.includes(meta.poses[i].subject))) starts.push(i);
   starts.sort((a, b) => poses[a * ST + 2 * NJ + 10] - poses[b * ST + 2 * NJ + 10]);
   starts.forEach((i, k) => { poses[k * ST + 2 * NJ + 12] = i; });
   return { data: poses, heights: Float32Array.from(starts, (i) => poses[i * ST + 2 * NJ + 10]) };
