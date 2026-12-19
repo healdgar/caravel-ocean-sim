@@ -136,6 +136,29 @@ Last updated 2026-12-18 by the previous agent. Read this before touching `js/bip
      `--zero` = teacher alone. Teacher alone on 140_01 (getting up): stays prone while the goal stands up
      (errors 0.16-0.69 rad): joint-angle copying does not get off the floor; that is what the policy must learn.
      `train-human.mjs` now exits on any GPU error (`ref` is a WGSL reserved word).
+   - **2026-12-19 night: pose task made physical, and a body defect it exposed.**
+     - Library now carries the pelvis track (`scripts/build-human-pose-library.mjs`, stride NJ+7: angles, quaternion,
+       position; height grounded per clip and never under the ground). `js/human-pose-library.js` packs the GPU
+       records (adds joint rates, pelvis velocity, height, clip remainder, floor-first order). Episodes start with
+       the capture's velocities; error = joint rms (teacher-steered joints less toes and wrists) + pelvis tilt +
+       height; episode ends ("fell") when the pelvis strays 0.25 m / 0.5 tilt beyond where it began; pass = within
+       0.15 + 30% of the starting distance. Level 0-0.5 raises the start-pose pelvis ceiling from 0.30 m (floor) to
+       all; 0.5-1 lengthens the goal gap to 2 s.
+     - Owner asked what the blue figure was and why it had no head / was not the real body: the goal pose is now
+       drawn as the whole body (bones, muscle lines, collision skin spheres) in blue; no circle heads. Clarified to
+       him: drawings are diagnostic; training uses the scan's mass and the 272 skin contact spheres.
+     - **Defect found:** floor/sitting poses sprang apart: ~1000 N.m passive hip torque at a sitting hip angle.
+       Causes: hamstring belly points pinned to the pelvis 13 cm under the hip (nearest-bone rule), a semimembranosus
+       slip ending on the femur, tendon slack set at one posture only. Fixes (`scripts/build-human-body.py`: points
+       beyond their bone's end ride the next segment; slips ending on a bone the muscle merely passes are dropped,
+       long limb bones only; `scripts/build-human-muscle-reach.mjs`: each line's 99th-percentile length across the
+       library is written as `reach`; `calibrateHumanBody` makes the tendon slack enough that fibres are <= 1.3
+       optimal there, 231 lines eased). **Order of builds: build-human-body.py -> build-human-pose-library.mjs ->
+       build-human-muscle-reach.mjs.** Passive hip torque now: seated 2, long sit 19, deep squat 16 N.m. Teacher on
+       40 poses: spine 2.7, shoulder 9.9, elbow 6.2, wrist 19.2, hip 4.4 (was 9.2), knee 3.2 (was 12.3),
+       ankle+toes 22.1 deg. Muscle actions still 54/60. GPU/CPU parity <= 6e-5 rad at 100 ticks.
+     - Teacher alone (no policy): standing topples forward as a plank in ~1.6 s; sitting poses tip over; 18-20% of
+       floor-level episodes end in a "fall". Balance is what the policy must add.
    - Next: (1) hand: finger extensors/intrinsics so the hand can open against the flexors; shoulder paths; the 7 wrong
      actions. (2) Teacher on the GPU (inside the physics pass, using its moment arms) with a target-pose control mode.
      (3) Pose library: CMU mocap (crawl, roll, tumble, martial arts, walk) retargeted to the 104 joints -- needs the

@@ -160,6 +160,7 @@ function retarget(pose, Q = {}) {
 if (!fs.existsSync(ZIP)) { console.error(`missing ${ZIP}`); process.exit(1); }
 const listing = execFileSync('unzip', ['-Z1', ZIP], { maxBuffer: 1 << 28 }).toString().split('\n');
 const poses = [], index = [];
+const AIRBORNE = 0.12; // m
 const STRIDE = NJ + 7, probe = createHumanState(body);
 const segC = (n) => segs.find((sg) => sg.name === n).centre, dist3 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 const bodyLeg = dist3(segC('thigh_l'), segC('calf_l')) + dist3(segC('calf_l'), segC('foot_l'));
@@ -190,8 +191,9 @@ for (const sub of SUBJECTS) {
       const quat = quatOf(pose.R.root);
       // Pelvis position: the capture's root track at this body's size. Its height is then shifted, one shift per
       // clip, so that the clip's poses rest on the ground where the body's own skin would (median over the clip),
-      // which keeps jumps airborne. A pose whose skin would then dip under the ground (retargeting error, floor
-      // poses mostly) is raised to rest on it.
+      // which keeps jumps airborne. Only a pose that the shifted track holds clearly above the ground
+      // (AIRBORNE) keeps that height; every other pose rests on the ground on its own skin, since the track's
+      // height is not good to centimetres after retargeting and a grounded goal must be reachable exactly.
       const pos = pose.rootT.map((v) => v * toBody);
       resetHumanState(probe, { q, quat });
       lift.push(probe.pos[1] - pos[1]);
@@ -199,7 +201,7 @@ for (const sub of SUBJECTS) {
       index.push({ subject: sub, trial: path.basename(t, '.amc'), frame: f });
       n++;
     }
-    if (lift.length) { const m = lift.slice().sort((a, b) => a - b)[lift.length >> 1]; for (let i = trialStart; i < poses.length / STRIDE; i++) poses[i * STRIDE + NJ + 5] += Math.max(m, lift[i - trialStart]); }
+    if (lift.length) { const m = lift.slice().sort((a, b) => a - b)[lift.length >> 1]; for (let i = trialStart; i < poses.length / STRIDE; i++) poses[i * STRIDE + NJ + 5] += m - lift[i - trialStart] < AIRBORNE ? lift[i - trialStart] : m; }
   }
   console.log(`subject ${String(sub).padStart(3)}: ${trials.length} trials, ${n} poses`);
 }
