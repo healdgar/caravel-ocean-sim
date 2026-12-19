@@ -226,6 +226,24 @@ Last updated 2026-12-18 by the previous agent. Read this before touching `js/bip
        defects above); (b) the teacher's error on walking legs is still 9 deg with no policy; (c) episodes start
        mid-stride with momentum but the policy has never been made to produce a step from rest; (d) one 256x256
        network for stand + all walking at 19k steps/s may simply need days, not hours.
+   - **2026-12-19 morning, owner: "fix the muscles"; and "when the body tries to step the head flips back; it has
+     not learned to use abs and neck to compensate".**
+     - `node scripts/check-human-strength.mjs [--muscles=<joint>]`: peak isometric torque each way per main joint
+       (standing posture) beside rough human figures (those typed from memory; the posture is the worst case for
+       the elbow). Found: mesh volumes are unsound for size (20.8 L in all against ~28 L; gluteus maximus 44% of a
+       real one, long head of biceps femoris 237%, paraspinal and neck muscles slivers).
+     - `scripts/human_muscle_strength.py`: peak force for 93 muscles a side copied from fetched tables (Rajagopal
+       2016 legs; Holzbaur 2005 via Saul 2015 arms; Kamibayashi & Richmond 1998 neck PCSA; Christophy 2012 trunk
+       PCSA; 60 N/cm2). `build-human-body.py` applies it after its path rules; lines keep their mesh shares.
+     - Spine and neck joint centres now measured: disc between the vertebral bodies (front two fifths of each
+       vertebra); head joint on top of the atlas. The rig's neck pivots sat 2-3 cm back in the arches, so the neck
+       extensors had no leverage and semispinalis capitis flexed. Strength after both: hip flexion 111 / extension
+       189 N.m (was 95 / 131), knee 117 / 245, dorsiflexion 60, lumbar flexion 172 / extension 242 (was 146), neck low
+       flexion 23 / extension 54 (was 51 / 16), neck high 10 / 23 (was 44 / 4), head nod 2 / back 43.
+       Still weak: shoulder extension 18 N.m (latissimus and posterior deltoid paths), elbow flexion 27 at full
+       extension, head nod forward 2. Teacher on 40 poses: shoulder 7.7, elbow 5.5, hip 3.9, knee 0.6, ankle+toes
+       1.5, wrist 17.3 deg. Muscle actions 54/60 (same six). GPU/CPU parity holds.
+     - Build order unchanged: body -> pose library -> muscle reach. Policies from before this change need retraining.
    - Next: (1) hand: finger extensors/intrinsics so the hand can open against the flexors; shoulder paths; the 7 wrong
      actions. (2) Teacher on the GPU (inside the physics pass, using its moment arms) with a target-pose control mode.
      (3) Pose library: CMU mocap (crawl, roll, tumble, martial arts, walk) retargeted to the 104 joints -- needs the
