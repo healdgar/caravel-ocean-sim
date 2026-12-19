@@ -459,7 +459,7 @@ fn startEpisode(e: i32) {
     poseProne(s); pitch = 1.48 + (rand() - 0.5) * 0.1; roll = (rand() - 0.5) * 0.2;
     goalDist = 5.0; goalSpread = 0.15 + 1.2 * level; EP[ep + E_SPEED] = 0.3;
   } else if (task == T_CRAWL) {
-    if (rand() < 0.25 + 0.35 * level) { poseProne(s); pitch = 1.48; } else { poseQuadruped(s); pitch = QUAD_PITCH; }
+    poseQuadruped(s); pitch = QUAD_PITCH;
     goalDist = 6.0; goalSpread = 0.15 + 1.2 * level; EP[ep + E_SPEED] = 0.5;
   } else if (task == T_RIGID) {
     if (rand() < 0.35 * level) { poseQuadruped(s); pitch = QUAD_PITCH; } else { posePlank(s); pitch = 1.15; }
@@ -616,14 +616,16 @@ fn criticAt(e: i32) -> f32 {
     let dHv = ob3(o + O_PW + B_HAND_L * 3) - ob3(o + O_PW + B_HAND_R * 3); let dKv = kneeL - kneeR;
     let diag = clamp(-dot(dHv.xz, gdir) * dot(dKv.xz, gdir) / 0.02, 0.0, 1.0);
     // Paid for the end results: being up on hands and knees with the trunk level, and travelling toward the goal
-    // that way (some pay for travel in any face-down posture, so a collapsed body still has a reason to move;
-    // nothing for lying flat).
+    // that way (nothing for travel or for lying flat off the hands and knees).
     // ... and, graded from the first try, for how nearly its joints are in the posture it is shown (hips, knees,
     // shoulders, elbows, wrists, spine: the joints the muscle layer steers, less toes and fingers).
     var qe = 0.0; var qw = 0.0;
     for (var j = 0; j < NJ; j++) { let d = Q_QUAD[j] - O[o + O_Q + j]; qe += TEACH_ON[j] * d * d; qw += TEACH_ON[j]; }
     let like = exp(-6.0 * qe / qw);
-    r = 0.4 * like * face + 0.5 * posture * face + 2.0 * clamp(toward / speed, -0.3, 1.0) * face * (0.3 + 0.7 * posture * (1.0 + 0.15 * diag + 0.10 * palms));
+    r = 0.4 * like * face + 0.5 * posture * face + 2.0 * clamp(toward / speed, -0.3, 1.0) * face * posture * (1.0 + 0.15 * diag + 0.10 * palms);
+    // Down on the floor ends the try (travel paid in any face-down posture was earned by diving off the hands and
+    // knees and lying there; the time is better spent on the first second, staying up).
+    fell = pelvisH < 0.22 || thoraxH < 0.16;
     pen += 0.05 * qdN;
     EP[ep + E_METRIC] += toward * select(0.0, 1.0, pelvisH > 0.28 && thoraxH > 0.28 && kneeLow > 0.5 && headH > thoraxH - 0.10); EP[ep + E_METRICN] += 1.0;
   } else if (task == T_RIGID) {
@@ -754,7 +756,7 @@ fn criticAt(e: i32) -> f32 {
     let mean = select(0.0, EP[ep + E_METRIC] / mN, mN > 0.0);
     var success = 0.0; var metric = mean;
     if (task == T_DRAG) { success = select(0.0, 1.0, mean >= 0.12); }
-    else if (task == T_CRAWL) { success = select(0.0, 1.0, mean >= 0.20); }
+    else if (task == T_CRAWL) { success = select(0.0, 1.0, !fell && mean >= 0.20); }
     else if (task == T_RIGID) { success = select(0.0, 1.0, mean >= 0.70); }
     else if (task == T_STANDUP) {
       let stood = EP[ep + E_STOODAT] >= 0.0;
