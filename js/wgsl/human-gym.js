@@ -464,6 +464,8 @@ fn startEpisode(e: i32) {
     poseQuadruped(s); pitch = QUAD_PITCH;
     // A first crawl is slow: 0.2 m/s asked at the start, 0.5 at the top level (0.5 from the start was met by lunging).
     goalDist = 6.0; goalSpread = 0.15 + 1.2 * level; EP[ep + E_SPEED] = 0.2 + 0.3 * level;
+    // Shoves from the side as it gets good (it fell off its hands and knees after a single slack tick in a test).
+    EP[ep + E_PUSHMAX] = 90.0 * level; EP[ep + E_PUSHNEXT] = 50.0 + floor(rand() * 80.0);
   } else if (task == T_RIGID) {
     if (rand() < 0.35 * level) { poseQuadruped(s); pitch = QUAD_PITCH; } else { posePlank(s); pitch = 1.15; }
     EP[ep + E_PUSHMAX] = 30.0 + 120.0 * level; EP[ep + E_PUSHNEXT] = 40.0 + floor(rand() * 60.0);
