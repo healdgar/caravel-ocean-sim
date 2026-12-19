@@ -390,7 +390,8 @@ def main():
             n_contacts += 1
 
     # ---- muscles ------------------------------------------------------------------------------------------------
-    mus = json.loads((ROOT / "assets/crew/musculature/muscles.json").read_text())["muscles"]
+    mjson = json.loads((ROOT / "assets/crew/musculature/muscles.json").read_text())
+    mus = mjson["muscles"]
     # Long axis of each limb segment: from its joint toward the next joint down the limb.
     seg_axis, moved_pts = {}, [0]
     name_to = {sg["name"]: i for i, sg in enumerate(segs)}
@@ -431,6 +432,11 @@ def main():
             out_m.append(dict(name=m["name"], side=m["side"], fmax=round(fmax, 1), fibre=round(lf, 4), pennation=round(pen, 4),
                               tendon=round(max(L_anat - lf * math.cos(pen), 0.0), 4), anatLength=round(L_anat, 4), source=src, points=pts))
 
+    # Ligaments: passive bands between bones, no fibres to excite. Their slack length is set by the solver at the
+    # neutral posture; `fmax` is the tension at 6% stretch.
+    for lg in mjson.get("ligaments", []):
+        out_m.append(dict(name=lg["name"], side=lg["side"], ligament=True, fmax=lg["fmax"], fibre=0.0, pennation=0.0, tendon=0.0, anatLength=0.0, source="landmarks",
+                          points=[dict(seg=int(bone_seg[p["bone"]]), bone=p["bone"], p=p["p"]) for p in lg["points"]]))
     R = lambda a: [round(float(x), 6) for x in np.asarray(a).ravel()]
     body = dict(
         sources=dict(rig="js/crew-skeleton.js CREW_REST_MALE_PLACES", bones="BodyParts3D 4.0 via scripts/build-human-skeleton-206.py", soft="BodyParts3D 4.0 skin FJ2810 and muscle meshes (CC BY-SA 2.1 JP)"),

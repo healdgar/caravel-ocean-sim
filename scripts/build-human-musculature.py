@@ -294,6 +294,23 @@ def main():
         m["lines"] = new_lines; routed += 1
     print(f"hand tendons routed along the bones: {routed} muscles")
 
+    # ---- ligaments that carry load across a joint this body has (authored from landmarks) -------------------------
+    # Plantar fascia: heel to the bases of the toes, under the heads of the metatarsals. It is what stops the toes
+    # bending up freely and, by tightening as they do, stiffens the arch at push-off (Hicks' windlass).
+    # About 1.5 kN across the band at 6% strain (Kitaoka et al. 1994).
+    ligaments = []
+    for sd, word in (("l", "left"), ("r", "right")):
+        cal = B(f"calcaneus_{sd}")
+        heel = cal[np.argmin(cal[:, 1] + 0.5 * cal[:, 2])]          # low and to the rear
+        for ray in (1, 3, 5):
+            mt, ph = B(f"metatarsale_{ray}_{sd}"), B(f"phalanx_pedis_prox_{ray}_{sd}")
+            head = mt[np.argsort(-mt[:, 2])[:15]]                    # the forward end of the metatarsal
+            under = head[np.argmin(head[:, 1])] + np.array([0.0, -0.004, 0.0])
+            base = ph[np.argsort(ph[:, 2])[:12]]
+            toe = base[np.argmin(base[:, 1])] + np.array([0.0, -0.002, 0.004])
+            path = [dict(bone=f"calcaneus_{sd}", std=heel), dict(bone=f"metatarsale_{ray}_{sd}", std=under), dict(bone=f"phalanx_pedis_prox_{ray}_{sd}", std=toe)]
+            ligaments.append(dict(name=f"{word} plantar fascia", side=sd, fmax=500.0, points=[dict(bone=p["bone"], p=[round(float(x), 5) for x in fr.to_ww(p["bone"], p["std"])[0]]) for p in path]))
+
     n_lines = sum(len(m["lines"]) for m in result)
     print(f"{len(muscles)} skeletal muscle meshes; {len(result)} placed on the skeleton as {n_lines} lines of action; {len(skipped)} not placed")
     why = collections.Counter(r for _, r in skipped)
@@ -310,7 +327,7 @@ def main():
     js = dict(source="BodyParts3D 4.0 (isa), DBCLS, CC BY-SA 2.1 JP", frame="waterworld rest pose (CREW_REST_MALE_PLACES)", touch=TOUCH,
               muscles=[dict(name=m["name"], element=m["element"], side=m["side"], volumeM3=round(m["volume"], 9), origin=m["origin"], insertion=m["insertion"],
                             lines=[dict(share=round(l["share"], 4), restLength=round(l["length"], 5), points=[dict(bone=p["bone"], p=[round(float(x), 5) for x in p["ww"]], s=[round(float(x), 5) for x in p["std"]]) for p in l["points"]]) for l in m["lines"]]) for m in result],
-              notPlaced=[dict(name=n, why=r) for n, r in skipped])
+              ligaments=ligaments, notPlaced=[dict(name=n, why=r) for n, r in skipped])
     out.write_text(json.dumps(js))
     print(f"wrote {out} ({out.stat().st_size // 1024} KB)")
 

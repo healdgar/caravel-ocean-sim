@@ -309,8 +309,9 @@ fn muscles(dt: f32) {
       fp = min(2.0, (ex - 1.0) / PE_DEN);
       if (fp < 2.0) { fpS = (4.0 / 0.6) * ex / PE_DEN; }
     }
-    let force = fmax * (act * fl * muscleFV(vf) + fp) * cosP;
-    let cDamp = share * fmax * act * fl * muscleFVSlope(vf) / (lopt * VMAX);
+    let isMuscle = M[o + 10];
+    let force = fmax * (isMuscle * act * fl * muscleFV(vf) + fp) * cosP;
+    let cDamp = isMuscle * share * fmax * act * fl * muscleFVSlope(vf) / (lopt * VMAX);
     let kPass = share * fmax * fpS / lopt;
     for (var x = 0; x < nj; x++) {
       let j = i32(M[M_LJ + (j0 + x) * XS]) - 1;

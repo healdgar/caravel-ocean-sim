@@ -266,10 +266,11 @@ export function stepHumanSubstep(st, excitation, env = null) {
     const share = M[o + 9];
     const nf = Math.max(0.05, 1 + ((len - tendon) / (cosP * lopt) - 1) * share), vf = share * lenDot / (cosP * lopt * HB_VMAX);
     const fl = muscleForceLength(nf), fv = muscleForceVelocity(vf), fp = musclePassive(nf);
-    const force = fmax * (act * fl * fv + fp) * cosP;
-    const cDamp = share * fmax * act * fl * muscleForceVelocitySlope(vf) / (lopt * HB_VMAX);
+    const active = M[o + 10]; // 0 for a ligament: only the passive stretch term
+    const force = fmax * (active * act * fl * fv + fp) * cosP;
+    const cDamp = active * share * fmax * act * fl * muscleForceVelocitySlope(vf) / (lopt * HB_VMAX);
     const kPass = share * fmax * musclePassiveSlope(nf) / lopt;
-    st.lineLength[m] = len; st.lineForce[m] = force; st.lineCap[m] = fmax * fl * fv * cosP; st.linePassive[m] = fmax * fp * cosP;
+    st.lineLength[m] = len; st.lineForce[m] = force; st.lineCap[m] = active * fmax * fl * fv * cosP; st.linePassive[m] = fmax * fp * cosP;
     for (let x = 0; x < nj; x++) {
       const j = (M[L.M_LJ + (j0 + x) * HB_XS] | 0) - 1, r = armOf[x];
       const tq = -r * force - dt * kPass * r * lenDot;
@@ -496,6 +497,12 @@ export function calibrateHumanBody(model) {
   let shortened = 0;
   for (let m = 0; m < L.NM; m++) {
     const o = L.M_LINE + m * HB_LS, len = humanLineLength(st, m);
+    if (M[o + 10] === 0) {
+      // Ligament: slack at the neutral posture, and its passive curve compressed tenfold so it reaches `fmax` at 6% stretch.
+      M[o + 2] = len; M[o + 3] = 0; M[o + 4] = 1; M[o + 9] = 10;
+      model.lines[m].fibre = len; model.lines[m].tendon = 0; model.lines[m].refLength = len;
+      continue;
+    }
     let fibre = M[o + 2];
     if (fibre * M[o + 4] > 0.9 * len) { M[o + 1] *= fibre / (0.9 * len / M[o + 4]); fibre = 0.9 * len / M[o + 4]; M[o + 2] = fibre; shortened++; }
     M[o + 3] = len - fibre * M[o + 4];
