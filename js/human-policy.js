@@ -3,9 +3,9 @@
 // by a task one-hot. It sees the body in the pelvis frame (valid in any posture) and outputs a target pose and a
 // stiffness, which the pose teacher realises with muscles. Exactly left/right symmetric by construction.
 
-export const HUMAN_TASK = Object.freeze({ DRAG: 0, CRAWL: 1, RIGID: 2, STANDUP: 3, BRACED: 4, STAND: 5, WALK: 6 });
-export const HUMAN_TASK_NAMES = Object.freeze(['drag', 'crawl', 'rigid', 'standup', 'braced', 'stand', 'walk']);
-export const HUMAN_NUM_TASKS = 7;
+export const HUMAN_TASK = Object.freeze({ DRAG: 0, CRAWL: 1, RIGID: 2, STANDUP: 3, BRACED: 4, STAND: 5, WALK: 6, POSE: 7 });
+export const HUMAN_TASK_NAMES = Object.freeze(['drag', 'crawl', 'rigid', 'standup', 'braced', 'stand', 'walk', 'pose']);
+export const HUMAN_NUM_TASKS = 8;
 export const HUMAN_H1 = 256, HUMAN_H2 = 256;
 
 /** Dimensions, offsets and mirror maps of the policy for a given body. */
@@ -14,17 +14,21 @@ export function humanPolicySpec(model) {
   const O_Q = 10, O_QD = O_Q + NJ, O_F = O_QD + NJ, O_KEY = O_F + 6, O_GOAL = O_KEY + 15, O_SPEED = O_GOAL + 3, O_TASK = O_SPEED + 1;
   // The policy chooses a target angle for every joint and one stiffness; the pose teacher (js/human-muscle-teacher.js)
   // turns that into muscle excitations. Exploring in poses moves limbs; exploring muscle by muscle only twitches them.
-  const OBS = O_TASK + HUMAN_NUM_TASKS, ACT = NJ + 1, ACT_STIFF = NJ, H1 = HUMAN_H1, H2 = HUMAN_H2;
+  // Goal pose (task POSE: get from a start pose to an end pose taken from human motion): per joint, goal angle minus
+  // present angle; where up points in the goal pelvis's frame; time left. All zero in the other tasks.
+  const O_POSE = O_TASK + HUMAN_NUM_TASKS, O_POSEUP = O_POSE + NJ, O_TIME = O_POSEUP + 3;
+  const OBS = O_TIME + 1, ACT = NJ + 1, ACT_STIFF = NJ, H1 = HUMAN_H1, H2 = HUMAN_H2;
   const obsMirror = new Int32Array(OBS), obsSign = new Float32Array(OBS).fill(1);
   for (let i = 0; i < OBS; i++) obsMirror[i] = i;
   obsSign[1] = -1; obsSign[4] = -1; obsSign[8] = -1; obsSign[9] = -1;
   for (let j = 0; j < NJ; j++) {
     obsMirror[O_Q + j] = O_Q + model.jointMirror[j]; obsMirror[O_QD + j] = O_QD + model.jointMirror[j];
     obsSign[O_Q + j] = model.jointMirrorSign[j]; obsSign[O_QD + j] = model.jointMirrorSign[j];
+    obsMirror[O_POSE + j] = O_POSE + model.jointMirror[j]; obsSign[O_POSE + j] = model.jointMirrorSign[j];
   }
   obsMirror[O_F] = O_F + 1; obsMirror[O_F + 1] = O_F; obsMirror[O_F + 2] = O_F + 3; obsMirror[O_F + 3] = O_F + 2;
   for (let k = 0; k < 3; k++) { obsMirror[O_KEY + k] = O_KEY + 3 + k; obsMirror[O_KEY + 3 + k] = O_KEY + k; obsMirror[O_KEY + 6 + k] = O_KEY + 9 + k; obsMirror[O_KEY + 9 + k] = O_KEY + 6 + k; }
-  for (const k of [O_KEY, O_KEY + 3, O_KEY + 6, O_KEY + 9, O_KEY + 12, O_GOAL]) obsSign[k] = -1;
+  for (const k of [O_KEY, O_KEY + 3, O_KEY + 6, O_KEY + 9, O_KEY + 12, O_GOAL, O_POSEUP]) obsSign[k] = -1;
   const actMirror = new Int32Array(ACT), actSign = new Float32Array(ACT).fill(1);
   for (let j = 0; j < NJ; j++) { actMirror[j] = model.jointMirror[j]; actSign[j] = model.jointMirrorSign[j]; }
   actMirror[ACT_STIFF] = ACT_STIFF;
@@ -35,12 +39,12 @@ export function humanPolicySpec(model) {
   const WEIGHTS = P_B3 + ACT;
   const seg = (n) => model.segBody[model.json.segments.findIndex((s) => s.name === n)];
   const key = { footL: seg('foot_l'), footR: seg('foot_r'), handL: seg('hand_l'), handR: seg('hand_r'), head: seg('head') };
-  return { OBS, ACT, ACT_STIFF, actSign, ref, lo, hi, H1, H2, NJ, NG, O_Q, O_QD, O_F, O_KEY, O_GOAL, O_SPEED, O_TASK, OBS_STATE: O_GOAL, obsMirror, obsSign, actMirror, P_MEAN, P_INVSTD, P_W1, P_B1, P_W2, P_B2, P_W3, P_B3, WEIGHTS, key };
+  return { OBS, ACT, ACT_STIFF, actSign, ref, lo, hi, H1, H2, NJ, NG, O_Q, O_QD, O_F, O_KEY, O_GOAL, O_SPEED, O_TASK, O_POSE, O_POSEUP, O_TIME, OBS_STATE: O_GOAL, obsMirror, obsSign, actMirror, P_MEAN, P_INVSTD, P_W1, P_B1, P_W2, P_B2, P_W3, P_B3, WEIGHTS, key };
 }
 
 const cl = (x, lo, hi) => (x < lo ? lo : (x > hi ? hi : x));
 
-/** Observation from a js/human-body-sim.js state. cmd: { task, goalX, goalZ (or null), speed }. */
+/** Observation from a js/human-body-sim.js state. cmd: { task, goalX, goalZ (or null), speed, pose: { q, up, stepsLeft } (task POSE) }. */
 export function packHumanObservation(spec, st, cmd, out = new Float32Array(spec.OBS)) {
   const R = st.R_w, P = st.p_w, W = st.model.weight;
   out[0] = cl(st.pos[1] - 0.5, -1, 1);
@@ -63,11 +67,17 @@ export function packHumanObservation(spec, st, cmd, out = new Float32Array(spec.
   }
   out[spec.O_SPEED] = cl(cmd.speed ?? 0, 0, 3);
   for (let k = 0; k < HUMAN_NUM_TASKS; k++) out[spec.O_TASK + k] = cmd.task === k ? 1 : 0;
+  for (let k = spec.O_POSE; k < spec.OBS; k++) out[k] = 0;
+  if (cmd.pose) {
+    for (let j = 0; j < spec.NJ; j++) out[spec.O_POSE + j] = cl(cmd.pose.q[j] - st.q[j], -3, 3);
+    for (let k = 0; k < 3; k++) out[spec.O_POSEUP + k] = cmd.pose.up[k];
+    out[spec.O_TIME] = cl(cmd.pose.stepsLeft / 100, 0, 3);
+  }
   return out;
 }
 
-/** Filtered action in [-1, 1] to the joint's target angle. */
-export function humanJointTarget(spec, j, a) { return spec.ref[j] + (a >= 0 ? a * (spec.hi[j] - spec.ref[j]) : a * (spec.ref[j] - spec.lo[j])); }
+/** Filtered action in [-1, 1] to the joint's target angle: around the standing posture, or around the goal pose in the pose task. */
+export function humanJointTarget(spec, j, a, goal = null) { const ref = goal ? cl(goal[j], spec.lo[j], spec.hi[j]) : spec.ref[j]; return ref + (a >= 0 ? a * (spec.hi[j] - ref) : a * (ref - spec.lo[j])); }
 /** Filtered stiffness action to the scale on the teacher's joint springs. */
 export function humanStiffness(a) { return cl(1 + 0.75 * a, 0.25, 1.75); }
 

@@ -8,8 +8,8 @@ import { humanBodyGpuLayout } from './human-body-physics.js';
 
 export const HEP = Object.freeze({
   TASK: 0, LEVEL: 1, STEP: 2, MAXSTEPS: 3, GOALX: 4, GOALZ: 5, SPEED: 6, STARTDIST: 7, HASGOAL: 8,
-  PUSHT: 9, PUSHNEXT: 10, PUSHF: 11, PUSHMAX: 14, METRIC: 15, METRICN: 16, STOODSTEPS: 17, STOODAT: 18, AIRL: 19, AIRR: 20,
-  EPRET: 21, FRESH: 22, EPCOUNT: 23, PROGRESS: 24, STRIDE: 28, STAT_FIELDS: 6, STAT_STRIDE: HUMAN_NUM_TASKS * 6, REW_STRIDE: 3,
+  POSE0: 26, PUSHT: 9, PUSHNEXT: 10, PUSHF: 11, PUSHMAX: 14, METRIC: 15, METRICN: 16, STOODSTEPS: 17, STOODAT: 18, AIRL: 19, AIRR: 20,
+  EPRET: 21, FRESH: 22, EPCOUNT: 23, PROGRESS: 24, STRIDE: 28, STAT_FIELDS: 6, STAT_STRIDE: HUMAN_NUM_TASKS * 6, REW_STRIDE: 3, BEST: 25,
 });
 
 const iArr = (a) => `array<i32, ${a.length}>(${Array.from(a).join(', ')})`;
@@ -24,7 +24,11 @@ export function humanGymLayout(model, spec) {
 }
 
 export function humanGymWgsl(model, spec) {
-  const G = humanGymLayout(model, spec), L = humanBodyGpuLayout(model), E = HEP;
+  const G = humanGymLayout(model, spec), L = humanBodyGpuLayout(model);
+  // Episode record: the fixed fields, then the goal pose (joint angles, up in the goal pelvis's frame).
+  const E = { ...HEP, GOALQ: HEP.STRIDE, GOALUP: HEP.STRIDE + spec.NJ, STRIDE: HEP.STRIDE + spec.NJ + 3 };
+  const POSE_STRIDE = spec.NJ + 5;
+  const teachOn = Array.from({ length: L.NJ }, (_, j) => (model.data[L.M_TEACH + j * 3] > 0 ? 1 : 0));
   const J = (n) => { const j = model.jointIndex(n); if (j == null) throw new Error(`no joint ${n}`); return j; };
   const segBody = (n) => model.segBody[model.json.segments.findIndex((s) => s.name === n)];
   const segs = model.json.segments, seg = (n) => segs.find((s) => s.name === n);
@@ -111,6 +115,7 @@ fn randn(e: u32, k: u32) -> f32 {
   actorFwd(&x, &h1, &h2, &m1);
   actorFwd(&xM, &h1, &h2, &m2);
   let fresh = OBSRAW[e * RAW + OBS] > 0.5;
+  let poseTask = OBSRAW[e * RAW + ${spec.O_TASK + 7}] > 0.5;
   var lp = 0.0;
   for (var k = 0; k < ACT; k++) {
     let mean = 0.5 * (m1[k] + ACT_MSGN[k] * m2[ACT_MIDX[k]]);
@@ -119,11 +124,14 @@ fn randn(e: u32, k: u32) -> f32 {
     let a = mean + exp(ls) * noise;
     ACTS[slot * ACT + k] = a;
     lp -= 0.5 * noise * noise + ls + 0.9189385332;
-    let fa = 0.65 * clamp(a, -1.15, 1.15) + 0.35 * select(FA[e * ACT + k], 0.0, fresh);
-    FA[e * ACT + k] = fa;
+    let fa = 0.65 * clamp(a, -1.15, 1.15) + 0.35 * select(FA[e * 2 * ACT + k], 0.0, fresh);
+    FA[e * 2 * ACT + k] = fa;
     if (k < NJ) {
       let f = clamp(fa, -1.0, 1.0);
-      C[e * CT + C_EXC + k] = Q_REF[k] + select(f * (Q_REF[k] - Q_LO[k]), f * (Q_HI[k] - Q_REF[k]), f >= 0.0);
+      // Action 0 is the standing posture, or in the pose task the goal pose itself (the policy corrects around it).
+      var centre = Q_REF[k];
+      if (poseTask) { centre = clamp(OBSRAW[e * RAW + ${spec.O_Q} + k] + OBSRAW[e * RAW + ${spec.O_POSE} + k], Q_LO[k], Q_HI[k]); }
+      C[e * CT + C_EXC + k] = centre + select(f * (centre - Q_LO[k]), f * (Q_HI[k] - centre), f >= 0.0);
     } else {
       C[e * CT + C_STIFF] = clamp(1.0 + 0.75 * fa, 0.25, 1.75);
     }
@@ -279,13 +287,15 @@ ${lay(/^(O_|S_|C_)/)}
 ${Object.entries(E).map(([k, v]) => `const E_${k}: i32 = ${v};`).join(' ')}
 const NTASK: i32 = ${HUMAN_NUM_TASKS}; const OBS_STATE: i32 = ${G.OBS_STATE}; const NG: i32 = ${L.NG};
 const OB_Q: i32 = ${spec.O_Q}; const OB_QD: i32 = ${spec.O_QD}; const OB_F: i32 = ${spec.O_F}; const OB_KEY: i32 = ${spec.O_KEY}; const OB_GOAL: i32 = ${spec.O_GOAL}; const OB_SPEED: i32 = ${spec.O_SPEED}; const OB_TASK: i32 = ${spec.O_TASK};
-const T_DRAG: i32 = 0; const T_CRAWL: i32 = 1; const T_RIGID: i32 = 2; const T_STANDUP: i32 = 3; const T_BRACED: i32 = 4; const T_STAND: i32 = 5; const T_WALK: i32 = 6;
+const T_DRAG: i32 = 0; const T_CRAWL: i32 = 1; const T_RIGID: i32 = 2; const T_STANDUP: i32 = 3; const T_BRACED: i32 = 4; const T_STAND: i32 = 5; const T_WALK: i32 = 6; const T_POSE: i32 = 7;
+const OB_POSE: i32 = ${spec.O_POSE}; const OB_POSEUP: i32 = ${spec.O_POSEUP}; const OB_TIME: i32 = ${spec.O_TIME}; const POSE_STRIDE: i32 = ${POSE_STRIDE};
+const TEACH_ON = ${fArr(Float32Array.from(teachOn))};
 const Q_LO = ${fArr(spec.lo)};
 const Q_HI = ${fArr(spec.hi)};
 const Q_STAND = ${fArr(Float32Array.from(model.anatomicalPose))};
 const TEACH_CAP = ${fArr(Float32Array.from(teachCap))};
 const LEG_JOINT = ${fArr(Float32Array.from(legMask))};
-const EP_STEPS = array<f32, 7>(300.0, 300.0, 300.0, 400.0, 400.0, 400.0, 500.0);
+const EP_STEPS = array<f32, 8>(300.0, 300.0, 300.0, 400.0, 400.0, 400.0, 500.0, 150.0);
 const WEIGHT: f32 = ${model.weight}; const THIGH_LEN: f32 = ${thighLen}; const STAND_Y: f32 = ${standY}; const STAND_HEAD: f32 = ${standHead};
 const B_HEAD: i32 = ${segBody('head')}; const B_THORAX: i32 = ${segBody('spine_05')}; const B_HAND_L: i32 = ${segBody('hand_l')}; const B_HAND_R: i32 = ${segBody('hand_r')};
 const B_FOOT_L: i32 = ${segBody('foot_l')}; const B_FOOT_R: i32 = ${segBody('foot_r')}; const B_KNEE_L: i32 = ${segBody('calf_l')}; const B_KNEE_R: i32 = ${segBody('calf_r')};
@@ -293,6 +303,7 @@ const B_ELBOW_L: i32 = ${segBody('lowerarm_l')}; const B_ELBOW_R: i32 = ${segBod
 struct TP {
   count: u32, tick: u32, seed: u32, T: u32,
   rewardScale: f32, statN: f32, gamma: f32, lambda: f32,
+  nPoses: u32, tpPad0: u32, tpPad1: u32, tpPad2: u32,
   cdf: array<vec4f, 2>,
   levels: array<vec4f, 2>,
 };
@@ -327,6 +338,12 @@ fn packObs(e: i32, x: ptr<function, array<f32, ${G.OBS}>>) {
   (*x)[OB_SPEED] = clamp(EP[ep + E_SPEED], 0.0, 3.0);
   let task = i32(EP[ep + E_TASK]);
   for (var k = 0; k < NTASK; k++) { (*x)[OB_TASK + k] = select(0.0, 1.0, k == task); }
+  for (var k = OB_POSE; k < OBS; k++) { (*x)[k] = 0.0; }
+  if (task == T_POSE) {
+    for (var j = 0; j < NJ; j++) { (*x)[OB_POSE + j] = clamp(EP[ep + E_GOALQ + j] - O[o + O_Q + j], -3.0, 3.0); }
+    for (var k = 0; k < 3; k++) { (*x)[OB_POSEUP + k] = EP[ep + E_GOALUP + k]; }
+    (*x)[OB_TIME] = clamp((EP[ep + E_MAXSTEPS] - EP[ep + E_STEP]) / 100.0, 0.0, 3.0);
+  }
 }
 `;
   const pair = (n) => `${J(n.replace('*', 'l'))}, ${J(n.replace('*', 'r'))}`;
@@ -335,8 +352,8 @@ ${SHARED}
 @group(0) @binding(0) var<uniform> tp: TP;
 @group(0) @binding(1) var<storage, read> P: array<f32>;
 @group(0) @binding(2) var<storage, read> O: array<f32>;
-@group(0) @binding(3) var<storage, read> FA: array<f32>;
-@group(0) @binding(4) var<storage, read_write> PREVFA: array<f32>;
+@group(0) @binding(3) var<storage, read_write> FA: array<f32>;   // per body: filtered action, then the tick before's
+@group(0) @binding(4) var<storage, read> POSES: array<f32>;     // human poses: joint angles, pelvis quaternion, poses left in the clip
 @group(0) @binding(5) var<storage, read_write> EP: array<f32>;
 @group(0) @binding(6) var<storage, read_write> S: array<f32>;
 @group(0) @binding(7) var<storage, read_write> REW: array<f32>;
@@ -398,6 +415,7 @@ fn startEpisode(e: i32) {
   EP[ep + E_TASK] = f32(task); EP[ep + E_LEVEL] = level; EP[ep + E_MAXSTEPS] = EP_STEPS[task];
   EP[ep + E_STOODAT] = -1.0; EP[ep + E_PUSHNEXT] = 99999.0; EP[ep + E_FRESH] = 1.0;
   var pitch = 0.0; var roll = 0.0; var goalDist = 0.0; var goalSpread = 0.0;
+  var poseQuat = vec4f(0.0, 0.0, 0.0, 1.0);
   if (task == T_DRAG) {
     poseProne(s); pitch = 1.48 + (rand() - 0.5) * 0.1; roll = (rand() - 0.5) * 0.2;
     goalDist = 5.0; goalSpread = 0.15 + 1.2 * level; EP[ep + E_SPEED] = 0.3;
@@ -416,6 +434,22 @@ fn startEpisode(e: i32) {
     else if (tier == 2) { poseQuadruped(s); pitch = 1.40; }
     else if (tier == 3) { poseProne(s); pitch = 1.48; }
     else { pitch = select(1.48, -1.48, rand() < 0.7); roll = (rand() - 0.5) * 2.4; }
+  } else if (task == T_POSE) {
+    // Start in one pose of a human movement; the goal is the pose that movement reaches 0.2 s to 2 s later
+    // (further as the level rises). The time allowed is the movement's own time and half again, plus a second.
+    let i = min(i32(rand() * f32(tp.nPoses)), i32(tp.nPoses) - 1);
+    let left = i32(POSES[i * POSE_STRIDE + NJ + 4]);
+    let gap = min(left, 1 + i32(rand() * (1.0 + 9.0 * level)));
+    let a = i * POSE_STRIDE; let b = (i + gap) * POSE_STRIDE;
+    for (var j = 0; j < NJ; j++) { S[s + S_Q + j] = POSES[a + j]; EP[ep + E_GOALQ + j] = POSES[b + j]; }
+    poseQuat = vec4f(POSES[a + NJ], POSES[a + NJ + 1], POSES[a + NJ + 2], POSES[a + NJ + 3]);
+    let g = vec4f(POSES[b + NJ], POSES[b + NJ + 1], POSES[b + NJ + 2], POSES[b + NJ + 3]);
+    EP[ep + E_GOALUP] = 2.0 * (g.x * g.y + g.w * g.z); EP[ep + E_GOALUP + 1] = 1.0 - 2.0 * (g.x * g.x + g.z * g.z); EP[ep + E_GOALUP + 2] = 2.0 * (g.y * g.z - g.w * g.x);
+    EP[ep + E_MAXSTEPS] = f32(gap) * 15.0 + 50.0;
+    EP[ep + E_BEST] = 9.0;
+    var d0 = 0.0; var w0 = 0.0;
+    for (var j = 0; j < NJ; j++) { let d = POSES[b + j] - POSES[a + j]; d0 += TEACH_ON[j] * d * d; w0 += TEACH_ON[j]; }
+    EP[ep + E_POSE0] = sqrt(d0 / w0) + 0.5 * (1.0 - clamp(dot(vec3f(EP[ep + E_GOALUP], EP[ep + E_GOALUP + 1], EP[ep + E_GOALUP + 2]), vec3f(2.0 * (poseQuat.x * poseQuat.y + poseQuat.w * poseQuat.z), 1.0 - 2.0 * (poseQuat.x * poseQuat.x + poseQuat.z * poseQuat.z), 2.0 * (poseQuat.y * poseQuat.z - poseQuat.w * poseQuat.x))), -1.0, 1.0));
   } else if (task == T_BRACED || task == T_STAND) {
     poseCrouch(s, rand() * 0.10);
     pitch = (rand() - 0.5) * 0.08; roll = (rand() - 0.5) * 0.06;
@@ -428,7 +462,8 @@ fn startEpisode(e: i32) {
   }
   let yaw = (rand() - 0.5) * 6.28;
   let cy = cos(yaw * 0.5); let sy = sin(yaw * 0.5); let cp = cos(pitch * 0.5); let sp = sin(pitch * 0.5); let cr = cos(roll * 0.5); let sr = sin(roll * 0.5);
-  let q = normalize(vec4f(cy * sp * cr + sy * cp * sr, sy * cp * cr - cy * sp * sr, cy * cp * sr - sy * sp * cr, cy * cp * cr + sy * sp * sr));
+  var q = normalize(vec4f(cy * sp * cr + sy * cp * sr, sy * cp * cr - cy * sp * sr, cy * cp * sr - sy * sp * cr, cy * cp * cr + sy * sp * sr));
+  if (task == T_POSE) { q = normalize(poseQuat); }
   S[s + S_QUAT] = q.x; S[s + S_QUAT + 1] = q.y; S[s + S_QUAT + 2] = q.z; S[s + S_QUAT + 3] = q.w;
   S[s + S_POS + 1] = 1.0;
   S[s + S_FRESH] = 1.0;
@@ -442,7 +477,7 @@ fn startEpisode(e: i32) {
     let d = vec2f(f.x * cos(a) - f.y * sin(a), f.x * sin(a) + f.y * cos(a));
     EP[ep + E_HASGOAL] = 1.0; EP[ep + E_GOALX] = d.x * goalDist; EP[ep + E_GOALZ] = d.y * goalDist; EP[ep + E_STARTDIST] = goalDist;
   }
-  for (var k = 0; k < ACT; k++) { PREVFA[e * ACT + k] = 0.0; }
+  for (var k = 0; k < ACT; k++) { FA[e * 2 * ACT + ACT + k] = 0.0; }
 }
 fn criticAt(e: i32) -> f32 {
   var x: array<f32, ${G.OBS}>; var xm: array<f32, ${G.OBS}>;
@@ -474,9 +509,9 @@ fn criticAt(e: i32) -> f32 {
     let ex = abs(O[o + O_Q + j] - mid) - 0.96 * half;
     if (ex > 0.0) { limN += ex * ex; }
   }
-  for (var k = 0; k < ACT; k++) { let d = FA[e * ACT + k] - PREVFA[e * ACT + k]; rate += d * d; PREVFA[e * ACT + k] = FA[e * ACT + k]; }
+  for (var k = 0; k < ACT; k++) { let d = FA[e * 2 * ACT + k] - FA[e * 2 * ACT + ACT + k]; rate += d * d; FA[e * 2 * ACT + ACT + k] = FA[e * 2 * ACT + k]; }
   effort /= f32(NJ); legN /= 14.0; qdN /= f32(NJ); rate /= f32(ACT);
-  let stiff = clamp(1.0 + 0.75 * FA[e * ACT + NJ], 0.25, 1.75);
+  let stiff = clamp(1.0 + 0.75 * FA[e * 2 * ACT + NJ], 0.25, 1.75);
   // Common costs: muscle effort, jerky commands, joints pressed into their end stops, stiffness, and weight on the backs of the hands.
   var pen = 0.25 * effort + 0.35 * rate + 2.0 * min(1.0, limN) + 0.03 * stiff + 0.5 * min(1.0, backF / (0.08 * WEIGHT));
   var toward = 0.0; var dist = 1.0;
@@ -495,7 +530,8 @@ fn criticAt(e: i32) -> f32 {
   var r = 0.0; var fell = false;
   if (task == T_DRAG) {
     let face = clamp(faceDown, 0.0, 1.0);
-    r = clamp(toward / speed, -0.3, 1.0) * face + 0.25 * face + 0.10 * select(0.0, 1.0, pelvisH < 0.30) + 0.10 * palms - 0.5 * min(1.0, legN * 3.0);
+    // Paid only for travelling toward the goal face down (nothing for lying still); more when the palms carry it.
+    r = 2.0 * clamp(toward / speed, -0.3, 1.0) * face * (1.0 + 0.25 * palms) - 0.5 * min(1.0, legN * 3.0);
     pen += 0.05 * qdN;
     EP[ep + E_METRIC] += toward; EP[ep + E_METRICN] += 1.0;
   } else if (task == T_CRAWL) {
@@ -510,7 +546,9 @@ fn criticAt(e: i32) -> f32 {
     let posture = max(0.0, rH) * max(0.0, tH) * exp(-lv * lv) * kneeLow * (0.5 + 0.5 * headUp);
     let dHv = ob3(o + O_PW + B_HAND_L * 3) - ob3(o + O_PW + B_HAND_R * 3); let dKv = kneeL - kneeR;
     let diag = clamp(-dot(dHv.xz, gdir) * dot(dKv.xz, gdir) / 0.02, 0.0, 1.0);
-    r = clamp(toward / speed, -0.3, 1.0) * posture * face + 0.40 * posture * face + 0.10 * face + 0.15 * diag * posture * face + 0.10 * palms * posture;
+    // Paid only for travelling toward the goal: most on hands and knees with the trunk level, some in any face-down
+    // posture so a collapsed body still has a reason to move, nothing for holding a posture in place.
+    r = 2.0 * clamp(toward / speed, -0.3, 1.0) * face * (0.3 + 0.7 * posture * (1.0 + 0.15 * diag + 0.10 * palms));
     pen += 0.05 * qdN;
     EP[ep + E_METRIC] += toward * select(0.0, 1.0, pelvisH > 0.28 && thoraxH > 0.28 && kneeLow > 0.5 && headH > thoraxH - 0.05); EP[ep + E_METRICN] += 1.0;
   } else if (task == T_RIGID) {
@@ -539,6 +577,18 @@ fn criticAt(e: i32) -> f32 {
       EP[ep + E_STOODSTEPS] += 1.0;
       if (EP[ep + E_STOODSTEPS] == 25.0 && EP[ep + E_STOODAT] < 0.0) { EP[ep + E_STOODAT] = EP[ep + E_STEP]; }
     } else { EP[ep + E_STOODSTEPS] = 0.0; }
+  } else if (task == T_POSE) {
+    // Paid for resembling the goal pose: joint angles (the joints muscles can steer) and which way the pelvis faces.
+    var se = 0.0; var sw = 0.0;
+    for (var j = 0; j < NJ; j++) { let d = EP[ep + E_GOALQ + j] - O[o + O_Q + j]; se += TEACH_ON[j] * d * d; sw += TEACH_ON[j]; }
+    let rms = sqrt(se / sw);
+    let upDot = O[o + O_R + 3] * EP[ep + E_GOALUP] + O[o + O_R + 4] * EP[ep + E_GOALUP + 1] + O[o + O_R + 5] * EP[ep + E_GOALUP + 2];
+    let facing = clamp(upDot, 0.0, 1.0);
+    r = exp(-6.0 * rms * rms) * (0.3 + 0.7 * facing * facing);
+    pen += 0.02 * qdN;
+    let err = rms + 0.5 * (1.0 - clamp(upDot, -1.0, 1.0));
+    // Judged on the closest it comes once the movement's own time has passed (its 0.2 s a step).
+    if (EP[ep + E_STEP] >= 0.667 * (EP[ep + E_MAXSTEPS] - 50.0)) { EP[ep + E_BEST] = min(EP[ep + E_BEST], err); }
   } else if (task == T_STAND || task == T_BRACED) {
     fell = pelvisH < 0.55 * STAND_Y || up < 0.5;
     var msd = 0.0;
@@ -586,6 +636,7 @@ fn criticAt(e: i32) -> f32 {
       success = select(0.0, 1.0, stood && EP[ep + E_STOODSTEPS] >= 25.0);
       metric = select(9.0, EP[ep + E_STOODAT] * 0.02, stood);
     } else if (task == T_WALK) { success = select(0.0, 1.0, !fell && mean >= 0.7); }
+    else if (task == T_POSE) { metric = EP[ep + E_BEST]; success = select(0.0, 1.0, metric < 0.10 + 0.3 * EP[ep + E_POSE0]); }   // within 0.1 rad plus 30% of the distance it had to go
     else { success = select(1.0, 0.0, fell); metric = EP[ep + E_STEP] * 0.02; }
     let so = e * E_STAT_STRIDE + task * E_STAT_FIELDS;
     STATS[so] += 1.0; STATS[so + 1] += success; STATS[so + 2] += metric; STATS[so + 3] += EP[ep + E_EPRET]; STATS[so + 4] += EP[ep + E_STEP]; STATS[so + 5] += select(0.0, 1.0, fell);
@@ -672,5 +723,5 @@ ${SHARED}
   ADVSUM[e * 2] = sum; ADVSUM[e * 2 + 1] = sq;
 }
 `;
-  return { G, L, E, policy, backward, apply, task, observe, gae };
+  return { G, L, E, POSE_STRIDE, policy, backward, apply, task, observe, gae };
 }

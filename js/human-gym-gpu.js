@@ -6,7 +6,7 @@
 import { createHumanBodyGpu } from './human-body-gpu.js';
 import { humanGymWgsl } from './wgsl/human-gym.js';
 
-export function createHumanGymGpu(device, model, spec, { count, horizon, minibatch, statBodies = 1024, solverPasses = 4 }) {
+export function createHumanGymGpu(device, model, spec, { count, horizon, minibatch, statBodies = 1024, solverPasses = 4, poses = null }) {
   const W = humanGymWgsl(model, spec);
   const N = count, T = horizon, B = minibatch, G = W.G, L = W.L, E = W.E;
   const OBSSTAT_STRIDE = G.OBS_STATE * 2;
@@ -19,14 +19,15 @@ export function createHumanGymGpu(device, model, spec, { count, horizon, minibat
   const SUM = N * 2 + N * E.STAT_STRIDE + statN * OBSSTAT_STRIDE;
   const buf = {
     gp: device.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | CD }),
-    tp: device.createBuffer({ size: 96, usage: GPUBufferUsage.UNIFORM | CD }),
+    tp: device.createBuffer({ size: 112, usage: GPUBufferUsage.UNIFORM | CD }),
     P: mk(G.P_TOTAL, SU | CD | CS),
     obsRaw: mk(N * G.RAW, SU | CD | CS),
     obs: mk(T * N * G.OBS, SU | CS),
     acts: mk(T * N * G.ACT, SU | CS),
     logpVal: mk((T + 1) * N * 2, SU | CS),
-    fa: mk(N * G.ACT, SU | CS | CD),
-    prevFa: mk(N * G.ACT, SU | CD),
+    fa: mk(N * 2 * G.ACT, SU | CS | CD),   // per body: filtered action, then the tick before's
+    // Human pose library for the pose task (stride W.POSE_STRIDE: joint angles, pelvis quaternion, poses left in its clip).
+    poses: mk(poses ? poses.length : W.POSE_STRIDE, SU | CD),
     ep: mk(N * E.STRIDE, SU | CS | CD),
     rew: mk(T * N * E.REW_STRIDE, SU | CS),
     stats: mk(N * E.STAT_STRIDE, SU | CS | CD),
@@ -52,12 +53,12 @@ export function createHumanGymGpu(device, model, spec, { count, horizon, minibat
   const bPolicy = bindOf(pPolicy, [buf.gp, buf.P, buf.obsRaw, buf.obs, buf.acts, buf.logpVal, buf.fa, C]);
   const bBack = bindOf(pBack, [buf.gp, buf.P, buf.obs, buf.acts, buf.logpVal, buf.advRet, buf.perm, buf.scr]);
   const bApply = bindOf(pApply, [buf.gp, buf.P, buf.adam, buf.scr]);
-  const taskList = [buf.tp, buf.P, O, buf.fa, buf.prevFa, buf.ep, S, buf.rew, buf.stats];
+  const taskList = [buf.tp, buf.P, O, buf.fa, buf.poses, buf.ep, S, buf.rew, buf.stats];
   const bScore = bindOf(pScore, taskList);
   // The restart entry point uses fewer bindings than score; bind only what its layout asks for.
   const bRestart = device.createBindGroup({
     layout: pRestart.getBindGroupLayout(0),
-    entries: [[0, buf.tp], [4, buf.prevFa], [5, buf.ep], [6, S]].map(([binding, b]) => ({ binding, resource: { buffer: b } })),
+    entries: [[0, buf.tp], [3, buf.fa], [4, buf.poses], [5, buf.ep], [6, S]].map(([binding, b]) => ({ binding, resource: { buffer: b } })),
   });
   const bObserve = bindOf(pObserve, [buf.tp, O, buf.ep, buf.obsRaw, C, buf.obsStat]);
   const bGae = bindOf(pGae, [buf.tp, buf.rew, buf.logpVal, buf.advRet, buf.advSum]);
@@ -67,8 +68,10 @@ export function createHumanGymGpu(device, model, spec, { count, horizon, minibat
     entries: [[0, phys.buffers.params], [1, phys.buffers.model], [2, S], [3, C], [4, O], [6, phys.buffers.xb]].map(([binding, b]) => ({ binding, resource: { buffer: b } })),
   });
 
+  const nPoses = poses ? Math.floor(poses.length / W.POSE_STRIDE) : 0;
+  if (poses) device.queue.writeBuffer(buf.poses, 0, poses);
   const gpData = new ArrayBuffer(80), gpU = new Uint32Array(gpData), gpF = new Float32Array(gpData);
-  const tpData = new ArrayBuffer(96), tpU = new Uint32Array(tpData), tpF = new Float32Array(tpData);
+  const tpData = new ArrayBuffer(112), tpU = new Uint32Array(tpData), tpF = new Float32Array(tpData);
   const hyper = { lrA: 3e-4, lrC: 1e-3, clipEps: 0.2, entCoef: 0.0005, minLs: Math.log(0.05), maxLs: Math.log(0.6), gamma: 0.99, lambda: 0.95, rewardScale: 0.1 };
   const task = { cdf: new Float32Array(8).fill(1), levels: new Float32Array(8) };
   let seed = 0x1234567, adamStep = 0, advMean = 0, advInv = 1;
@@ -83,7 +86,8 @@ export function createHumanGymGpu(device, model, spec, { count, horizon, minibat
   const setTp = (tick) => {
     tpU[0] = N; tpU[1] = tick; tpU[2] = seed; tpU[3] = T;
     tpF[4] = hyper.rewardScale; tpF[5] = statN; tpF[6] = hyper.gamma; tpF[7] = hyper.lambda;
-    tpF.set(task.cdf, 8); tpF.set(task.levels, 16);
+    tpU[8] = nPoses;
+    tpF.set(task.cdf, 12); tpF.set(task.levels, 20);
     device.queue.writeBuffer(buf.tp, 0, tpData);
   };
   const run = (enc, pl, bg, n) => { const p = enc.beginComputePass(); p.setPipeline(pl); p.setBindGroup(0, bg); p.dispatchWorkgroups(Math.ceil(n / 64)); p.end(); };

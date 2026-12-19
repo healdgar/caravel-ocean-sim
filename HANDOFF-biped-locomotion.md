@@ -109,6 +109,33 @@ Last updated 2026-12-18 by the previous agent. Read this before touching `js/bip
      (spine 2.8, shoulder 8.7, elbow 5.7, hip 9.1, knee 12.2, wrist 18.7, ankle+toes 21.5 deg).
      Plan: the gym's policy outputs target poses (plus stiffness) and this teacher is the muscle layer; distilling the
      teacher into network weights comes after, not before, RL works.
+   - **Gym for the musculoskeletal body (committed 5b769600)**: `js/wgsl/human-gym.js` (`humanGymWgsl(model, spec)`:
+     policy, backward, apply, task score/restart, observe, GAE, generated per body), `js/human-gym-gpu.js`
+     (`createHumanGymGpu`), `scripts/human-gym.mjs` (page loop), `scripts/train-human.mjs --stage=N` (checkpoint
+     `js/models/.human-motor-ckpt.json`, policy `js/models/human-motor-weights.js`), `scripts/render-human.mjs <task>`
+     (CPU roll-out; bones black, muscle lines redden with activation, ligaments green; side and front view).
+     Policy output = 104 joint targets (fraction of range either side of the anatomical pose) + 1 stiffness; the
+     physics pass's teacher fires the muscles. `js/human-policy.js`: OBS 250, ACT 105, 157,533 weights. Scoring
+     charges weight on the backs of the hands and pays for palms. Speed: 22k body-steps/s at 4096x32, 28k at 8192x16
+     (the 811 muscle lines dominate; old body was 110k). Not yet done: gradient check of this learner against finite
+     differences (the shaders are the verified 47-DOF ones with sizes substituted), CPU mirror of the task rules.
+   - **Owner 2026-12-18 (late):** "training on lying face down on the floor is not helpful unless the body is trying to
+     crawl" -> floor tasks now pay only for travel toward the goal (no pay for lying still or holding a posture).
+     Stage 1 drag then passed in training (0.25 m/s by update 140) but the clip (`captures/human_drag.mp4`) is a
+     wriggle with one leg kicking and 3% of weight on the palms: the reward gamed, not an arm pull.
+   - **Owner 2026-12-18 (late):** keep iterating to teach the body to move like a human; use passes with different
+     movement goals "like start and end" poses; enough of that gives a movement model (dance, jump, sprint).
+     -> **Pose task** (task 7 `pose`): start in a pose of a CMU clip, goal = the pose that clip reaches 0.2-2 s later
+     (gap grows with level); observation gains goal-minus-present joint angles, goal pelvis up vector, time left
+     (OBS 359); in this task the action is a correction around the goal pose (action 0 = teacher drives straight to
+     the goal); reward = resemblance of joint angles (teacher-steered joints) and pelvis facing; pass = came within
+     0.10 rad + 30% of the starting distance after the movement's own time. Library goes to the GPU as one buffer
+     (FA and its previous tick were merged into one buffer to stay at 8 storage bindings).
+     `node scripts/train-human.mjs --tasks=pose:1 --std=0.08` (std 0.35 swamps the pose error).
+     `node scripts/render-human.mjs pose --trial=140_01 --from=0 --gap=5 --chain=5 [--zero]`: blue ghost = goal pose;
+     `--zero` = teacher alone. Teacher alone on 140_01 (getting up): stays prone while the goal stands up
+     (errors 0.16-0.69 rad): joint-angle copying does not get off the floor; that is what the policy must learn.
+     `train-human.mjs` now exits on any GPU error (`ref` is a WGSL reserved word).
    - Next: (1) hand: finger extensors/intrinsics so the hand can open against the flexors; shoulder paths; the 7 wrong
      actions. (2) Teacher on the GPU (inside the physics pass, using its moment arms) with a target-pose control mode.
      (3) Pose library: CMU mocap (crawl, roll, tumble, martial arts, walk) retargeted to the 104 joints -- needs the

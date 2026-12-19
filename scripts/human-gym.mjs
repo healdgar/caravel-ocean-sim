@@ -33,7 +33,19 @@ export async function runHumanGym(cfg) {
   const model = calibrateHumanBody(buildHumanBody(await (await fetch('/assets/crew/human-body/body-male.json')).json()));
   createMuscleTeacher(model); // installs the pose teacher's joint gains in the body table the GPU reads
   const spec = humanPolicySpec(model);
-  const gym = createHumanGymGpu(device, model, spec, { count: N, horizon: T, minibatch: B, solverPasses: cfg.solverPasses });
+  // Human pose library (scripts/build-human-pose-library.mjs), with how many later poses each clip still holds.
+  let poses = null;
+  if (cfg.taskWeights[DEV_TASK_NAMES.indexOf('pose')] > 0) {
+    const meta = await (await fetch('/assets/mocap/human-pose-library.json')).json();
+    const raw = new Float32Array(await (await fetch('/assets/mocap/human-pose-library.bin')).arrayBuffer());
+    const n = meta.poses.length, NJ = spec.NJ, ST = NJ + 5;
+    poses = new Float32Array(n * ST);
+    for (let i = n - 1; i >= 0; i--) {
+      poses.set(raw.subarray(i * meta.stride, i * meta.stride + NJ + 4), i * ST);
+      poses[i * ST + NJ + 4] = i + 1 < n && meta.poses[i + 1].trial === meta.poses[i].trial ? Math.min(10, poses[(i + 1) * ST + NJ + 4] + 1) : 0;
+    }
+  }
+  const gym = createHumanGymGpu(device, model, spec, { count: N, horizon: T, minibatch: B, solverPasses: cfg.solverPasses, poses });
   const G = gym.layout, E = { STAT_FIELDS: gym.episode.STAT_FIELDS, STAT_STRIDE: gym.episode.STAT_STRIDE, OBSSTAT_STRIDE: gym.obsStatStride };
   const OBS = spec.OBS, H1 = spec.H1, H2 = spec.H2, ACT = spec.ACT, DEV_OBS_GOAL = spec.OBS_STATE;
   const DEV_OFF_MEAN = spec.P_MEAN, DEV_OFF_INVSTD = spec.P_INVSTD, DEV_OFF_W1 = spec.P_W1, DEV_OFF_W2 = spec.P_W2, DEV_OFF_W3 = spec.P_W3;

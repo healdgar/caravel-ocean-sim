@@ -50,12 +50,12 @@ export function createHumanState(model) {
 }
 
 /** Place the body: joint angles q (rest pose when omitted), root orientation, and (y null) lowest skin point on the ground. */
-export function resetHumanState(st, { x = 0, y = null, z = 0, yaw = 0, pitch = 0, roll = 0, q = null, groundY = 0 } = {}) {
+export function resetHumanState(st, { x = 0, y = null, z = 0, yaw = 0, pitch = 0, roll = 0, q = null, groundY = 0, quat = null } = {}) {
   const L = st.model.layout;
   st.q.fill(0); if (q) st.q.set(q);
   st.qd.fill(0); st.v0.fill(0); st.act.fill(HB_ACT_MIN); st.cStuck.fill(0); st.cDefl.fill(0); st.time = 0; st.clampCount = 0;
   const cy = Math.cos(yaw / 2), sy = Math.sin(yaw / 2), cp = Math.cos(pitch / 2), sp = Math.sin(pitch / 2), cr = Math.cos(roll / 2), sr = Math.sin(roll / 2);
-  const qq = [cy * sp * cr + sy * cp * sr, sy * cp * cr - cy * sp * sr, cy * cp * sr - sy * sp * cr, cy * cp * cr + sy * sp * sr];
+  const qq = quat ?? [cy * sp * cr + sy * cp * sr, sy * cp * cr - cy * sp * sr, cy * cp * sr - sy * sp * cr, cy * cp * cr + sy * sp * sr];
   const n = Math.hypot(...qq) || 1;
   for (let k = 0; k < 4; k++) st.quat[k] = qq[k] / n;
   st.pos[0] = x; st.pos[1] = y ?? st.model.standHeight; st.pos[2] = z;
