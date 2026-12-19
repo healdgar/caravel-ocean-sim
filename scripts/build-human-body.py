@@ -149,6 +149,12 @@ def main():
         "neck_02": (0.30, 0.40, 0.30, 0.75), "head": (0.20, 0.25, 0.08, 0.05),
     }
     measured = {}
+    VERTEBRAE = [f"vertebra_L{k}" for k in range(5, 0, -1)] + [f"vertebra_T{k}" for k in range(12, 0, -1)] + [f"vertebra_C{k}" for k in range(7, 2, -1)] + ["axis_C2", "atlas_C1"]
+
+    def vbody(v):
+        # Centre of a vertebra's body: its front two fifths (the arch and processes lie behind).
+        z0, z1 = v[:, 2].min(), v[:, 2].max()
+        return v[v[:, 2] >= z1 - 0.4 * (z1 - z0)].mean(axis=0)
     for s in segs:
         n, c = s["name"], s["pivot"].copy()
         side = 1.0 if n.endswith("_l") else (-1.0 if n.endswith("_r") else 0.0)
@@ -159,6 +165,22 @@ def main():
         elif n in SPINE:
             f, e, l, t = SPINE[n]
             dofs = [dof("flex", X, -e, f), dof("bend", Z, -l, l), dof("twist", Y, -t, t)]
+            # The joint sits in the disc below this segment's lowest vertebra, between the two vertebral bodies (the
+            # front two fifths of each vertebra), where the spine really bends. The rig's pivots lie 2-3 cm further
+            # back in the neck, in the arches: from there the muscles at the back of the neck had no leverage to hold
+            # the head up and some pulled it the wrong way.
+            mine = [v for v in VERTEBRAE if v in s["bones"]]
+            if n == "head":
+                at = ww["atlas_C1"]
+                c_new = np.array([0.0, at[:, 1].max(), vbody(at)[2]])   # on the atlas, under the occipital condyles
+                measured[n] = f"on top of the atlas, {np.linalg.norm(c_new - c) * 1000:.0f} mm from rig joint"
+                c = c_new
+            elif mine and VERTEBRAE.index(mine[0]) > 0:
+                lo, below = mine[0], VERTEBRAE[VERTEBRAE.index(mine[0]) - 1]
+                c_new = 0.5 * (vbody(ww[lo]) + vbody(ww[below])); c_new[0] = 0.0
+                if np.linalg.norm(c_new - c) < 0.05:
+                    measured[n] = f"disc between {below} and {lo}, {np.linalg.norm(c_new - c) * 1000:.0f} mm from rig joint"
+                    c = c_new
         elif n.startswith("clavicle_"):
             dofs = [dof("elevate", side * Z, D(-10), D(40)), dof("protract", -side * Y, D(-20), D(30))]
         elif n.startswith("upperarm_"):
@@ -484,6 +506,30 @@ def main():
             drop.update(short)
             print(f"  {name}: {len(short)} slip(s) ending on a bone it only passes dropped, {lost:.0f} N given to the {len(far)} that reach the far bone")
     out_m = [m_ for i, m_ in enumerate(out_m) if i not in drop]
+
+    # Peak forces from published measurements where there are any (scripts/human_muscle_strength.py): the mesh
+    # volumes place muscles well but size them badly. A muscle's lines keep the shares the mesh gave them.
+    from human_muscle_strength import strength_table
+    sized, used = {}, set()
+    for names, (force, tag) in strength_table().items():
+        for side in ("left", "right"):
+            idx = [i for i, m_ in enumerate(out_m) if not m_.get("ligament") and m_["side"] == side[0] and re.sub(r"\b(left|right) ", "", m_["name"]) in names]
+            if not idx:
+                continue
+            was = sum(out_m[i]["fmax"] for i in idx)
+            for i in idx:
+                out_m[i]["fmax"] = round(out_m[i]["fmax"] * force / was, 1)
+                out_m[i]["strength"] = tag
+            used.add(names)
+            if side == "left":
+                sized[" + ".join(names)] = (was, force, tag)
+    missing = [" + ".join(n) for n in strength_table() if n not in used]
+    print(f"  peak force from published tables for {len(sized)} muscles a side (mesh-volume force -> table force):")
+    for n, (was, force, tag) in sorted(sized.items(), key=lambda kv: kv[1][1] / max(kv[1][0], 1)):
+        if force / max(was, 1) > 1.8 or force / max(was, 1) < 0.55:
+            print(f"    {n}: {was:.0f} -> {force:.0f} N ({tag})")
+    if missing:
+        print(f"  in the tables but not in the body: {', '.join(missing)}")
     print(f"  {moved_down[0]} path points beyond their bone's end moved to the next segment")
 
     # Ligaments: passive bands between bones, no fibres to excite. Their slack length is set by the solver at the
