@@ -201,6 +201,19 @@ Last updated 2026-12-18 by the previous agent. Read this before touching `js/bip
        dorsiflexion (moment arm ~1.9 cm; real ~4) -> foot drop; gluteus maximus 553+444+312 N at ~2.5 cm = ~25 N.m
        of hip extension (real: well over 100); long head of biceps femoris working at a quarter of its peak force.
        These limit push-off and swing; they need path/volume work in `build-human-musculature.py`.
+     - **On the 200 Hz teacher (walking clips, chains to 2.4 s, stand 25%):** standing relearned in ~200 updates
+       and reached the top push level (L1.00, ~180 N) at 60-69%; chains 38% pass / 49% fall -> 53% / 23% in ~900
+       updates, then level. Clips (`captures/human_pose_walk_<trial>.mp4`, policy = scratch walk6-end): 16_15 stays
+       upright all 3.5 s but shuffles on the spot while the goal strides off; 69_01 follows 1.5 s then falls;
+       35_01 falls at ~1 s. Common failure: the swing leg does not step out.
+     - Therefore travel is now scored: the goal's pelvis velocity (its own frame) is in the observation (the three
+       goal-direction slots) and its mismatch (0.3 per m/s) is part of the pose distance; pass = within 0.20 + 30%
+       of the starting distance. `--levels=pose:0.7 --level-min=0.7` gives chains to ~4 s. First reading: 17% pass,
+       29% fall.
+     - Run recipe now: `node scripts/train-human.mjs --tasks=stand:0.2,pose:0.8 --pose-subjects=7,35,69,16
+       --level-min=0.7 --updates=450 --report=10 --save=20 --bodies=8192 --horizon=16` (resumes
+       `js/models/.human-motor-ckpt.json`; ~50 min per 450 updates at 19k body-steps/s). Render:
+       `node scripts/render-human.mjs pose --trial=69_01 --from=3 --gap=1 --chain=14` and `... stand --seconds=8`.
    - Next: (1) hand: finger extensors/intrinsics so the hand can open against the flexors; shoulder paths; the 7 wrong
      actions. (2) Teacher on the GPU (inside the physics pass, using its moment arms) with a target-pose control mode.
      (3) Pose library: CMU mocap (crawl, roll, tumble, martial arts, walk) retargeted to the 104 joints -- needs the
