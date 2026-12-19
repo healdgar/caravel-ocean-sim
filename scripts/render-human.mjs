@@ -51,7 +51,9 @@ if (task === TASK_POSE) {
 } else sim.resetHumanState(st, { q, pitch, yaw: (rnd() - 0.5) * 0.3 });
 const up0 = st.R_w[4], fwd = (() => { const fx = up0 > 0.6 ? st.R_w[2] : st.R_w[1], fz = up0 > 0.6 ? st.R_w[8] : st.R_w[7], n = Math.hypot(fx, fz) || 1; return [fx / n, fz / n]; })();
 const hasGoal = task === 0 || task === 1 || task === 6;
-const cmd = { task, goalX: hasGoal ? fwd[0] * 5 : null, goalZ: hasGoal ? fwd[1] * 5 : null, speed: task === 0 ? 0.3 : (task === 1 ? 0.2 + 0.3 * Number(opt('--level', 0)) : 0) };
+// --turn=<deg>: the goal lies that far round to one side of where the body faces (it has to turn to it).
+const turn = Number(opt('--turn', 0)) * Math.PI / 180, gdir = [fwd[0] * Math.cos(turn) - fwd[1] * Math.sin(turn), fwd[0] * Math.sin(turn) + fwd[1] * Math.cos(turn)];
+const cmd = { task, goalX: hasGoal ? gdir[0] * 5 : null, goalZ: hasGoal ? gdir[1] * 5 : null, speed: task === 0 ? 0.3 : (task === 1 ? 0.2 + 0.3 * Number(opt('--level', 0)) : 0) };
 
 const Wd = 960, Hd = 540, SIDE = 620, S = 250, GY = 470;
 const frame = Buffer.alloc(Wd * Hd * 3);
@@ -99,7 +101,7 @@ const obs = new Float32Array(spec.OBS), act = new Float32Array(spec.ACT), fa = n
 const x0 = st.pos[0], z0 = st.pos[2];
 let camU = 0, exc = 0, backF = 0, palmF = 0, n = 0, maxPelv = 0, maxHead = 0;
 const track = [];
-sim.stepHumanControl(st, null, { maxIter: 4 });
+sim.kinematics(st);   // as the gym starts a body: placed, not yet stepped (a first tick with no muscles let it sag, which training never sees)
 let goalsLeft = chain, steps = Math.round(seconds / sim.HB_CONTROL_DT), since = 0, best = 9, err0 = 0;
 const poseErr = () => { let se = 0, sw = 0; for (let j = 0; j < L.NJ; j++) if (M[L.M_TEACH + j * 3] > 0 && !/^(ball|hand)_/.test(body.joints[j].name)) { const d = goal.q[j] - st.q[j]; se += d * d; sw++; } const u = st.R_w[3] * goal.up[0] + st.R_w[4] * goal.up[1] + st.R_w[5] * goal.up[2]; return Math.sqrt(se / sw) + 0.5 * (1 - Math.max(-1, Math.min(1, u))) + Math.abs(st.pos[1] - goal.h) + 0.3 * Math.min(3, Math.hypot(st.v0[3] - goal.vel[0], st.v0[4] - goal.vel[1], st.v0[5] - goal.vel[2])); };
 const placeGhost = () => { sim.resetHumanState(ghost, { q: goal.q, quat: goal.quat, y: goal.h }); const dx = st.pos[0] - ghost.pos[0], dz = st.pos[2] - ghost.pos[2]; for (let b = 0; b < L.NB; b++) { ghost.p_w[b * 3] += dx; ghost.p_w[b * 3 + 2] += dz; } };
@@ -139,6 +141,10 @@ for (let k = 0; k < steps; k++) {
     let fHand = 0, fFing = 0;
     for (let ci = 0; ci < L.NC; ci++) { const ct = L.M_CT + ci * HB_CS, nm = body.json.segments[body.segBody.indexOf(M[ct] | 0)].name; if (/_l$/.test(nm)) { if (/^hand_/.test(nm)) fHand += st.contactNormalForce?.[ci] ?? 0; else if (/^(index|middle|ring|pinky|thumb)_/.test(nm)) fFing += st.contactNormalForce?.[ci] ?? 0; } }
     track.push(`${(k * 0.02).toFixed(1)}s left hand: wrist ${d('hand_l.flex')} deg, elbow ${d('lowerarm_l.flex')}, shoulder forward ${d('upperarm_l.forward')}; middle finger joints ${d('middle_01_l.flex')}/${d('middle_02_l.flex')}/${d('middle_03_l.flex')} deg; heights: wrist ${y('hand_l').toFixed(3)} knuckle ${y('middle_01_l').toFixed(3)} fingertip joint ${y('middle_03_l').toFixed(3)} m; palm side force ${(st.palmForceL / body.weight).toFixed(2)} x weight`);
+  } else if (taskName === 'crawl' && !args.includes('--hands') && k % 50 === 0) {
+    const hx = st.R_w[1], hz = st.R_w[7], hn = Math.hypot(hx, hz) || 1, gx = cmd.goalX - st.pos[0], gz = cmd.goalZ - st.pos[2], gn = Math.hypot(gx, gz) || 1;
+    const off = Math.acos(Math.max(-1, Math.min(1, (hx * gx + hz * gz) / (hn * gn)))) * 57.3, vx = st.comVelWorld[0], vz = st.comVelWorld[2];
+    track.push(`${(k * 0.02).toFixed(0)}s: ${(5 - gn).toFixed(2)} m closer to the goal, facing ${off.toFixed(0)} deg off it, speed head-first ${((vx * hx + vz * hz) / hn).toFixed(2)} sideways ${Math.abs((vx * hz - vz * hx) / hn).toFixed(2)} m/s, pelvis ${st.pos[1].toFixed(2)} m, head ${st.p_w[spec.key.head * 3 + 1].toFixed(2)} m, palms ${((st.palmForceL + st.palmForceR) / body.weight).toFixed(2)} x weight`);
   } else if (k % 50 === 0) track.push(`${(k * 0.02).toFixed(0)}s: moved ${u.toFixed(2)} m, pelvis ${st.pos[1].toFixed(2)} m, head ${st.p_w[spec.key.head * 3 + 1].toFixed(2)} m, face-down ${(-st.R_w[5]).toFixed(2)}, palms ${((st.palmForceL + st.palmForceR) / body.weight).toFixed(2)} backs of hands ${(st.handBackForce / body.weight).toFixed(2)} feet ${((st.footForceL + st.footForceR) / body.weight).toFixed(2)} x weight`);
   if (ff) { draw(camU); if (!ff.stdin.write(frame)) await new Promise((r) => ff.stdin.once('drain', r)); }
 }

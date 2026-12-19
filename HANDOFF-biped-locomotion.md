@@ -288,6 +288,19 @@ Last updated 2026-12-18 by the previous agent. Read this before touching `js/bip
      tick (identical at tick 0; fingers aside they stay close); `train-human.mjs --eval` runs mean actions
      without learning. Finger and thumb joint angles/rates are no longer observed (uncontrolled, they rattle
      differently on CPU and GPU). The one-foot runs before this fix were blind to their goal: redo.
+   - **Crawl with turning (afternoon 2026-12-19).** Owner's priorities: balance, crawling forward, turning when
+     intended; he saw a crab walk; "a little sideways drift while trying to figure out how to move is okay"; and
+     the hands prop on the heel of the palm with the fingers in the air.
+     Scoring now: travel counts head first (velocity along the pelvis's long axis) times heading-to-goal squared;
+     heading itself paid; sideways drift free under 0.15 m/s; knees under hips; alternating limbs; a flat
+     weight-bearing hand (minor term). Clips (`captures/human_crawl_turn0.mp4`, `_turn50.mp4`, level 0.7):
+     straight 3.7 m in 10 s; goal 50 deg to the side: faces it within 8 s (50 -> 23 -> 9 -> 2 deg) and covers 2.9 m.
+     Training: 87-99% pass, level ~0.76, none ending on the floor. Weights `js/models/human-motor-crawl-weights.js`.
+     **Hands not fixed:** wrist stays at its 90 deg limit, fingertips 3-5 cm above the wrist under load.
+     Renderer fault found: it stepped the body one tick with no muscles before the policy (training never does),
+     which was enough to drop this policy off its hands and knees: now `sim.kinematics(st)` only. So the policy
+     is fragile to a 20 ms sag: robustness (start-state noise, pushes) is owed.
+     `render-human.mjs crawl --turn=<deg> --level=<l> [--hands]`.
    - Next: (1) hand: finger extensors/intrinsics so the hand can open against the flexors; shoulder paths; the 7 wrong
      actions. (2) Teacher on the GPU (inside the physics pass, using its moment arms) with a target-pose control mode.
      (3) Pose library: CMU mocap (crawl, roll, tumble, martial arts, walk) retargeted to the 104 joints -- needs the
