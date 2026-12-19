@@ -26,7 +26,7 @@ export function humanGymLayout(model, spec) {
 export function humanGymWgsl(model, spec) {
   const G = humanGymLayout(model, spec), L = humanBodyGpuLayout(model);
   // Episode record: the fixed fields, then the goal pose (joint angles, up in the goal pelvis's frame).
-  const E = { ...HEP, GOALQ: HEP.STRIDE, GOALUP: HEP.STRIDE + spec.NJ, GOALH: HEP.STRIDE + spec.NJ + 3, H0: HEP.STRIDE + spec.NJ + 4, UP0: HEP.STRIDE + spec.NJ + 5, STRIDE: HEP.STRIDE + spec.NJ + 6 };
+  const E = { ...HEP, GOALQ: HEP.STRIDE, GOALUP: HEP.STRIDE + spec.NJ, GOALH: HEP.STRIDE + spec.NJ + 3, H0: HEP.STRIDE + spec.NJ + 4, UP0: HEP.STRIDE + spec.NJ + 5, GOALV: HEP.STRIDE + spec.NJ + 6, STRIDE: HEP.STRIDE + spec.NJ + 9 };
   // Pose library record: joint angles, pelvis quaternion, joint rates, pelvis velocity (angular then linear, pelvis frame),
   // pelvis height, poses left in the clip.
   const POSE_STRIDE = 2 * spec.NJ + 13;
@@ -352,6 +352,8 @@ fn packObs(e: i32, x: ptr<function, array<f32, ${G.OBS}>>) {
     for (var j = 0; j < NJ; j++) { (*x)[OB_POSE + j] = clamp(EP[ep + E_GOALQ + j] - O[o + O_Q + j], -3.0, 3.0); }
     for (var k = 0; k < 3; k++) { (*x)[OB_POSEUP + k] = EP[ep + E_GOALUP + k]; }
     (*x)[OB_TIME] = clamp((EP[ep + E_MAXSTEPS] - EP[ep + E_STEP]) / 100.0, 0.0, 3.0);
+    // How the goal's pelvis is travelling (its own frame), in the slots the travel tasks use for their goal direction.
+    for (var k = 0; k < 3; k++) { (*x)[OB_GOAL + k] = clamp(EP[ep + E_GOALV + k] / 3.0, -1.5, 1.5); }
   }
 }
 `;
@@ -472,6 +474,7 @@ fn startEpisode(e: i32) {
     let sUp = vec3f(2.0 * (poseQuat.x * poseQuat.y + poseQuat.w * poseQuat.z), 1.0 - 2.0 * (poseQuat.x * poseQuat.x + poseQuat.z * poseQuat.z), 2.0 * (poseQuat.y * poseQuat.z - poseQuat.w * poseQuat.x));
     EP[ep + E_GOALUP] = gUp.x; EP[ep + E_GOALUP + 1] = gUp.y; EP[ep + E_GOALUP + 2] = gUp.z;
     EP[ep + E_GOALH] = POSES[b + PL_H];
+    for (var k = 0; k < 3; k++) { EP[ep + E_GOALV + k] = POSES[b + PL_V0 + 3 + k]; }
     EP[ep + E_H0] = abs(POSES[a + PL_H] - POSES[b + PL_H]);
     EP[ep + E_UP0] = dot(sUp, gUp);
     // A single goal is reached and held for a second; a chain is a movement, judged as it arrives at its last goal.
@@ -616,7 +619,9 @@ fn criticAt(e: i32) -> f32 {
     let upDot = O[o + O_R + 3] * EP[ep + E_GOALUP] + O[o + O_R + 4] * EP[ep + E_GOALUP + 1] + O[o + O_R + 5] * EP[ep + E_GOALUP + 2];
     let facing = clamp(upDot, 0.0, 1.0);
     let hd = pelvisH - EP[ep + E_GOALH];
-    let err = rms + 0.5 * (1.0 - clamp(upDot, -1.0, 1.0)) + abs(hd);
+    // Travelling as the goal's pelvis travels (pelvis frame): a walk followed on the spot is not the walk.
+    let dvel = vec3f(O[o + O_V0 + 3], O[o + O_V0 + 4], O[o + O_V0 + 5]) - vec3f(EP[ep + E_GOALV], EP[ep + E_GOALV + 1], EP[ep + E_GOALV + 2]);
+    let err = rms + 0.5 * (1.0 - clamp(upDot, -1.0, 1.0)) + abs(hd) + 0.3 * min(length(dvel), 3.0);
     // Paid mostly for closing the distance to the goal this tick (the sum over an episode is how much closer it
     // got, whatever pose pair it drew: how far a pair starts apart is luck, and paying for it buries the learner
     // in noise), and a little for being there (0.1 rad off: 0.78 of that; 0.2: 0.37).
@@ -635,6 +640,7 @@ fn criticAt(e: i32) -> f32 {
       let gUp = vec3f(2.0 * (g.x * g.y + g.w * g.z), 1.0 - 2.0 * (g.x * g.x + g.z * g.z), 2.0 * (g.y * g.z - g.w * g.x));
       EP[ep + E_GOALUP] = gUp.x; EP[ep + E_GOALUP + 1] = gUp.y; EP[ep + E_GOALUP + 2] = gUp.z;
       EP[ep + E_GOALH] = POSES[b + PL_H];
+      for (var k = 0; k < 3; k++) { EP[ep + E_GOALV + k] = POSES[b + PL_V0 + 3 + k]; }
       EP[ep + E_H0] = abs(pelvisH - POSES[b + PL_H]);
       EP[ep + E_UP0] = O[o + O_R + 3] * gUp.x + O[o + O_R + 4] * gUp.y + O[o + O_R + 5] * gUp.z;
       EP[ep + E_GOALX] = f32(gi); EP[ep + E_SPEED] -= 1.0; EP[ep + E_STARTDIST] += EP[ep + E_GOALZ] * 10.0;
@@ -687,7 +693,7 @@ fn criticAt(e: i32) -> f32 {
       success = select(0.0, 1.0, stood && EP[ep + E_STOODSTEPS] >= 25.0);
       metric = select(9.0, EP[ep + E_STOODAT] * 0.02, stood);
     } else if (task == T_WALK) { success = select(0.0, 1.0, !fell && mean >= 0.7); }
-    else if (task == T_POSE) { metric = EP[ep + E_BEST]; success = select(0.0, 1.0, !fell && metric < 0.15 + 0.3 * EP[ep + E_POSE0]); }   // within 0.15 plus 30% of the distance it had to go
+    else if (task == T_POSE) { metric = EP[ep + E_BEST]; success = select(0.0, 1.0, !fell && metric < 0.20 + 0.3 * EP[ep + E_POSE0]); }   // within 0.20 (joints, tilt, height, travel) plus 30% of the distance it had to go
     else { success = select(1.0, 0.0, fell); metric = EP[ep + E_STEP] * 0.02; }
     let so = e * E_STAT_STRIDE + task * E_STAT_FIELDS;
     STATS[so] += 1.0; STATS[so + 1] += success; STATS[so + 2] += metric; STATS[so + 3] += EP[ep + E_EPRET]; STATS[so + 4] += EP[ep + E_STEP]; STATS[so + 5] += select(0.0, 1.0, fell);

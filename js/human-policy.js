@@ -44,7 +44,7 @@ export function humanPolicySpec(model) {
 
 const cl = (x, lo, hi) => (x < lo ? lo : (x > hi ? hi : x));
 
-/** Observation from a js/human-body-sim.js state. cmd: { task, goalX, goalZ (or null), speed, pose: { q, up, stepsLeft } (task POSE) }. */
+/** Observation from a js/human-body-sim.js state. cmd: { task, goalX, goalZ (or null), speed, pose: { q, up, stepsLeft, vel (goal pelvis velocity, its own frame) } (task POSE) }. */
 export function packHumanObservation(spec, st, cmd, out = new Float32Array(spec.OBS)) {
   const R = st.R_w, P = st.p_w, W = st.model.weight;
   out[0] = cl(st.pos[1] - 0.5, -1, 1);
@@ -72,6 +72,7 @@ export function packHumanObservation(spec, st, cmd, out = new Float32Array(spec.
     for (let j = 0; j < spec.NJ; j++) out[spec.O_POSE + j] = cl(cmd.pose.q[j] - st.q[j], -3, 3);
     for (let k = 0; k < 3; k++) out[spec.O_POSEUP + k] = cmd.pose.up[k];
     out[spec.O_TIME] = cl(cmd.pose.stepsLeft / 100, 0, 3);
+    if (cmd.pose.vel) for (let k = 0; k < 3; k++) out[spec.O_GOAL + k] = cl(cmd.pose.vel[k] / 3, -1.5, 1.5);
   }
   return out;
 }
