@@ -88,7 +88,7 @@ try {
   page.on('pageerror', (e) => console.error('[page error]', String(e).slice(0, 800)));
   await page.exposeFunction('devReport', (r) => {
     const t = Object.entries(r.tasks).map(([n, s]) => `${n}[L${s.level.toFixed(2)} n${s.n} ok${(100 * s.success).toFixed(0)}% m${s.metric.toFixed(2)} ret${s.ret.toFixed(1)} len${s.len.toFixed(0)}${s.fell > 0 ? ` fell${(100 * s.fell).toFixed(0)}%` : ''}]`).join(' ');
-    console.log(`[upd ${r.upd}/${r.of} ${r.sec.toFixed(0)}s ${Math.round(r.stepsPerSec / 1000)}k steps/s roll ${r.rollMs.toFixed(0)}ms learn ${r.learnMs.toFixed(0)}ms] kl=${r.kl.toFixed(4)} lr=${r.lr.toExponential(1)} std=${r.std.toFixed(2)} | ${t}`);
+    console.log(`[upd ${r.upd}/${r.of} ${r.sec.toFixed(0)}s ${Math.round(r.stepsPerSec / 1000)}k steps/s roll ${r.rollMs.toFixed(0)}ms learn ${r.learnMs.toFixed(0)}ms] kl=${r.kl.toFixed(4)} lr=${r.lr.toExponential(1)} std=${r.std.toFixed(2)} adv=${Number(r.advStd).toExponential(1)} | ${t}`);
     for (const e of r.gpuErrors) console.log('GPU ERROR:', e);
     if (r.gpuErrors.length) { console.log('stopping: the GPU rejected a shader or call, so nothing after it is training'); process.exit(1); }
   });

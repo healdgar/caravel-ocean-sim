@@ -3,7 +3,7 @@
 // (grey at rest to red at full), the skin contact spheres the physics collides with, side view and front view. Prints what it achieved.
 //   node scripts/render-human.mjs <drag|crawl|stand> [--seed=1] [--seconds=8] [--out=captures/human_<task>]
 //   node scripts/render-human.mjs pose [--trial=140_01] [--from=0] [--gap=5]   start and goal from the pose library;
-//     the goal pose is drawn as a blue ghost at the pelvis; --chain=N then goes on to the next N goals of the clip.
+//     the goal pose is drawn as a blue ghost at the pelvis; --chain=N then follows the next N goals of the clip in the capture's own time.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
@@ -46,7 +46,7 @@ if (task === TASK_POSE) {
   // Moving as the person was (as the gym starts it).
   for (let j = 0; j < L.NJ; j++) st.qd[j] = Math.max(-12, Math.min(12, lib.data[o + L.NJ + 4 + j]));
   for (let k = 0; k < 6; k++) st.v0[k] = lib.data[o + 2 * L.NJ + 4 + k];
-  setGoal(poseAt + gap); deadline = gap * 15 + 50;
+  setGoal(poseAt + gap); deadline = gap * 10;
 } else sim.resetHumanState(st, { q, pitch, yaw: (rnd() - 0.5) * 0.3 });
 const up0 = st.R_w[4], fwd = (() => { const fx = up0 > 0.6 ? st.R_w[2] : st.R_w[1], fz = up0 > 0.6 ? st.R_w[8] : st.R_w[7], n = Math.hypot(fx, fz) || 1; return [fx / n, fz / n]; })();
 const hasGoal = task === 0 || task === 1 || task === 6;
@@ -97,12 +97,12 @@ const x0 = st.pos[0], z0 = st.pos[2];
 let camU = 0, exc = 0, backF = 0, palmF = 0, n = 0, maxPelv = 0, maxHead = 0;
 const track = [];
 sim.stepHumanControl(st, null, { maxIter: 4 });
-let steps = Math.round(seconds / sim.HB_CONTROL_DT), since = 0, best = 9, err0 = 0;
+let goalsLeft = chain, steps = Math.round(seconds / sim.HB_CONTROL_DT), since = 0, best = 9, err0 = 0;
 const poseErr = () => { let se = 0, sw = 0; for (let j = 0; j < L.NJ; j++) if (M[L.M_TEACH + j * 3] > 0 && !/^(ball|hand)_/.test(body.joints[j].name)) { const d = goal.q[j] - st.q[j]; se += d * d; sw++; } const u = st.R_w[3] * goal.up[0] + st.R_w[4] * goal.up[1] + st.R_w[5] * goal.up[2]; return Math.sqrt(se / sw) + 0.5 * (1 - Math.max(-1, Math.min(1, u))) + Math.abs(st.pos[1] - goal.h); };
 const placeGhost = () => { sim.resetHumanState(ghost, { q: goal.q, quat: goal.quat, y: goal.h }); const dx = st.pos[0] - ghost.pos[0], dz = st.pos[2] - ghost.pos[2]; for (let b = 0; b < L.NB; b++) { ghost.p_w[b * 3] += dx; ghost.p_w[b * 3 + 2] += dz; } };
-if (goal) { steps = deadline * (1 + chain); err0 = poseErr(); }
+if (goal) { steps = deadline * (1 + chain) + 50; err0 = poseErr(); }
 for (let k = 0; k < steps; k++) {
-  if (goal) { cmd.pose = { q: goal.q, up: goal.up, stepsLeft: deadline - since }; placeGhost(); }
+  if (goal) { cmd.pose = { q: goal.q, up: goal.up, stepsLeft: steps - k }; placeGhost(); }
   packHumanObservation(spec, st, cmd, obs);
   if (args.includes('--zero')) act.fill(0); else evaluateHumanPolicy(spec, obs, W, act);   // --zero: no policy, the pose teacher alone
   for (let j = 0; j < spec.ACT; j++) fa[j] = 0.65 * Math.max(-1.15, Math.min(1.15, act[j])) + 0.35 * fa[j];
@@ -116,9 +116,9 @@ for (let k = 0; k < steps; k++) {
   camU += (u - camU) * 0.08;
   if (goal) {
     since++; const er = poseErr();
-    if (since >= gap * 10) best = Math.min(best, er);
+    if (goalsLeft === 0 && since >= gap * 10) best = Math.min(best, er);
     if (k % 25 === 0) track.push(`${(k * 0.02).toFixed(1)}s: pose error ${er.toFixed(2)}, pelvis ${st.pos[1].toFixed(2)} m (goal ${ghost.pos[1].toFixed(2)}), feet ${((st.footForceL + st.footForceR) / body.weight).toFixed(2)} palms ${((st.palmForceL + st.palmForceR) / body.weight).toFixed(2)} other ${(st.otherForce / body.weight).toFixed(2)} x weight`);
-    if (since >= deadline && k + 1 < steps) { track.push(`   goal ${poseAt + gap}: started ${err0.toFixed(2)} away, came within ${best.toFixed(2)} (pass under ${(0.15 + 0.3 * err0).toFixed(2)})`); poseAt += gap; setGoal(poseAt + gap); since = 0; best = 9; err0 = poseErr(); }
+    if (since >= deadline && goalsLeft > 0) { goalsLeft--; track.push(`   goal ${poseAt + gap}: started ${err0.toFixed(2)} away, now ${er.toFixed(2)} away as the next goal takes over`); poseAt += gap; setGoal(poseAt + gap); since = 0; best = 9; err0 = poseErr(); }
   } else if (k % 50 === 0) track.push(`${(k * 0.02).toFixed(0)}s: moved ${u.toFixed(2)} m, pelvis ${st.pos[1].toFixed(2)} m, head ${st.p_w[spec.key.head * 3 + 1].toFixed(2)} m, face-down ${(-st.R_w[5]).toFixed(2)}, palms ${((st.palmForceL + st.palmForceR) / body.weight).toFixed(2)} backs of hands ${(st.handBackForce / body.weight).toFixed(2)} feet ${((st.footForceL + st.footForceR) / body.weight).toFixed(2)} x weight`);
   if (ff) { draw(camU); if (!ff.stdin.write(frame)) await new Promise((r) => ff.stdin.once('drain', r)); }
 }

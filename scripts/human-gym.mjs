@@ -52,13 +52,25 @@ export async function runHumanGym(cfg) {
 
   const P = new Float32Array(G.P_TOTAL);
   const obsMean = new Float64Array(OBS), obsVar = new Float64Array(OBS).fill(1);
-  let obsCount = 1, updBase = 0;
+  let obsCount = 1, updBase = 0, badCritic = 0;
   const levels = new Float64Array(DEV_NUM_TASKS);
   if (cfg.resume) {
     P.set(unb64(cfg.resume.params));
     obsMean.set(cfg.resume.obsMean); obsVar.set(cfg.resume.obsVar); obsCount = cfg.resume.obsCount;
     levels.set(cfg.resume.levels); updBase = cfg.resume.updates;
     if (cfg.resetStd > 0) for (let k = 0; k < ACT; k++) P[G.P_LOGSTD + k] = Math.log(cfg.resetStd);
+    // A checkpoint whose value network has gone non-finite (one bad return once poisoned it) gets a fresh value
+    // network; the policy itself must be finite.
+    let badActor = 0;
+    for (let i = 0; i < G.P_VW1; i++) if (!Number.isFinite(P[i])) badActor++;
+    for (let i = G.P_VW1; i < G.P_TOTAL; i++) if (!Number.isFinite(P[i])) badCritic++;
+    if (badActor) throw new Error(`checkpoint policy has ${badActor} non-finite weights`);
+    if (badCritic) {
+      console.error(`checkpoint value network had ${badCritic} non-finite weights: re-initialised`);
+      const fill = (off, rows, cols, scale) => { const s = scale / Math.sqrt(cols); for (let i = 0; i < rows * cols; i++) P[off + i] = rng.randn() * s; };
+      for (let i = G.P_VW1; i < G.P_TOTAL; i++) P[i] = 0;
+      fill(G.P_VW1, H1, OBS, 1.0); fill(G.P_VW2, H2, H1, 1.0); fill(G.P_VW3, 1, H2, 0.2);
+    }
   } else {
     const fill = (off, rows, cols, scale) => { const s = scale / Math.sqrt(cols); for (let i = 0; i < rows * cols; i++) P[off + i] = rng.randn() * s; };
     for (let i = 0; i < OBS; i++) { P[DEV_OFF_MEAN + i] = 0; P[DEV_OFF_INVSTD + i] = 1; }
@@ -120,6 +132,9 @@ export async function runHumanGym(cfg) {
     const tl = performance.now();
     rollMs += tl - tr;
     let stop = false;
+    // After a fresh value network (a repaired checkpoint) the policy holds still while it learns to judge.
+    const heldLr = gym.hyper.lrA, hold = badCritic > 0 && upd <= 10;
+    if (hold) gym.hyper.lrA = 0;
     for (let e = 0; e < EPOCHS && !stop; e++) {
       for (let i = T * N - 1; i > 0; i--) { const j = Math.floor(rng.rand() * (i + 1)); const tmp = perm[i]; perm[i] = perm[j]; perm[j] = tmp; }
       gym.writePerm(perm);
@@ -135,6 +150,7 @@ export async function runHumanGym(cfg) {
       }
     }
     // The normaliser moves only after the learner has used this rollout's stored observations.
+    if (hold) gym.hyper.lrA = heldLr;
     gym.writeParamRange(0, norm);
     learnMs += performance.now() - tl;
 
@@ -148,7 +164,8 @@ export async function runHumanGym(cfg) {
         const s = acc[o + 1] / n;
         succEma[k] = succEma[k] < 0 ? s : 0.5 * succEma[k] + 0.5 * s;
         // Curriculum: a task's difficulty rises while it keeps succeeding.
-        if (succEma[k] > 0.7) levels[k] = Math.min(1, levels[k] + 0.04);
+        if (upd < 30) { /* the first episodes after a start are cut to random lengths: they say nothing */ }
+        else if (succEma[k] > 0.7) levels[k] = Math.min(1, levels[k] + 0.04);
         else if (succEma[k] < 0.25) levels[k] = Math.max(cfg.levelMin ?? 0, levels[k] - 0.02);
         tasks[DEV_TASK_NAMES[k]] = { n, success: s, metric: acc[o + 2] / n, ret: acc[o + 3] / n, len: acc[o + 4] / n, fell: acc[o + 5] / n, level: levels[k] };
       }

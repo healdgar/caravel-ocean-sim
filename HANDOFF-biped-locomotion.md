@@ -159,6 +159,23 @@ Last updated 2026-12-18 by the previous agent. Read this before touching `js/bip
        ankle+toes 22.1 deg. Muscle actions still 54/60. GPU/CPU parity <= 6e-5 rad at 100 ticks.
      - Teacher alone (no policy): standing topples forward as a plank in ~1.6 s; sitting poses tip over; 18-20% of
        floor-level episodes end in a "fall". Balance is what the policy must add.
+     - Learner check for this body: `node scripts/check-human-gym-learner.mjs` -> worst relative gradient error 0.0002.
+     - What did NOT work (do not repeat): (1) pose reward = absolute closeness: flat at ~18% pass for 100+ updates
+       (the pay mostly reflects which pose pair was drawn) -> now pays for closing distance each tick; (2) floor
+       poses first: stuck, because joints stop short for muscle reasons, not control (over-commanding targets or
+       stiffness changes nothing: joints 0.16 rad off either way; worst: shoulder 20-30 deg, hip flex 13);
+       (3) capping the teacher's torque demand at what muscles can give: shoulders 10 -> 22 deg, reverted;
+       (4) exploration std 0.07: KL-limited steps become tiny; 0.15 works; 0.35 swamps the pose error.
+       Teacher faults seen: demand on weak directions (foot inversion asked 287 N.m, ~11 available) and excitation
+       chatter (exc 0.01 while activation 0.66).
+     - **What works:** all poses (`--levels=pose:0.5 --level-min=0.5 --std=0.15`): falls 75% -> 61%, passes
+       18% -> 34% in 380 updates (slow, steady). Adding the stand task to the same network (`--tasks=stand:0.5,pose:0.5`,
+       resumed): **stands** — time upright 1.7 s -> 7.6 s of 8 in ~170 updates, then survives pushes to level 0.56
+       (~110 N) at 82-87%. Clip `captures/human_stand.mp4`: upright 8 s, pelvis 0.95 m, feet 1.0 x weight.
+       Pose task meanwhile ~55% fall / 37% pass; `captures/human_pose_walk.mp4`: from a walking pose it still pitches
+       forward onto its face within a second.
+     - Chained goals (written, next run): above level 0.5 a pose episode follows 1..25 goals of the clip on the
+       capture's clock (`E_GOALX/GOALZ/SPEED/STARTDIST` reused as goal index, gap, goals left, switch tick).
    - Next: (1) hand: finger extensors/intrinsics so the hand can open against the flexors; shoulder paths; the 7 wrong
      actions. (2) Teacher on the GPU (inside the physics pass, using its moment arms) with a target-pose control mode.
      (3) Pose library: CMU mocap (crawl, roll, tumble, martial arts, walk) retargeted to the 104 joints -- needs the

@@ -110,7 +110,9 @@ fn randn(e: u32, k: u32) -> f32 {
   let e = i32(gid.x);
   let slot = i32(gp.tick) * i32(gp.count) + e;
   var x: array<f32, ${G.OBS}>; var xM: array<f32, ${G.OBS}>;
-  for (var i = 0; i < OBS; i++) { x[i] = clamp((OBSRAW[e * RAW + i] - P[P_MEAN + i]) * P[P_INVSTD + i], -5.0, 5.0); }
+  // A body whose state has blown up gives a non-finite observation for a tick before it is restarted: it must not
+  // reach the networks (one non-finite value poisons the value network for good).
+  for (var i = 0; i < OBS; i++) { let v = (OBSRAW[e * RAW + i] - P[P_MEAN + i]) * P[P_INVSTD + i]; x[i] = select(0.0, clamp(v, -5.0, 5.0), abs(v) < 1e30); }
   for (var i = 0; i < OBS; i++) { xM[i] = x[OBS_MIDX[i]] * OBS_MSGN[i]; }
   var h1: array<f32, ${G.H1}>; var h2: array<f32, ${G.H2}>;
   LOGPVAL[slot * 2 + 1] = 0.5 * (criticFwd(&x, &h1, &h2) + criticFwd(&xM, &h1, &h2));
@@ -203,7 +205,8 @@ fn backActor(base: i32, h1: ptr<function, array<f32, ${G.H1}>>, h2: ptr<function
   let ratio = exp(clamp(logRatio, -6.0, 6.0));
   put(R_KL, (ratio - 1.0) - logRatio);
   put(R_CLIP, select(0.0, 1.0, abs(ratio - 1.0) > gp.clipEps));
-  let adv = (ADVRET[s * 2] - gp.advMean) * gp.advInv;
+  let advRaw = (ADVRET[s * 2] - gp.advMean) * gp.advInv;
+  let adv = select(0.0, advRaw, abs(advRaw) < 1e6);
   let clipped = clamp(ratio, 1.0 - gp.clipEps, 1.0 + gp.clipEps);
   var dL = 0.0;
   if (ratio * adv <= clipped * adv) { dL = -ratio * adv * invB; }
@@ -219,7 +222,8 @@ fn backActor(base: i32, h1: ptr<function, array<f32, ${G.H1}>>, h2: ptr<function
   let useM = (gid.x & 1u) == 1u;
   var pred: f32;
   if (useM) { pred = criticFwd(&xM, &h1a, &h2a); } else { pred = criticFwd(&x, &h1a, &h2a); }
-  let dv = (pred - ADVRET[s * 2 + 1]) * invB;
+  let dvRaw = (pred - ADVRET[s * 2 + 1]) * invB;
+  let dv = select(0.0, dvRaw, abs(dvRaw) < 1e6);
   put(R_C + 2 * H1 + 2 * H2, dv); put(R_C + 2 * H1 + 2 * H2 + 1, select(0.0, 1.0, useM));
   var dz2: array<f32, ${G.H2}>;
   for (var j = 0; j < H2; j++) { dz2[j] = dv * P[P_VW3 + j] * (1.0 - h2a[j] * h2a[j]); put(R_C + 2 * H1 + H2 + j, dz2[j]); put(R_C + H1 + j, h2a[j]); }
@@ -340,7 +344,7 @@ fn packObs(e: i32, x: ptr<function, array<f32, ${G.OBS}>>) {
     let d = length(g);
     if (d > 1e-4) { let sc = min(1.0, d) / d; (*x)[OB_GOAL] = dot(r0, g) * sc; (*x)[OB_GOAL + 1] = dot(r1, g) * sc; (*x)[OB_GOAL + 2] = dot(r2, g) * sc; }
   }
-  (*x)[OB_SPEED] = clamp(EP[ep + E_SPEED], 0.0, 3.0);
+  (*x)[OB_SPEED] = select(clamp(EP[ep + E_SPEED], 0.0, 3.0), 0.0, i32(EP[ep + E_TASK]) == T_POSE);   // the pose task keeps its own count there
   let task = i32(EP[ep + E_TASK]);
   for (var k = 0; k < NTASK; k++) { (*x)[OB_TASK + k] = select(0.0, 1.0, k == task); }
   for (var k = OB_POSE; k < OBS; k++) { (*x)[k] = 0.0; }
@@ -440,13 +444,20 @@ fn startEpisode(e: i32) {
     else if (tier == 3) { poseProne(s); pitch = 1.48; }
     else { pitch = select(1.48, -1.48, rand() < 0.7); roll = (rand() - 0.5) * 2.4; }
   } else if (task == T_POSE) {
-    // Start in one pose of a human movement; the goal is the pose that movement reaches 0.2 s to 2 s later
-    // (further in the second half of the level). The time allowed is the movement's own time and half again, plus a second.
+    // Start in one pose of a human movement; the goal is the pose that movement reaches 0.2 s or 0.4 s later.
+    // The time allowed is the movement's own time plus a second to settle on the last goal.
     // Start poses are drawn from the lowest poseLimit of the library (floor first; the ceiling rises with the level).
     let kth = min(i32(rand() * f32(tp.poseLimit)), i32(tp.poseLimit) - 1);
     let i = i32(POSES[kth * POSE_STRIDE + PL_ORDER]);
     let left = i32(POSES[i * POSE_STRIDE + PL_LEFT]);
-    let gap = min(left, 1 + i32(rand() * (2.0 + 16.0 * max(0.0, level - 0.5))));
+    // Goals follow one another through the clip in the capture's own time (a goal every gap poses, 0.2 s each):
+    // one goal in the first half of the level, then chains up to 5 s long, which is following the movement.
+    let gap = min(left, 1 + i32(rand() * 2.0));
+    let goals = clamp(1 + i32(rand() * (1.0 + 24.0 * max(0.0, level - 0.5) * 2.0)), 1, max(1, left / max(gap, 1)));
+    EP[ep + E_GOALX] = f32(i + gap);            // pose task: library index of the present goal
+    EP[ep + E_GOALZ] = f32(gap);                //            poses between goals
+    EP[ep + E_SPEED] = f32(goals - 1);          //            goals still to come
+    EP[ep + E_STARTDIST] = f32(gap * 10);       //            tick at which the next goal takes over
     let a = i * POSE_STRIDE; let b = (i + gap) * POSE_STRIDE;
     // It starts moving as the person was: joint rates and pelvis velocity of the capture.
     var d0 = 0.0; var w0 = 0.0;
@@ -463,7 +474,7 @@ fn startEpisode(e: i32) {
     EP[ep + E_GOALH] = POSES[b + PL_H];
     EP[ep + E_H0] = abs(POSES[a + PL_H] - POSES[b + PL_H]);
     EP[ep + E_UP0] = dot(sUp, gUp);
-    EP[ep + E_MAXSTEPS] = f32(gap) * 15.0 + 50.0;
+    EP[ep + E_MAXSTEPS] = f32(goals * gap) * 10.0 + 50.0;
     EP[ep + E_BEST] = 9.0;
     EP[ep + E_POSE0] = sqrt(d0 / w0) + 0.5 * (1.0 - clamp(EP[ep + E_UP0], -1.0, 1.0)) + EP[ep + E_H0];
     EP[ep + E_METRIC] = EP[ep + E_POSE0];   // in this task: the distance from the goal a tick ago
@@ -499,7 +510,7 @@ fn startEpisode(e: i32) {
 fn criticAt(e: i32) -> f32 {
   var x: array<f32, ${G.OBS}>; var xm: array<f32, ${G.OBS}>;
   packObs(e, &x);
-  for (var i = 0; i < OBS; i++) { x[i] = clamp((x[i] - P[P_MEAN + i]) * P[P_INVSTD + i], -5.0, 5.0); }
+  for (var i = 0; i < OBS; i++) { let v = (x[i] - P[P_MEAN + i]) * P[P_INVSTD + i]; x[i] = select(0.0, clamp(v, -5.0, 5.0), abs(v) < 1e30); }
   for (var i = 0; i < OBS; i++) { xm[i] = x[OBS_MIDX[i]] * OBS_MSGN[i]; }
   var h1: array<f32, ${G.H1}>; var h2: array<f32, ${G.H2}>;
   return 0.5 * (criticFwd(&x, &h1, &h2) + criticFwd(&xm, &h1, &h2));
@@ -606,13 +617,26 @@ fn criticAt(e: i32) -> f32 {
     // Paid mostly for closing the distance to the goal this tick (the sum over an episode is how much closer it
     // got, whatever pose pair it drew: how far a pair starts apart is luck, and paying for it buries the learner
     // in noise), and a little for being there (0.1 rad off: 0.78 of that; 0.2: 0.37).
-    r = 5.0 * (EP[ep + E_METRIC] - err) + 0.25 * exp(-25.0 * rms * rms) * (0.3 + 0.7 * facing * facing) * (0.4 + 0.6 * exp(-(hd * hd) / 0.0144));
+    r = select(5.0 * (EP[ep + E_METRIC] - err), 0.0, EP[ep + E_METRIC] < 0.0) + 0.25 * exp(-25.0 * rms * rms) * (0.3 + 0.7 * facing * facing) * (0.4 + 0.6 * exp(-(hd * hd) / 0.0144));
     EP[ep + E_METRIC] = err;
     pen += 0.02 * qdN;
     // Lost it: the pelvis has gone well further from the goal's height or facing than where it began.
     fell = abs(hd) > EP[ep + E_H0] + 0.25 || upDot < EP[ep + E_UP0] - 0.5;
     // Judged on the closest it comes once the movement's own time has passed (its 0.2 s a step).
-    if (EP[ep + E_STEP] >= 0.667 * (EP[ep + E_MAXSTEPS] - 50.0)) { EP[ep + E_BEST] = min(EP[ep + E_BEST], err); }
+    if (EP[ep + E_SPEED] < 0.5 && EP[ep + E_STEP] >= EP[ep + E_MAXSTEPS] - 50.0) { EP[ep + E_BEST] = min(EP[ep + E_BEST], err); }
+    // The next goal of the chain takes over on the capture's clock.
+    if (EP[ep + E_SPEED] > 0.5 && EP[ep + E_STEP] + 1.0 >= EP[ep + E_STARTDIST]) {
+      let gi = i32(EP[ep + E_GOALX]) + i32(EP[ep + E_GOALZ]); let b = gi * POSE_STRIDE;
+      for (var j = 0; j < NJ; j++) { EP[ep + E_GOALQ + j] = POSES[b + j]; }
+      let g = vec4f(POSES[b + PL_QUAT], POSES[b + PL_QUAT + 1], POSES[b + PL_QUAT + 2], POSES[b + PL_QUAT + 3]);
+      let gUp = vec3f(2.0 * (g.x * g.y + g.w * g.z), 1.0 - 2.0 * (g.x * g.x + g.z * g.z), 2.0 * (g.y * g.z - g.w * g.x));
+      EP[ep + E_GOALUP] = gUp.x; EP[ep + E_GOALUP + 1] = gUp.y; EP[ep + E_GOALUP + 2] = gUp.z;
+      EP[ep + E_GOALH] = POSES[b + PL_H];
+      EP[ep + E_H0] = abs(pelvisH - POSES[b + PL_H]);
+      EP[ep + E_UP0] = O[o + O_R + 3] * gUp.x + O[o + O_R + 4] * gUp.y + O[o + O_R + 5] * gUp.z;
+      EP[ep + E_GOALX] = f32(gi); EP[ep + E_SPEED] -= 1.0; EP[ep + E_STARTDIST] += EP[ep + E_GOALZ] * 10.0;
+      EP[ep + E_METRIC] = -1.0;   // no pay or charge for the jump in distance when the goal changes
+    }
   } else if (task == T_STAND || task == T_BRACED) {
     fell = pelvisH < 0.55 * STAND_Y || up < 0.5;
     var msd = 0.0;
@@ -701,8 +725,9 @@ ${RNG}
     let so = e * OBS_STATE * 2;
     let clear = tp.tick == 0u;
     for (var i = 0; i < OBS_STATE; i++) {
-      OBSSTAT[so + i] = select(OBSSTAT[so + i], 0.0, clear) + x[i];
-      OBSSTAT[so + OBS_STATE + i] = select(OBSSTAT[so + OBS_STATE + i], 0.0, clear) + x[i] * x[i];
+      let xi = select(0.0, x[i], abs(x[i]) < 1e6);   // a blown-up body must not reach the normaliser
+      OBSSTAT[so + i] = select(OBSSTAT[so + i], 0.0, clear) + xi;
+      OBSSTAT[so + OBS_STATE + i] = select(OBSSTAT[so + OBS_STATE + i], 0.0, clear) + xi * xi;
     }
   }
   // The rest of the control record for the coming tick (the policy pass fills the target pose and stiffness).
@@ -729,17 +754,18 @@ ${SHARED}
 @group(0) @binding(2) var<storage, read> LOGPVAL: array<f32>;
 @group(0) @binding(3) var<storage, read_write> ADVRET: array<f32>;
 @group(0) @binding(4) var<storage, read_write> ADVSUM: array<f32>;
+fn finite(x: f32) -> f32 { return select(0.0, x, abs(x) < 1e6); }
 @compute @workgroup_size(64) fn gae(@builtin(global_invocation_id) gid: vec3u) {
   if (gid.x >= tp.count) { return; }
   let e = i32(gid.x); let N = i32(tp.count); let T = i32(tp.T);
   var g = 0.0; var sum = 0.0; var sq = 0.0;
   for (var t = T - 1; t >= 0; t--) {
     let k = t * N + e;
-    let v = LOGPVAL[k * 2 + 1];
+    let v = finite(LOGPVAL[k * 2 + 1]);
     let flag = REW[k * E_REW_STRIDE + 1];
-    var next = LOGPVAL[((t + 1) * N + e) * 2 + 1];
-    if (flag == 1.0) { next = 0.0; } else if (flag == 2.0) { next = REW[k * E_REW_STRIDE + 2]; }
-    let delta = REW[k * E_REW_STRIDE] + tp.gamma * next - v;
+    var next = finite(LOGPVAL[((t + 1) * N + e) * 2 + 1]);
+    if (flag == 1.0) { next = 0.0; } else if (flag == 2.0) { next = finite(REW[k * E_REW_STRIDE + 2]); }
+    let delta = finite(REW[k * E_REW_STRIDE]) + tp.gamma * next - v;
     g = delta + select(tp.gamma * tp.lambda * g, 0.0, flag > 0.5);
     ADVRET[k * 2] = g; ADVRET[k * 2 + 1] = g + v;
     sum += g; sq += g * g;
