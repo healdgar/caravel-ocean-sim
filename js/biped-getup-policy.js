@@ -115,7 +115,7 @@ const Q_WP = [
     KNEE_L: 1.279, KNEE_R: 1.279, ANKLE_L_PITCH: 0.425, ANKLE_R_PITCH: 0.425, TOE_L_PITCH: 0.85, TOE_R_PITCH: 0.85,
     SHOULDER_L_PITCH: 0.020, SHOULDER_R_PITCH: 0.020, SHOULDER_L_ROLL: 0.300, SHOULDER_R_ROLL: 0.300,
     SHOULDER_L_YAW: 0.35, SHOULDER_R_YAW: 0.35, ELBOW_L: 2.290, ELBOW_R: 2.290,
-    WRIST_L_PITCH: -0.75, WRIST_R_PITCH: -0.75, CLAVICLE_L_PROTRACT: 0.26, CLAVICLE_R_PROTRACT: 0.26,
+    FOREARM_L_TWIST: -1.40, FOREARM_R_TWIST: -1.40, WRIST_L_PITCH: -1.35, WRIST_R_PITCH: -1.35, CLAVICLE_L_PROTRACT: 0.26, CLAVICLE_R_PROTRACT: 0.26,
   }),
   // WP1 (Stage 4): Rigid-Core Abdominal Push-Up straight onto Bear Tabletop (chest & pelvis rise TOGETHER, ZERO Cobra!)
   mkGetupPose({
@@ -124,7 +124,7 @@ const Q_WP = [
     KNEE_L: 1.191, KNEE_R: 1.191, ANKLE_L_PITCH: 0.367, ANKLE_R_PITCH: 0.367, TOE_L_PITCH: 0.85, TOE_R_PITCH: 0.85,
     SHOULDER_L_PITCH: 2.058, SHOULDER_R_PITCH: 2.058, SHOULDER_L_ROLL: 0.115, SHOULDER_R_ROLL: 0.115,
     SHOULDER_L_YAW: 0.15, SHOULDER_R_YAW: 0.15, ELBOW_L: -0.250, ELBOW_R: -0.250,
-    WRIST_L_PITCH: -0.75, WRIST_R_PITCH: -0.75, CLAVICLE_L_PROTRACT: 0.26, CLAVICLE_R_PROTRACT: 0.26,
+    FOREARM_L_TWIST: -1.40, FOREARM_R_TWIST: -1.40, WRIST_L_PITCH: -1.35, WRIST_R_PITCH: -1.35, CLAVICLE_L_PROTRACT: 0.26, CLAVICLE_R_PROTRACT: 0.26,
   }),
   // WP2 (Stage 5): Yoga Downward-Facing Dog (Adho Mukha Svanasana — straight legs, hips pike to ~0.65 m, boots plant flat!)
   mkGetupPose({
@@ -133,7 +133,7 @@ const Q_WP = [
     KNEE_L: 0.150, KNEE_R: 0.150, ANKLE_L_PITCH: 0.744, ANKLE_R_PITCH: 0.744, ANKLE_L_ROLL: -0.18, ANKLE_R_ROLL: -0.18, TOE_L_PITCH: 0.85, TOE_R_PITCH: 0.85,
     SHOULDER_L_PITCH: 1.765, SHOULDER_R_PITCH: 1.765, SHOULDER_L_ROLL: 0.199, SHOULDER_R_ROLL: 0.199,
     SHOULDER_L_YAW: 0.0, SHOULDER_R_YAW: 0.0, ELBOW_L: -0.250, ELBOW_R: -0.250,
-    WRIST_L_PITCH: -0.75, WRIST_R_PITCH: -0.75, CLAVICLE_L_PROTRACT: 0.26, CLAVICLE_R_PROTRACT: 0.26,
+    FOREARM_L_TWIST: -1.40, FOREARM_R_TWIST: -1.40, WRIST_L_PITCH: -1.35, WRIST_R_PITCH: -1.35, CLAVICLE_L_PROTRACT: 0.26, CLAVICLE_R_PROTRACT: 0.26,
   }),
   // WP3 (Stage 6): Shoulder-Width Flat-Sole Malasana Squat Push-Off (100% weight over flat boots -> Stage 8 Stand!)
   mkGetupPose({
@@ -142,7 +142,7 @@ const Q_WP = [
     KNEE_L: 2.482, KNEE_R: 2.482, ANKLE_L_PITCH: 0.894, ANKLE_R_PITCH: 0.894, TOE_L_PITCH: 0.75, TOE_R_PITCH: 0.75,
     SHOULDER_L_PITCH: 2.709, SHOULDER_R_PITCH: 2.709, SHOULDER_L_ROLL: 0.683, SHOULDER_R_ROLL: 0.683,
     SHOULDER_L_YAW: 0.0, SHOULDER_R_YAW: 0.0, ELBOW_L: -0.050, ELBOW_R: -0.050,
-    WRIST_L_PITCH: -0.75, WRIST_R_PITCH: -0.75, CLAVICLE_L_PROTRACT: 0.26, CLAVICLE_R_PROTRACT: 0.26,
+    FOREARM_L_TWIST: -1.40, FOREARM_R_TWIST: -1.40, WRIST_L_PITCH: -1.35, WRIST_R_PITCH: -1.35, CLAVICLE_L_PROTRACT: 0.26, CLAVICLE_R_PROTRACT: 0.26,
   }),
 ];
 // Verified closed-loop Nashner Ankle/Hip/Lateral-Knee standing capture reflex gains (Phase II 1.0x Newtonian ABA!)
@@ -202,7 +202,7 @@ const Q_WALK_HANDS = mkGetupPose({
   KNEE_L: 2.35, KNEE_R: 2.35, ANKLE_L_PITCH: 0.86, ANKLE_R_PITCH: 0.86, TOE_L_PITCH: 0.75, TOE_R_PITCH: 0.75,
   SHOULDER_L_PITCH: 0.92, SHOULDER_R_PITCH: 0.92, SHOULDER_L_ROLL: 0.38, SHOULDER_R_ROLL: 0.38,
   SHOULDER_L_YAW: 0.15, SHOULDER_R_YAW: 0.15, ELBOW_L: 1.92, ELBOW_R: 1.92,
-  WRIST_L_PITCH: -0.75, WRIST_R_PITCH: -0.75, CLAVICLE_L_PROTRACT: 0.26, CLAVICLE_R_PROTRACT: 0.26,
+  FOREARM_L_TWIST: -1.40, FOREARM_R_TWIST: -1.40, WRIST_L_PITCH: -1.35, WRIST_R_PITCH: -1.35, CLAVICLE_L_PROTRACT: 0.26, CLAVICLE_R_PROTRACT: 0.26,
 });
 
 // Textbook Judo / PT supine-to-prone log-roll: bottom arm extended straight overhead (never traps ribcage!),
@@ -577,13 +577,15 @@ export function stepBipedRightingReflexQ(st, rState, groundY = 0, gravity = null
     outBaseQ[BIPED_J.THORAX_ROLL] = gClamp(outBaseQ[BIPED_J.THORAX_ROLL] + 0.60 * tiltSq, -0.45, 0.45);
   }
 
-  // Flat-palm wrist & clavicle bracing reflex while hands are supporting weight near the floor
+  // Pronated flat-palm wrist & clavicle bracing reflex while hands are supporting weight near the floor (NEVER backs of hands!)
   const brace = gClamp((0.82 - pelvH) / 0.24, 0, 1);
   if (brace > 0) {
     outBaseQ[BIPED_J.CLAVICLE_L_PROTRACT] = BIPED_JOINT_SPECS[BIPED_J.CLAVICLE_L_PROTRACT].def + 0.24 * brace;
     outBaseQ[BIPED_J.CLAVICLE_R_PROTRACT] = BIPED_JOINT_SPECS[BIPED_J.CLAVICLE_R_PROTRACT].def + 0.24 * brace;
-    outBaseQ[BIPED_J.WRIST_L_PITCH] = BIPED_JOINT_SPECS[BIPED_J.WRIST_L_PITCH].def * (1 - brace) + (-0.72) * brace;
-    outBaseQ[BIPED_J.WRIST_R_PITCH] = BIPED_JOINT_SPECS[BIPED_J.WRIST_R_PITCH].def * (1 - brace) + (-0.72) * brace;
+    outBaseQ[BIPED_J.FOREARM_L_TWIST] = BIPED_JOINT_SPECS[BIPED_J.FOREARM_L_TWIST].def * (1 - brace) + (-1.35) * brace;
+    outBaseQ[BIPED_J.FOREARM_R_TWIST] = BIPED_JOINT_SPECS[BIPED_J.FOREARM_R_TWIST].def * (1 - brace) + (-1.35) * brace;
+    outBaseQ[BIPED_J.WRIST_L_PITCH] = BIPED_JOINT_SPECS[BIPED_J.WRIST_L_PITCH].def * (1 - brace) + (-1.15) * brace;
+    outBaseQ[BIPED_J.WRIST_R_PITCH] = BIPED_JOINT_SPECS[BIPED_J.WRIST_R_PITCH].def * (1 - brace) + (-1.15) * brace;
   }
   return nextStage;
 }

@@ -142,10 +142,12 @@ export function crewSolveRig(animator, calmIdle = false) {
     n[at + 19] = Number(under(slot, bones[10]) || under(slot, bones[14]));
   }
   // How far each finger joint curls for a full grip, and about what. js/crew-physics.js, poseCrewFingers.
+  // Verified across all 15 crew GLBs: index/middle/ring/pinky local +X is the transverse flexion axis (curls +Y into palm -Y);
+  // thumb local +Z (left) / -Z (right) curls the thumb symmetrically into the palm.
   const masks = getCrewMixerMasks(a);
   for (const side of ['l', 'r']) masks.fingers[side].forEach(({ name, nodes }, finger) => nodes.forEach((node, phalanx) => {
     const at = CREW_RIG_HEAD_WORDS + slots[node] * CREW_RIG_JOINT_WORDS, cascade = name === 'thumb' ? 0.65 : 0.82 + finger * 0.09;
-    f.set(name === 'thumb' ? [0.55, side === 'l' ? 0.45 : -0.45, 0.70] : [0.12, 0, 0.99], at + 12);
+    f.set(name === 'thumb' ? [0, 0, side === 'l' ? 1 : -1] : [1, 0, 0], at + 12);
     f[at + 15] = cascade * (phalanx === 0 ? 0.52 : phalanx === 1 ? 0.68 : 0.48) * 1.15;
     n[at + 18] = side === 'l' ? 1 : 2;
   }));

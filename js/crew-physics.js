@@ -975,7 +975,7 @@ export function applyArticulatedRagdollPose(a, s, boat) {
 
 /**
  * Full 91-DOF Cinematic Zero-Clip Torque-Driven Pose Solver (47-DOF Body + 44-DOF Dexterous Hands).
- * Exact JS parity mirror of WGSL `torquePose(k)` in js/wgsl/crew-solve.js (11 Op entries = 88 floats).
+ * Exact JS parity mirror of WGSL `torquePose(k)` in js/wgsl/crew-solve.js (13 Op entries = 104 floats).
  * Resets ALL 93 skeleton joints to neutral bind rest first so ZERO baked walk/run clip survives.
  */
 export function applyBipedTorquePose(a, s, ctrl) {
@@ -1037,16 +1037,14 @@ export function applyBipedTorquePose(a, s, ctrl) {
   const qHead = [payload[55], payload[56], payload[57], payload[58]];
   const toePitchL = crewPhysClamp(payload[59], -0.22, 0.92);
   const toePitchR = crewPhysClamp(payload[60], -0.22, 0.92);
-  const faTwistL  = crewPhysClamp(payload[61], -1.40, 1.40);
-  const faTwistR  = crewPhysClamp(payload[62], -1.40, 1.40);
-  const wrPitchL  = crewPhysClamp(payload[63], -1.10, 1.10);
-  const wrRollL   = crewPhysClamp(payload[64], -0.52, 0.42);
-  const wrPitchR  = crewPhysClamp(payload[65], -1.10, 1.10);
-  const wrRollR   = crewPhysClamp(payload[66], -0.52, 0.42);
-  const shYawL    = crewPhysClamp(payload[67], -1.35, 1.35);
-  const shYawR    = crewPhysClamp(payload[68], -1.35, 1.35);
+  const qHandL    = [payload[61], payload[62], payload[63], payload[64]];
+  const qHandR    = [payload[65], payload[66], payload[67], payload[68]];
   const lumbarYaw = crewPhysClamp(payload[69], -0.45, 0.45);
   const thoraxYaw = crewPhysClamp(payload[70], -0.58, 0.58);
+  const qUpArmL   = [payload[87], payload[88], payload[89], payload[90]];
+  const qUpArmR   = [payload[91], payload[92], payload[93], payload[94]];
+  const qThighL   = [payload[95], payload[96], payload[97], payload[98]];
+  const qThighR   = [payload[99], payload[100], payload[101], payload[102]];
 
   // 2. Exact 6-DOF floating-base pelvis translation & 3D orientation from Featherstone qPelvis
   crewPhysMoveBoneLocalTarget(a, m.pelvis, pPelvis);
@@ -1146,33 +1144,82 @@ export function applyBipedTorquePose(a, s, ctrl) {
   crewPhysSolveTwoBoneIK(a, m.thighL, m.calfL, m.footL, pFootL, pKneeL);
   crewPhysSolveTwoBoneIK(a, m.thighR, m.calfR, m.footR, pFootR, pKneeR);
 
-  // 6. Humerus axial twist, radioulnar forearm pronation/supination & 2-DOF anatomical wrists!
-  const uaAxisL = crewPhysUnit(crewPhysSub(crewPhysMatPos(a.world[m.lowerarmL]), crewPhysMatPos(a.world[m.upperarmL])));
-  const uaAxisR = crewPhysUnit(crewPhysSub(crewPhysMatPos(a.world[m.lowerarmR]), crewPhysMatPos(a.world[m.upperarmR])));
-  worldTwistNode(slotNode(CREW_SLOT.upperarm_twist_01_l), uaAxisL, -shYawL * 0.35);
-  worldTwistNode(slotNode(CREW_SLOT.upperarm_twist_02_l), uaAxisL, -shYawL * 0.65);
-  worldTwistNode(slotNode(CREW_SLOT.upperarm_twist_01_r), uaAxisR,  shYawR * 0.35);
-  worldTwistNode(slotNode(CREW_SLOT.upperarm_twist_02_r), uaAxisR,  shYawR * 0.65);
+  // 5b. Exact 3D Featherstone Axial Twist Alignment for ALL 4 Limbs (upperarm/lowerarm & thigh/calf)!
+  const handRestZ = [0, 0, 1, 0];
+  const legRestX  = [1, 0, 0, 0];
+  const alignBoneTwistX = (node, axis, wantX) => {
+    const w = a.world[node];
+    const curX = [w[0], w[1], w[2]];
+    const d0 = crewPhysDot(curX, axis), d1 = crewPhysDot(wantX, axis);
+    const a0 = [curX[0] - axis[0] * d0, curX[1] - axis[1] * d0, curX[2] - axis[2] * d0];
+    const a1 = [wantX[0] - axis[0] * d1, wantX[1] - axis[1] * d1, wantX[2] - axis[2] * d1];
+    if (Math.hypot(...a0) > 1e-4 && Math.hypot(...a1) > 1e-4) {
+      const n0 = crewPhysUnit(a0), n1 = crewPhysUnit(a1);
+      worldTwistNode(node, axis, Math.atan2(crewPhysDot(crewPhysCross(n0, n1), axis), crewPhysDot(n0, n1)));
+      return true;
+    }
+    return false;
+  };
+  for (const [qUA, upN, loN, hdN, goalH] of [
+    [qUpArmL, m.upperarmL, m.lowerarmL, m.handL, pHandL],
+    [qUpArmR, m.upperarmR, m.lowerarmR, m.handR, pHandR],
+  ]) {
+    if (upN < 0 || loN < 0 || hdN < 0) continue;
+    const desUA = new Float32Array(4);
+    gltfQuatMultiply(desUA, qUA, handRestZ);
+    const wantElbX = quatBasis(desUA)[0];
+    const uaAxis = crewPhysUnit(crewPhysSub(crewPhysMatPos(a.world[loN]), crewPhysMatPos(a.world[upN])));
+    if (alignBoneTwistX(upN, uaAxis, wantElbX)) {
+      const loP = crewPhysMatPos(a.world[loN]);
+      crewPhysRotateBoneWorldDir(a, loN, crewPhysSub(crewPhysMatPos(a.world[hdN]), loP), crewPhysSub(goalH, loP));
+    }
+    const faAxis = crewPhysUnit(crewPhysSub(crewPhysMatPos(a.world[hdN]), crewPhysMatPos(a.world[loN])));
+    alignBoneTwistX(loN, faAxis, wantElbX);
+  }
+  for (const [qTH, thN, cfN, ftN, goalF] of [
+    [qThighL, m.thighL, m.calfL, m.footL, pFootL],
+    [qThighR, m.thighR, m.calfR, m.footR, pFootR],
+  ]) {
+    if (thN < 0 || cfN < 0 || ftN < 0) continue;
+    const desTh = new Float32Array(4);
+    gltfQuatMultiply(desTh, qTH, legRestX);
+    const wantKnX = quatBasis(desTh)[0];
+    const thAxis = crewPhysUnit(crewPhysSub(crewPhysMatPos(a.world[cfN]), crewPhysMatPos(a.world[thN])));
+    if (alignBoneTwistX(thN, thAxis, wantKnX)) {
+      const cfP = crewPhysMatPos(a.world[cfN]);
+      crewPhysRotateBoneWorldDir(a, cfN, crewPhysSub(crewPhysMatPos(a.world[ftN]), cfP), crewPhysSub(goalF, cfP));
+    }
+    const shAxis = crewPhysUnit(crewPhysSub(crewPhysMatPos(a.world[ftN]), crewPhysMatPos(a.world[cfN])));
+    alignBoneTwistX(cfN, shAxis, wantKnX);
+  }
 
-  const faAxisL = crewPhysUnit(crewPhysSub(crewPhysMatPos(a.world[m.handL]), crewPhysMatPos(a.world[m.lowerarmL])));
-  const faAxisR = crewPhysUnit(crewPhysSub(crewPhysMatPos(a.world[m.handR]), crewPhysMatPos(a.world[m.lowerarmR])));
-  worldTwistNode(slotNode(CREW_SLOT.lowerarm_twist_02_l), faAxisL, -faTwistL * 0.42);
-  worldTwistNode(slotNode(CREW_SLOT.lowerarm_twist_01_l), faAxisL, -faTwistL * 0.78);
-  worldTwistNode(m.handL, faAxisL, -faTwistL);
-  worldTwistNode(slotNode(CREW_SLOT.lowerarm_twist_02_r), faAxisR,  faTwistR * 0.42);
-  worldTwistNode(slotNode(CREW_SLOT.lowerarm_twist_01_r), faAxisR,  faTwistR * 0.78);
-  worldTwistNode(m.handR, faAxisR,  faTwistR);
-
-  const qTmpA = new Float32Array(4), qTmpB = new Float32Array(4);
-  gltfQuatMultiply(qTmpA, [0, 0, Math.sin(wrPitchL * 0.5), Math.cos(wrPitchL * 0.5)], [0, Math.sin(wrRollL * 0.5), 0, Math.cos(wrRollL * 0.5)]);
-  gltfQuatMultiply(qTmpB, a.pose[m.handL].r, qTmpA);
-  a.pose[m.handL].r.set(qTmpB);
-  if (a.updateBranch) a.updateBranch(m.handL); else a.update();
-
-  gltfQuatMultiply(qTmpA, [0, 0, Math.sin(wrPitchR * 0.5), Math.cos(wrPitchR * 0.5)], [0, -Math.sin(wrRollR * 0.5), 0, Math.cos(wrRollR * 0.5)]);
-  gltfQuatMultiply(qTmpB, a.pose[m.handR].r, qTmpA);
-  a.pose[m.handR].r.set(qTmpB);
-  if (a.updateBranch) a.updateBranch(m.handR); else a.update();
+  // 6. Exact 3D Featherstone Hand & Wrist Orientation + Smooth Radioulnar Forearm Pronation Twist!
+  for (const [isL, qH, lowerN, handN, tw1Slot, tw2Slot] of [
+    [true, qHandL, m.lowerarmL, m.handL, CREW_SLOT.lowerarm_twist_01_l, CREW_SLOT.lowerarm_twist_02_l],
+    [false, qHandR, m.lowerarmR, m.handR, CREW_SLOT.lowerarm_twist_01_r, CREW_SLOT.lowerarm_twist_02_r],
+  ]) {
+    if (handN < 0 || lowerN < 0) continue;
+    const desH = new Float32Array(4);
+    gltfQuatMultiply(desH, qH, handRestZ);
+    const faAxis = crewPhysUnit(crewPhysSub(crewPhysMatPos(a.world[handN]), crewPhysMatPos(a.world[lowerN])));
+    const lw = a.world[lowerN];
+    const curZ = [lw[8], lw[9], lw[10]];
+    const wantZ = quatBasis(desH)[2];
+    const d0 = crewPhysDot(curZ, faAxis), d1 = crewPhysDot(wantZ, faAxis);
+    const a0 = [curZ[0] - faAxis[0] * d0, curZ[1] - faAxis[1] * d0, curZ[2] - faAxis[2] * d0];
+    const a1 = [wantZ[0] - faAxis[0] * d1, wantZ[1] - faAxis[1] * d1, wantZ[2] - faAxis[2] * d1];
+    if (Math.hypot(...a0) > 1e-4 && Math.hypot(...a1) > 1e-4) {
+      const u0 = crewPhysUnit(a0), u1 = crewPhysUnit(a1);
+      const tw = crewPhysClamp(Math.atan2(crewPhysDot(crewPhysCross(u0, u1), faAxis), crewPhysDot(u0, u1)), -1.55, 1.55);
+      worldTwistNode(slotNode(tw2Slot), faAxis, tw * 0.42);
+      worldTwistNode(slotNode(tw1Slot), faAxis, tw * 0.78);
+    }
+    const parentH = a.parent[handN];
+    const qP = parentH < 0 ? [0, 0, 0, 1] : crewPhysMatRotQuat(a.world[parentH]);
+    const invP = [-qP[0], -qP[1], -qP[2], qP[3]];
+    gltfQuatMultiply(a.pose[handN].r, invP, desH);
+    if (a.updateBranch) a.updateBranch(handN); else a.update();
+  }
 
   // 7. Exact 3D Featherstone ankle orientation + articulated metatarsal toe-break (ball_l / ball_r)!
   for (const [side, qFoot, toePitch] of [['l', qFootL, toePitchL], ['r', qFootR, toePitchR]]) {
@@ -1204,12 +1251,13 @@ export function applyBipedTorquePose(a, s, ctrl) {
     const halfC = crewPhysClamp(curlVal, -0.45, 1.25) * cascade * phW * 1.15 * 0.5;
     const sC = Math.sin(halfC), cC = Math.cos(halfC);
     let dq = isThumb
-      ? [sC * 0.55, sC * sideSign * 0.45, sC * 0.70, cC]
-      : [sC * 0.12, 0, sC * 0.99, cC];
+      ? [0, 0, sC * sideSign, cC]
+      : [sC, 0, 0, cC];
     if (Math.abs(splayAng) > 1e-4) {
       const hs = splayAng * 0.5;
       const tmp = new Float32Array(4);
-      gltfQuatMultiply(tmp, [0, sideSign * Math.sin(hs), 0, Math.cos(hs)], dq);
+      const sq = isThumb ? [Math.sin(hs), 0, 0, Math.cos(hs)] : [0, 0, sideSign * Math.sin(hs), Math.cos(hs)];
+      gltfQuatMultiply(tmp, sq, dq);
       dq = tmp;
     }
     gltfQuatMultiply(a.pose[node].r, a.rest[node].r, dq);
@@ -1223,9 +1271,9 @@ export function applyBipedTorquePose(a, s, ctrl) {
     const sideSign = isLeft ? 1 : -1;
     const b = isLeft ? CREW_SLOT.index_metacarpal_l : CREW_SLOT.index_metacarpal_r;
     const hR = palmArch * 0.14 * 0.5, nR = slotNode(b + 12);
-    if (nR >= 0) gltfQuatMultiply(a.pose[nR].r, a.rest[nR].r, [0.12 * Math.sin(hR), 0, 0.99 * Math.sin(hR), Math.cos(hR)]);
+    if (nR >= 0) gltfQuatMultiply(a.pose[nR].r, a.rest[nR].r, [0, 0, -sideSign * Math.sin(hR), Math.cos(hR)]);
     const hP = palmArch * 0.24 * 0.5, nP = slotNode(b + 8);
-    if (nP >= 0) gltfQuatMultiply(a.pose[nP].r, a.rest[nP].r, [0.12 * Math.sin(hP), 0, 0.99 * Math.sin(hP), Math.cos(hP)]);
+    if (nP >= 0) gltfQuatMultiply(a.pose[nP].r, a.rest[nP].r, [0, 0, -sideSign * Math.sin(hP), Math.cos(hP)]);
     // Finger index in m.fingers matches CREW_PHYS_FINGER_NAMES: 0=index, 1=middle, 2=ring, 3=pinky, 4=thumb!
     applyDigitJS(b + 1, idxCurl, splay * 0.26, sideSign, 0, 0, false);
     applyDigitJS(b + 2, idxCurl, 0, sideSign, 0, 1, false);
@@ -1782,8 +1830,8 @@ export function poseCrewFingers(a, s, leftGrip = null, rightGrip = null) {
         const half = angle * 0.5;
         const snh = Math.sin(half), csh = Math.cos(half);
         const dq = name === 'thumb'
-          ? [snh * 0.55, side === 'l' ? snh * 0.45 : -snh * 0.45, snh * 0.70, csh]
-          : [snh * 0.12, 0, snh * 0.99, csh];
+          ? [0, 0, side === 'l' ? snh : -snh, csh]
+          : [snh, 0, 0, csh];
         gltfQuatMultiply(a.pose[node].r, restR, dq);
       }
     }

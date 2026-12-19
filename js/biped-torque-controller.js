@@ -6,7 +6,7 @@
 //   1. Exact 200 Hz 47-DOF Featherstone ABA body dynamics (js/biped-torque-sim.js)
 //   2. Exact 200 Hz 44-DOF anatomical hand/finger tendon dynamics (js/hand-torque-sim.js)
 //   3. Trained 50 Hz 108->41 bilaterally-symmetric neural policy (js/biped-torque-policy.js)
-//   4. Compact 11-Op GPU pose emission (CREW_SOLVE_OP.torquePose, 87 floats) + physical 3-DOF skull eye pose.
+//   4. Compact 13-Op GPU pose emission (CREW_SOLVE_OP.torquePose, 103 floats) + physical 3-DOF skull eye pose.
 
 import {
   BIPED_NUM_JOINTS,
@@ -55,7 +55,7 @@ import {
 import { HUMAN_BIPED_GETUP_WEIGHTS } from './models/human-biped-getup-weights.js';
 import { WORLD_GRAVITY_MPS2, COBBLE_FRICTION, DECK_FRICTION_DRY, DECK_FRICTION_WET } from './world-physics-core.js';
 
-export const BIPED_TORQUE_PAYLOAD_FLOATS = 87; // 1 opcode + 87 floats = 88 floats = 11 Op entries!
+export const BIPED_TORQUE_PAYLOAD_FLOATS = 103; // 1 opcode + 103 floats = 104 floats = 13 Op entries!
 
 const ctrlClamp = (v, lo, hi) => (v < lo ? lo : (v > hi ? hi : v));
 const ctrlWrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -140,12 +140,18 @@ export function createBipedTorqueController({ sex = 'male', x = 0, y = null, z =
     filtGravityInit: false,
     handPresetL: null,
     handPresetR: null,
-    // Pre-allocated scratch for 11-Op GPU pose emission (88 floats including opcode at [0])
+    // Pre-allocated scratch for 13-Op GPU pose emission (104 floats including opcode at [0])
     opPayload: new Float32Array(BIPED_TORQUE_PAYLOAD_FLOATS),
     _qInvY: new Float32Array(4),
     _qFootL: new Float32Array(4),
     _qFootR: new Float32Array(4),
     _qHead: new Float32Array(4),
+    _qHandL: new Float32Array(4),
+    _qHandR: new Float32Array(4),
+    _qUpArmL: new Float32Array(4),
+    _qUpArmR: new Float32Array(4),
+    _qThighL: new Float32Array(4),
+    _qThighR: new Float32Array(4),
   };
 }
 
@@ -247,7 +253,7 @@ export function stepBipedTorqueController(ctrl, input = {}, rawDt = 1 / 60) {
 
   if (input.payload) setBipedPayload(st, input.payload);
 
-  const cmdSpeed = ctrlClamp(Number(input.cmdSpeed) || 0, 0, 4.8);
+  const cmdSpeed = ctrlClamp(Number(input.cmdSpeed) || 0, 0, 9.2);
   const inputYawRate = Number.isFinite(input.cmdYawRate) ? input.cmdYawRate : 0;
   ctrl.cmdSpeed = cmdSpeed;
   ctrl.cmdYawRate = inputYawRate;
@@ -436,7 +442,7 @@ export function stepBipedTorqueController(ctrl, input = {}, rawDt = 1 / 60) {
     }
     ctrl.cmdYawRate = tickYawRate;
 
-    const maxDv = (ctrl.catchStepTimer > 0 ? 4.8 : (stepCmdSpeed > ctrl.effCmdSpeed ? 3.2 : 4.5)) * BIPED_CONTROL_DT;
+    const maxDv = (ctrl.catchStepTimer > 0 ? 4.8 : (stepCmdSpeed > ctrl.effCmdSpeed ? 4.2 : 5.2)) * BIPED_CONTROL_DT;
     const dvCmd = stepCmdSpeed - ctrl.effCmdSpeed;
     ctrl.effCmdSpeed += ctrlClamp(dvCmd, -maxDv, maxDv);
     if (stepCmdSpeed < 0.05 && ctrl.effCmdSpeed < 0.08) ctrl.effCmdSpeed = 0;
@@ -445,9 +451,9 @@ export function stepBipedTorqueController(ctrl, input = {}, rawDt = 1 / 60) {
     const isRecovering = Boolean(st.fallen && !passive && ctrl.getUpActive);
     subEnv.recovering = isRecovering;
     // Active abdominal / IAP core bracing (Cholewicki & McGill 1996): 1.0 Valsalva plank rigidity during floor push-up/downward-dog/stand-up (stages >= 3),
-    // gentle 0.20 during floor log-roll (stages 0..2), physiological 0.28..0.46 postural core tone during gait (ramping up in deck swells), 0 when passive!
+    // gentle 0.20 during floor log-roll (stages 0..2), physiological 0.42..0.88 postural/sprint core tone during gait & swells, 0 when passive!
     const getUpStg = ctrl.rightingState?.stage ?? -1;
-    subEnv.coreBrace = passive ? 0 : (isRecovering ? (getUpStg >= 3 ? 1.0 : 0.20) : ctrlClamp(0.45 + Math.min(effSpd, 1.65) * 0.12 + ctrl.seaSwell * 1.4, 0.45, 0.85));
+    subEnv.coreBrace = passive ? 0 : (isRecovering ? (getUpStg >= 3 ? 1.0 : 0.20) : ctrlClamp(0.42 + Math.min(effSpd, 6.0) * 0.065 + ctrl.seaSwell * 1.4, 0.42, 0.88));
 
     if (!passive && !st.fallen) {
       packBipedObservations(st, {
@@ -629,16 +635,17 @@ export function stepBipedTorqueController(ctrl, input = {}, rawDt = 1 / 60) {
     // Shared 4 x 200 Hz fixed-step ABA block + 20 ms contact impulse aggregation + per-tick updateBipedKinematics!
     stepBipedTorqueControl(st, activeTargetQ, subEnv, BIPED_CONTROL_DT);
 
-    // Step the coupled 44-DOF dexterous hand & finger tendon physics module!
+    // Step the coupled 44-DOF dexterous hand & finger tendon physics module (open flat palms during floor push-up / Downward Dog!)
     const spdNow = Math.hypot(st.comVelWorld[0], st.comVelWorld[2]);
+    const floorPalmBrace = isRecovering && getUpStg >= 3 && getUpStg <= 7;
     stepHandsTorque(ctrl.hands, {
       speed: spdNow,
       fallen: st.fallen,
       passive,
       payloadMassL: st.payloadMassL,
       payloadMassR: st.payloadMassR,
-      presetL: input.handPresetL ?? ctrl.handPresetL,
-      presetR: input.handPresetR ?? ctrl.handPresetR,
+      presetL: input.handPresetL ?? ctrl.handPresetL ?? (floorPalmBrace ? 'open_palm' : null),
+      presetR: input.handPresetR ?? ctrl.handPresetR ?? (floorPalmBrace ? 'open_palm' : null),
       wristAccelL: st.qdd[BIPED_J.WRIST_L_PITCH] * 0.02 + st.qd[BIPED_J.SHOULDER_L_PITCH],
       wristAccelR: st.qdd[BIPED_J.WRIST_R_PITCH] * 0.02 + st.qd[BIPED_J.SHOULDER_R_PITCH],
     }, BIPED_CONTROL_DT);
@@ -665,23 +672,26 @@ export function getBipedHeadEyeWorld(ctrl, out = { x: 0, y: 0, z: 0, upX: 0, upY
 
 /**
  * Pack the live 91-DOF humanoid state (47-DOF Featherstone body + 44-DOF dexterous hands) into the
- * compact 87-float actor-local payload consumed by `CREW_SOLVE_OP.torquePose` (11 Op entries in
+ * compact 103-float actor-local payload consumed by `CREW_SOLVE_OP.torquePose` (13 Op entries in
  * js/wgsl/crew-solve.js) and exact JS parity `applyBipedTorquePose` (js/crew-physics.js).
  *
- * Layout (87 floats after opcode = 88 floats = 11 Ops):
- *   0..41:  14 anatomical 3D keypoints (pelvis, lumbar, thorax, head, shL, elbL, handL, shR, elbR, handR, kneeL, footL, kneeR, footR)
- *   42..45: qPelvis (actor-local unit quaternion)
- *   46..49: qFootL  (actor-local unit quaternion)
- *   50..53: qFootR  (actor-local unit quaternion)
- *   54:     flags   (bit 0: contactL, bit 1: contactR, bit 2: fallen)
- *   55..58: qHead   (actor-local 3-DOF skull unit quaternion)
- *   59..60: toePitchL, toePitchR (metatarsal ball-of-foot toe-break angles)
- *   61..62: forearmTwistL, forearmTwistR (radioulnar pronation/supination angles)
- *   63..66: wristPitchL, wristRollL, wristPitchR, wristRollR (2-DOF wrist angles)
- *   67..68: shYawL, shYawR (humerus axial rotation angles)
- *   69..70: lumbarYaw, thoraxYaw (contrapposto spinal twist distribution)
- *   71..78: Left 22-DOF hand summary [thumbOpp, thumbCurl, idxCurl, midCurl, ringCurl, pnkCurl, splay, palmArch]
- *   79..86: Right 22-DOF hand summary [thumbOpp, thumbCurl, idxCurl, midCurl, ringCurl, pnkCurl, splay, palmArch]
+ * Layout (103 floats after opcode = 104 floats = 13 Ops):
+ *   0..41:   14 anatomical 3D keypoints (pelvis, lumbar, thorax, head, shL, elbL, handL, shR, elbR, handR, kneeL, footL, kneeR, footR)
+ *   42..45:  qPelvis (actor-local unit quaternion)
+ *   46..49:  qFootL  (actor-local unit quaternion)
+ *   50..53:  qFootR  (actor-local unit quaternion)
+ *   54:      flags   (bit 0: contactL, bit 1: contactR, bit 2: fallen)
+ *   55..58:  qHead   (actor-local 3-DOF skull unit quaternion)
+ *   59..60:  toePitchL, toePitchR (metatarsal ball-of-foot toe-break angles)
+ *   61..64:  qHandL  (actor-local exact 3D Featherstone left hand unit quaternion — matches palms/dorsums/wrists 1:1!)
+ *   65..68:  qHandR  (actor-local exact 3D Featherstone right hand unit quaternion — matches palms/dorsums/wrists 1:1!)
+ *   69..70:  lumbarYaw, thoraxYaw (contrapposto spinal twist distribution)
+ *   71..78:  Left 22-DOF hand summary [thumbOpp, thumbCurl, idxCurl, midCurl, ringCurl, pnkCurl, splay, palmArch]
+ *   79..86:  Right 22-DOF hand summary [thumbOpp, thumbCurl, idxCurl, midCurl, ringCurl, pnkCurl, splay, palmArch]
+ *   87..90:  qUpperArmL (actor-local exact 3D Featherstone left humerus quaternion — zero T-pose holonomy twist!)
+ *   91..94:  qUpperArmR (actor-local exact 3D Featherstone right humerus quaternion — zero T-pose holonomy twist!)
+ *   95..98:  qThighL    (actor-local exact 3D Featherstone left femur quaternion — exact hip yaw & knee hinge!)
+ *   99..102: qThighR    (actor-local exact 3D Featherstone right femur quaternion — exact hip yaw & knee hinge!)
  */
 export function packBipedTorquePosePayload(ctrl, actorOrigin, actorYaw, scale = [1, 1, 1]) {
   const st = ctrl.state;
@@ -737,23 +747,29 @@ export function packBipedTorquePosePayload(ctrl, actorOrigin, actorYaw, scale = 
   mat3ToQuat(R, BIPED_BODY.HEAD * 9, ctrl._qHead, 0);
   qMul(ctrl._qInvY, ctrl._qHead, out, 55);
 
-  // Full cinematic distal articulation angles (toes, forearm pronation, 2-DOF wrists, humerus twist, spine split)
+  // Exact 3D Featherstone hand orientations (matches palmar/dorsal physics & wrist extension 1:1 with ZERO Euler drift!)
   out[59] = st.q[BIPED_J.TOE_L_PITCH];
   out[60] = st.q[BIPED_J.TOE_R_PITCH];
-  out[61] = st.q[BIPED_J.FOREARM_L_TWIST];
-  out[62] = st.q[BIPED_J.FOREARM_R_TWIST];
-  out[63] = st.q[BIPED_J.WRIST_L_PITCH];
-  out[64] = st.q[BIPED_J.WRIST_L_ROLL];
-  out[65] = st.q[BIPED_J.WRIST_R_PITCH];
-  out[66] = st.q[BIPED_J.WRIST_R_ROLL];
-  out[67] = st.q[BIPED_J.SHOULDER_L_YAW];
-  out[68] = st.q[BIPED_J.SHOULDER_R_YAW];
+  mat3ToQuat(R, BIPED_BODY.HAND_L * 9, ctrl._qHandL, 0);
+  qMul(ctrl._qInvY, ctrl._qHandL, out, 61);
+  mat3ToQuat(R, BIPED_BODY.HAND_R * 9, ctrl._qHandR, 0);
+  qMul(ctrl._qInvY, ctrl._qHandR, out, 65);
   out[69] = st.q[BIPED_J.LUMBAR_YAW];
   out[70] = st.q[BIPED_J.THORAX_YAW];
 
   // 44-DOF dexterous hands (8 summary channels per side driving all 30 rendered finger/thumb/metacarpal bones!)
   packHandSummary(ctrl.hands.left, out, 71);
   packHandSummary(ctrl.hands.right, out, 79);
+
+  // Exact 3D Featherstone humerus & femur orientations (eliminates T-pose parallel-transport holonomy on all 4 limbs!)
+  mat3ToQuat(R, BIPED_BODY.UPPERARM_L * 9, ctrl._qUpArmL, 0);
+  qMul(ctrl._qInvY, ctrl._qUpArmL, out, 87);
+  mat3ToQuat(R, BIPED_BODY.UPPERARM_R * 9, ctrl._qUpArmR, 0);
+  qMul(ctrl._qInvY, ctrl._qUpArmR, out, 91);
+  mat3ToQuat(R, BIPED_BODY.THIGH_L * 9, ctrl._qThighL, 0);
+  qMul(ctrl._qInvY, ctrl._qThighL, out, 95);
+  mat3ToQuat(R, BIPED_BODY.THIGH_R * 9, ctrl._qThighR, 0);
+  qMul(ctrl._qInvY, ctrl._qThighR, out, 99);
   return out;
 }
 

@@ -503,7 +503,7 @@ fn ragdoll(k: u32) {
   // Open-palm fall-arrest / push-up fingers vs relaxed unconscious curl
   fingers(curlL, curlR, 1.0);
 }
-// Full 91-DOF Cinematic Zero-Clip Torque-Driven Pose Solver (47-DOF Body + 44-DOF Dexterous Hands, 11 Op entries = 88 floats).
+// Full 91-DOF Cinematic Zero-Clip Torque-Driven Pose Solver (47-DOF Body + 44-DOF Dexterous Hands, 13 Op entries = 104 floats).
 // Resets ALL 93 joints to neutral rest first (proving zero baked walk/run clip leakage), then reconstructs:
 //   - 6-DOF pelvis, articulated lumbar/thoracic spine, 2-DOF clavicles, 3-DOF neck/skull with gaze yaw
 //   - 2-bone arm/leg IK + humerus axial twist + radioulnar forearm pronation/supination + 2-DOF wrists
@@ -528,13 +528,16 @@ fn worldTwist(slot: u32, worldAxis: vec3f, angle: f32) {
   R[slot] = qmul(qmul(qmul(vec4f(-qp.xyz, qp.w), delta), qp), R[slot]);
   fkFrom(slot);
 }
-fn applyHandDigit(slot: u32, curlVal: f32, splayAng: f32, sideSign: f32) {
+fn applyHandDigit(slot: u32, curlVal: f32, splayAng: f32, sideSign: f32, isThumb: bool) {
   let f = rigs[RIG].joints[slot].finger;
   let halfC = clamp(curlVal, -0.45, 1.25) * f.w * 0.5;
   var dq = vec4f(sin(halfC) * f.xyz, cos(halfC));
   if (abs(splayAng) > 1e-4) {
     let hs = splayAng * 0.5;
-    dq = qmul(vec4f(0.0, sideSign * sin(hs), 0.0, cos(hs)), dq);
+    // Verified across all 15 crew GLBs: fingers abduct/splay in the palm plane around local +Z (sign * sideSign);
+    // thumb CMC swings in opposition across the palm around local +X on both hands!
+    let sq = select(vec4f(0.0, 0.0, sideSign * sin(hs), cos(hs)), vec4f(sin(hs), 0.0, 0.0, cos(hs)), isThumb);
+    dq = qmul(sq, dq);
   }
   R[slot] = qmul(rigs[RIG].joints[slot].r, dq);
 }
@@ -549,26 +552,27 @@ fn applyDexterousHand(k: u32, baseOff: u32, isLeft: bool) {
   let palmArch = clamp(opFloat(k, baseOff + 7u), -0.25, 1.2);
   let sideSign = select(-1.0, 1.0, isLeft);
   let b = select(${CREW_SLOT.index_metacarpal_r}u, ${CREW_SLOT.index_metacarpal_l}u, isLeft);
+  // Metacarpal cupping around local -sideSign * Z cups both left and right palms symmetrically inward
   let hR = palmArch * 0.14 * 0.5;
-  R[b + 12u] = qmul(rigs[RIG].joints[b + 12u].r, vec4f(0.12 * sin(hR), 0.0, 0.99 * sin(hR), cos(hR)));
+  R[b + 12u] = qmul(rigs[RIG].joints[b + 12u].r, vec4f(0.0, 0.0, -sideSign * sin(hR), cos(hR)));
   let hP = palmArch * 0.24 * 0.5;
-  R[b + 8u] = qmul(rigs[RIG].joints[b + 8u].r, vec4f(0.12 * sin(hP), 0.0, 0.99 * sin(hP), cos(hP)));
-  applyHandDigit(b + 1u, idxCurl,  splay * 0.26, sideSign);
-  applyHandDigit(b + 2u, idxCurl,  0.0, sideSign);
-  applyHandDigit(b + 3u, idxCurl,  0.0, sideSign);
-  applyHandDigit(b + 5u, midCurl,  splay * 0.04, sideSign);
-  applyHandDigit(b + 6u, midCurl,  0.0, sideSign);
-  applyHandDigit(b + 7u, midCurl,  0.0, sideSign);
-  applyHandDigit(b + 9u, pnkCurl, -splay * 0.30, sideSign);
-  applyHandDigit(b + 10u, pnkCurl, 0.0, sideSign);
-  applyHandDigit(b + 11u, pnkCurl, 0.0, sideSign);
-  applyHandDigit(b + 13u, ringCurl, -splay * 0.14, sideSign);
-  applyHandDigit(b + 14u, ringCurl, 0.0, sideSign);
-  applyHandDigit(b + 15u, ringCurl, 0.0, sideSign);
+  R[b + 8u] = qmul(rigs[RIG].joints[b + 8u].r, vec4f(0.0, 0.0, -sideSign * sin(hP), cos(hP)));
+  applyHandDigit(b + 1u, idxCurl,  splay * 0.26, sideSign, false);
+  applyHandDigit(b + 2u, idxCurl,  0.0, sideSign, false);
+  applyHandDigit(b + 3u, idxCurl,  0.0, sideSign, false);
+  applyHandDigit(b + 5u, midCurl,  splay * 0.04, sideSign, false);
+  applyHandDigit(b + 6u, midCurl,  0.0, sideSign, false);
+  applyHandDigit(b + 7u, midCurl,  0.0, sideSign, false);
+  applyHandDigit(b + 9u, pnkCurl, -splay * 0.30, sideSign, false);
+  applyHandDigit(b + 10u, pnkCurl, 0.0, sideSign, false);
+  applyHandDigit(b + 11u, pnkCurl, 0.0, sideSign, false);
+  applyHandDigit(b + 13u, ringCurl, -splay * 0.14, sideSign, false);
+  applyHandDigit(b + 14u, ringCurl, 0.0, sideSign, false);
+  applyHandDigit(b + 15u, ringCurl, 0.0, sideSign, false);
   let oppAng = clamp((thumbOpp - 0.35) * 0.65, -0.45, 0.65);
-  applyHandDigit(b + 16u, thumbCurl, oppAng, sideSign);
-  applyHandDigit(b + 17u, thumbCurl, 0.0, sideSign);
-  applyHandDigit(b + 18u, thumbCurl, 0.0, sideSign);
+  applyHandDigit(b + 16u, thumbCurl, oppAng, sideSign, true);
+  applyHandDigit(b + 17u, thumbCurl, 0.0, sideSign, true);
+  applyHandDigit(b + 18u, thumbCurl, 0.0, sideSign, true);
 }
 fn torquePose(k: u32) {
   // 1. Wipe ALL clip pose data to neutral bind rest — ZERO baked walk/run clip survives!
@@ -601,16 +605,14 @@ fn torquePose(k: u32) {
   let qHead   = opVec4(k, 56u);
   let toePitchL = clamp(opFloat(k, 60u), -0.22, 0.92);
   let toePitchR = clamp(opFloat(k, 61u), -0.22, 0.92);
-  let faTwistL  = clamp(opFloat(k, 62u), -1.40, 1.40);
-  let faTwistR  = clamp(opFloat(k, 63u), -1.40, 1.40);
-  let wrPitchL  = clamp(opFloat(k, 64u), -1.10, 1.10);
-  let wrRollL   = clamp(opFloat(k, 65u), -0.52, 0.42);
-  let wrPitchR  = clamp(opFloat(k, 66u), -1.10, 1.10);
-  let wrRollR   = clamp(opFloat(k, 67u), -0.52, 0.42);
-  let shYawL    = clamp(opFloat(k, 68u), -1.35, 1.35);
-  let shYawR    = clamp(opFloat(k, 69u), -1.35, 1.35);
+  let qHandL    = opVec4(k, 62u);
+  let qHandR    = opVec4(k, 66u);
   let lumbarYaw = clamp(opFloat(k, 70u), -0.45, 0.45);
   let thoraxYaw = clamp(opFloat(k, 71u), -0.58, 0.58);
+  let qUpArmL   = opVec4(k, 88u);
+  let qUpArmR   = opVec4(k, 92u);
+  let qThighL   = opVec4(k, 96u);
+  let qThighR   = opVec4(k, 100u);
 
   // 2. Exact 6-DOF floating-base pelvis translation & 3D orientation from Featherstone qPelvis
   moveTo(pelvis, pPelvis);
@@ -691,30 +693,96 @@ fn torquePose(k: u32) {
   limb(2u, pFootL, pKneeL);
   limb(3u, pFootR, pKneeR);
 
-  // 6. Humerus axial twist, radioulnar forearm pronation/supination & 2-DOF anatomical wrists!
-  let uaAxisL = unit(at(bone(LOWERARM_L)) - at(bone(UPPERARM_L)));
-  let uaAxisR = unit(at(bone(LOWERARM_L + 4u)) - at(bone(UPPERARM_R)));
-  worldTwist(${CREW_SLOT.upperarm_twist_01_l}u, uaAxisL, -shYawL * 0.35);
-  worldTwist(${CREW_SLOT.upperarm_twist_02_l}u, uaAxisL, -shYawL * 0.65);
-  worldTwist(${CREW_SLOT.upperarm_twist_01_r}u, uaAxisR,  shYawR * 0.35);
-  worldTwist(${CREW_SLOT.upperarm_twist_02_r}u, uaAxisR,  shYawR * 0.65);
+  // 5b. Exact 3D Featherstone Axial Twist Alignment for ALL 4 Limbs (upperarm/lowerarm & thigh/calf)!
+  //     Eliminates up to 128 deg of T-pose shortest-arc parallel-transport holonomy on biceps, elbows, thighs & knees
+  //     while keeping wrist/ankle endpoints pinned to GLB-length IK goals (zero straight-limb singularity!).
+  let handRestZ = vec4f(0.0, 0.0, 1.0, 0.0);
+  let legRestX  = vec4f(1.0, 0.0, 0.0, 0.0);
+  for (var side = 0u; side < 2u; side++) {
+    let upSlot = bone(UPPERARM_L + 4u * side);
+    let loSlot = bone(LOWERARM_L + 4u * side);
+    let hdSlot = bone(HAND_L + 4u * side);
+    let goalH  = select(pHandR, pHandL, side == 0u);
+    let qUA    = select(qUpArmR, qUpArmL, side == 0u);
+    let desUAMat = turned(qmul(qUA, handRestZ), vec3f(1.0));
+    let wantElbX = desUAMat[0];
+    let uaAxis = unit(at(loSlot) - at(upSlot));
+    let curUX  = world(upSlot)[0];
+    let u0 = curUX - uaAxis * dot(curUX, uaAxis);
+    let u1 = wantElbX - uaAxis * dot(wantElbX, uaAxis);
+    if (length(u0) > 1e-4 && length(u1) > 1e-4) {
+      let n0 = unit(u0); let n1 = unit(u1);
+      worldTwist(upSlot, uaAxis, atan2(dot(cross(n0, n1), uaAxis), dot(n0, n1)));
+      turn(loSlot, at(hdSlot) - at(loSlot), goalH - at(loSlot));
+    }
+    let faAxis = unit(at(hdSlot) - at(loSlot));
+    let curLX  = world(loSlot)[0];
+    let l0 = curLX - faAxis * dot(curLX, faAxis);
+    let l1 = wantElbX - faAxis * dot(wantElbX, faAxis);
+    if (length(l0) > 1e-4 && length(l1) > 1e-4) {
+      let n0 = unit(l0); let n1 = unit(l1);
+      worldTwist(loSlot, faAxis, atan2(dot(cross(n0, n1), faAxis), dot(n0, n1)));
+    }
+  }
+  for (var side = 0u; side < 2u; side++) {
+    let thSlot = bone(THIGH_L + 4u * side);
+    let cfSlot = bone(THIGH_L + 1u + 4u * side);
+    let ftSlot = bone(FOOT_L + 4u * side);
+    let goalF  = select(pFootR, pFootL, side == 0u);
+    let qTH    = select(qThighR, qThighL, side == 0u);
+    let desThMat = turned(qmul(qTH, legRestX), vec3f(1.0));
+    let wantKnX = desThMat[0];
+    let thAxis = unit(at(cfSlot) - at(thSlot));
+    let curTX  = world(thSlot)[0];
+    let t0 = curTX - thAxis * dot(curTX, thAxis);
+    let t1 = wantKnX - thAxis * dot(wantKnX, thAxis);
+    if (length(t0) > 1e-4 && length(t1) > 1e-4) {
+      let n0 = unit(t0); let n1 = unit(t1);
+      worldTwist(thSlot, thAxis, atan2(dot(cross(n0, n1), thAxis), dot(n0, n1)));
+      turn(cfSlot, at(ftSlot) - at(cfSlot), goalF - at(cfSlot));
+    }
+    let shAxis = unit(at(ftSlot) - at(cfSlot));
+    let curCX  = world(cfSlot)[0];
+    let c0 = curCX - shAxis * dot(curCX, shAxis);
+    let c1 = wantKnX - shAxis * dot(wantKnX, shAxis);
+    if (length(c0) > 1e-4 && length(c1) > 1e-4) {
+      let n0 = unit(c0); let n1 = unit(c1);
+      worldTwist(cfSlot, shAxis, atan2(dot(cross(n0, n1), shAxis), dot(n0, n1)));
+    }
+  }
 
+  // 6. Exact 3D Featherstone Hand & Wrist Orientation + Smooth Radioulnar Forearm Pronation Twist!
+  //    Across all crew GLBs, rotZ(pi) = (0,0,1,0) maps Featherstone HAND_L/R 1:1 onto GLB hand_l/r
+  //    (palm normal, dorsum, fingers, and thumb match Featherstone contact physics with 0.0 deg error!).
+  let desHandL = qmul(qHandL, handRestZ);
+  let desHandR = qmul(qHandR, handRestZ);
   let faAxisL = unit(at(bone(HAND_L)) - at(bone(LOWERARM_L)));
   let faAxisR = unit(at(bone(HAND_R)) - at(bone(LOWERARM_L + 4u)));
-  worldTwist(${CREW_SLOT.lowerarm_twist_02_l}u, faAxisL, -faTwistL * 0.42);
-  worldTwist(${CREW_SLOT.lowerarm_twist_01_l}u, faAxisL, -faTwistL * 0.78);
-  worldTwist(bone(HAND_L), faAxisL, -faTwistL);
-  worldTwist(${CREW_SLOT.lowerarm_twist_02_r}u, faAxisR,  faTwistR * 0.42);
-  worldTwist(${CREW_SLOT.lowerarm_twist_01_r}u, faAxisR,  faTwistR * 0.78);
-  worldTwist(bone(HAND_R), faAxisR,  faTwistR);
-
-  let qWrPL = vec4f(0.0, 0.0, sin(wrPitchL * 0.5), cos(wrPitchL * 0.5));
-  let qWrRL = vec4f(0.0, sin(wrRollL * 0.5), 0.0, cos(wrRollL * 0.5));
-  R[bone(HAND_L)] = qmul(R[bone(HAND_L)], qmul(qWrPL, qWrRL));
+  let curThumbL = world(bone(LOWERARM_L))[2];
+  let wantThumbL = turned(desHandL, vec3f(1.0))[2];
+  let a0L = curThumbL - faAxisL * dot(curThumbL, faAxisL);
+  let a1L = wantThumbL - faAxisL * dot(wantThumbL, faAxisL);
+  if (length(a0L) > 1e-4 && length(a1L) > 1e-4) {
+    let u0L = unit(a0L); let u1L = unit(a1L);
+    let twL = clamp(atan2(dot(cross(u0L, u1L), faAxisL), dot(u0L, u1L)), -1.55, 1.55);
+    worldTwist(${CREW_SLOT.lowerarm_twist_02_l}u, faAxisL, twL * 0.42);
+    worldTwist(${CREW_SLOT.lowerarm_twist_01_l}u, faAxisL, twL * 0.78);
+  }
+  let curThumbR = world(bone(LOWERARM_L + 4u))[2];
+  let wantThumbR = turned(desHandR, vec3f(1.0))[2];
+  let a0R = curThumbR - faAxisR * dot(curThumbR, faAxisR);
+  let a1R = wantThumbR - faAxisR * dot(wantThumbR, faAxisR);
+  if (length(a0R) > 1e-4 && length(a1R) > 1e-4) {
+    let u0R = unit(a0R); let u1R = unit(a1R);
+    let twR = clamp(atan2(dot(cross(u0R, u1R), faAxisR), dot(u0R, u1R)), -1.55, 1.55);
+    worldTwist(${CREW_SLOT.lowerarm_twist_02_r}u, faAxisR, twR * 0.42);
+    worldTwist(${CREW_SLOT.lowerarm_twist_01_r}u, faAxisR, twR * 0.78);
+  }
+  let qpHL = mquat(parentMatrix(bone(HAND_L)));
+  R[bone(HAND_L)] = qmul(vec4f(-qpHL.xyz, qpHL.w), desHandL);
   fkFrom(bone(HAND_L));
-  let qWrPR = vec4f(0.0, 0.0, sin(wrPitchR * 0.5), cos(wrPitchR * 0.5));
-  let qWrRR = vec4f(0.0, -sin(wrRollR * 0.5), 0.0, cos(wrRollR * 0.5));
-  R[bone(HAND_R)] = qmul(R[bone(HAND_R)], qmul(qWrPR, qWrRR));
+  let qpHR = mquat(parentMatrix(bone(HAND_R)));
+  R[bone(HAND_R)] = qmul(vec4f(-qpHR.xyz, qpHR.w), desHandR);
   fkFrom(bone(HAND_R));
 
   // 7. Exact 3D Featherstone ankle orientation + articulated metatarsal toe-break (ball_l / ball_r)!
@@ -728,6 +796,8 @@ fn torquePose(k: u32) {
   // 8. 44-DOF Dexterous Hand & Finger Tendon Pose across all 30 individual finger/thumb/metacarpal bones!
   applyDexterousHand(k, 72u, true);
   applyDexterousHand(k, 80u, false);
+  fkFrom(bone(HAND_L));
+  fkFrom(bone(HAND_R));
 }
 // Weight over the feet as the deck moves, the spine leaning against it and breathing, and held hands put back on
 // what they hold. js/crew-physics.js, applySeaLegsAndBreathing.
@@ -1144,7 +1214,7 @@ fn inertia(sailor: u32, flags: u32, weight: f32) {
       case ${CREW_SOLVE_OP.rowFeet}u { rowFeet(k); k += 2u; }
       case ${CREW_SOLVE_OP.climbBody}u { climbBody(k); k += 2u; }
       case ${CREW_SOLVE_OP.ragdoll}u { ragdoll(k); k += 6u; }
-      case ${CREW_SOLVE_OP.torquePose}u { torquePose(k); k += 11u; }
+      case ${CREW_SOLVE_OP.torquePose}u { torquePose(k); k += 13u; }
       // What a hand holds: a place it was sent to, or wherever its reach left it.
       case ${CREW_SOLVE_OP.grip}u { let side = u32(a.y); gripped[side] = 1u; grip[side] = select(vec3f(a.w, b.x, b.y), at(bone(HAND_L + 4u * side)), a.z > 0.5); k += 1u; }
       case ${CREW_SOLVE_OP.seaLegs}u { seaLegs(k); k += 2u; }

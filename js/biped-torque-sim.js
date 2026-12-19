@@ -147,8 +147,8 @@ export const BIPED_JOINT_MIRROR_SIGN = Object.freeze([
 export const BIPED_MUSCLE_GROUPS = Object.freeze({
   trunk:  Object.freeze({ tauAct: 0.026, tauDeact: 0.072, srsFloor: 0.05, isUpper: false }),
   neck:   Object.freeze({ tauAct: 0.014, tauDeact: 0.042, srsFloor: 0.05, isUpper: true }),
-  leg:    Object.freeze({ tauAct: 0.018, tauDeact: 0.052, srsFloor: 0.05, isUpper: false }),
-  ankle:  Object.freeze({ tauAct: 0.020, tauDeact: 0.058, srsFloor: 0.05, isUpper: false }),
+  leg:    Object.freeze({ tauAct: 0.014, tauDeact: 0.044, srsFloor: 0.05, isUpper: false }),
+  ankle:  Object.freeze({ tauAct: 0.015, tauDeact: 0.048, srsFloor: 0.05, isUpper: false }),
   arm:    Object.freeze({ tauAct: 0.013, tauDeact: 0.038, srsFloor: 0.04, isUpper: true }),
   distal: Object.freeze({ tauAct: 0.011, tauDeact: 0.032, srsFloor: 0.04, isUpper: true }),
 });
@@ -195,22 +195,23 @@ export const BIPED_JOINT_SPECS = Object.freeze([
   mkSpec('neck_pitch',    -0.52, 0.62,  48, 6.2,  34,  46,  22,  30, 0.0025,  0.00, 11.0, 11.0,  0.04, 1.25, -0.04, 1.25,  380, 'neck'),
   mkSpec('neck_roll',     -0.46, 0.46,  42, 5.5,  30,  30,  20,  20, 0.0025,  0.00, 11.0, 11.0,  0.00, 1.15,  0.00, 1.15,  380, 'neck'),
   mkSpec('neck_yaw',      -1.15, 1.15,  30, 4.2,  18,  18,  12,  12, 0.0020,  0.00, 12.0, 12.0,  0.00, 1.65,  0.00, 1.65,  360, 'neck'),
-  // 9..15: Left leg (Anderson 2007 directional qOpt & vMax; +hip flex, -hip glute ext; +knee ham flex, -knee quad ext; +ankle dorsi, -ankle plantar!)
-  mkSpec('hip_l_pitch',   -0.36, 2.25, 210, 24,  155, 220, 128, 185, 0.014,  0.08, 16.0, 15.0, -0.20, 1.75,  1.05, 1.85, 1200, 'leg'),
-  mkSpec('hip_l_roll',    -0.36, 0.88, 175, 20,  142, 152, 110, 118, 0.011,  0.02, 12.5, 12.5,  0.05, 1.35,  0.15, 1.35, 1200, 'leg'),
-  mkSpec('hip_l_yaw',     -0.52, 0.52,  85, 10,   72,  72,  54,  54, 0.007,  0.00, 13.0, 13.0,  0.00, 1.30,  0.00, 1.30,  900, 'leg'),
-  mkSpec('knee_l',         0.00, 2.40, 205, 22,  128, 238,  88, 165, 0.010,  0.16, 20.0, 19.0,  0.55, 1.55,  1.15, 1.45, 2000, 'leg'),
-  mkSpec('ankle_l_p',     -0.88, 0.68, 155, 16,   44, 158,  29, 110, 0.005,  0.095,12.0, 12.5, -0.22, 0.90,  0.30, 0.95,  800, 'ankle'),
-  mkSpec('ankle_l_r',     -0.46, 0.46,  72, 8.5,  40,  36,  28,  25, 0.003,  0.00, 13.0, 13.0,  0.00, 1.05,  0.00, 1.05,  500, 'ankle'),
-  mkSpec('toe_l_pitch',   -0.22, 0.96,  26, 2.8,  10,  24,   7,  17, 0.00022,0.00, 15.0, 15.0,  0.25, 1.15,  0.45, 1.15,  280, 'ankle'),
+  // 9..15: Left leg (Anderson 2007 + Dorn/Schache 2012 athletic sprint physiology & Achilles series-elastic recoil;
+  //        athletic swing damping avoids overdamped molasses during 12-18 rad/s sprinting!)
+  mkSpec('hip_l_pitch',   -0.44, 2.25, 265, 16.0, 185, 290, 145, 225, 0.014,  0.08, 21.0, 20.0, -0.20, 1.75,  1.05, 1.85, 1200, 'leg'),
+  mkSpec('hip_l_roll',    -0.36, 0.88, 175, 20.0, 142, 152, 110, 118, 0.011,  0.02, 12.5, 12.5,  0.05, 1.35,  0.15, 1.35, 1200, 'leg'),
+  mkSpec('hip_l_yaw',     -0.52, 0.52,  85, 10.0,  72,  72,  54,  54, 0.007,  0.00, 13.0, 13.0,  0.00, 1.30,  0.00, 1.30,  900, 'leg'),
+  mkSpec('knee_l',         0.00, 2.40, 240, 13.5, 155, 285, 112, 205, 0.010,  0.16, 24.0, 23.0,  0.55, 1.55,  1.15, 1.45, 2000, 'leg'),
+  mkSpec('ankle_l_p',     -0.96, 0.68, 185,  9.5,  50, 215,  36, 155, 0.005,  0.095,16.0, 18.5, -0.22, 0.90,  0.30, 0.95,  800, 'ankle'),
+  mkSpec('ankle_l_r',     -0.46, 0.46,  72,  8.5,  40,  36,  28,  25, 0.003,  0.00, 13.0, 13.0,  0.00, 1.05,  0.00, 1.05,  500, 'ankle'),
+  mkSpec('toe_l_pitch',   -0.22, 0.96,  32,  2.2,  12,  34,   9,  24, 0.00022,0.00, 20.0, 20.0,  0.25, 1.15,  0.45, 1.15,  280, 'ankle'),
   // 16..22: Right leg (exact bilateral mirror)
-  mkSpec('hip_r_pitch',   -0.36, 2.25, 210, 24,  155, 220, 128, 185, 0.014,  0.08, 16.0, 15.0, -0.20, 1.75,  1.05, 1.85, 1200, 'leg'),
-  mkSpec('hip_r_roll',    -0.36, 0.88, 175, 20,  142, 152, 110, 118, 0.011,  0.02, 12.5, 12.5,  0.05, 1.35,  0.15, 1.35, 1200, 'leg'),
-  mkSpec('hip_r_yaw',     -0.52, 0.52,  85, 10,   72,  72,  54,  54, 0.007,  0.00, 13.0, 13.0,  0.00, 1.30,  0.00, 1.30,  900, 'leg'),
-  mkSpec('knee_r',         0.00, 2.40, 205, 22,  128, 238,  88, 165, 0.010,  0.16, 20.0, 19.0,  0.55, 1.55,  1.15, 1.45, 2000, 'leg'),
-  mkSpec('ankle_r_p',     -0.88, 0.68, 155, 16,   44, 158,  29, 110, 0.005,  0.095,12.0, 12.5, -0.22, 0.90,  0.30, 0.95,  800, 'ankle'),
-  mkSpec('ankle_r_r',     -0.46, 0.46,  72, 8.5,  40,  36,  28,  25, 0.003,  0.00, 13.0, 13.0,  0.00, 1.05,  0.00, 1.05,  500, 'ankle'),
-  mkSpec('toe_r_pitch',   -0.22, 0.96,  26, 2.8,  10,  24,   7,  17, 0.00022,0.00, 15.0, 15.0,  0.25, 1.15,  0.45, 1.15,  280, 'ankle'),
+  mkSpec('hip_r_pitch',   -0.44, 2.25, 265, 16.0, 185, 290, 145, 225, 0.014,  0.08, 21.0, 20.0, -0.20, 1.75,  1.05, 1.85, 1200, 'leg'),
+  mkSpec('hip_r_roll',    -0.36, 0.88, 175, 20.0, 142, 152, 110, 118, 0.011,  0.02, 12.5, 12.5,  0.05, 1.35,  0.15, 1.35, 1200, 'leg'),
+  mkSpec('hip_r_yaw',     -0.52, 0.52,  85, 10.0,  72,  72,  54,  54, 0.007,  0.00, 13.0, 13.0,  0.00, 1.30,  0.00, 1.30,  900, 'leg'),
+  mkSpec('knee_r',         0.00, 2.40, 240, 13.5, 155, 285, 112, 205, 0.010,  0.16, 24.0, 23.0,  0.55, 1.55,  1.15, 1.45, 2000, 'leg'),
+  mkSpec('ankle_r_p',     -0.96, 0.68, 185,  9.5,  50, 215,  36, 155, 0.005,  0.095,16.0, 18.5, -0.22, 0.90,  0.30, 0.95,  800, 'ankle'),
+  mkSpec('ankle_r_r',     -0.46, 0.46,  72,  8.5,  40,  36,  28,  25, 0.003,  0.00, 13.0, 13.0,  0.00, 1.05,  0.00, 1.05,  500, 'ankle'),
+  mkSpec('toe_r_pitch',   -0.22, 0.96,  32,  2.2,  12,  34,   9,  24, 0.00022,0.00, 20.0, 20.0,  0.25, 1.15,  0.45, 1.15,  280, 'ankle'),
   // 23..31: Left arm (athletic sailor/adult isometric baseline — supports true rigid-abs push-up & sail hauling!)
   mkSpec('clav_l_elev',   -0.18, 0.42,  52, 5.8,  58,  54,  40,  38, 0.0025,  0.00, 12.0, 12.0,  0.10, 1.00,  0.10, 1.00,  400, 'arm'),
   mkSpec('clav_l_protr',  -0.28, 0.34,  48, 5.4,  54,  52,  38,  36, 0.0025,  0.02, 12.0, 12.0,  0.05, 1.00,  0.05, 1.00,  400, 'arm'),
@@ -219,7 +220,7 @@ export const BIPED_JOINT_SPECS = Object.freeze([
   mkSpec('sh_l_yaw',      -1.35, 1.35,  46,  5.0, 44,  66,  30,  44, 0.0020, -0.06, 19.0, 19.0,  0.00, 1.70,  0.00, 1.70,  900, 'arm'),
   mkSpec('elbow_l',        0.00, 2.45,  92,  9.5, 78,  76,  54,  52, 0.0025,  0.22, 20.0, 20.0,  1.45, 1.50,  1.25, 1.60, 2000, 'arm'),
   mkSpec('forearm_l_tw',  -1.45, 1.45,  11, 1.4,  11,  11,   7,   7, 0.00040,-0.16, 22.0, 22.0,  0.00, 1.85,  0.00, 1.85,  300, 'distal'),
-  mkSpec('wrist_l_pitch', -1.15, 1.15,  14, 1.6,  22,  13,  13,   8, 0.00028, 0.04, 24.0, 24.0,  0.10, 1.45, -0.10, 1.45,  320, 'distal'),
+  mkSpec('wrist_l_pitch', -1.45, 1.15,  14, 1.6,  22,  16,  13,  10, 0.00028, 0.04, 24.0, 24.0,  0.10, 1.45, -0.25, 1.45,  320, 'distal'),
   mkSpec('wrist_l_roll',  -0.55, 0.42,  11, 1.3,  13,  13,   8,   8, 0.00028, 0.00, 24.0, 24.0,  0.00, 1.15,  0.00, 1.15,  300, 'distal'),
   // 32..40: Right arm (exact bilateral mirror)
   mkSpec('clav_r_elev',   -0.18, 0.42,  52, 5.8,  58,  54,  40,  38, 0.0025,  0.00, 12.0, 12.0,  0.10, 1.00,  0.10, 1.00,  400, 'arm'),
@@ -229,7 +230,7 @@ export const BIPED_JOINT_SPECS = Object.freeze([
   mkSpec('sh_r_yaw',      -1.35, 1.35,  46,  5.0, 44,  66,  30,  44, 0.0020, -0.06, 19.0, 19.0,  0.00, 1.70,  0.00, 1.70,  900, 'arm'),
   mkSpec('elbow_r',        0.00, 2.45,  92,  9.5, 78,  76,  54,  52, 0.0025,  0.22, 20.0, 20.0,  1.45, 1.50,  1.25, 1.60, 2000, 'arm'),
   mkSpec('forearm_r_tw',  -1.45, 1.45,  11, 1.4,  11,  11,   7,   7, 0.00040,-0.16, 22.0, 22.0,  0.00, 1.85,  0.00, 1.85,  300, 'distal'),
-  mkSpec('wrist_r_pitch', -1.15, 1.15,  14, 1.6,  22,  13,  13,   8, 0.00028, 0.04, 24.0, 24.0,  0.10, 1.45, -0.10, 1.45,  320, 'distal'),
+  mkSpec('wrist_r_pitch', -1.45, 1.15,  14, 1.6,  22,  16,  13,  10, 0.00028, 0.04, 24.0, 24.0,  0.10, 1.45, -0.25, 1.45,  320, 'distal'),
   mkSpec('wrist_r_roll',  -0.55, 0.42,  11, 1.3,  13,  13,   8,   8, 0.00028, 0.00, 24.0, 24.0,  0.00, 1.15,  0.00, 1.15,  300, 'distal'),
 ]);
 
@@ -922,6 +923,8 @@ export function createBipedTorqueState(model, { x = 0, y = null, z = 0, yaw = 0 
     palmContactR: false,
     nonFootContactForce: 0,
     nonFootPeakForce: 0,
+    handContactForce: 0,
+    dorsalHandContactForce: 0,
     selfCollisionForce: 0,
     selfCollisionPeakForce: 0,
     armTrunkClipForce: 0,
@@ -1015,6 +1018,7 @@ export function resetBipedTorqueState(st, {
   st.forefootContactL = false; st.forefootContactR = false;
   st.palmContactL = false; st.palmContactR = false;
   st.nonFootContactForce = 0; st.nonFootPeakForce = 0;
+  st.handContactForce = 0; st.dorsalHandContactForce = 0;
   st.selfCollisionForce = 0; st.selfCollisionPeakForce = 0;
   st.armTrunkClipForce = 0; st.armTrunkClipPeakForce = 0;
   st.maxTensileContactForce = 0;
@@ -1720,6 +1724,7 @@ export function stepBipedTorqueSubstep(st, targetQ, env = null) {
   const acFtxRhs = st._acFtxRhs, acFtyRhs = st._acFtyRhs, acFtzRhs = st._acFtzRhs, acMt = st._acMt;
   const acKt = st._acKt, acCtD = st._acCtD, acMu = st._acMu, acFnPost = st._acFnPost;
   let nAc = 0;
+  let handContactSum = 0, dorsalHandSum = 0;
 
   const pushCandidate = (ci, ct, isObs, pen, nx, ny, nz, mu, r0, r1, r2, r3, r4, r5, r6, r7, r8) => {
     if (nAc >= acCap) return;
@@ -1727,6 +1732,21 @@ export function stepBipedTorqueSubstep(st, targetQ, env = null) {
     const nbx = r0 * nx + r3 * ny + r6 * nz;
     const nby = r1 * nx + r4 * ny + r7 * nz;
     const nbz = r2 * nx + r5 * ny + r8 * nz;
+    // Directional anatomical Palmar vs. Dorsal hand contact physics:
+    // Palms (HAND_L local -X, HAND_R local +X) have padded fibro-fatty cushions & full friction (1.0x mu).
+    // Backs of hands (dorsum) are bony/thin-skinned, slippery (0.28x mu), and yield weakly under load!
+    let effMu = mu;
+    let handPadScale = 1.0;
+    let isDorsalHand = false;
+    if (bi === BIPED_BODY.HAND_L || bi === BIPED_BODY.HAND_R) {
+      const palmDot = bi === BIPED_BODY.HAND_L ? nbx : -nbx;
+      if (palmDot < 0.25) {
+        const dorsalFrac = Math.min(1.0, (0.25 - palmDot) / 0.85);
+        effMu = mu * (1.0 - 0.72 * dorsalFrac);
+        handPadScale = 1.0 - 0.55 * dorsalFrac;
+        isDorsalHand = dorsalFrac > 0.25;
+      }
+    }
     const lsx = ct.lx - ct.radius * nbx;
     const lsy = ct.ly - ct.radius * nby;
     const lsz = ct.lz - ct.radius * nbz;
@@ -1754,14 +1774,18 @@ export function stepBipedTorqueSubstep(st, targetQ, env = null) {
     // Bound extreme riser spikes smoothly at 0.08 m while preserving realistic ground compression
     const penC = pen > 0.08 ? 0.08 : pen;
     const penBone = penC > ct.hs ? (penC - ct.hs) : 0;
-    const fEl = ct.ks * penC + ct.kb * penBone * penBone;
-    const kEff = ct.ks + 2.0 * ct.kb * penBone;
-    const cnEff = ct.cn * Math.min(1.0, penC / 0.004);
+    const fEl = (ct.ks * penC + ct.kb * penBone * penBone) * handPadScale;
+    const kEff = (ct.ks + 2.0 * ct.kb * penBone) * handPadScale;
+    const cnEff = ct.cn * Math.min(1.0, penC / 0.004) * handPadScale;
     const mn = dt * cnEff + dt * dt * kEff;
     const fnRhs = fEl - (cnEff + dt * kEff) * vn - mn * convN;
     if (fnRhs <= 0) {
       if (isObs) st.obsStuck[ci] = 0; else st.contactStuck[ci] = 0;
       return;
+    }
+    if (bi === BIPED_BODY.HAND_L || bi === BIPED_BODY.HAND_R) {
+      handContactSum += fnRhs;
+      if (isDorsalHand) dorsalHandSum += fnRhs;
     }
 
     const stuckArr = isObs ? st.obsStuck : st.contactStuck;
@@ -1780,7 +1804,7 @@ export function stepBipedTorqueSubstep(st, targetQ, env = null) {
     const k = nAc++;
     acBody[k] = bi; acCtIdx[k] = ci; acIsObs[k] = isObs ? 1 : 0;
     acMode[k] = 1; // Start in stick; active-set loop releases tensile & switches stick->slide against EXACT solved fn_post!
-    acSlideLim[k] = mu * fnRhs;
+    acSlideLim[k] = effMu * fnRhs;
     acSlideDenom[k] = 0;
     acLx[k] = lsx; acLy[k] = lsy; acLz[k] = lsz;
     acNx[k] = nx; acNy[k] = ny; acNz[k] = nz;
@@ -1789,7 +1813,7 @@ export function stepBipedTorqueSubstep(st, targetQ, env = null) {
     acCwx[k] = cwx; acCwy[k] = cwy; acCwz[k] = cwz;
     acDeflx[k] = sx; acDefly[k] = sy; acDeflz[k] = sz;
     acFnRhs[k] = fnRhs; acMn[k] = mn;
-    acKt[k] = ct.kt; acCtD[k] = ct.ctD; acMu[k] = mu;
+    acKt[k] = ct.kt; acCtD[k] = ct.ctD; acMu[k] = effMu;
     acFnPost[k] = fnRhs;
   };
 
@@ -2006,10 +2030,20 @@ export function stepBipedTorqueSubstep(st, targetQ, env = null) {
       const isCorePitch = j === BIPED_J.LUMBAR_PITCH || j === BIPED_J.THORAX_PITCH;
       const isCoreLat   = j <= BIPED_J.THORAX_YAW && !isCorePitch;
       const isNeck = j >= BIPED_J.NECK_PITCH && j <= BIPED_J.NECK_YAW;
+      // Load-adaptive physiological arm/elbow compliance (Collins 2009):
+      // Free-swinging walking/running arms swing as compliant ballistic pendulums (zeta ~ 0.65, zero rigid molasses!),
+      // stiffening immediately to 1.0x push-up/hauling co-contraction whenever hands bear weight, carry payload, or recover!
+      const isElbow = j === BIPED_J.ELBOW_L || j === BIPED_J.ELBOW_R;
+      const isShld  = j === BIPED_J.SHOULDER_L_PITCH || j === BIPED_J.SHOULDER_L_ROLL || j === BIPED_J.SHOULDER_L_YAW
+        || j === BIPED_J.SHOULDER_R_PITCH || j === BIPED_J.SHOULDER_R_ROLL || j === BIPED_J.SHOULDER_R_YAW;
+      const isLeftArm = j >= BIPED_J.CLAVICLE_L_ELEV && j <= BIPED_J.WRIST_L_ROLL;
+      const armLoaded = Boolean(env?.recovering) || handContactSum > 6.0 || (isLeftArm ? st.payloadMassL > 0.5 : st.payloadMassR > 0.5);
+      const armKpScale = !armLoaded ? (isElbow ? 0.28 : (isShld ? 0.52 : 1.0)) : 1.0;
+      const armKdScale = !armLoaded ? (isElbow ? 0.16 : (isShld ? 0.36 : 1.0)) : 1.0;
       const coreKpAdd = isCorePitch ? (1.35 * coreBrace) : (isCoreLat ? ((env?.recovering ? 1.15 : 0.35) * coreBrace) : (isNeck ? 0.55 * coreBrace : 0));
       const coreKdAdd = isCorePitch ? (1.15 * coreBrace) : (isCoreLat ? ((env?.recovering ? 0.95 : 0.30) * coreBrace) : (isNeck ? 0.55 * coreBrace : 0));
-      const kpJ = sp.kp * gainScale * (1.0 + coreKpAdd);
-      const kdJ = sp.kd * gainScale * (1.0 + coreKdAdd);
+      const kpJ = sp.kp * gainScale * (1.0 + coreKpAdd) * armKpScale;
+      const kdJ = sp.kd * gainScale * (1.0 + coreKdAdd) * armKdScale;
       const rawT = targetQ[j];
       const qDes = rawT !== rawT ? sp.def : Math.max(sp.min - 0.60, Math.min(sp.max + 0.60, rawT));
       const tRhs = kpJ * (qDes - qj - dt * qdj) - kdJ * qdj;
@@ -2078,7 +2112,7 @@ export function stepBipedTorqueSubstep(st, targetQ, env = null) {
 
   // 4-7. UNIFIED CONVERGED ACTIVE-SET FEATHERSTONE ABA (Contacts + Obstacles + Motors + Unilateral ROM Stops!)
   //      Converges in 1-3 iterations normally (cap 8) -> ZERO tensile ground pull, ZERO Coulomb excess, ZERO maxTau leak!
-  const maxIter = 12;
+  const maxIter = env?.maxIter ?? 12; // active-set passes; the training gym may run fewer (js/biped-gym-gpu.js)
   for (let iter = 0; iter < maxIter; iter++) {
     IA.set(IA_base);
     pA.set(pA_base);
@@ -2457,6 +2491,8 @@ export function stepBipedTorqueSubstep(st, targetQ, env = null) {
   st.palmContactL = palmFL > 8;
   st.palmContactR = palmFR > 8;
   st.nonFootContactForce = nonFootF;
+  st.handContactForce = handContactSum;
+  st.dorsalHandContactForce = dorsalHandSum;
   st.maxTensileContactForce = maxTensile;
   st.maxCoulombExcess = maxCoulombExc;
 

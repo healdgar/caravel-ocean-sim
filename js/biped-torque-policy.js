@@ -14,26 +14,27 @@ import {
 } from './biped-torque-sim.js';
 
 export const BIPED_OBS_DIM = 108;
-export const BIPED_H1 = 80;
-export const BIPED_H2 = 80;
+export const BIPED_H1 = 128;
+export const BIPED_H2 = 128;
 export const BIPED_ACT_DIM = BIPED_NUM_JOINTS; // 41 actuated biological joints
 
-// Full-authority residual action scaling around spinal CPG baseline (rad per unit tanh policy output)
+// Full-ROM unbiased whole-body authority around neutral posture (ZERO hardcoded leg/arm sine-wave puppet!)
+// Every stride, knee bend, forefoot sprint drive, flight phase, and loose bent-elbow swing is generated live by the neural policy.
 export const BIPED_ACT_SCALE = new Float32Array([
-  // 0..2: lumbar pitch, roll, yaw (ab-braced sagittal pitch prevents -17 deg collapse; full roll/yaw for waves & sharp turns!)
-  0.26, 0.32, 0.32,
-  // 3..5: thorax pitch, roll, yaw (ab-braced sagittal pitch prevents +21 deg hunch; full roll/yaw for waves & sharp turns!)
-  0.24, 0.32, 0.38,
-  // 6..8: neck pitch, roll, yaw
+  // 0..2: lumbar pitch, roll, yaw
+  0.42, 0.38, 0.42,
+  // 3..5: thorax pitch, roll, yaw
+  0.38, 0.38, 0.45,
+  // 6..8: neck pitch, roll, yaw (overridden by closed-loop VCR gaze reflex)
   0.32, 0.28, 0.35,
-  // 9..15: left leg (hip p/r/y, knee, ankle p/r, toe pitch)
-  1.10, 0.55, 0.45, 1.30, 0.70, 0.42, 0.28,
+  // 9..15: left leg (full sprint hip extension/drive, 110+ deg knee fold, plantarflexion push-off, toe break)
+  1.55, 0.65, 0.55, 1.85, 0.95, 0.48, 0.85,
   // 16..22: right leg
-  1.10, 0.55, 0.45, 1.30, 0.70, 0.42, 0.28,
-  // 23..31: left arm (clav elev/protr, sh p/r/y, elbow, forearm twist, wrist p/r)
-  0.14, 0.14, 0.36, 0.18, 0.28, 0.32, 0.30, 0.28, 0.20,
+  1.55, 0.65, 0.55, 1.85, 0.95, 0.48, 0.85,
+  // 23..31: left arm (full unbiased whole-body swing & 110+ deg sprint arm pump!)
+  0.22, 0.24, 1.35, 0.52, 0.60, 1.75, 0.65, 0.55, 0.32,
   // 32..40: right arm
-  0.14, 0.14, 0.36, 0.18, 0.28, 0.32, 0.30, 0.28, 0.20,
+  0.22, 0.24, 1.35, 0.52, 0.60, 1.75, 0.65, 0.55, 0.32,
 ]);
 
 // Weight layout in flat Float32Array:
@@ -86,12 +87,14 @@ export function bipedPelvisHeading(st) {
 }
 
 /**
- * Natural biomechanical gait frequency (Hz) from desired horizontal speed (m/s).
- * Standing still -> 0 Hz; stroll -> ~0.86 Hz; brisk walk -> ~1.12 Hz; athletic run -> ~1.55 Hz.
+ * Natural biomechanical gait clock frequency (Hz) from desired horizontal speed (m/s).
+ * Standing still -> 0 Hz; stroll -> ~0.91 Hz; walk 1.6 m/s -> ~1.02 Hz; run 3.6 m/s -> ~1.38 Hz;
+ * 20 mph sprint (8.94 m/s) -> ~2.19 Hz (4.38 steps/s real elite track cadence!).
  */
 export function bipedGaitFrequencyHz(cmdSpeed) {
   if (cmdSpeed < 0.12) return 0;
-  return 0.78 + 0.175 * Math.min(5.2, cmdSpeed);
+  const s = Math.min(9.5, cmdSpeed);
+  return 0.72 + 0.195 * s - 0.0034 * s * s;
 }
 
 /**
@@ -149,132 +152,31 @@ export function bipedSpinalCpgQ(gaitPhase, cmdSpeed, outQ, cmdYawRate = 0, slope
   outQ[BIPED_J.THORAX_ROLL]   = pClamp(sRoll * 0.48, -0.40, 0.40);
   outQ[BIPED_J.NECK_ROLL]     = pClamp(-sRoll * 0.18, -0.38, 0.38);
 
+  // Relaxed arm hang measured from the user's spatial clips (stand_quiet / walk_side):
+  // ~16-18 deg out from the body, ~25-32 deg elbow bend. Below ~12 deg the arm rubs the hip and thigh.
+  outQ[BIPED_J.SHOULDER_L_ROLL] = 0.28;
+  outQ[BIPED_J.SHOULDER_R_ROLL] = 0.28;
+  outQ[BIPED_J.ELBOW_L] = 0.44;
+  outQ[BIPED_J.ELBOW_R] = 0.44;
+
   if (cmdSpeed < 0.12) {
     outQ[BIPED_J.THORAX_YAW] = pClamp(steer * 0.08, -0.32, 0.32);
     outQ[BIPED_J.NECK_YAW]   = pClamp(steer * 0.22, -0.65, 0.65);
     return outQ;
   }
 
-  const spd = pClamp(cmdSpeed, 0, 4.8);
-  // 2. Anticipatory Postural Adjustment (APA): forward lean starts BEFORE full stride, subtle for walking (~4-5 deg),
-  //    deepening quadratically into an athletic sprint drive (~14-16 deg) split smoothly across lumbar & thorax!
-  const leanRamp = pClamp((spd - 0.06) / 0.35, 0, 1);
-  const ramp = pClamp((spd - 0.22) / 0.75, 0, 1);
-  const runFrac = pClamp((spd - 2.0) / 1.8, 0, 1);
-  const sPh = Math.sin(gaitPhase);
-  const cPh = Math.cos(gaitPhase);
-  const TWO_PI = Math.PI * 2;
-  const wrapAngle = (a) => {
-    let d = a % TWO_PI;
-    if (d > Math.PI) d -= TWO_PI;
-    if (d < -Math.PI) d += TWO_PI;
-    return d;
-  };
-  const phaseBump = (phi, center, width) => {
-    const d = wrapAngle(phi - center) / width;
-    return Math.exp(-d * d);
-  };
-
-  // Real human Perry/Winter biomechanical gait harmonics (Left phase = gaitPhase, Right phase = gaitPhase + pi):
-  //   0.00*pi: Heel-strike (extended knee ~10 deg, dorsiflexed ankle -> heel touches first!)
-  //   0.50*pi: Mid-stance tall vault (knee near ~10-14 deg as pelvis vaults over stance foot)
-  //   0.92*pi: Terminal stance HEEL-OFF PUSH-OFF (calf plantarflexion lifts heel while metatarsal ball-of-foot
-  //            flexes 40-48 deg ON THE COBBLESTONES!)
-  //   1.50*pi: Mid-swing (crisp 62-78 deg knee fold clears cobblestones cleanly before extending for next strike!)
-  const hipAmp   = ramp * (0.20 + 0.115 * spd);
-  const kneeSw   = ramp * (0.60 + 0.145 * spd);
-  const kneeSt   = 0.095 + ramp * (0.025 + 0.022 * spd) + crouchSea;
-  const ankleSw  = ramp * 0.16;
-  const anklePo  = ramp * (0.23 + 0.070 * spd + 0.06 * runFrac);
-  const toeBreak = ramp * (0.66 + 0.085 * spd);
-
-  // Natural human arm-swing arc (Murray 1967 / Winter 2009) with athletic sprint elbow pumping (~70-90 deg) & breeches clearance:
-  const armAmp   = ramp * (0.19 + 0.125 * spd + 0.32 * runFrac);
-  const elbowDef = 0.20 + ramp * (0.11 + 1.02 * runFrac);
-  const armLead = 1.18 - 0.36 * runFrac;
-  const cArm = Math.cos(gaitPhase + armLead);
-  const sArm = Math.sin(gaitPhase + armLead);
-
-  const phL = gaitPhase;
-  const phR = gaitPhase + Math.PI;
-  const swL = Math.max(0, -sPh);
-  const swR = Math.max(0,  sPh);
-  // Gentle neuromuscular phase-lead (+0.12*pi swing knee, +0.10*pi heel-off/ball-of-foot push-off)
-  // keeps resumed policy 100% in-distribution while pulling knee extension earlier before heel-strike
-  // and keeping calf/ball-of-foot push-off firmly grounded on the cobblestones!
-  // Gentle neuromuscular phase-lead on solid ground (pulls knee extension crisp before heel-strike & keeps
-  // ball-of-foot push-off grounded), tapering smoothly to soft sea-legs knee compliance on rolling ship decks!
-  const landLead = pClamp(1.0 - Math.max(seaSwell, absRoll) * 10.0, 0, 1);
-  const swKneeL = Math.max(0, -Math.sin(phL + 0.14 * landLead * Math.PI));
-  const swKneeR = Math.max(0, -Math.sin(phR + 0.14 * landLead * Math.PI));
-  const poAnkL  = Math.max(0, -Math.cos(phL + 0.12 * landLead * Math.PI));
-  const poAnkR  = Math.max(0, -Math.cos(phR + 0.12 * landLead * Math.PI));
-  const poToeL  = phaseBump(phL, (0.92 - 0.10 * landLead) * Math.PI, 0.26 * Math.PI);
-  const poToeR  = phaseBump(phR, (0.92 - 0.10 * landLead) * Math.PI, 0.26 * Math.PI);
-
-  // 3. Articulated 2-Segment Spine: proud upright/slight-forward walk (~4-5 deg) & athletic sprint drive (~12-14 deg) + contrapposto twist!
-  const sprintLean = Math.min(0.24, 0.055 + 0.0115 * spd * spd);
-  outQ[BIPED_J.LUMBAR_PITCH] = specs[BIPED_J.LUMBAR_PITCH].def + leanRamp * sprintLean * 0.48;
-  outQ[BIPED_J.THORAX_PITCH] = specs[BIPED_J.THORAX_PITCH].def + leanRamp * sprintLean * 0.52;
-  outQ[BIPED_J.NECK_PITCH]   = -leanRamp * sprintLean * 0.68;
-
-  // Natural lateral lumbar counter-flexion over stance leg + subtle inward centripetal banking on flat turns!
-  // LUMBAR/THORAX_ROLL axis is [0, 0, -1], so positive roll leans LEFT (+X, into +steer left turn)!
-  const turnBank = Math.abs(sRoll) < 0.08 ? pClamp((spd * steer) / 9.81 * 0.24, -0.10, 0.10) * ramp : 0;
-  outQ[BIPED_J.LUMBAR_ROLL]  = pClamp(sRoll * 0.34 - ramp * 0.055 * sPh + turnBank * 0.55, -0.38, 0.38);
-  outQ[BIPED_J.THORAX_ROLL]  = pClamp(sRoll * 0.40 + ramp * 0.035 * sPh + turnBank * 0.45, -0.38, 0.38);
-  // Contrapposto spinal counter-rotation: when left leg swings forward (cPh > 0), right shoulder/ribcage rotates forward (-YAW)!
-  const twistAmp = ramp * (0.085 + 0.045 * spd);
-  const yawAmp = steer * ramp;
-  outQ[BIPED_J.LUMBAR_YAW]   = pClamp(-twistAmp * 0.38 * cPh + yawAmp * 0.07, -0.40, 0.40);
-  outQ[BIPED_J.THORAX_YAW]   = pClamp(-twistAmp * 0.68 * cPh + yawAmp * 0.12, -0.50, 0.50);
-  // 3-DOF Skull gaze stabilization: head counter-twists against ribcage so eyes stay locked smoothly ahead (and look into turns!)
-  outQ[BIPED_J.NECK_YAW]     = pClamp(twistAmp * 0.85 * cPh + steer * 0.25, -0.85, 0.85);
-
-  // 4. Lower Limbs: Full Hip Extension -> Crisp Knee Bend -> Grounded Heel-Off Plantarflexion & Ball-of-Foot Flex!
-  const hipAmpL = hipAmp * (1 - 0.14 * pClamp(steer, -1.2, 1.2));
-  const hipAmpR = hipAmp * (1 + 0.14 * pClamp(steer, -1.2, 1.2));
-  outQ[BIPED_J.HIP_L_PITCH]   = pClamp(0.10 + (crouchSea + kneeBiasL) * 0.45 + hipAmpL * cPh + 0.12 * swL * ramp, -0.36, 1.85);
-  outQ[BIPED_J.HIP_R_PITCH]   = pClamp(0.10 + (crouchSea + kneeBiasR) * 0.45 - hipAmpR * cPh + 0.12 * swR * ramp, -0.36, 1.85);
-  // Pure Newtonian foot-friction steering (verified -sin(gaitPhase) stance-pivot unwinding, bit-exact L/R symmetric!)
-  outQ[BIPED_J.HIP_L_YAW]     = pClamp(-0.32 * yawAmp * sPh, -0.42, 0.42);
-  outQ[BIPED_J.HIP_R_YAW]     = pClamp(-0.32 * yawAmp * sPh, -0.42, 0.42);
-  outQ[BIPED_J.KNEE_L]        = pClamp(kneeSt + kneeBiasL + kneeSw * swKneeL, 0.04, 2.25);
-  outQ[BIPED_J.KNEE_R]        = pClamp(kneeSt + kneeBiasR + kneeSw * swKneeR, 0.04, 2.25);
-  outQ[BIPED_J.ANKLE_L_PITCH] = pClamp(0.085 + (crouchSea + kneeBiasL) * 0.40 + ankleSw * swKneeL - anklePo * poAnkL + leanRamp * (1 - ramp) * 0.055, -0.82, 0.65);
-  outQ[BIPED_J.ANKLE_R_PITCH] = pClamp(0.085 + (crouchSea + kneeBiasR) * 0.40 + ankleSw * swKneeR - anklePo * poAnkR + leanRamp * (1 - ramp) * 0.055, -0.82, 0.65);
-  // Articulated MTP toe-break: toes dorsiflex sharply (+40..50 deg) DURING late-stance heel-off while forefoot stays planted!
-  outQ[BIPED_J.TOE_L_PITCH]   = pClamp(toeBreak * poToeL + 0.05 * swKneeL * ramp, -0.15, 0.92);
-  outQ[BIPED_J.TOE_R_PITCH]   = pClamp(toeBreak * poToeR + 0.05 * swKneeR * ramp, -0.15, 0.92);
-
-  // 5. Full 9-DOF Upper Limbs: clavicle glide, 3-DOF reciprocal opposite arm swing & clean breeches clearance!
-  const clavPro = ramp * (0.08 + 0.040 * spd);
-  outQ[BIPED_J.CLAVICLE_L_ELEV]     = ramp * (0.03 + 0.05 * runFrac + 0.03 * Math.max(0, -cArm));
-  outQ[BIPED_J.CLAVICLE_R_ELEV]     = ramp * (0.03 + 0.05 * runFrac + 0.03 * Math.max(0,  cArm));
-  outQ[BIPED_J.CLAVICLE_L_PROTRACT] = pClamp(0.02 - clavPro * cArm, -0.24, 0.30);
-  outQ[BIPED_J.CLAVICLE_R_PROTRACT] = pClamp(0.02 + clavPro * cArm, -0.24, 0.30);
-
-  outQ[BIPED_J.SHOULDER_L_PITCH] = 0.04 - armAmp * cArm;
-  outQ[BIPED_J.SHOULDER_R_PITCH] = 0.04 + armAmp * cArm;
-  // Natural deltoid gravity-compensated clearance (actual hanging angle ~16-19 deg -> hands clear 24 cm breeches!)
-  outQ[BIPED_J.SHOULDER_L_ROLL]  = 0.22 + ramp * (0.075 + 0.04 * runFrac);
-  outQ[BIPED_J.SHOULDER_R_ROLL]  = 0.22 + ramp * (0.075 + 0.04 * runFrac);
-  // Neutral humerus alignment so bent forearms swing parallel beside (never slicing into) doublet/breeches!
-  outQ[BIPED_J.SHOULDER_L_YAW]   = 0.00 + ramp * 0.03 * Math.max(0, cArm);
-  outQ[BIPED_J.SHOULDER_R_YAW]   = 0.00 + ramp * 0.03 * Math.max(0, -cArm);
-
-  // Dynamic anti-phase elbow bend (forward-swinging arm bends slightly deeper, back-swinging arm opens smoothly!)
-  const elbowSwing = 0.16 + 0.14 * runFrac;
-  outQ[BIPED_J.ELBOW_L]          = pClamp(elbowDef + ramp * elbowSwing * (-cArm), 0.10, 2.20);
-  outQ[BIPED_J.ELBOW_R]          = pClamp(elbowDef + ramp * elbowSwing * ( cArm), 0.10, 2.20);
-  // Radioulnar pronation/supination: soft semi-pronation on walk, thumbs-up athletic neutral on sprint!
-  outQ[BIPED_J.FOREARM_L_TWIST]  = -0.20 + 0.16 * runFrac + 0.09 * ramp * (-cArm);
-  outQ[BIPED_J.FOREARM_R_TWIST]  = -0.20 + 0.16 * runFrac + 0.09 * ramp * ( cArm);
-  // Phase-lagged wrist inertial follow-through (gives hands fluid, weighted cinematic motion!)
-  outQ[BIPED_J.WRIST_L_PITCH]    = 0.04 - 0.11 * ramp * sArm;
-  outQ[BIPED_J.WRIST_R_PITCH]    = 0.04 + 0.11 * ramp * sArm;
-  outQ[BIPED_J.WRIST_L_ROLL]     = -0.04 * ramp * cArm;
-  outQ[BIPED_J.WRIST_R_ROLL]     =  0.04 * ramp * cArm;
+  // Zero-puppet pure neural locomotion baseline:
+  // Keeps ONLY neutral upright posture + vestibular sea-legs cross-slope camber (ZERO hardcoded leg/arm sine waves!).
+  // The 128x128 neural policy (trained via RSI + real human mocap + AMP) generates 100% of dynamic walking,
+  // turning, braking, loose ballistic arm swings, and 20 mph athletic sprinting directly in Featherstone physics.
+  outQ[BIPED_J.SHOULDER_L_ROLL] = 0.30;
+  outQ[BIPED_J.SHOULDER_R_ROLL] = 0.30;
+  outQ[BIPED_J.ELBOW_L] = 0.50;
+  outQ[BIPED_J.ELBOW_R] = 0.50;
+  outQ[BIPED_J.LUMBAR_PITCH] = 0.05;
+  outQ[BIPED_J.THORAX_PITCH] = 0.06;
+  outQ[BIPED_J.THORAX_YAW] = pClamp(steer * 0.10, -0.32, 0.32);
+  outQ[BIPED_J.NECK_YAW]   = pClamp(steer * 0.24, -0.65, 0.65);
   return outQ;
 }
 
@@ -339,9 +241,9 @@ export function packBipedObservations(st, cmd, out = new Float32Array(BIPED_OBS_
   const vwx = R0[0] * st.v0[3] + R0[1] * st.v0[4] + R0[2] * st.v0[5];
   const vwy = R0[3] * st.v0[3] + R0[4] * st.v0[4] + R0[5] * st.v0[5];
   const vwz = R0[6] * st.v0[3] + R0[7] * st.v0[4] + R0[8] * st.v0[5];
-  out[4] = pClamp((vwx * ch - vwz * sh) / 4.0, -2.5, 2.5);
-  out[5] = pClamp(vwy / 4.0, -2.5, 2.5);
-  out[6] = pClamp((vwx * sh + vwz * ch) / 4.0, -2.5, 2.5);
+  out[4] = pClamp((vwx * ch - vwz * sh) / 5.0, -2.5, 2.5);
+  out[5] = pClamp(vwy / 5.0, -2.5, 2.5);
+  out[6] = pClamp((vwx * sh + vwz * ch) / 5.0, -2.5, 2.5);
 
   out[7] = pClamp(st.v0[0] / 4.0, -2.5, 2.5);
   out[8] = pClamp(st.v0[1] / 4.0, -2.5, 2.5);
@@ -350,7 +252,7 @@ export function packBipedObservations(st, cmd, out = new Float32Array(BIPED_OBS_
   const specs = BIPED_JOINT_SPECS;
   for (let j = 0; j < BIPED_NUM_JOINTS; j++) {
     out[10 + j] = pClamp(st.q[j] - specs[j].def, -2.5, 2.5);
-    out[51 + j] = pClamp(st.qd[j] / 8.0, -2.5, 2.5);
+    out[51 + j] = pClamp(st.qd[j] / 12.0, -2.5, 2.5);
   }
 
   const mg = st.model.totalMass * 9.80665;
@@ -369,7 +271,7 @@ export function packBipedObservations(st, cmd, out = new Float32Array(BIPED_OBS_
   out[101] = pClamp(drx * sh + drz * ch, -1.2, 1.2);
 
   const moving = cmdSpeed >= 0.12 ? 1.0 : 0.0;
-  out[102] = pClamp(cmdSpeed / 4.0, -0.5, 1.5);
+  out[102] = pClamp(cmdSpeed / 5.0, -0.5, 2.5);
   out[103] = pClamp(cmdYawRate / 2.0, -1.5, 1.5);
   out[104] = moving * Math.sin(st.gaitPhase);
   out[105] = moving * Math.cos(st.gaitPhase);
@@ -408,14 +310,7 @@ function rawActorMlp(normObs, weights, outAct) {
   }
 }
 
-export function bipedActionScale(k, actVal, cmdSpeed = 0, cmdYawRate = 0, seaSwell = 0) {
-  if (k === BIPED_J.LUMBAR_PITCH || k === BIPED_J.THORAX_PITCH) {
-    const heelWalk = (cmdSpeed > 1.0 && seaSwell > 0.22) ? pClamp((seaSwell - 0.22) / 0.08, 0, 1) : 0;
-    const sprintFwd = (k === BIPED_J.THORAX_PITCH && actVal > 0 && cmdSpeed > 2.0)
-      ? pClamp((cmdSpeed - 2.0) / 1.4, 0, 1) * Math.max(0, 1.0 - Math.abs(cmdYawRate) * 1.4)
-      : 0;
-    return BIPED_ACT_SCALE[k] + (k === BIPED_J.THORAX_PITCH ? 0.14 : 0.12) * Math.max(sprintFwd, heelWalk);
-  }
+export function bipedActionScale(k) {
   return BIPED_ACT_SCALE[k];
 }
 

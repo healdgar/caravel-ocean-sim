@@ -83,23 +83,23 @@ export const HAND_PRESET = Object.freeze({
 
 // Physiological target postures (22 DOF) — every finger carries unique cascade, splay, and thumb opposition!
 const PRESET_Q = Object.freeze({
-  // Natural relaxed standing hand (physiological tendon cascade: index lightest -> pinky most curved!)
+  // Natural relaxed standing hand (physiological tendon cascade: index lightly curved -> pinky naturally curled!)
   [HAND_PRESET.RELAXED]: Float32Array.from([
-    0.08,
-    0.34, 0.22, 0.36, 0.20, 0.16,
-    0.22,  0.05, 0.32, 0.20,
-    0.28,  0.00, 0.40, 0.26,
-    0.35, -0.04, 0.48, 0.32,
-    0.42, -0.08, 0.56, 0.38,
+    0.14,
+    0.42, 0.34, 0.48, 0.32, 0.26,
+    0.46,  0.03, 0.60, 0.38,
+    0.54,  0.00, 0.70, 0.44,
+    0.62, -0.03, 0.78, 0.50,
+    0.70, -0.05, 0.86, 0.56,
   ]),
-  // Fluid walking swing (slightly softer, relaxed cascade with subtle air-open index)
+  // Fluid walking swing (soft natural tendon rest cascade — never stiff flat paddles while swinging!)
   [HAND_PRESET.WALK_SWING]: Float32Array.from([
-    0.10,
-    0.38, 0.26, 0.40, 0.24, 0.18,
-    0.26,  0.04, 0.38, 0.24,
-    0.34,  0.00, 0.46, 0.30,
-    0.42, -0.03, 0.56, 0.36,
-    0.50, -0.06, 0.64, 0.42,
+    0.16,
+    0.44, 0.38, 0.52, 0.36, 0.30,
+    0.52,  0.02, 0.66, 0.42,
+    0.60,  0.00, 0.76, 0.48,
+    0.68, -0.02, 0.84, 0.54,
+    0.76, -0.04, 0.92, 0.60,
   ]),
   // Athletic sprinter loose cup (fingers curled into airy cup, thumb resting cleanly beside index)
   [HAND_PRESET.SPRINT_CUP]: Float32Array.from([
