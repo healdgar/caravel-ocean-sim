@@ -654,8 +654,13 @@ fn criticAt(e: i32) -> f32 {
     if (EP[ep + E_STEP] > 0.5) { dH = (handLead - EP[ep + E_POSE0]) / 0.02; dK = (kneeLead - EP[ep + E_BEST]) / 0.02; }
     EP[ep + E_POSE0] = handLead; EP[ep + E_BEST] = kneeLead;
     let stride = (0.25 * clamp(abs(dH) / 0.5, 0.0, 1.0) + 0.25 * clamp(-dH * dK / 0.15, 0.0, 1.0)) * posture * face;
+    // A shuffle (the front hand steps out, the back hand steps up to it and never past) earns that pay too, but it
+    // keeps one hand ahead on average. So the lead of the hands, and of the knees, averaged over about a second is
+    // charged; taking turns averages to nothing.
+    EP[ep + E_AIRL] = 0.98 * EP[ep + E_AIRL] + 0.02 * handLead; EP[ep + E_AIRR] = 0.98 * EP[ep + E_AIRR] + 0.02 * kneeLead;
+    let oneSided = (0.35 * min(1.0, abs(EP[ep + E_AIRL]) / 0.10) + 0.25 * min(1.0, abs(EP[ep + E_AIRR]) / 0.10)) * posture;
     let bothUp = select(0.0, 0.3, !palmL && !palmR) * posture;
-    r = 0.4 * like * face + 0.5 * posture * face * (0.6 + 0.4 * tuck) + 0.15 * flat * posture * face + 0.30 * heading * posture * face + stride - bothUp
+    r = 0.4 * like * face + 0.5 * posture * face * (0.6 + 0.4 * tuck) + 0.15 * flat * posture * face + 0.30 * heading * posture * face + stride - bothUp - oneSided
       + 2.0 * clamp(ahead / speed, -0.3, 1.0) * face * posture * heading * heading * (1.0 + 0.30 * diag + 0.10 * palms)
       - 0.4 * min(1.0, max(0.0, sideways - 0.15) / 0.25) * posture;   // some sideways drift is free while it works out how to move
     // Down on the floor ends the try (travel paid in any face-down posture was earned by diving off the hands and
