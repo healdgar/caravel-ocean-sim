@@ -312,7 +312,8 @@ const JOINT_SEEN = ${fArr(spec.jointSeen)};   // 0 for the finger and thumb join
 const LEG_JOINT = ${fArr(Float32Array.from(legMask))};
 const EP_STEPS = array<f32, 8>(300.0, 300.0, 300.0, 400.0, 400.0, 400.0, 500.0, 150.0);
 const WEIGHT: f32 = ${model.weight}; const THIGH_LEN: f32 = ${thighLen}; const STAND_Y: f32 = ${standY}; const STAND_HEAD: f32 = ${standHead};
-const B_HEAD: i32 = ${segBody('head')}; const B_THORAX: i32 = ${segBody('spine_05')}; const B_HAND_L: i32 = ${segBody('hand_l')}; const B_HAND_R: i32 = ${segBody('hand_r')};
+const B_HEAD: i32 = ${segBody('head')}; const B_THORAX: i32 = ${segBody('spine_05')}; const B_TIP_L: i32 = ${segBody('middle_03_l')}; const B_TIP_R: i32 = ${segBody('middle_03_r')};
+const B_HAND_L: i32 = ${segBody('hand_l')}; const B_HAND_R: i32 = ${segBody('hand_r')};
 const B_FOOT_L: i32 = ${segBody('foot_l')}; const B_FOOT_R: i32 = ${segBody('foot_r')}; const B_KNEE_L: i32 = ${segBody('calf_l')}; const B_KNEE_R: i32 = ${segBody('calf_r')};
 const B_ELBOW_L: i32 = ${segBody('lowerarm_l')}; const B_ELBOW_R: i32 = ${segBody('lowerarm_r')}; const B_SHOULDER_L: i32 = ${segBody('upperarm_l')}; const B_SHOULDER_R: i32 = ${segBody('upperarm_r')};
 struct TP {
@@ -624,7 +625,18 @@ fn criticAt(e: i32) -> f32 {
     var qe = 0.0; var qw = 0.0;
     for (var j = 0; j < NJ; j++) { let d = Q_QUAD[j] - O[o + O_Q + j]; qe += TEACH_ON[j] * d * d; qw += TEACH_ON[j]; }
     let like = exp(-6.0 * qe / qw);
-    r = 0.4 * like * face + 0.5 * posture * face + 2.0 * clamp(toward / speed, -0.3, 1.0) * face * posture * (1.0 + 0.15 * diag + 0.10 * palms);
+    // The hand that bears weight lies flat: fingertips as low as the wrist (it had been propping on the heel of the
+    // palm with the wrist jammed back and the fingers in the air).
+    let tipL = O[o + O_PW + B_TIP_L * 3 + 1] - O[o + O_PW + B_HAND_L * 3 + 1]; let tipR = O[o + O_PW + B_TIP_R * 3 + 1] - O[o + O_PW + B_HAND_R * 3 + 1];
+    let flat = 0.5 * (select(0.0, exp(-(tipL * tipL) / 0.0006), palmL) + select(0.0, exp(-(tipR * tipR) / 0.0006), palmR));
+    // Knees kept under the hips rather than a leg trailing out behind.
+    let kL = length((kneeL - pos).xz); let kR = length((kneeR - pos).xz);
+    let tuck = 0.5 * (clamp(1.0 - (kL - 0.22) / 0.20, 0.0, 1.0) + clamp(1.0 - (kR - 0.22) / 0.20, 0.0, 1.0));
+    // Head end pointing where it is going (the pelvis's long axis, on the ground plane, against the goal direction).
+    let hx = vec2f(O[o + O_R + 1], O[o + O_R + 7]); let hn = length(hx);
+    let heading = clamp(dot(hx, gdir) / max(hn, 1e-4), 0.0, 1.0);
+    r = 0.4 * like * face + 0.5 * posture * face * (0.6 + 0.4 * tuck) + 0.2 * flat * posture * face + 0.15 * heading * posture * face
+      + 2.0 * clamp(toward / speed, -0.3, 1.0) * face * posture * (0.5 + 0.5 * heading) * (1.0 + 0.30 * diag + 0.10 * palms);
     // Down on the floor ends the try (travel paid in any face-down posture was earned by diving off the hands and
     // knees and lying there; the time is better spent on the first second, staying up).
     // ... but only once it has stayed down 0.8 s: a touch it pushes back up from is part of learning to stay up.

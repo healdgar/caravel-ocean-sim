@@ -133,6 +133,12 @@ for (let k = 0; k < steps; k++) {
     const lf = cmd.lift > 0 ? st.footForceL : st.footForceR, sf = cmd.lift > 0 ? st.footForceR : st.footForceL;
     if (cmd.lift) { oneN++; if (lf < 0.02 * body.weight && sf > 0.2 * body.weight) oneOk++; }
     if (k % 25 === 0) track.push(`${(k * 0.02).toFixed(1)}s: ${cmd.lift > 0 ? 'lift LEFT ' : (cmd.lift < 0 ? 'lift RIGHT' : 'both down ')} left foot ${(st.footForceL / body.weight).toFixed(2)} right foot ${(st.footForceR / body.weight).toFixed(2)} x weight, pelvis ${st.pos[1].toFixed(2)} m, upright ${st.R_w[4].toFixed(2)}`);
+  } else if (taskName === 'crawl' && args.includes('--hands') && k % 50 === 25) {
+    // Where the hand and fingers are: wrist and finger angles, heights above the ground, and what carries the load.
+    const seg = (n) => body.segBody[body.json.segments.findIndex((x) => x.name === n)], y = (n) => st.p_w[seg(n) * 3 + 1], d = (n) => (st.q[J(n)] * 57.3).toFixed(0);
+    let fHand = 0, fFing = 0;
+    for (let ci = 0; ci < L.NC; ci++) { const ct = L.M_CT + ci * HB_CS, nm = body.json.segments[body.segBody.indexOf(M[ct] | 0)].name; if (/_l$/.test(nm)) { if (/^hand_/.test(nm)) fHand += st.contactNormalForce?.[ci] ?? 0; else if (/^(index|middle|ring|pinky|thumb)_/.test(nm)) fFing += st.contactNormalForce?.[ci] ?? 0; } }
+    track.push(`${(k * 0.02).toFixed(1)}s left hand: wrist ${d('hand_l.flex')} deg, elbow ${d('lowerarm_l.flex')}, shoulder forward ${d('upperarm_l.forward')}; middle finger joints ${d('middle_01_l.flex')}/${d('middle_02_l.flex')}/${d('middle_03_l.flex')} deg; heights: wrist ${y('hand_l').toFixed(3)} knuckle ${y('middle_01_l').toFixed(3)} fingertip joint ${y('middle_03_l').toFixed(3)} m; palm side force ${(st.palmForceL / body.weight).toFixed(2)} x weight`);
   } else if (k % 50 === 0) track.push(`${(k * 0.02).toFixed(0)}s: moved ${u.toFixed(2)} m, pelvis ${st.pos[1].toFixed(2)} m, head ${st.p_w[spec.key.head * 3 + 1].toFixed(2)} m, face-down ${(-st.R_w[5]).toFixed(2)}, palms ${((st.palmForceL + st.palmForceR) / body.weight).toFixed(2)} backs of hands ${(st.handBackForce / body.weight).toFixed(2)} feet ${((st.footForceL + st.footForceR) / body.weight).toFixed(2)} x weight`);
   if (ff) { draw(camU); if (!ff.stdin.write(frame)) await new Promise((r) => ff.stdin.once('drain', r)); }
 }
