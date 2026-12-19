@@ -86,7 +86,7 @@ function cmuPose(asf, frame) {
     }
   };
   walk('root');
-  return { R, rootY: rv[ord.indexOf('ty')] };
+  return { R, rootY: rv[ord.indexOf('ty')], rootT: [rv[ord.indexOf('tx')], rv[ord.indexOf('ty')], rv[ord.indexOf('tz')]] };
 }
 
 // ---- the body ------------------------------------------------------------------------------------------------------
@@ -160,6 +160,9 @@ function retarget(pose, Q = {}) {
 if (!fs.existsSync(ZIP)) { console.error(`missing ${ZIP}`); process.exit(1); }
 const listing = execFileSync('unzip', ['-Z1', ZIP], { maxBuffer: 1 << 28 }).toString().split('\n');
 const poses = [], index = [];
+const STRIDE = NJ + 7, probe = createHumanState(body);
+const segC = (n) => segs.find((sg) => sg.name === n).centre, dist3 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+const bodyLeg = dist3(segC('thigh_l'), segC('calf_l')) + dist3(segC('calf_l'), segC('foot_l'));
 let errSum = 0, errN = 0, clampSum = 0;
 const legCmu = (asf) => asf.bones.lfemur.length + asf.bones.ltibia.length;
 for (const sub of SUBJECTS) {
@@ -170,8 +173,11 @@ for (const sub of SUBJECTS) {
   const Q = restAlignment(asf);
   const trials = listing.filter((l) => new RegExp(`/${id}/${id}_\\d+\\.amc$`).test(l)).sort();
   let n = 0;
+  // CMU lengths to this body's metres: by leg length (thigh + shank).
+  const toBody = bodyLeg / legCmu(asf);
   for (const t of trials) {
     const frames = parseAmc(unzipText(t));
+    const trialStart = poses.length / STRIDE, lift = [];
     for (let f = 0; f < frames.length; f += EVERY) {
       const pose = cmuPose(asf, frames[f]);
       const { q, achieved } = retarget(pose, Q);
@@ -182,15 +188,22 @@ for (const sub of SUBJECTS) {
         errSum += Math.acos(d) / D2R; errN++;
       }
       const quat = quatOf(pose.R.root);
-      poses.push(...q, ...quat);
+      // Pelvis position: the capture's root track at this body's size. Its height is then shifted, one shift per
+      // clip, so that the clip's poses rest on the ground where the body's own skin would (median over the clip),
+      // which keeps jumps airborne.
+      const pos = pose.rootT.map((v) => v * toBody);
+      resetHumanState(probe, { q, quat });
+      lift.push(probe.pos[1] - pos[1]);
+      poses.push(...q, ...quat, ...pos);
       index.push({ subject: sub, trial: path.basename(t, '.amc'), frame: f });
       n++;
     }
+    if (lift.length) { const m = lift.slice().sort((a, b) => a - b)[lift.length >> 1]; for (let i = trialStart; i < poses.length / STRIDE; i++) poses[i * STRIDE + NJ + 5] += m; }
   }
   console.log(`subject ${String(sub).padStart(3)}: ${trials.length} trials, ${n} poses`);
 }
-void clampSum; void legCmu; void createHumanState; void resetHumanState;
+void clampSum;
 fs.mkdirSync(path.dirname(OUT), { recursive: true });
 fs.writeFileSync(`${OUT}.bin`, Buffer.from(new Float32Array(poses).buffer));
-fs.writeFileSync(`${OUT}.json`, JSON.stringify({ source: 'CMU Graphics Lab Motion Capture Database (mocap.cs.cmu.edu), funded by NSF EIA-0196217', body: 'assets/crew/human-body/body-male.json', stride: NJ + 4, layout: `${NJ} joint angles (rad), then pelvis quaternion x y z w`, every: EVERY, poses: index }));
+fs.writeFileSync(`${OUT}.json`, JSON.stringify({ source: 'CMU Graphics Lab Motion Capture Database (mocap.cs.cmu.edu), funded by NSF EIA-0196217', body: 'assets/crew/human-body/body-male.json', stride: STRIDE, layout: `${NJ} joint angles (rad), pelvis quaternion x y z w, pelvis position x y z (m, body-sized, height grounded per clip)`, every: EVERY, poses: index }));
 console.log(`${index.length} poses -> ${OUT}.bin (${(poses.length * 4 / 1e6).toFixed(1)} MB); mean angle between captured and retargeted limb directions ${(errSum / errN).toFixed(1)} deg over ${errN} limb checks`);

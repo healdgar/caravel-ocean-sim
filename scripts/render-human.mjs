@@ -1,6 +1,6 @@
 // Rolls the motor policy out on the CPU solver of the musculoskeletal body (mean action; the pose teacher fires the
 // muscles) and draws it: bones as dark lines joint to joint, every muscle line coloured by how hard it is firing
-// (grey at rest to red at full), side view and front view. Prints what it achieved.
+// (grey at rest to red at full), the skin contact spheres the physics collides with, side view and front view. Prints what it achieved.
 //   node scripts/render-human.mjs <drag|crawl|stand> [--seed=1] [--seconds=8] [--out=captures/human_<task>]
 //   node scripts/render-human.mjs pose [--trial=140_01] [--from=0] [--gap=5]   start and goal from the pose library;
 //     the goal pose is drawn as a blue ghost at the pelvis; --chain=N then goes on to the next N goals of the clip.
@@ -8,9 +8,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { buildHumanBody, HB_LS, HB_PS } from '../js/human-body.js';
+import { buildHumanBody, HB_LS, HB_PS, HB_CS } from '../js/human-body.js';
 import * as sim from '../js/human-body-sim.js';
 import { createMuscleTeacher, muscleTeacherStep } from '../js/human-muscle-teacher.js';
+import { packHumanPoseLibrary, humanPoseStride } from '../js/human-pose-library.js';
 import { humanPolicySpec, packHumanObservation, evaluateHumanPolicy, humanJointTarget, humanStiffness, HUMAN_TASK_NAMES } from '../js/human-policy.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -32,16 +33,19 @@ const st = sim.createHumanState(body), ghost = sim.createHumanState(body);
 const TASK_POSE = HUMAN_TASK_NAMES.indexOf('pose');
 let lib = null, poseAt = 0, gap = Number(opt('--gap', 5)), chain = Number(opt('--chain', 0)), goal = null, deadline = 0;
 const upOf = (g) => [2 * (g[0] * g[1] + g[3] * g[2]), 1 - 2 * (g[0] * g[0] + g[2] * g[2]), 2 * (g[1] * g[2] - g[3] * g[0])];
-const setGoal = (i) => { const o = i * lib.stride; goal = { q: Float64Array.from(lib.data.subarray(o, o + L.NJ)), quat: Array.from(lib.data.subarray(o + L.NJ, o + L.NJ + 4)) }; goal.up = upOf(goal.quat); };
+const setGoal = (i) => { const o = i * lib.stride; goal = { q: Float64Array.from(lib.data.subarray(o, o + L.NJ)), quat: Array.from(lib.data.subarray(o + L.NJ, o + L.NJ + 4)), h: lib.data[o + 2 * L.NJ + 10] }; goal.up = upOf(goal.quat); };
 if (task === TASK_POSE) {
   const meta = JSON.parse(fs.readFileSync(path.join(ROOT, 'assets/mocap/human-pose-library.json'), 'utf8'));
   const raw = fs.readFileSync(path.join(ROOT, 'assets/mocap/human-pose-library.bin'));
-  lib = { stride: meta.stride, data: new Float32Array(raw.buffer, raw.byteOffset, raw.byteLength / 4), meta: meta.poses };
+  lib = { stride: humanPoseStride(L.NJ), data: packHumanPoseLibrary(meta, new Float32Array(raw.buffer, raw.byteOffset, raw.byteLength / 4), L.NJ), meta: meta.poses };
   const trial = opt('--trial', '140_01'), first = lib.meta.findIndex((m) => m.trial === trial);
   if (first < 0) throw new Error(`no trial ${trial} in the pose library`);
   poseAt = first + Number(opt('--from', 0));
   const o = poseAt * lib.stride;
   sim.resetHumanState(st, { q: Float64Array.from(lib.data.subarray(o, o + L.NJ)), quat: Array.from(lib.data.subarray(o + L.NJ, o + L.NJ + 4)) });
+  // Moving as the person was (as the gym starts it).
+  for (let j = 0; j < L.NJ; j++) st.qd[j] = Math.max(-12, Math.min(12, lib.data[o + L.NJ + 4 + j]));
+  for (let k = 0; k < 6; k++) st.v0[k] = lib.data[o + 2 * L.NJ + 4 + k];
   setGoal(poseAt + gap); deadline = gap * 15 + 50;
 } else sim.resetHumanState(st, { q, pitch, yaw: (rnd() - 0.5) * 0.3 });
 const up0 = st.R_w[4], fwd = (() => { const fx = up0 > 0.6 ? st.R_w[2] : st.R_w[1], fz = up0 > 0.6 ? st.R_w[8] : st.R_w[7], n = Math.hypot(fx, fz) || 1; return [fx / n, fz / n]; })();
@@ -54,27 +58,35 @@ const px = (x, y, c) => { if (x >= 0 && x < Wd && y >= 0 && y < Hd) { const k = 
 const line = (x0, y0, x1, y1, c, w, lo, hi) => { const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0))); for (let i = 0; i <= n; i++) { const x = Math.round(x0 + (x1 - x0) * i / n), y = Math.round(y0 + (y1 - y0) * i / n); for (let dy = -w; dy <= w; dy++) for (let dx = -w; dx <= w; dx++) if (dx * dx + dy * dy <= w * w && x + dx >= lo && x + dx < hi) px(x + dx, y + dy, c); } };
 const pw = new Float64Array(3);
 const world = (b, lx, ly, lz) => { const R = st.R_w, r = b * 9; pw[0] = st.p_w[b * 3] + R[r] * lx + R[r + 1] * ly + R[r + 2] * lz; pw[1] = st.p_w[b * 3 + 1] + R[r + 3] * lx + R[r + 4] * ly + R[r + 5] * lz; pw[2] = st.p_w[b * 3 + 2] + R[r + 6] * lx + R[r + 7] * ly + R[r + 8] * lz; return pw; };
-function drawBody(S_, view, proj, lo, hi, colour) {
-  const keep = st.p_w, keepR = st.R_w; st.p_w = S_.p_w; st.R_w = S_.R_w;
-  body.json.segments.forEach((sg, si) => { if (si === 0) return; const a = proj(world(body.segBody[sg.parent], 0, 0, 0), view), b = proj(world(body.segBody[si], 0, 0, 0), view); line(a[0], a[1], b[0], b[1], colour, 1, lo, hi); });
-  st.p_w = keep; st.R_w = keepR;
+// One body (bones, head, muscle lines) in one view. tint null: the physics body, muscles reddening as they fire;
+// tint set: the goal pose, the same body drawn whole in that colour.
+function drawFigure(S_, view, proj, lo, hi, tint) {
+  const keepP = st.p_w, keepR = st.R_w; st.p_w = S_.p_w; st.R_w = S_.R_w;
+  const bone = tint ?? [30, 30, 36];
+  for (let m = 0; m < L.NM; m++) {
+    const o = L.M_LINE + m * HB_LS, np = M[o + 5] | 0, p0 = M[o + 6] | 0, lig = M[o + 10] === 0, a = lig || tint ? 0 : S_.act[M[o] | 0];
+    const col = tint ? [tint[0] + 90, tint[1] + 70, tint[2] + 20] : (lig ? [60, 150, 90] : [150 + 100 * a, 150 - 120 * a, 150 - 120 * a]);
+    if (!lig && a < 0.04 && (m % 3)) continue;   // thin out resting muscles so firing ones read
+    let prev = null;
+    for (let i = 0; i < np; i++) { const po = L.M_PT + (p0 + i) * HB_PS, p = proj(world(M[po] | 0, M[po + 1], M[po + 2], M[po + 3]), view); if (prev) line(prev[0], prev[1], p[0], p[1], col, a > 0.3 ? 1 : 0, lo, hi); prev = p; }
+  }
+  body.json.segments.forEach((sg, si) => { if (si === 0) return; const a = proj(world(body.segBody[sg.parent], 0, 0, 0), view), b = proj(world(body.segBody[si], 0, 0, 0), view); line(a[0], a[1], b[0], b[1], bone, /^(thigh|calf|upperarm|lowerarm|spine|neck|head|foot)/.test(sg.name) ? 2 : 1, lo, hi); });
+  // The skin the physics collides with: every contact sphere of the body table, at its true place and radius
+  // (sampled from the scanned skin; this, with the scan's mass, is the body shape the training sees).
+  const skin = tint ? [tint[0] + 60, tint[1] + 50, tint[2]] : [120, 110, 100], sc = S * (view ? 0.7 : 1);
+  for (let ci = 0; ci < L.NC; ci++) {
+    const ct = L.M_CT + ci * HB_CS, c = proj(world(M[ct] | 0, M[ct + 1], M[ct + 2], M[ct + 3]), view), r = M[ct + 4] * sc, n = Math.max(8, Math.ceil(r * 1.5));
+    for (let t = 0; t < n; t++) { const a0 = t / n * 6.283, a1 = (t + 1) / n * 6.283; line(c[0] + Math.cos(a0) * r, c[1] + Math.sin(a0) * r, c[0] + Math.cos(a1) * r, c[1] + Math.sin(a1) * r, skin, 0, lo, hi); }
+  }
+  st.p_w = keepP; st.R_w = keepR;
 }
 function draw(camU) {
   for (let y = 0; y < Hd; y++) for (let x = 0; x < Wd; x++) { const sky = y < GY; let c = sky ? 240 : 205; if (!sky && x < SIDE) { const u = camU + (x - SIDE / 2) / S; c = (Math.floor(u * 2) & 1) ? 196 : 212; } if (x === SIDE || x === SIDE + 1) c = 110; px(x, y, [c, c, sky ? c + 4 : c - 6]); }
   const proj = (p, view) => { const u = p[0] * fwd[0] + p[2] * fwd[1], w = p[0] * fwd[1] - p[2] * fwd[0]; return view === 0 ? [SIDE / 2 + (u - camU) * S, GY - p[1] * S] : [SIDE + (Wd - SIDE) / 2 + (w - (st.pos[0] * fwd[1] - st.pos[2] * fwd[0])) * S * 0.7, GY - p[1] * S * 0.7]; };
   for (const view of [0, 1]) {
     const lo = view === 0 ? 0 : SIDE + 2, hi = view === 0 ? SIDE : Wd;
-    if (goal) drawBody(ghost, view, proj, lo, hi, [70, 120, 230]);
-    for (let m = 0; m < L.NM; m++) {
-      const o = L.M_LINE + m * HB_LS, np = M[o + 5] | 0, p0 = M[o + 6] | 0, lig = M[o + 10] === 0, a = lig ? 0 : st.act[M[o] | 0];
-      const col = lig ? [60, 150, 90] : [150 + 100 * a, 150 - 120 * a, 150 - 120 * a];
-      if (!lig && a < 0.04 && (m % 3)) continue;   // thin out resting muscles so firing ones read
-      let prev = null;
-      for (let i = 0; i < np; i++) { const po = L.M_PT + (p0 + i) * HB_PS, p = proj(world(M[po] | 0, M[po + 1], M[po + 2], M[po + 3]), view); if (prev) line(prev[0], prev[1], p[0], p[1], col, a > 0.3 ? 1 : 0, lo, hi); prev = p; }
-    }
-    body.json.segments.forEach((sg, si) => { if (si === 0) return; const a = proj(world(body.segBody[sg.parent], 0, 0, 0), view), b = proj(world(body.segBody[si], 0, 0, 0), view); line(a[0], a[1], b[0], b[1], [30, 30, 36], /^(thigh|calf|upperarm|lowerarm|spine|neck|head|foot)/.test(sg.name) ? 2 : 1, lo, hi); });
-    const h = proj(world(spec.key.head, 0, 0.1, 0), view), r = 0.09 * S * (view ? 0.7 : 1);
-    for (let t = 0; t < 24; t++) { const a0 = t / 24 * 6.283, a1 = (t + 1) / 24 * 6.283; line(h[0] + Math.cos(a0) * r, h[1] + Math.sin(a0) * r, h[0] + Math.cos(a1) * r, h[1] + Math.sin(a1) * r, [30, 30, 36], 1, lo, hi); }
+    if (goal) drawFigure(ghost, view, proj, lo, hi, [50, 95, 215]);
+    drawFigure(st, view, proj, lo, hi, null);
   }
   if (cmd.goalX != null) { const x = Math.round(SIDE / 2 + (5 - camU) * S); if (x > 2 && x < SIDE - 2) line(x, GY - 60, x, GY, [200, 40, 40], 1, 0, SIDE); }
 }
@@ -86,8 +98,8 @@ let camU = 0, exc = 0, backF = 0, palmF = 0, n = 0, maxPelv = 0, maxHead = 0;
 const track = [];
 sim.stepHumanControl(st, null, { maxIter: 4 });
 let steps = Math.round(seconds / sim.HB_CONTROL_DT), since = 0, best = 9, err0 = 0;
-const poseErr = () => { let se = 0, sw = 0; for (let j = 0; j < L.NJ; j++) if (M[L.M_TEACH + j * 3] > 0) { const d = goal.q[j] - st.q[j]; se += d * d; sw++; } const u = st.R_w[3] * goal.up[0] + st.R_w[4] * goal.up[1] + st.R_w[5] * goal.up[2]; return Math.sqrt(se / sw) + 0.5 * (1 - Math.max(-1, Math.min(1, u))); };
-const placeGhost = () => { sim.resetHumanState(ghost, { q: goal.q, quat: goal.quat }); const dx = st.pos[0] - ghost.pos[0], dz = st.pos[2] - ghost.pos[2]; for (let b = 0; b < L.NB; b++) { ghost.p_w[b * 3] += dx; ghost.p_w[b * 3 + 2] += dz; } };
+const poseErr = () => { let se = 0, sw = 0; for (let j = 0; j < L.NJ; j++) if (M[L.M_TEACH + j * 3] > 0) { const d = goal.q[j] - st.q[j]; se += d * d; sw++; } const u = st.R_w[3] * goal.up[0] + st.R_w[4] * goal.up[1] + st.R_w[5] * goal.up[2]; return Math.sqrt(se / sw) + 0.5 * (1 - Math.max(-1, Math.min(1, u))) + Math.abs(st.pos[1] - goal.h); };
+const placeGhost = () => { sim.resetHumanState(ghost, { q: goal.q, quat: goal.quat, y: goal.h }); const dx = st.pos[0] - ghost.pos[0], dz = st.pos[2] - ghost.pos[2]; for (let b = 0; b < L.NB; b++) { ghost.p_w[b * 3] += dx; ghost.p_w[b * 3 + 2] += dz; } };
 if (goal) { steps = deadline * (1 + chain); err0 = poseErr(); }
 for (let k = 0; k < steps; k++) {
   if (goal) { cmd.pose = { q: goal.q, up: goal.up, stepsLeft: deadline - since }; placeGhost(); }
@@ -105,14 +117,14 @@ for (let k = 0; k < steps; k++) {
   if (goal) {
     since++; const er = poseErr();
     if (since >= gap * 10) best = Math.min(best, er);
-    if (k % 25 === 0) track.push(`${(k * 0.02).toFixed(1)}s: pose error ${er.toFixed(2)} rad, pelvis ${st.pos[1].toFixed(2)} m (goal ${ghost.pos[1].toFixed(2)}), feet ${((st.footForceL + st.footForceR) / body.weight).toFixed(2)} palms ${((st.palmForceL + st.palmForceR) / body.weight).toFixed(2)} other ${(st.otherForce / body.weight).toFixed(2)} x weight`);
-    if (since >= deadline && k + 1 < steps) { track.push(`   goal ${poseAt + gap}: started ${err0.toFixed(2)} rad away, came within ${best.toFixed(2)}`); poseAt += gap; setGoal(poseAt + gap); since = 0; best = 9; err0 = poseErr(); }
+    if (k % 25 === 0) track.push(`${(k * 0.02).toFixed(1)}s: pose error ${er.toFixed(2)}, pelvis ${st.pos[1].toFixed(2)} m (goal ${ghost.pos[1].toFixed(2)}), feet ${((st.footForceL + st.footForceR) / body.weight).toFixed(2)} palms ${((st.palmForceL + st.palmForceR) / body.weight).toFixed(2)} other ${(st.otherForce / body.weight).toFixed(2)} x weight`);
+    if (since >= deadline && k + 1 < steps) { track.push(`   goal ${poseAt + gap}: started ${err0.toFixed(2)} away, came within ${best.toFixed(2)} (pass under ${(0.10 + 0.3 * err0).toFixed(2)})`); poseAt += gap; setGoal(poseAt + gap); since = 0; best = 9; err0 = poseErr(); }
   } else if (k % 50 === 0) track.push(`${(k * 0.02).toFixed(0)}s: moved ${u.toFixed(2)} m, pelvis ${st.pos[1].toFixed(2)} m, head ${st.p_w[spec.key.head * 3 + 1].toFixed(2)} m, face-down ${(-st.R_w[5]).toFixed(2)}, palms ${((st.palmForceL + st.palmForceR) / body.weight).toFixed(2)} backs of hands ${(st.handBackForce / body.weight).toFixed(2)} feet ${((st.footForceL + st.footForceR) / body.weight).toFixed(2)} x weight`);
   if (ff) { draw(camU); if (!ff.stdin.write(frame)) await new Promise((r) => ff.stdin.once('drain', r)); }
 }
 if (ff) { ff.stdin.end(); await new Promise((r) => ff.on('close', r)); execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', `${outBase}.mp4`, '-vf', `select='not(mod(n\\,${Math.max(1, Math.floor(n / 2 / 12))}))',scale=480:-1,tile=4x3`, '-frames:v', '1', `${outBase}_sheet.png`]); }
 const moved = (st.pos[0] - x0) * fwd[0] + (st.pos[2] - z0) * fwd[1];
-if (goal) console.log(`pose ${opt('--trial', '140_01')}: last goal started ${err0.toFixed(2)} rad away, came within ${best.toFixed(2)} (pass under ${(0.10 + 0.3 * err0).toFixed(2)}); mean muscle excitation ${(exc / n).toFixed(2)}`);
+if (goal) console.log(`pose ${opt('--trial', '140_01')}: last goal started ${err0.toFixed(2)} away (rad of joint error + pelvis tilt + metres of height), came within ${best.toFixed(2)} (pass under ${(0.10 + 0.3 * err0).toFixed(2)}); mean muscle excitation ${(exc / n).toFixed(2)}`);
 else console.log(`${taskName}: ${seconds} s, moved ${moved.toFixed(2)} m toward the goal (${(moved / seconds).toFixed(2)} m/s), mean muscle excitation ${(exc / n).toFixed(2)}, mean weight on palms ${(palmF / n / body.weight).toFixed(2)} and on backs of hands ${(backF / n / body.weight).toFixed(2)} x body weight, pelvis up to ${maxPelv.toFixed(2)} m, head up to ${maxHead.toFixed(2)} m, clamps ${st.clampCount}`);
 console.log(track.join('\n'));
 if (ff) console.log(`wrote ${outBase}.mp4 and ${outBase}_sheet.png`);

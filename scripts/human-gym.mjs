@@ -8,6 +8,7 @@ import { calibrateHumanBody } from '../js/human-body-sim.js';
 import { createMuscleTeacher } from '../js/human-muscle-teacher.js';
 import { humanPolicySpec, HUMAN_NUM_TASKS as DEV_NUM_TASKS, HUMAN_TASK_NAMES as DEV_TASK_NAMES } from '../js/human-policy.js';
 import { createHumanGymGpu } from '../js/human-gym-gpu.js';
+import { packHumanPoseLibrary } from '../js/human-pose-library.js';
 
 function makeRng(seed) {
   let a = seed >>> 0;
@@ -38,12 +39,7 @@ export async function runHumanGym(cfg) {
   if (cfg.taskWeights[DEV_TASK_NAMES.indexOf('pose')] > 0) {
     const meta = await (await fetch('/assets/mocap/human-pose-library.json')).json();
     const raw = new Float32Array(await (await fetch('/assets/mocap/human-pose-library.bin')).arrayBuffer());
-    const n = meta.poses.length, NJ = spec.NJ, ST = NJ + 5;
-    poses = new Float32Array(n * ST);
-    for (let i = n - 1; i >= 0; i--) {
-      poses.set(raw.subarray(i * meta.stride, i * meta.stride + NJ + 4), i * ST);
-      poses[i * ST + NJ + 4] = i + 1 < n && meta.poses[i + 1].trial === meta.poses[i].trial ? Math.min(10, poses[(i + 1) * ST + NJ + 4] + 1) : 0;
-    }
+    poses = packHumanPoseLibrary(meta, raw, spec.NJ);
   }
   const gym = createHumanGymGpu(device, model, spec, { count: N, horizon: T, minibatch: B, solverPasses: cfg.solverPasses, poses });
   const G = gym.layout, E = { STAT_FIELDS: gym.episode.STAT_FIELDS, STAT_STRIDE: gym.episode.STAT_STRIDE, OBSSTAT_STRIDE: gym.obsStatStride };
