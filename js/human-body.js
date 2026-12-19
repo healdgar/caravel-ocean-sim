@@ -15,7 +15,7 @@ export const HB_CS = 16;   // contact: body, l[3], radius, ks, kb, hs, cn, kt, c
 export const HB_LS = 12;   // line: group, fmax, fibre, tendon, cos(pennation), nPoints, firstPoint, nJoints, firstJoint, fibres' share of stretch, 1 muscle / 0 ligament
 export const HB_PS = 4;    // point: body, local[3]
 export const HB_XS = 2;    // line joint: body whose joint the line spans, bitmask of the line's points beyond that joint
-export const HB_MAX_POINTS = 16;
+export const HB_MAX_POINTS = 20;
 
 export function buildHumanBody(json) {
   const segs = json.segments;

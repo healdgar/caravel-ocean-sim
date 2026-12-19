@@ -53,9 +53,17 @@ export function createMuscleTeacher(model) {
     kp[j] = Math.min(600, 0.9 * cap[j] / (0.25 * range));
     kd[j] = 0.12 * kp[j];
   }
-  // Finger and thumb joints are left out of the demand for now (their tendon routes are not yet right, and their
-  // impossible demands pulled the wrist and forearm muscles with them); they ride on passive tissue and tone.
-  for (let j = 0; j < L.NJ; j++) if (/^(index|middle|ring|pinky|thumb)_/.test(model.joints[j].name)) { kp[j] = 0; kd[j] = 0; cap[j] = 1e6; }
+  // Finger and thumb joints: their springs are sized by what their muscles can really turn them with (a fraction of
+  // a newton metre: long tendons on centimetre levers), not by the forearm muscles' peak force, and their errors
+  // weigh a twelfth of a large joint's in the muscle solve (at a third the long finger muscles were fired for the
+  // fingers' sake and took the wrist to its stop; at a twelfth the wrist is held and the hand still opens flat). Sized like the other joints they asked for a hundred
+  // times what exists and dragged the wrist and forearm muscles with them, so they were first left passive -- and
+  // a passive hand cannot press its fingers to the ground or hold them open.
+  for (let j = 0; j < L.NJ; j++) if (/^(index|middle|ring|pinky|thumb)_/.test(model.joints[j].name)) {
+    const real = Math.max(capPos[j], capNeg[j]);
+    if (real < 0.02) { kp[j] = 0; kd[j] = 0; cap[j] = 1e6; continue; }
+    kp[j] = real / 0.35; kd[j] = 0.12 * kp[j]; cap[j] = 12 * real;
+  }
   // Resting tone: the floor every muscle's excitation is held above.
   const tone = new Float32Array(L.NG).fill(HB_ACT_MIN);
   const groupLines = Array.from({ length: L.NG }, () => []);

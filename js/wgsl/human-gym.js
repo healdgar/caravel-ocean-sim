@@ -637,11 +637,23 @@ fn criticAt(e: i32) -> f32 {
     // Head end pointing where it is going (the pelvis's long axis, on the ground plane, against the goal direction).
     let hx = vec2f(O[o + O_R + 1], O[o + O_R + 7]); let hn = length(hx);
     let heading = clamp(dot(hx, gdir) / max(hn, 1e-4), 0.0, 1.0);
+    let hdir = hx / max(hn, 1e-4);
     // Travel counts head first only, and only while facing the goal: to reach a goal off to one side it has to turn
     // toward it and then go (paid for closing on the goal by any route, it sometimes went sideways like a crab).
-    let hdir = hx / max(hn, 1e-4);
     let ahead = dot(cv.xz, hdir); let sideways = abs(cv.x * hdir.y - cv.z * hdir.x);
-    r = 0.4 * like * face + 0.5 * posture * face * (0.6 + 0.4 * tuck) + 0.08 * flat * posture * face + 0.30 * heading * posture * face
+    // Rhythm: the hands take turns. Each time the leading hand changes over it is paid, in full when the knees are
+    // the other way round at that moment (left hand forward with right knee forward) and the change did not come
+    // on the heels of the last one. Both hands off the floor together is charged.
+    let handLead = dot((ob3(o + O_PW + B_HAND_L * 3) - ob3(o + O_PW + B_HAND_R * 3)).xz, hdir);
+    let kneeLead = dot((kneeL - kneeR).xz, hdir);
+    var stride = 0.0;
+    EP[ep + E_AIRR] += 1.0;
+    if (abs(handLead) > 0.04 && sign(handLead) != EP[ep + E_AIRL]) {
+      if (EP[ep + E_AIRL] != 0.0) { stride = 6.0 * clamp(EP[ep + E_AIRR] / 30.0, 0.2, 1.0) * select(0.3, 1.0, handLead * kneeLead < 0.0) * posture * face; }
+      EP[ep + E_AIRL] = sign(handLead); EP[ep + E_AIRR] = 0.0;
+    }
+    let bothUp = select(0.0, 0.3, !palmL && !palmR) * posture;
+    r = 0.4 * like * face + 0.5 * posture * face * (0.6 + 0.4 * tuck) + 0.15 * flat * posture * face + 0.30 * heading * posture * face + stride - bothUp
       + 2.0 * clamp(ahead / speed, -0.3, 1.0) * face * posture * heading * heading * (1.0 + 0.30 * diag + 0.10 * palms)
       - 0.4 * min(1.0, max(0.0, sideways - 0.15) / 0.25) * posture;   // some sideways drift is free while it works out how to move
     // Down on the floor ends the try (travel paid in any face-down posture was earned by diving off the hands and

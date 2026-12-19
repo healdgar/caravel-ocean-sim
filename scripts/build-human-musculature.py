@@ -238,6 +238,7 @@ def main():
     # on the side its name says, to the bone anatomy gives as its insertion. (Rule-based, not measured.)
     ROUTE = {  # name: (side, rays, last bone: 'dist' | 'med' | 'prox' | 'mc')
         "flexor digitorum profundus": ("palmar", (2, 3, 4, 5), "dist"), "extensor digitorum": ("dorsal", (2, 3, 4, 5), "dist"),
+        "flexor digitorum superficialis": ("palmar", (2, 3, 4, 5), "med"),
         "extensor indicis": ("dorsal", (2,), "dist"), "extensor digiti minimi": ("dorsal", (5,), "dist"),
         "flexor pollicis longus": ("palmar", (1,), "dist"), "extensor pollicis longus": ("dorsal", (1,), "dist"),
         "extensor pollicis brevis": ("dorsal", (1,), "prox"), "abductor pollicis longus": ("dorsal", (1,), "mc"),
@@ -273,7 +274,14 @@ def main():
             sgn = 1.0 if side == "palmar" else -1.0
             path = [dict(bone=p["bone"], std=np.asarray(p["std"], dtype=float)) for p in prox]
             across = mc_a - wrist; across = across - np.dot(across, palm) * palm
-            path.append(dict(bone=f"capitatum_{sd}", std=wrist + 0.75 * across * 0.5 + sgn * 0.014 * palm))
+            # The wrist's retinacula: one point on the end of the radius and one on the carpus, a centimetre either
+            # side of the joint and 14 mm off its centre. (One point at the joint itself let a tendon's leverage
+            # fall to nothing as the wrist bent its way: the extensors lost hold of a flexed wrist and it ran to its stop.)
+            r_near, r_far = ends(f"radius_{sd}")
+            fore = unit(wrist - r_far)
+            lateral = 0.75 * across * 0.5
+            path.append(dict(bone=f"radius_{sd}", std=wrist - 0.010 * fore + lateral + sgn * 0.014 * palm))
+            path.append(dict(bone=f"capitatum_{sd}", std=wrist + 0.010 * fore + lateral + sgn * 0.014 * palm))
             for bi, bone in enumerate(chain[: stop + 1]):
                 a0, b0 = ends(bone)
                 v = B(bone); ax = unit(b0 - a0)
@@ -283,10 +291,18 @@ def main():
                 r_a = float(np.percentile(radial[along < 0.3], 90)) if (along < 0.3).any() else float(np.median(radial))
                 r_b = float(np.percentile(radial[along > 0.7], 90)) if (along > 0.7).any() else float(np.median(radial))
                 if bi == stop:
+                    if last != "mc":
+                        path.append(dict(bone=bone, std=a0 + 0.10 * (b0 - a0) + sgn * (r_a + 0.002) * n_side))
                     path.append(dict(bone=bone, std=a0 + (0.12 if last == "mc" else 0.3) * (b0 - a0) + sgn * (r_a + 0.002) * n_side))
                 else:
-                    path.append(dict(bone=bone, std=a0 + 0.2 * (b0 - a0) + sgn * (r_a + 0.002) * n_side))
-                    path.append(dict(bone=bone, std=a0 + 0.8 * (b0 - a0) + sgn * (r_b + 0.002) * n_side))
+                    # Pulleys hold a finger tendon against the bone right up to each joint: a point just past the
+                    # bone's near end, one at mid-shaft and one over its far end (the head the next bone turns on).
+                    # Pinned only at a fifth and four fifths of the bone, the straight run between bones cut across
+                    # the knuckle as it bent, and a flexor's pull there reversed.
+                    r_m = float(np.median(radial[(along > 0.35) & (along < 0.65)])) if ((along > 0.35) & (along < 0.65)).any() else min(r_a, r_b)
+                    path.append(dict(bone=bone, std=a0 + 0.10 * (b0 - a0) + sgn * (r_a + 0.002) * n_side))
+                    path.append(dict(bone=bone, std=a0 + 0.50 * (b0 - a0) + sgn * (r_m + 0.002) * n_side))
+                    path.append(dict(bone=bone, std=a0 + 0.94 * (b0 - a0) + sgn * (r_b + 0.002) * n_side))
             for p in path:
                 p["ww"] = fr.to_ww(p["bone"], p["std"])[0]
             pw = np.array([p["ww"] for p in path])
