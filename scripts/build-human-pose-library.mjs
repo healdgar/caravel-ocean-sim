@@ -190,7 +190,8 @@ for (const sub of SUBJECTS) {
       const quat = quatOf(pose.R.root);
       // Pelvis position: the capture's root track at this body's size. Its height is then shifted, one shift per
       // clip, so that the clip's poses rest on the ground where the body's own skin would (median over the clip),
-      // which keeps jumps airborne.
+      // which keeps jumps airborne. A pose whose skin would then dip under the ground (retargeting error, floor
+      // poses mostly) is raised to rest on it.
       const pos = pose.rootT.map((v) => v * toBody);
       resetHumanState(probe, { q, quat });
       lift.push(probe.pos[1] - pos[1]);
@@ -198,7 +199,7 @@ for (const sub of SUBJECTS) {
       index.push({ subject: sub, trial: path.basename(t, '.amc'), frame: f });
       n++;
     }
-    if (lift.length) { const m = lift.slice().sort((a, b) => a - b)[lift.length >> 1]; for (let i = trialStart; i < poses.length / STRIDE; i++) poses[i * STRIDE + NJ + 5] += m; }
+    if (lift.length) { const m = lift.slice().sort((a, b) => a - b)[lift.length >> 1]; for (let i = trialStart; i < poses.length / STRIDE; i++) poses[i * STRIDE + NJ + 5] += Math.max(m, lift[i - trialStart]); }
   }
   console.log(`subject ${String(sub).padStart(3)}: ${trials.length} trials, ${n} poses`);
 }

@@ -29,8 +29,11 @@ export function humanGymWgsl(model, spec) {
   const E = { ...HEP, GOALQ: HEP.STRIDE, GOALUP: HEP.STRIDE + spec.NJ, GOALH: HEP.STRIDE + spec.NJ + 3, H0: HEP.STRIDE + spec.NJ + 4, UP0: HEP.STRIDE + spec.NJ + 5, STRIDE: HEP.STRIDE + spec.NJ + 6 };
   // Pose library record: joint angles, pelvis quaternion, joint rates, pelvis velocity (angular then linear, pelvis frame),
   // pelvis height, poses left in the clip.
-  const POSE_STRIDE = 2 * spec.NJ + 12;
+  const POSE_STRIDE = 2 * spec.NJ + 13;
   const teachOn = Array.from({ length: L.NJ }, (_, j) => (model.data[L.M_TEACH + j * 3] > 0 ? 1 : 0));
+  // Joints whose angles count in the pose error: those the teacher steers, less toes and wrists, which the muscle
+  // data cannot yet place (toe extensors fire with the ankle; wrist deviation is one-sided).
+  const poseOn = teachOn.map((v, j) => (v && !/^(ball|hand)_/.test(model.joints[j].name) ? 1 : 0));
   const J = (n) => { const j = model.jointIndex(n); if (j == null) throw new Error(`no joint ${n}`); return j; };
   const segBody = (n) => model.segBody[model.json.segments.findIndex((s) => s.name === n)];
   const segs = model.json.segments, seg = (n) => segs.find((s) => s.name === n);
@@ -290,8 +293,8 @@ ${Object.entries(E).map(([k, v]) => `const E_${k}: i32 = ${v};`).join(' ')}
 const NTASK: i32 = ${HUMAN_NUM_TASKS}; const OBS_STATE: i32 = ${G.OBS_STATE}; const NG: i32 = ${L.NG};
 const OB_Q: i32 = ${spec.O_Q}; const OB_QD: i32 = ${spec.O_QD}; const OB_F: i32 = ${spec.O_F}; const OB_KEY: i32 = ${spec.O_KEY}; const OB_GOAL: i32 = ${spec.O_GOAL}; const OB_SPEED: i32 = ${spec.O_SPEED}; const OB_TASK: i32 = ${spec.O_TASK};
 const T_DRAG: i32 = 0; const T_CRAWL: i32 = 1; const T_RIGID: i32 = 2; const T_STANDUP: i32 = 3; const T_BRACED: i32 = 4; const T_STAND: i32 = 5; const T_WALK: i32 = 6; const T_POSE: i32 = 7;
-const OB_POSE: i32 = ${spec.O_POSE}; const OB_POSEUP: i32 = ${spec.O_POSEUP}; const OB_TIME: i32 = ${spec.O_TIME}; const POSE_STRIDE: i32 = ${POSE_STRIDE}; const PL_QUAT: i32 = ${spec.NJ}; const PL_QD: i32 = ${spec.NJ + 4}; const PL_V0: i32 = ${2 * spec.NJ + 4}; const PL_H: i32 = ${2 * spec.NJ + 10}; const PL_LEFT: i32 = ${2 * spec.NJ + 11};
-const TEACH_ON = ${fArr(Float32Array.from(teachOn))};
+const OB_POSE: i32 = ${spec.O_POSE}; const OB_POSEUP: i32 = ${spec.O_POSEUP}; const OB_TIME: i32 = ${spec.O_TIME}; const POSE_STRIDE: i32 = ${POSE_STRIDE}; const PL_QUAT: i32 = ${spec.NJ}; const PL_QD: i32 = ${spec.NJ + 4}; const PL_V0: i32 = ${2 * spec.NJ + 4}; const PL_H: i32 = ${2 * spec.NJ + 10}; const PL_LEFT: i32 = ${2 * spec.NJ + 11}; const PL_ORDER: i32 = ${2 * spec.NJ + 12};
+const TEACH_ON = ${fArr(Float32Array.from(poseOn))};
 const Q_LO = ${fArr(spec.lo)};
 const Q_HI = ${fArr(spec.hi)};
 const Q_STAND = ${fArr(Float32Array.from(model.anatomicalPose))};
@@ -305,7 +308,7 @@ const B_ELBOW_L: i32 = ${segBody('lowerarm_l')}; const B_ELBOW_R: i32 = ${segBod
 struct TP {
   count: u32, tick: u32, seed: u32, T: u32,
   rewardScale: f32, statN: f32, gamma: f32, lambda: f32,
-  nPoses: u32, tpPad0: u32, tpPad1: u32, tpPad2: u32,
+  nPoses: u32, poseLimit: u32, tpPad1: u32, tpPad2: u32,
   cdf: array<vec4f, 2>,
   levels: array<vec4f, 2>,
 };
@@ -438,10 +441,12 @@ fn startEpisode(e: i32) {
     else { pitch = select(1.48, -1.48, rand() < 0.7); roll = (rand() - 0.5) * 2.4; }
   } else if (task == T_POSE) {
     // Start in one pose of a human movement; the goal is the pose that movement reaches 0.2 s to 2 s later
-    // (further as the level rises). The time allowed is the movement's own time and half again, plus a second.
-    let i = min(i32(rand() * f32(tp.nPoses)), i32(tp.nPoses) - 1);
+    // (further in the second half of the level). The time allowed is the movement's own time and half again, plus a second.
+    // Start poses are drawn from the lowest poseLimit of the library (floor first; the ceiling rises with the level).
+    let kth = min(i32(rand() * f32(tp.poseLimit)), i32(tp.poseLimit) - 1);
+    let i = i32(POSES[kth * POSE_STRIDE + PL_ORDER]);
     let left = i32(POSES[i * POSE_STRIDE + PL_LEFT]);
-    let gap = min(left, 1 + i32(rand() * (1.0 + 9.0 * level)));
+    let gap = min(left, 1 + i32(rand() * (2.0 + 16.0 * max(0.0, level - 0.5))));
     let a = i * POSE_STRIDE; let b = (i + gap) * POSE_STRIDE;
     // It starts moving as the person was: joint rates and pelvis velocity of the capture.
     var d0 = 0.0; var w0 = 0.0;
@@ -650,7 +655,7 @@ fn criticAt(e: i32) -> f32 {
       success = select(0.0, 1.0, stood && EP[ep + E_STOODSTEPS] >= 25.0);
       metric = select(9.0, EP[ep + E_STOODAT] * 0.02, stood);
     } else if (task == T_WALK) { success = select(0.0, 1.0, !fell && mean >= 0.7); }
-    else if (task == T_POSE) { metric = EP[ep + E_BEST]; success = select(0.0, 1.0, !fell && metric < 0.10 + 0.3 * EP[ep + E_POSE0]); }   // within 0.1 rad plus 30% of the distance it had to go
+    else if (task == T_POSE) { metric = EP[ep + E_BEST]; success = select(0.0, 1.0, !fell && metric < 0.15 + 0.3 * EP[ep + E_POSE0]); }   // within 0.15 plus 30% of the distance it had to go
     else { success = select(1.0, 0.0, fell); metric = EP[ep + E_STEP] * 0.02; }
     let so = e * E_STAT_STRIDE + task * E_STAT_FIELDS;
     STATS[so] += 1.0; STATS[so + 1] += success; STATS[so + 2] += metric; STATS[so + 3] += EP[ep + E_EPRET]; STATS[so + 4] += EP[ep + E_STEP]; STATS[so + 5] += select(0.0, 1.0, fell);

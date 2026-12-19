@@ -3,13 +3,17 @@
 // captured pose) packed as the records the gym's pose task reads, with velocities worked out between poses.
 
 /** Stride of a packed record for a body of NJ joints. */
-export const humanPoseStride = (NJ) => 2 * NJ + 12;
+export const humanPoseStride = (NJ) => 2 * NJ + 13;
 
-/** meta: the library's JSON; raw: Float32Array of its .bin. Returns Float32Array of meta.poses.length records. */
+/**
+ * meta: the library's JSON; raw: Float32Array of its .bin. Returns { data: Float32Array of meta.poses.length records,
+ * heights: pelvis heights of the poses that can start an episode, ascending }. Record slot 2NJ+12 of row k is the index
+ * of the k-th lowest such pose, so drawing k below a count picks a start pose under a height ceiling.
+ */
 export function packHumanPoseLibrary(meta, raw, NJ) {
   // GPU record per pose: joint angles, pelvis quaternion, joint rates, pelvis velocity (angular then linear, in the
   // pelvis frame), pelvis height, poses left in its clip. Rates are differences to the clip's next pose (0.2 s on).
-  const n = meta.poses.length, ST = 2 * NJ + 12, RS = meta.stride, dt = (meta.every ?? 24) / 120;
+  const n = meta.poses.length, ST = 2 * NJ + 13, RS = meta.stride, dt = (meta.every ?? 24) / 120;
   const poses = new Float32Array(n * ST);
   for (let i = n - 1; i >= 0; i--) {
     const o = i * ST, a = i * RS, next = i + 1 < n && meta.poses[i + 1].trial === meta.poses[i].trial;
@@ -32,5 +36,9 @@ export function packHumanPoseLibrary(meta, raw, NJ) {
     const R = [1 - 2 * (Y * Y + Z * Z), 2 * (X * Y - W * Z), 2 * (X * Z + W * Y), 2 * (X * Y + W * Z), 1 - 2 * (X * X + Z * Z), 2 * (Y * Z - W * X), 2 * (X * Z - W * Y), 2 * (Y * Z + W * X), 1 - 2 * (X * X + Y * Y)];
     poses[o + 2 * NJ + 7] = R[0] * vx + R[3] * vy + R[6] * vz; poses[o + 2 * NJ + 8] = R[1] * vx + R[4] * vy + R[7] * vz; poses[o + 2 * NJ + 9] = R[2] * vx + R[5] * vy + R[8] * vz;
   }
-  return poses;
+  const starts = [];
+  for (let i = 0; i < n; i++) if (poses[i * ST + 2 * NJ + 11] >= 1) starts.push(i);
+  starts.sort((a, b) => poses[a * ST + 2 * NJ + 10] - poses[b * ST + 2 * NJ + 10]);
+  starts.forEach((i, k) => { poses[k * ST + 2 * NJ + 12] = i; });
+  return { data: poses, heights: Float32Array.from(starts, (i) => poses[i * ST + 2 * NJ + 10]) };
 }

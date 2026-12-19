@@ -35,11 +35,11 @@ export async function runHumanGym(cfg) {
   createMuscleTeacher(model); // installs the pose teacher's joint gains in the body table the GPU reads
   const spec = humanPolicySpec(model);
   // Human pose library (scripts/build-human-pose-library.mjs), with how many later poses each clip still holds.
-  let poses = null;
+  let poses = null, poseLib = null;
   if (cfg.taskWeights[DEV_TASK_NAMES.indexOf('pose')] > 0) {
     const meta = await (await fetch('/assets/mocap/human-pose-library.json')).json();
     const raw = new Float32Array(await (await fetch('/assets/mocap/human-pose-library.bin')).arrayBuffer());
-    poses = packHumanPoseLibrary(meta, raw, spec.NJ);
+    poseLib = packHumanPoseLibrary(meta, raw, spec.NJ); poses = poseLib.data;
   }
   const gym = createHumanGymGpu(device, model, spec, { count: N, horizon: T, minibatch: B, solverPasses: cfg.solverPasses, poses });
   const G = gym.layout, E = { STAT_FIELDS: gym.episode.STAT_FIELDS, STAT_STRIDE: gym.episode.STAT_STRIDE, OBSSTAT_STRIDE: gym.obsStatStride };
@@ -70,7 +70,13 @@ export async function runHumanGym(cfg) {
   gym.writeParams(P);
   gym.resetAdam();
   { let s = 0; for (let k = 0; k < DEV_NUM_TASKS; k++) s += cfg.taskWeights[k]; let c = 0; for (let k = 0; k < DEV_NUM_TASKS; k++) { c += cfg.taskWeights[k] / s; gym.task.cdf[k] = c; } gym.task.cdf[DEV_NUM_TASKS] = 2; }
-  const pushLevels = () => { for (let k = 0; k < DEV_NUM_TASKS; k++) gym.task.levels[k] = levels[k]; };
+  // Pose task: the first half of its level raises the pelvis-height ceiling of the start poses from the floor
+  // (0.30 m) to everything; the second half lengthens the gap to the goal (the shader's part).
+  const poseCeiling = (level) => (level >= 0.5 ? Infinity : 0.30 + 1.6 * level);
+  const pushLevels = () => {
+    for (let k = 0; k < DEV_NUM_TASKS; k++) gym.task.levels[k] = levels[k];
+    if (poseLib) { const c = poseCeiling(levels[DEV_TASK_NAMES.indexOf('pose')]), h = poseLib.heights; let lo = 0, hi = h.length; while (lo < hi) { const m = (lo + hi) >> 1; if (h[m] <= c) lo = m + 1; else hi = m; } gym.task.poseLimit = Math.max(64, lo); }
+  };
   pushLevels();
   gym.setSeed((cfg.seed * 2654435761) >>> 0);
   gym.restartAll();

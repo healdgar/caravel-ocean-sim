@@ -401,6 +401,14 @@ def main():
             d = segs[ib]["centre"] - segs[ia]["centre"]
             seg_axis[ia] = d / np.linalg.norm(d)
     out_m, fmax_tot, n_table = [], 0.0, 0
+    moved_down, line_recs, reach_cache = [0], [], {}
+
+    def bone_reach(si, child):
+        # How far segment si's own bones extend past the child's joint centre, along the child's long axis.
+        if (si, child) not in reach_cache:
+            vs = [ww[b] for b, sg in bone_seg.items() if sg == si and b in ww]
+            reach_cache[(si, child)] = max((float(((v - segs[child]["centre"]) @ seg_axis[child]).max()) for v in vs), default=0.0)
+        return reach_cache[(si, child)]
     for m in mus:
         base = re.sub(r"\b(left|right) ", "", m["name"])
         for ln in m["lines"]:
@@ -427,10 +435,56 @@ def main():
                     if float((np.asarray(p["p"]) - sg["centre"]) @ seg_axis[p["seg"]]) >= 0.012:
                         break
                     p["seg"] = sg["parent"]; moved_pts[0] += 1
+            # The converse: a point carried by a bone but lying beyond that bone's far end along the next limb
+            # segment of the path (a hamstring's belly below the ischium) rides that next segment: nothing of the
+            # first bone is there to hold it, and pinned to it the muscle gets a false, long lever at the joint.
+            for k in range(1, len(pts) - 1):
+                p = pts[k]
+                while True:
+                    later = next((q["seg"] for q in pts[k + 1:] if q["seg"] != p["seg"]), None)
+                    child = later
+                    while child is not None and child >= 0 and segs[child]["parent"] != p["seg"]:
+                        child = segs[child]["parent"]
+                    if child is None or child < 0 or child not in seg_axis:
+                        break
+                    if float((np.asarray(p["p"]) - segs[child]["centre"]) @ seg_axis[child]) <= bone_reach(p["seg"], child) + 0.01:
+                        break
+                    p["seg"] = child; moved_down[0] += 1
             if len({p["seg"] for p in pts}) < 2:
                 continue  # both ends on one rigid segment: it cannot move anything in this body
+            line_recs.append((m["name"], len(out_m)))
             out_m.append(dict(name=m["name"], side=m["side"], fmax=round(fmax, 1), fibre=round(lf, 4), pennation=round(pen, 4),
                               tendon=round(max(L_anat - lf * math.cos(pen), 0.0), 4), anatLength=round(L_anat, 4), source=src, points=pts))
+
+    # A slip that ends on a bone the same muscle's other slip passes on its way further down the limb (a hamstring
+    # mesh touching the femoral condyle on its way to the tibia) is not an insertion: the muscle only lies against
+    # that bone. Its strength goes to the slips that reach the far bone.
+    def is_ancestor(a_seg, d_seg):
+        d_seg = segs[d_seg]["parent"]
+        while d_seg >= 0:
+            if d_seg == a_seg:
+                return True
+            d_seg = segs[d_seg]["parent"]
+        return False
+    by_name, drop = {}, set()
+    for name, idx in line_recs:
+        by_name.setdefault(name, []).append(idx)
+    for name, idxs in by_name.items():
+        ends = {i: out_m[i]["points"][-1]["seg"] for i in idxs}
+        starts = {i: out_m[i]["points"][0]["seg"] for i in idxs}
+        far = [i for i in idxs if not any(is_ancestor(ends[i], ends[k]) and starts[k] == starts[i] for k in idxs)]
+        # Only on the long limb bones: tendons to the fingers and toes do insert on each bone they pass.
+        short = [i for i in idxs if i not in far and re.match(r"(thigh|calf|upperarm|lowerarm|radius)_", segs[ends[i]]["name"])]
+        far = [i for i in idxs if i not in short]
+        if short and far:
+            lost = sum(out_m[i]["fmax"] for i in short)
+            kept = sum(out_m[i]["fmax"] for i in far)
+            for i in far:
+                out_m[i]["fmax"] = round(out_m[i]["fmax"] * (1 + lost / kept), 1)
+            drop.update(short)
+            print(f"  {name}: {len(short)} slip(s) ending on a bone it only passes dropped, {lost:.0f} N given to the {len(far)} that reach the far bone")
+    out_m = [m_ for i, m_ in enumerate(out_m) if i not in drop]
+    print(f"  {moved_down[0]} path points beyond their bone's end moved to the next segment")
 
     # Ligaments: passive bands between bones, no fibres to excite. Their slack length is set by the solver at the
     # neutral posture; `fmax` is the tension at 6% stretch.

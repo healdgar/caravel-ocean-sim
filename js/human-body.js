@@ -71,7 +71,7 @@ export function buildHumanBody(json) {
       pts.forEach((p, i) => { if (ancestor(jb, p.body)) mask |= 1 << i; });
       lineJoints.push({ body: jb, mask });
     }
-    lines.push({ group: g, fmax: m.fmax, fibre: m.fibre, tendon: m.tendon, cosPen: Math.cos(m.pennation), nPoints: pts.length, firstPoint: points.length, nJoints: span.size, firstJoint, name: m.name, ligament: !!m.ligament });
+    lines.push({ group: g, fmax: m.fmax, fibre: m.fibre, tendon: m.tendon, cosPen: Math.cos(m.pennation), nPoints: pts.length, firstPoint: points.length, nJoints: span.size, firstJoint, source: json.muscles.indexOf(m), reach: m.reach ?? 0, name: m.name, ligament: !!m.ligament });
     points.push(...pts);
     if (!m.ligament) { groups[g].lines++; groups[g].fmax += m.fmax; }
   }

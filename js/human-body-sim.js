@@ -17,6 +17,8 @@ const G = 9.80665;
 export const HB_TAU_ACT = 0.015, HB_TAU_DEACT = 0.050, HB_VMAX = 10.0, HB_FL_WIDTH = 0.45, HB_ACT_MIN = 0.01;
 
 export function muscleForceLength(n) { const u = (n - 1) / HB_FL_WIDTH; return Math.exp(-u * u); }
+/** Longest a muscle's fibres get, as a fraction of optimal, at its line's reach across human movement (passive pull there: 12% of peak). */
+export const HB_REACH_FIBRE = 1.3;
 export function musclePassive(n) { return n <= 1 ? 0 : Math.min(2.0, (Math.exp(4.0 * (n - 1) / 0.6) - 1) / (Math.exp(4.0) - 1)); }
 export function musclePassiveSlope(n) { return n <= 1 || musclePassive(n) >= 2.0 ? 0 : (4.0 / 0.6) * Math.exp(4.0 * (n - 1) / 0.6) / (Math.exp(4.0) - 1); }
 // v: fibre velocity in optimal lengths per second / HB_VMAX; negative while shortening.
@@ -494,7 +496,7 @@ export function calibrateHumanBody(model) {
   });
   model.neutralPose = q;
   resetHumanState(st, { q });
-  let shortened = 0;
+  let shortened = 0, eased = 0;
   for (let m = 0; m < L.NM; m++) {
     const o = L.M_LINE + m * HB_LS, len = humanLineLength(st, m);
     if (M[o + 10] === 0) {
@@ -506,12 +508,22 @@ export function calibrateHumanBody(model) {
     let fibre = M[o + 2];
     if (fibre * M[o + 4] > 0.9 * len) { M[o + 1] *= fibre / (0.9 * len / M[o + 4]); fibre = 0.9 * len / M[o + 4]; M[o + 2] = fibre; shortened++; }
     M[o + 3] = len - fibre * M[o + 4];
+    // Range of movement: `reach` is the longest this line gets across captured human movement
+    // (scripts/build-human-muscle-reach.mjs). People reach those postures without their muscles binding, so the
+    // tendon is slack enough that the fibres are there no longer than HB_REACH_FIBRE of optimal (the usual way a
+    // musculoskeletal model's tendon slack lengths are tuned). Fibres then sit short of optimal at neutral.
+    const reach = model.lines[m].reach;
+    if (reach > 0) for (let it = 0; it < 3; it++) {
+      const share = 1 / (1 + (0.049 * M[o + 3]) / (0.6 * fibre));
+      const need = reach - fibre * M[o + 4] * (1 + (HB_REACH_FIBRE - 1) / share);
+      if (need > M[o + 3]) { M[o + 3] = need; eased++; } else break;
+    }
     // Series elasticity, linearised: a tendon strains 4.9% at the muscle's peak force (Zajac 1989) while the fibres'
     // passive curve reaches peak force at 60% strain, so of any change in length the fibres take 1 / (1 + ratio).
     M[o + 9] = 1 / (1 + (0.049 * M[o + 3]) / (0.6 * fibre));
     model.lines[m].fibre = fibre; model.lines[m].tendon = M[o + 3]; model.lines[m].refLength = len;
   }
-  model.calibration = { shortened };
+  model.calibration = { shortened, eased };
   // Pelvis and head height when standing in the anatomical posture, feet on the ground.
   resetHumanState(st, { q: model.anatomicalPose });
   model.standPelvisY = st.pos[1];
