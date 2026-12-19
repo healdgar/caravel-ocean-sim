@@ -274,6 +274,20 @@ Last updated 2026-12-18 by the previous agent. Read this before touching `js/bip
        skin; `scripts/capture-biped-clips.mjs` is the earlier agent's capture script) and prefers the line-drawing
        clips for diagnosis.
      - `--kl=<target>` and `--pose-subjects=` are launcher options; `--level-min` applies to the pose task only.
+   - **2026-12-19 midday: IT CRAWLS.** Crawl specialist (crawl alone, `--kl=0.05 --lr=3e-4`, std 0.18-0.3):
+     training 99% pass at 0.23 m/s, 0% ending on the floor; clip `captures/human_crawl.mp4` (CPU path, mean
+     actions): 2.0 m in 8 s on hands and knees, trunk level, head up, palms loaded; gait untidy (a leg trails at
+     times, veers a little). Weights: `js/models/human-motor-crawl-weights.js` (copy at that point); the tracked
+     `human-motor-weights.js` is whatever the last run saved.
+     What it took, in order: wider exploration and bigger steps (std 0.3, kl 0.05) once standing was no longer in
+     the mix; travel paid only on hands and knees (it had been diving for distance); a try ends only after 0.8 s
+     down (owner: "unless it just taps the floor and manages to get up again"); first speed target 0.2 m/s
+     (0.5 was met by lunging); and **a bug**: the shown-goal block of the observation was zeroed after being
+     written on the GPU, so crawl and one-foot never saw their goal in training while the CPU clip path did
+     (clips collapsed, GPU held). `node scripts/check-human-gym-parity.mjs crawl` now compares the two tick for
+     tick (identical at tick 0; fingers aside they stay close); `train-human.mjs --eval` runs mean actions
+     without learning. Finger and thumb joint angles/rates are no longer observed (uncontrolled, they rattle
+     differently on CPU and GPU). The one-foot runs before this fix were blind to their goal: redo.
    - Next: (1) hand: finger extensors/intrinsics so the hand can open against the flexors; shoulder paths; the 7 wrong
      actions. (2) Teacher on the GPU (inside the physics pass, using its moment arms) with a target-pose control mode.
      (3) Pose library: CMU mocap (crawl, roll, tumble, martial arts, walk) retargeted to the 104 joints -- needs the
