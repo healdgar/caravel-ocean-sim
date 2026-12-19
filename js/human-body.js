@@ -45,7 +45,8 @@ export function buildHumanBody(json) {
       contacts.push({
         body, l: [c.p[0] - s.centre[0], c.p[1] - s.centre[1], c.p[2] - s.centre[2]], radius: c.radius,
         ks, kb: 30 * ks, hs: Math.max(0.003, Math.min(0.03, c.depth)), cn: 0.062 * ks, kt: 0.667 * ks, ctD: 0.0343 * ks,
-        isFoot: foot ? 1 : 0, isToe: s.name.startsWith('ball_') ? 1 : 0, isPalm: hand && c.normal[1] < -0.5 ? 1 : 0, isHand: hand ? 1 : 0, side, seg: si,
+        isFoot: foot ? 1 : 0, isToe: s.name.startsWith('ball_') ? 1 : 0, isPalm: hand && c.normal[1] < 0.5 ? 1 : 0,   // every hand contact but those on the back of the hand or fingers (tips and edges bear weight as the palm does)
+         isHand: hand ? 1 : 0, side, seg: si,
       });
     }
   });

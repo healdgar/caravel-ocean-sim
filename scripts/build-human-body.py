@@ -209,7 +209,8 @@ def main():
         elif n.startswith("hand_"):
             ray = rest[slot[f"middle_01_{sd}"]] - c
             fx = toward(np.cross(ray, Y), c, c + ray, -Y)
-            dofs = [dof("flex", fx, D(-70), D(80)), dof("deviate", toward(Y, c, c + ray, -Z), D(-20), D(30))]
+            # Extension to 90 degrees: the wrist of a hand that bears weight flat on the ground (crawling, a push-up).
+            dofs = [dof("flex", fx, D(-90), D(80)), dof("deviate", toward(Y, c, c + ray, -Z), D(-20), D(30))]
         elif re.match(r"(index|middle|ring|pinky)_metacarpal_", n):
             ray = rest[slot[n.replace("metacarpal", "01")]] - c
             lim = {"index": 2, "middle": 2, "ring": 10, "pinky": 20}[n.split("_")[0]]

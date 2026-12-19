@@ -29,7 +29,7 @@ const both = (n, v) => { q[J(n.replace('*', 'l'))] = v; q[J(n.replace('*', 'r'))
 let pitch = 0;
 // Start poses as the gym's (js/wgsl/human-gym.js).
 if (task === 0) { pitch = 1.48; both('upperarm_*.abduct', 1.1); both('upperarm_*.forward', 0.25); both('lowerarm_*.flex', 0.8); both('radius_*.pronate', 0); both('hand_*.flex', -0.4); }
-else if (task === 1) { pitch = 1.40; both('thigh_*.flex', 1.45); both('calf_*.flex', 1.55); both('foot_*.dorsiflex', -0.6); both('upperarm_*.abduct', 0); both('upperarm_*.forward', 1.45); both('lowerarm_*.flex', 0.12); both('radius_*.pronate', 0); both('hand_*.flex', -1.15); }
+else if (task === 1) { pitch = 1.75; both('thigh_*.flex', 1.31); both('calf_*.flex', 1.67); both('foot_*.dorsiflex', -0.6); both('upperarm_*.abduct', 0); both('upperarm_*.forward', 1.00); both('lowerarm_*.flex', 0.05); both('radius_*.pronate', -0.41); both('hand_*.flex', -1.5); }
 const st = sim.createHumanState(body), ghost = sim.createHumanState(body);
 const TASK_POSE = HUMAN_TASK_NAMES.indexOf('pose');
 let lib = null, poseAt = 0, gap = Number(opt('--gap', 5)), chain = Number(opt('--chain', 0)), goal = null, deadline = 0;
@@ -107,11 +107,13 @@ if (goal) { steps = deadline * (1 + chain) + 50; err0 = poseErr(); }
 for (let k = 0; k < steps; k++) {
   // One-foot task: both feet for 0.8 s, then lift left 2 s, both 0.5 s, lift right 2 s, and round again.
   if (taskName === 'onefoot') { const t = (k * 0.02 - 0.8) % 5; cmd.lift = k * 0.02 < 0.8 ? 0 : (t < 2 ? 1 : (t < 2.5 ? 0 : (t < 4.5 ? -1 : 0))); }
+  if (taskName === 'crawl') cmd.pose = { q, up: [0, Math.cos(1.75), -Math.sin(1.75)], stepsLeft: 0 };   // the hands-and-knees posture, shown only
   if (taskName === 'onefoot') cmd.pose = { q: liftCentre(cmd.lift) ?? Array.from(spec.ref), up: [0, 1, 0], stepsLeft: 50 };   // the end result, shown only
   if (goal) { cmd.pose = { q: goal.q, up: goal.up, stepsLeft: steps - k, vel: goal.vel }; placeGhost(); }
   packHumanObservation(spec, st, cmd, obs);
   if (args.includes('--zero')) act.fill(0); else evaluateHumanPolicy(spec, obs, W, act);   // --zero: no policy, the pose teacher alone
   for (let j = 0; j < spec.ACT; j++) fa[j] = 0.65 * Math.max(-1.15, Math.min(1.15, act[j])) + 0.35 * fa[j];
+  if (args.includes('--hold')) { target.set(q); } else   // --hold: the teacher is simply asked for the start pose (can the muscles hold it?)
   for (let j = 0; j < L.NJ; j++) target[j] = humanJointTarget(spec, j, Math.max(-1, Math.min(1, fa[j])), goal ? Array.from(goal.q, (g, i) => Math.max(-3, Math.min(3, g - st.q[i])) + st.q[i]) : null);
   // One-foot task: the brace of the gym at --level (a hold on the pelvis that is gone at level 0.6).
   const hold = taskName === 'onefoot' ? 900 * Math.max(0, 1 - Number(opt('--level', 0)) / 0.6) : 0;

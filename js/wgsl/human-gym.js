@@ -41,6 +41,8 @@ export function humanGymWgsl(model, spec) {
   const thighLen = dist(seg('thigh_l'), seg('calf_l'));
   const standY = model.standPelvisY, standHead = model.standHeadY;
   const legMask = model.joints.map((j) => (/^(thigh|calf|foot|ball)_/.test(j.name) ? 1 : 0));
+  const quadPose = Float32Array.from(model.anatomicalPose);
+  for (const sd of ['l', 'r']) for (const [n, v] of [['thigh', 'flex', 1.31], ['calf', 'flex', 1.67], ['foot', 'dorsiflex', -0.6], ['upperarm', 'abduct', 0], ['upperarm', 'forward', 1.0], ['lowerarm', 'flex', 0.05], ['radius', 'pronate', -0.41], ['hand', 'flex', -1.5]].map(([a, b, c]) => [`${a}_${sd}.${b}`, c])) quadPose[J(n)] = v;
   const teachCap = Array.from({ length: L.NJ }, (_, j) => Math.max(1e-3, Math.min(1e5, model.data[L.M_TEACH + j * 3 + 2])));
 
   const COMMON = /* wgsl */`
@@ -298,12 +300,13 @@ const NTASK: i32 = ${HUMAN_NUM_TASKS}; const OBS_STATE: i32 = ${G.OBS_STATE}; co
 const OB_Q: i32 = ${spec.O_Q}; const OB_QD: i32 = ${spec.O_QD}; const OB_F: i32 = ${spec.O_F}; const OB_KEY: i32 = ${spec.O_KEY}; const OB_GOAL: i32 = ${spec.O_GOAL}; const OB_SPEED: i32 = ${spec.O_SPEED}; const OB_TASK: i32 = ${spec.O_TASK};
 const T_DRAG: i32 = 0; const T_CRAWL: i32 = 1; const T_RIGID: i32 = 2; const T_STANDUP: i32 = 3; const T_ONEFOOT: i32 = 4; const T_STAND: i32 = 5; const T_WALK: i32 = 6; const T_POSE: i32 = 7;
 const J_THIGH_L: i32 = ${J('thigh_l.flex')}; const J_THIGH_R: i32 = ${J('thigh_r.flex')}; const J_CALF_L: i32 = ${J('calf_l.flex')}; const J_CALF_R: i32 = ${J('calf_r.flex')};
-const LIFT_THIGH: f32 = 0.6; const LIFT_CALF: f32 = 1.0;
+const LIFT_THIGH: f32 = 0.6; const LIFT_CALF: f32 = 1.0; const QUAD_PITCH: f32 = 1.75;
 const OB_POSE: i32 = ${spec.O_POSE}; const OB_POSEUP: i32 = ${spec.O_POSEUP}; const OB_TIME: i32 = ${spec.O_TIME}; const POSE_STRIDE: i32 = ${POSE_STRIDE}; const PL_QUAT: i32 = ${spec.NJ}; const PL_QD: i32 = ${spec.NJ + 4}; const PL_V0: i32 = ${2 * spec.NJ + 4}; const PL_H: i32 = ${2 * spec.NJ + 10}; const PL_LEFT: i32 = ${2 * spec.NJ + 11}; const PL_ORDER: i32 = ${2 * spec.NJ + 12};
 const TEACH_ON = ${fArr(Float32Array.from(poseOn))};
 const Q_LO = ${fArr(spec.lo)};
 const Q_HI = ${fArr(spec.hi)};
 const Q_STAND = ${fArr(Float32Array.from(model.anatomicalPose))};
+const Q_QUAD = ${fArr(quadPose)};   // hands and knees, palms flat: the end posture the crawl task shows
 const TEACH_CAP = ${fArr(Float32Array.from(teachCap))};
 const LEG_JOINT = ${fArr(Float32Array.from(legMask))};
 const EP_STEPS = array<f32, 8>(300.0, 300.0, 300.0, 400.0, 400.0, 400.0, 500.0, 150.0);
@@ -352,6 +355,12 @@ fn packObs(e: i32, x: ptr<function, array<f32, ${G.OBS}>>) {
     let d = length(g);
     if (d > 1e-4) { let sc = min(1.0, d) / d; (*x)[OB_GOAL] = dot(r0, g) * sc; (*x)[OB_GOAL + 1] = dot(r1, g) * sc; (*x)[OB_GOAL + 2] = dot(r2, g) * sc; }
   }
+  if (i32(EP[ep + E_TASK]) == T_CRAWL) {
+    // Shown, not done for it: the hands-and-knees posture as goal-minus-present joint angles and where up points in
+    // that posture's pelvis frame. (The direction to travel is in the goal slots already.)
+    for (var j = 0; j < NJ; j++) { (*x)[OB_POSE + j] = clamp(Q_QUAD[j] - O[o + O_Q + j], -3.0, 3.0); }
+    (*x)[OB_POSEUP + 1] = cos(QUAD_PITCH); (*x)[OB_POSEUP + 2] = -sin(QUAD_PITCH);
+  }
   if (i32(EP[ep + E_TASK]) == T_ONEFOOT) {
     // The end result is shown, not done for it: the goal pose (standing, the commanded leg's hip and knee bent so
     // its foot is off the ground) as goal-minus-present joint angles, upright, and which foot it is.
@@ -399,16 +408,18 @@ fn poseProne(s: i32) {
   setLR(s, ${pair('hand_*.flex')}, -0.4);
   setLR(s, ${pair('calf_*.flex')}, 0.05 + rand() * 0.15);
 }
+// Hands and knees with the palms flat: solved for this body so that knees, palms and fingers all rest on the ground
+// (its arms are a little shorter than its hips stand high on the knees, so the shoulders sit just below the hips).
 fn poseQuadruped(s: i32) {
-  let d = (rand() - 0.5) * 0.4;
-  S[s + S_Q + ${J('thigh_l.flex')}] = 1.45 - d; S[s + S_Q + ${J('thigh_r.flex')}] = 1.45 + d;
-  setLR(s, ${pair('calf_*.flex')}, 1.55 + (rand() - 0.5) * 0.16);
+  let d = (rand() - 0.5) * 0.3;
+  S[s + S_Q + ${J('thigh_l.flex')}] = 1.31 - d; S[s + S_Q + ${J('thigh_r.flex')}] = 1.31 + d;
+  setLR(s, ${pair('calf_*.flex')}, 1.67 + (rand() - 0.5) * 0.12);
   setLR(s, ${pair('foot_*.dorsiflex')}, -0.6);
   setLR(s, ${pair('upperarm_*.abduct')}, 0.0);
-  S[s + S_Q + ${J('upperarm_l.forward')}] = 1.45 + d; S[s + S_Q + ${J('upperarm_r.forward')}] = 1.45 - d;
-  setLR(s, ${pair('lowerarm_*.flex')}, 0.12);
-  setLR(s, ${pair('radius_*.pronate')}, 0.0);
-  setLR(s, ${pair('hand_*.flex')}, -1.15);
+  S[s + S_Q + ${J('upperarm_l.forward')}] = 1.00 + d; S[s + S_Q + ${J('upperarm_r.forward')}] = 1.00 - d;
+  setLR(s, ${pair('lowerarm_*.flex')}, 0.05);
+  setLR(s, ${pair('radius_*.pronate')}, -0.41);
+  setLR(s, ${pair('hand_*.flex')}, -1.5);
 }
 fn posePlank(s: i32) {
   setLR(s, ${pair('thigh_*.flex')}, 0.02 + (rand() - 0.5) * 0.10);
@@ -448,10 +459,10 @@ fn startEpisode(e: i32) {
     poseProne(s); pitch = 1.48 + (rand() - 0.5) * 0.1; roll = (rand() - 0.5) * 0.2;
     goalDist = 5.0; goalSpread = 0.15 + 1.2 * level; EP[ep + E_SPEED] = 0.3;
   } else if (task == T_CRAWL) {
-    if (rand() < 0.25 + 0.35 * level) { poseProne(s); pitch = 1.48; } else { poseQuadruped(s); pitch = 1.40; }
+    if (rand() < 0.25 + 0.35 * level) { poseProne(s); pitch = 1.48; } else { poseQuadruped(s); pitch = QUAD_PITCH; }
     goalDist = 6.0; goalSpread = 0.15 + 1.2 * level; EP[ep + E_SPEED] = 0.5;
   } else if (task == T_RIGID) {
-    if (rand() < 0.35 * level) { poseQuadruped(s); pitch = 1.40; } else { posePlank(s); pitch = 1.15; }
+    if (rand() < 0.35 * level) { poseQuadruped(s); pitch = QUAD_PITCH; } else { posePlank(s); pitch = 1.15; }
     EP[ep + E_PUSHMAX] = 30.0 + 120.0 * level; EP[ep + E_PUSHNEXT] = 40.0 + floor(rand() * 60.0);
   } else if (task == T_STANDUP) {
     let tiers = min(4, i32(floor(level * 5.0)));
@@ -459,7 +470,7 @@ fn startEpisode(e: i32) {
     if (rand() >= 0.55) { tier = i32(floor(rand() * f32(tiers + 1))); }
     if (tier == 0) { poseCrouch(s, 0.15 + rand() * 0.45); }
     else if (tier == 1) { poseCrouch(s, 0.6 + rand() * 0.4); pitch = 0.15; }
-    else if (tier == 2) { poseQuadruped(s); pitch = 1.40; }
+    else if (tier == 2) { poseQuadruped(s); pitch = QUAD_PITCH; }
     else if (tier == 3) { poseProne(s); pitch = 1.48; }
     else { pitch = select(1.48, -1.48, rand() < 0.7); roll = (rand() - 0.5) * 2.4; }
   } else if (task == T_POSE) {
@@ -604,11 +615,12 @@ fn criticAt(e: i32) -> f32 {
     let posture = max(0.0, rH) * max(0.0, tH) * exp(-lv * lv) * kneeLow * (0.5 + 0.5 * headUp);
     let dHv = ob3(o + O_PW + B_HAND_L * 3) - ob3(o + O_PW + B_HAND_R * 3); let dKv = kneeL - kneeR;
     let diag = clamp(-dot(dHv.xz, gdir) * dot(dKv.xz, gdir) / 0.02, 0.0, 1.0);
-    // Paid only for travelling toward the goal: most on hands and knees with the trunk level, some in any face-down
-    // posture so a collapsed body still has a reason to move, nothing for holding a posture in place.
-    r = 2.0 * clamp(toward / speed, -0.3, 1.0) * face * (0.3 + 0.7 * posture * (1.0 + 0.15 * diag + 0.10 * palms));
+    // Paid for the end results: being up on hands and knees with the trunk level, and travelling toward the goal
+    // that way (some pay for travel in any face-down posture, so a collapsed body still has a reason to move;
+    // nothing for lying flat).
+    r = 0.5 * posture * face + 2.0 * clamp(toward / speed, -0.3, 1.0) * face * (0.3 + 0.7 * posture * (1.0 + 0.15 * diag + 0.10 * palms));
     pen += 0.05 * qdN;
-    EP[ep + E_METRIC] += toward * select(0.0, 1.0, pelvisH > 0.28 && thoraxH > 0.28 && kneeLow > 0.5 && headH > thoraxH - 0.05); EP[ep + E_METRICN] += 1.0;
+    EP[ep + E_METRIC] += toward * select(0.0, 1.0, pelvisH > 0.28 && thoraxH > 0.28 && kneeLow > 0.5 && headH > thoraxH - 0.10); EP[ep + E_METRICN] += 1.0;
   } else if (task == T_RIGID) {
     let sh = 0.5 * (ob3(o + O_PW + B_SHOULDER_L * 3) + ob3(o + O_PW + B_SHOULDER_R * 3));
     let ft = 0.5 * (ob3(o + O_PW + B_FOOT_L * 3) + ob3(o + O_PW + B_FOOT_R * 3));
