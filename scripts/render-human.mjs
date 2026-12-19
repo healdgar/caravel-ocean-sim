@@ -97,6 +97,7 @@ function draw(camU) {
 const ff = args.includes('--no-video') ? null : spawn('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', `${Wd}x${Hd}`, '-r', '50', '-i', '-', '-pix_fmt', 'yuv420p', '-r', '25', `${outBase}.mp4`], { stdio: ['pipe', 'inherit', 'inherit'] });
 const liftCentre = (lift) => { if (!lift) return null; const c = Array.from(spec.ref), sd = lift > 0 ? 'l' : 'r'; c[J(`thigh_${sd}.flex`)] = HUMAN_LIFT_POSE.thigh; c[J(`calf_${sd}.flex`)] = HUMAN_LIFT_POSE.calf; return c; };
 let oneN = 0, oneOk = 0;
+const gait = { ticks: 0, bothUp: 0, changes: 0, diagonal: 0, sign: 0 };
 const obs = new Float32Array(spec.OBS), act = new Float32Array(spec.ACT), fa = new Float32Array(spec.ACT), target = new Float64Array(L.NJ);
 const x0 = st.pos[0], z0 = st.pos[2];
 let camU = 0, exc = 0, backF = 0, palmF = 0, n = 0, maxPelv = 0, maxHead = 0;
@@ -121,6 +122,14 @@ for (let k = 0; k < steps; k++) {
   const hold = taskName === 'onefoot' ? 900 * Math.max(0, 1 - Number(opt('--level', 0)) / 0.6) : 0;
   const env = hold > 0 ? { maxIter: 4, externalForcePelvis: [-hold * (st.pos[0] - x0) - 0.1 * hold * st.comVelWorld[0], Math.max(0, 3 * hold * (body.standPelvisY - st.pos[1]) - 0.3 * hold * st.comVelWorld[1]), -hold * (st.pos[2] - z0) - 0.1 * hold * st.comVelWorld[2]] } : { maxIter: 4 };
   const e = stepHumanControlTeacher(teacher, st, target, { stiffness: humanStiffness(fa[spec.ACT_STIFF]) }, env);
+  if (taskName === 'crawl') {
+    // Gait: changes of leading hand, how many came with the knees the other way round, time with both hands up.
+    const seg = (nm) => body.segBody[body.json.segments.findIndex((x) => x.name === nm)], P = (nm) => [st.p_w[seg(nm) * 3], st.p_w[seg(nm) * 3 + 2]];
+    const hx = st.R_w[1], hz = st.R_w[7], hn = Math.hypot(hx, hz) || 1, lead = (a, b) => ((P(a)[0] - P(b)[0]) * hx + (P(a)[1] - P(b)[1]) * hz) / hn;
+    const hand = lead('hand_l', 'hand_r'), knee = lead('calf_l', 'calf_r');
+    gait.ticks++; if (st.palmForceL < 1 && st.palmForceR < 1) gait.bothUp++;
+    if (Math.abs(hand) > 0.04 && Math.sign(hand) !== gait.sign) { if (gait.sign) { gait.changes++; if (hand * knee < 0) gait.diagonal++; } gait.sign = Math.sign(hand); }
+  }
   let m = 0; for (let g = 0; g < L.NG; g++) m += e[g]; exc += m / L.NG; n++;
   backF += st.handBackForce; palmF += st.palmForceL + st.palmForceR;
   maxPelv = Math.max(maxPelv, st.pos[1]); maxHead = Math.max(maxHead, st.p_w[spec.key.head * 3 + 1]);
@@ -153,5 +162,6 @@ const moved = (st.pos[0] - x0) * fwd[0] + (st.pos[2] - z0) * fwd[1];
 if (goal) console.log(`pose ${opt('--trial', '140_01')}: last goal started ${err0.toFixed(2)} away (rad of joint error + pelvis tilt + metres of height), came within ${best.toFixed(2)} (pass under ${(0.20 + 0.3 * err0).toFixed(2)}); mean muscle excitation ${(exc / n).toFixed(2)}`);
 else if (taskName === 'onefoot') console.log(`onefoot: ${seconds} s; on the commanded single foot ${(100 * oneOk / Math.max(1, oneN)).toFixed(0)}% of the lift time; pelvis ended at ${st.pos[1].toFixed(2)} m, upright ${st.R_w[4].toFixed(2)}`);
 else console.log(`${taskName}: ${seconds} s, moved ${moved.toFixed(2)} m toward the goal (${(moved / seconds).toFixed(2)} m/s), mean muscle excitation ${(exc / n).toFixed(2)}, mean weight on palms ${(palmF / n / body.weight).toFixed(2)} and on backs of hands ${(backF / n / body.weight).toFixed(2)} x body weight, pelvis up to ${maxPelv.toFixed(2)} m, head up to ${maxHead.toFixed(2)} m, clamps ${st.clampCount}`);
+if (taskName === 'crawl') console.log(`gait: the leading hand changed ${gait.changes} times (${(gait.changes / seconds).toFixed(1)} a second), ${gait.diagonal} of them with the opposite knee leading; both hands off the floor ${(100 * gait.bothUp / gait.ticks).toFixed(0)}% of the time`);
 console.log(track.join('\n'));
 if (ff) console.log(`wrote ${outBase}.mp4 and ${outBase}_sheet.png`);

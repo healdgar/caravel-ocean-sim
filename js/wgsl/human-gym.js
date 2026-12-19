@@ -646,12 +646,14 @@ fn criticAt(e: i32) -> f32 {
     // on the heels of the last one. Both hands off the floor together is charged.
     let handLead = dot((ob3(o + O_PW + B_HAND_L * 3) - ob3(o + O_PW + B_HAND_R * 3)).xz, hdir);
     let kneeLead = dot((kneeL - kneeR).xz, hdir);
-    var stride = 0.0;
-    EP[ep + E_AIRR] += 1.0;
-    if (abs(handLead) > 0.04 && sign(handLead) != EP[ep + E_AIRL]) {
-      if (EP[ep + E_AIRL] != 0.0) { stride = 6.0 * clamp(EP[ep + E_AIRR] / 30.0, 0.2, 1.0) * select(0.3, 1.0, handLead * kneeLead < 0.0) * posture * face; }
-      EP[ep + E_AIRL] = sign(handLead); EP[ep + E_AIRR] = 0.0;
-    }
+    // Graded, so there is something to climb from a hobble with one hand always ahead: pay for the hands passing
+    // each other (how fast the lead between them is changing), and for the knees passing each other the opposite
+    // way at the same time (left hand going forward as the right knee does). A bonus only at the moment the lead
+    // changed over was tried first and never fired: in 8 s the leading hand did not change once.
+    var dH = 0.0; var dK = 0.0;
+    if (EP[ep + E_STEP] > 0.5) { dH = (handLead - EP[ep + E_POSE0]) / 0.02; dK = (kneeLead - EP[ep + E_BEST]) / 0.02; }
+    EP[ep + E_POSE0] = handLead; EP[ep + E_BEST] = kneeLead;
+    let stride = (0.25 * clamp(abs(dH) / 0.5, 0.0, 1.0) + 0.25 * clamp(-dH * dK / 0.15, 0.0, 1.0)) * posture * face;
     let bothUp = select(0.0, 0.3, !palmL && !palmR) * posture;
     r = 0.4 * like * face + 0.5 * posture * face * (0.6 + 0.4 * tuck) + 0.15 * flat * posture * face + 0.30 * heading * posture * face + stride - bothUp
       + 2.0 * clamp(ahead / speed, -0.3, 1.0) * face * posture * heading * heading * (1.0 + 0.30 * diag + 0.10 * palms)
