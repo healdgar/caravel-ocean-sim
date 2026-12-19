@@ -635,15 +635,20 @@ fn criticAt(e: i32) -> f32 {
     // Head end pointing where it is going (the pelvis's long axis, on the ground plane, against the goal direction).
     let hx = vec2f(O[o + O_R + 1], O[o + O_R + 7]); let hn = length(hx);
     let heading = clamp(dot(hx, gdir) / max(hn, 1e-4), 0.0, 1.0);
-    r = 0.4 * like * face + 0.5 * posture * face * (0.6 + 0.4 * tuck) + 0.2 * flat * posture * face + 0.15 * heading * posture * face
-      + 2.0 * clamp(toward / speed, -0.3, 1.0) * face * posture * (0.5 + 0.5 * heading) * (1.0 + 0.30 * diag + 0.10 * palms);
+    // Travel counts head first only, and only while facing the goal: to reach a goal off to one side it has to turn
+    // toward it and then go (paid for closing on the goal by any route, it sometimes went sideways like a crab).
+    let hdir = hx / max(hn, 1e-4);
+    let ahead = dot(cv.xz, hdir); let sideways = abs(cv.x * hdir.y - cv.z * hdir.x);
+    r = 0.4 * like * face + 0.5 * posture * face * (0.6 + 0.4 * tuck) + 0.08 * flat * posture * face + 0.30 * heading * posture * face
+      + 2.0 * clamp(ahead / speed, -0.3, 1.0) * face * posture * heading * heading * (1.0 + 0.30 * diag + 0.10 * palms)
+      - 0.4 * min(1.0, sideways / 0.25) * posture;
     // Down on the floor ends the try (travel paid in any face-down posture was earned by diving off the hands and
     // knees and lying there; the time is better spent on the first second, staying up).
     // ... but only once it has stayed down 0.8 s: a touch it pushes back up from is part of learning to stay up.
     if (pelvisH < 0.22 || thoraxH < 0.16) { EP[ep + E_STOODSTEPS] += 1.0; } else { EP[ep + E_STOODSTEPS] = 0.0; }
     fell = EP[ep + E_STOODSTEPS] >= 40.0;
     pen += 0.05 * qdN;
-    EP[ep + E_METRIC] += toward * select(0.0, 1.0, pelvisH > 0.28 && thoraxH > 0.28 && kneeLow > 0.5 && headH > thoraxH - 0.10); EP[ep + E_METRICN] += 1.0;
+    EP[ep + E_METRIC] += toward * select(0.0, 1.0, pelvisH > 0.28 && thoraxH > 0.28 && kneeLow > 0.5 && headH > thoraxH - 0.10 && heading > 0.7); EP[ep + E_METRICN] += 1.0;   // counted only head first
   } else if (task == T_RIGID) {
     let sh = 0.5 * (ob3(o + O_PW + B_SHOULDER_L * 3) + ob3(o + O_PW + B_SHOULDER_R * 3));
     let ft = 0.5 * (ob3(o + O_PW + B_FOOT_L * 3) + ob3(o + O_PW + B_FOOT_R * 3));
