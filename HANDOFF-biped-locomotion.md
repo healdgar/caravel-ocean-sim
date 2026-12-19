@@ -1,0 +1,232 @@
+# Handoff: torque-driven human locomotion (biped policy)
+
+Last updated 2026-12-18 by the previous agent. Read this before touching `js/biped-*`, `js/crew-physics.js`,
+`js/wgsl/crew-solve.js` or `scripts/train-biped-torque-policy.mjs`.
+
+## 2026-12-18 (later): direction changed by the owner — read this first
+
+1. **Train in waterworld's own GPU gym, one developmental stage at a time** (drag, crawl, rigid back, stand up,
+   stand braced, stand, walk). The whole loop is on the GPU and verified:
+   - `js/wgsl/biped-physics.js` + `js/biped-physics-gpu.js`: the 47-DOF solver as a compute pass. Check against the CPU
+     solver: `node scripts/check-biped-physics-gpu.mjs` (agrees to ~6e-5 rad after 2 s, ten scenarios).
+   - `js/wgsl/biped-gym.js`, `js/wgsl/biped-gym-tasks.js`, `js/biped-gym-gpu.js`: policy, PPO learner, scoring, episode
+     restarts, observation packing, advantages. Learner check: `node scripts/check-biped-gym-learner.mjs`.
+   - `js/biped-develop-policy.js` (one network, task one-hot, pelvis-frame observations, no gait clock),
+     `scripts/train-biped-develop.mjs --stage=N` (about 110k body-steps/s), `scripts/render-biped-develop.mjs <task>`
+     (CPU roll-out drawn as capsules), `scripts/biped-develop-tasks.mjs` (JS copy of the task rules).
+   - Gym runs the contact solver at 4 active-set passes (game: 12); task outcomes unchanged down to 3.
+   - Stage 1 (drag) passed on the reduced body. Stage 2 (crawl) first try piked and lunged; reward tightened; then stopped.
+2. **Then the owner stopped training: the body must be a true musculoskeletal model, built from the game's own
+   model** ("the whole point is skeleton and muscular structure and flesh"; "use the model from the game that is
+   already built"). Facts found:
+   - The game's built human = 93-joint crew rig + skinned (clothed) body surface + 206-bone skeleton mesh tagged per
+     bone (`.tripo/skeleton-206`). The 206 bones are visual only and ride the rig. No joint axes or ranges in that data.
+   - **No skeletal muscle data exists anywhere** (only 11 named facial muscles). The 47-DOF solver's "muscles" are
+     per-joint torque generators; its flesh is 23 capsules; hands are rigid blocks.
+   - An early JS builder (since replaced by `scripts/build-human-body.py`) measured bone and flesh volume per rig segment from those assets:
+     63 segments (5 spine, 2 neck, head, clavicles, arms, 20 hand segments a side, legs, foot, toe ball).
+     Known faults: volume shares must use a local apex per segment (origin-based shares are wrong), and the captain
+     surface is clothed (116.8 L enclosed), so a bare body surface is needed for flesh.
+   - Also owed whatever the body: the crawler used the backs of its hands (start pose left forearms un-rotated,
+     no palm term in the reward, and the GPU port dropped the solver's back-of-hand force output).
+   - **Owner's rule for the rebuild (2026-12-18):** model as itself everything that bears force, hinges or creates
+     force (bone, cartilage, ligament, tendon, muscle); the rest of the body is mass and padding. Use the game's own
+     built model; muscles etc. fetched from BodyParts3D with his go-ahead.
+   - Done so far: `.cache/bodyparts3d-isa/isa_BP3D_4.0_obj_99.zip` (2,235 meshes: ~370 muscle meshes, 23 discs, costal
+     cartilages, Achilles tendons, IT tracts, interosseous membranes, wrist retinacula, and the bare `skin` FJ2810; no
+     joint ligaments, articular cartilage or menisci; missing muscles: latissimus dorsi, rectus abdominis, internal
+     oblique, transversus abdominis, multifidus, quadratus lumborum, masseter, temporalis).
+     `scripts/bodyparts3d_frame.py` rebuilds the skeleton build's BodyParts3D -> game T-pose maps (checked against the
+     shipped skeleton: median 1.1 mm). `scripts/build-human-musculature.py` places 302 of 308 skeletal muscle meshes as
+     504 lines of action -> `assets/crew/musculature/muscles.json`, picture `captures/musculature.png`.
+     Known rough edges: some paths are wrong (e.g. soleus rest length 57 cm), via points near the shoulder kink
+     because the T-pose arm is rotated from the scanned pose; no fibre/tendon lengths or forces yet.
+   - **Body file built** (`scripts/build-human-body.py` -> `assets/crew/human-body/body-male.json`): 65 segments (the
+     rig's joints; radius separate from ulna), 104 joint DOF + 6, joint centres/axes measured from bone shapes (ball fit
+     to femoral and humeral heads, hinges through epicondyles/condyles/malleoli/metatarsal heads; ranges typed in),
+     mass by filling the scan's bare skin (FJ2810 outer face, 72.6 L) with 8 mm cubes at tissue densities: 75.3 kg
+     before scaling, shares close to De Leva; 272 skin contact points with tissue depth; 496 muscle lines in 285
+     groups with fibre length/pennation (196 lines from a typed-in architecture table, rest 45% of length) and peak
+     force from volume at 60 N/cm2; per-joint lumped discs, end stops and viscosity (derived, not measured).
+   - **Solver** `js/human-body.js` (flat body table) + `js/human-body-sim.js` (CPU articulated-body solver, same
+     contact law as the 47-DOF one; no joint motors: Hill muscles act through geometric moment arms with an implicit
+     diagonal bound; `calibrateHumanBody` sets tendon slack so fibres are optimal in the anatomical posture).
+     `node scripts/check-human-body.mjs`: passive body collapses and settles at exactly 1.00 x weight; 0.7 ms/step on CPU.
+   - `node scripts/check-human-muscles.mjs`: moment-arm sign of 54 textbook muscle actions at the anatomical posture:
+     47 right. Wrong: gluteus maximus (hip), semimembranosus and sartorius (knee), short head of biceps (elbow, 0 arm),
+     clavicular and spinal deltoid (tiny arms), extensor carpi ulnaris. The game's skeleton has the ulna twisted a
+     quarter turn with the forearm (palm-down rest pose); `Frame(physics=True)` keeps the ulna unpronated for
+     force-bearing tissue, and radius.pronate zero = palm down, anatomical = -90 deg. That fixed all three triceps heads.
+   - **Known wrong / not done:** the 7 muscle actions above (paths need wrapping around the joint, not straight via points); no self-collision of flesh;
+     no named ligaments or articular cartilage (lumped per joint); 8 muscles absent from BodyParts3D; female body not
+     built; no GPU port of this solver yet; gym policy/tasks still written for the 47-DOF body.
+   - **GPU port done**: `js/wgsl/human-body-physics.js` (generated from the body's layout) + `js/human-body-gpu.js`;
+     `node scripts/check-human-body-gpu.mjs [--bench=4096 --max-iter=4]`: tracks the CPU solver (first-tick joint
+     difference ~5e-4 rad; light finger segments make it looser than the old body), 4,096 bodies ~69k body-ticks/s,
+     8,192 ~97k (physics only, 4 solver passes).
+   - **Policy definition** `js/human-policy.js`: 250 observations (pelvis frame), 285 muscle excitations out, mirror maps.
+   - **Owner's steer (2026-12-18):** random muscle noise would just convulse; something must move the body through
+     poses and put that into the weights ("exactly how yoga teaches movement"); pose libraries could come from yoga,
+     martial arts, athletics, walking, crawling, rolling, tumbling. Tendons and ligaments are critical.
+     -> `js/human-muscle-teacher.js`: asks each joint for a spring-damper torque toward a target pose and solves the
+     least-effort bounded muscle excitations that give it through the real moment arms (coordinate descent, warm start).
+     `node scripts/check-human-teacher.mjs`: no convulsing; weightless hold of the anatomical pose 4 deg off on the
+     large joints, reach elbows/knees/hips 8 deg, standing posture 4 deg until it topples (no balance sense yet).
+     Poor: arms overhead (20 deg), prone push-up (28 deg), and the fingers, which are left out of the demand and curl
+     shut because forearm muscles recruited for wrist and elbow also close the hand.
+   - Muscle data now: 312 muscles, 805 lines. Multi-tendon muscles get a line per tendon; 30 hand/wrist muscles are
+     routed along the finger bones on the palm or back side as pulleys would hold them (rule-based); latissimus dorsi,
+     rectus abdominis, internal oblique, quadratus lumborum and multifidus added from bony landmarks (authored).
+     Wrist and finger joint centres measured from the hand bones. `check-human-muscles.mjs`: 53 of 60 actions right.
+   - **Pose library (owner approved the download 2026-12-18):** `.cache/cmu-mocap/allasfamc.zip` (1.08 GB, whole CMU
+     library, ASF/AMC; licence: may be copied, modified, redistributed). `scripts/build-human-pose-library.mjs` reads
+     it and retargets each sampled frame (every 0.2 s) to the body's 104 joints by solving each segment's hinge angles
+     against the CMU bone's rotation -> `assets/mocap/human-pose-library.{bin,json}`: 55,148 poses from 34 subjects
+     (getting up, floor work, rolling, acrobatics, martial arts, climbing, everyday, walking, running); mean angle
+     between captured and retargeted limb directions 7.2 deg. `scripts/render-human-poses.mjs <subject>_<trial>` draws
+     them on the body's skeleton. No plain hands-and-knees crawl found by name; no yoga (owner's own spatial video).
+     Fingers are driven only by CMU's single finger-curl bone. Root height is not stored (place by lowest contact).
+   - Next: (1) hand: finger extensors/intrinsics so the hand can open against the flexors; shoulder paths; the 7 wrong
+     actions. (2) Teacher on the GPU (inside the physics pass, using its moment arms) with a target-pose control mode.
+     (3) Pose library: CMU mocap (crawl, roll, tumble, martial arts, walk) retargeted to the 104 joints -- needs the
+     owner's OK to download; yoga from his own spatial video. (4) Train the motor network to reproduce the teacher
+     across poses, then stage tasks choose poses. (5) Gym tasks/scoring for the new body; clips drawing bones+muscles.
+
+## Goal (from the user)
+
+Characters move like real people with no animation clips: a neural policy outputs joint targets for a
+47-DOF Featherstone body (plus 44-DOF hands), driven by PD muscle torques and real foot/hand contact physics.
+Commands ("walk there", "turn", later "sprint", "get up") should be solved by the policy, not keyframed.
+Target is a body that would move this way if it were a real robot with human bones and flesh. Eventually: 20 mph sprint.
+
+## How the user wants to work (important)
+
+- **Report honestly.** Do not call results "natural", "genuine", "clean", etc. when the character looks wrong.
+  The user called this out explicitly. Give measured numbers plus what you actually see in frames.
+- **One training round, then show results** (clips plus numbers). Don't chain rounds silently.
+- **Look at the actual rendered frames** (contact sheets from the mp4) before claiming anything visual.
+- **Never deploy or commit without explicit approval.** Nothing from this work has been committed or deployed.
+  Live prod is still `v1.0.1305`.
+- Follow `AGENTS.md` (GPU rules, `npm run build` after editing `js/`, fix things architecturally).
+- The user recorded iPhone spatial video of themself (`assets/mocap/spatial-human-ref-01.json`, already
+  processed into per-clip stats). Use it as reference targets. It contains `walk_side`, `walk_front_back`,
+  `stand_quiet` (contaminated by a floor get-up), `floor_getup`, `jump`, `sea_sway`, `sprint_drive`.
+
+## Current state (uncommitted working tree)
+
+Modified: `js/biped-getup-policy.js`, `js/biped-torque-controller.js`, `js/biped-torque-policy.js`,
+`js/biped-torque-sim.js`, `js/crew-physics.js`, `js/crew-solve.js`, `js/hand-torque-sim.js`,
+`js/models/human-biped-torque-weights.js`, `js/wgsl/crew-solve.js`, `scripts/train-biped-torque-policy.mjs`,
+`tests/biped-torque-locomotion.test.mjs`, `.gitignore`, built `docs/*`. New: `assets/mocap/human-locomotion-cycles.json`,
+`scripts/capture-biped-clips.mjs`, this file.
+
+Note: `docs/index.html` was built *before* the last training round. Run `npm run build` before testing in the browser.
+
+### What works now
+- **Rendering rig fixes (keep these):** hands, fingers and limb twist on the GLB skeleton now match the physics
+  bodies exactly (GPU `js/wgsl/crew-solve.js` and CPU `js/crew-physics.js`, verified to 5e-6 on Metal).
+  - Hands use the exact Featherstone hand quaternions (payload slots 61..68). Palms go palm-down on push-ups.
+  - Upper arm and thigh quaternions added (payload 87..102). `CREW_SOLVE_OP.torquePose` is now **13 ops / 103 floats**.
+    This removed 39–128° of limb twist error.
+  - Finger axes fixed in all three places: curl about local +X, splay about local ±Z, thumb curl about ±Z and
+    opposition about +X, metacarpal cup about ∓Z. Previously fingers bent sideways and splay spun them.
+- **T. rex arms are gone.** Standing elbows are about 22°, arms about 15° out from the body.
+- **Arms swing forward and back while walking** (shoulder −14°..+13°, arm/leg opposition about −0.55..−0.6).
+
+### What is still wrong (measured, saved weights = last run's update 60, eval 239.21)
+1. **Turning is far too slow.** About 0.13 rad/s when 0.75 is asked for (game controller gets about 0.38 at a 0.95 command).
+   A 90° turn takes about 4.5 s, so the captain walks straight off the Lisbon quay ledge in captures.
+2. **Standing knees locked straight** (0°). Spatial clip shows a soft bend.
+3. **Walk knee bend too shallow:** up to about 37°, versus 66° in the spatial clip.
+4. **Duck-footed toe-out:** both hips rotated outward 13–25° at all times.
+5. **Floor get-up regressed:** gets to standing, then falls backward after handing off to the walking policy.
+   Round 2 stood up in 6.4 s.
+6. Unit tests: `node --test tests/biped-torque-locomotion.test.mjs` gives **12/15**. Failing: run arm opposition
+   (−0.58 vs −0.60), `male_prone` self-righting, `foredeck_8deg`.
+7. Running and sprinting are on hold. The top sprint was about 8 mph.
+
+## Root causes found (don't rediscover these)
+
+- **T. rex arms:** a kinematic "hand near hip" penalty (`penL/penR`) was escaped by lifting the hands or parking
+  them behind the hips, and the checkpoint scorer only rewarded backward arm swing. Both are removed.
+  Arm/torso overlap is now handled only by the physical self-collision force.
+- **Arms parked behind the hips:** with arms held about 5° out from the body, a forward swing presses into the
+  hip/thigh capsules (40–90 N), while a backward swing doesn't. At 14° or more there's no contact. The target is
+  now the spatial clip's ~16–18° (floor 0.22 rad).
+- **The policy gets stuck in habits.** Reward tweaks alone didn't move arms that had settled into a bad posture
+  (the reward was already measured to prefer the correct pose by about +6 per step). Clearing the arm output rows
+  (`--reset-arms`) is what worked. Expect the same for other stuck joints.
+- **Rushed curriculum:** sprint and storm decks were trained before relaxed walking existed. `--phase=walk` now
+  restricts training to standing, walking at 0.9–2.15 m/s, and a light jog.
+- **Turning:** the physics allows about 0.9 rad/s (a scripted stance-phase hip-yaw sweep proves it). The policy
+  never learned it: the walking mocap has no turns, and early turn attempts fell, so "don't turn" became the
+  stable choice. Left/right mirror signs and observations were checked and are correct.
+  The last run added a training-only turning reference (`turnA = 0.24 * cmdYawRate`, hip yaw `+turnA*cos(phase)`
+  on both legs) plus a toe-out penalty. Turning rose to about 0.25–0.33 rad/s late in that run, but those
+  checkpoints weren't saved: the scorer's `turnR` test runs at 3.4 m/s (barely trained in the walk phase) and
+  deck standing regressed.
+
+## Round 6 (2026-12-18, later session): no gain, and why
+
+Trainer now has (uncommitted): `--phase=walk` scorer turns at walking speed (`turnL` 1.6 m/s +0.75, `turnR` 1.3 m/s −0.75),
+a timed game-style 90° turn (`t90` in the report, 8.0 s = never finished), and a turn curriculum
+(`--turn-level`, log key `trn=level/tracking`). One 2000-update round from the saved weights: nothing beat the
+baseline (eval 245.38), so the weights file is unchanged. Turn tracking fell to about zero even at ±0.25 rad/s commands.
+
+Measured cause (scripts were throwaway; method below):
+- **The gait does not follow the gait clock.** At 1.5 m/s the clock runs 1.00 Hz, but the left foot touches down
+  about 3.5 times per second (down 0.16–0.26 s, 0.25–0.5 m between touches, foot origin never above ~5 cm).
+  Left-minus-right contact averaged by clock-phase octant is flat (|value| ≤ 0.4, locked would be ±1).
+- So every phase-keyed reference (the `turnA * cos(phase)` hip-yaw sweep, and the mocap leg targets) lands at
+  arbitrary points of the real stance. Forcing that sweep onto the hip targets by hand (policy otherwise
+  unchanged, hips first set to neutral) gives at most 0.08 rad/s; added on top of the policy's own output, 0.03.
+  The "scripted sweep proves 0.9 rad/s" claim above was not reproduced.
+- Hip-yaw action sits at about +0.47 on both sides (targets ~15° outward): that is the toe-out.
+- Not yet tried: a turn reference keyed to the real stance foot; a reward that enforces one touchdown per foot per clock cycle.
+
+## Recommended next steps (agreed direction, not yet done)
+
+1. In `--phase=walk`, make the scorer's turn tests use walking speed. Add a game-style "walk then turn 90°" test
+   that measures time to finish the turn.
+2. Turn curriculum: start with gentle turn commands and raise them as success improves.
+3. Run one longer round (about 2000 updates, about 25 min) and show clips.
+4. Then: standing knee bend about 15°, walk knee bend toward 66°, fix the get-up handoff. Only after that move to
+   running (`sprint_drive` spatial stats exist) and sprinting.
+
+## Commands
+
+```bash
+# Train (resume current weights, walk phase). Add --reset-arms to clear the arm output rows.
+node scripts/train-biped-torque-policy.mjs --resume --phase=walk --updates=700 --workers=14 --stage=0.85 --std=0.15 --lr=2.2e-4 \
+  && rm -f js/models/.biped-torque-ppo-ckpt.bin
+# Each 700-update run takes about 9–10 min on 14 workers. The best-scoring checkpoint is written to
+# js/models/human-biped-torque-weights.js. Always delete the .ckpt.bin afterwards (a stale one is preferred on --resume).
+
+# Tests
+node --test tests/biped-torque-locomotion.test.mjs
+node --test tests/crew.test.mjs
+WEBGPU_BACKEND=metal CHROMIUM_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" node --test tests/crew-solve-gpu.test.mjs
+
+# Build, then record clips (walk/run + collapse/get-up) into ./captures
+npm run build
+node scripts/capture-biped-clips.mjs captures r5
+ffmpeg -y -loglevel error -i captures/r5_gait.mp4 -vf "fps=2,scale=320:-1,tile=4x3" -frames:v 1 captures/r5_gait_sheet.png
+```
+
+Training log line keys: `stand ... kn/sp/el/sr` = knee, shoulder pitch, elbow, shoulder roll (degrees);
+`walk ... kn a..b / sh a..b / el / sr / r` = knee range, shoulder pitch range, elbow range, max shoulder roll,
+arm/leg opposition; `turnL ... y` = achieved yaw rate for a 0.75 rad/s command; `gate` = live runtime regression gate.
+
+## Key files
+
+- `js/biped-torque-sim.js`: Featherstone body, joint specs/limits/muscle strength, contacts, self-collision capsules.
+- `js/biped-torque-policy.js`: observation packing, mirroring, base posture (`bipedSpinalCpgQ`, arm rest pose
+  from the spatial clip), action scales.
+- `js/biped-torque-controller.js`: runtime controller used by the game. Payload layout is documented above
+  `packBipedTorquePosePayload`.
+- `scripts/train-biped-torque-policy.mjs`: PPO + AMP trainer. Reward is `computeBipedReward`; checkpoint
+  selection is `evaluateDeterministic`; `--phase=walk` curriculum is in `startEpisode` and the command switches.
+- `js/wgsl/crew-solve.js` `torquePose` and `js/crew-physics.js` `applyBipedTorquePose`: GPU/CPU pose of the
+  GLB skeleton from the physics payload (must stay in parity).
+- `assets/mocap/human-locomotion-cycles.json` (walk/run/sprint cycles) and `assets/mocap/spatial-human-ref-01.json`
+  (user's spatial clip stats).

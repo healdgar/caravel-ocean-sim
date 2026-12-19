@@ -1,0 +1,79 @@
+// Copyright (c) 2026 Six Cailloux, LLC. MIT License; see LICENSE.
+// Motor policy for the musculoskeletal human body (js/human-body.js). One network for every motor milestone, chosen
+// by a task one-hot. It sees the body in the pelvis frame (valid in any posture) and outputs one neural excitation
+// per muscle; nothing else drives the body. Exactly left/right symmetric by construction.
+import { HB_ACT_MIN } from './human-body-sim.js';
+
+export const HUMAN_TASK = Object.freeze({ DRAG: 0, CRAWL: 1, RIGID: 2, STANDUP: 3, BRACED: 4, STAND: 5, WALK: 6 });
+export const HUMAN_TASK_NAMES = Object.freeze(['drag', 'crawl', 'rigid', 'standup', 'braced', 'stand', 'walk']);
+export const HUMAN_NUM_TASKS = 7;
+export const HUMAN_H1 = 256, HUMAN_H2 = 256;
+
+/** Dimensions, offsets and mirror maps of the policy for a given body. */
+export function humanPolicySpec(model) {
+  const NJ = model.layout.NJ, NG = model.layout.NG;
+  const O_Q = 10, O_QD = O_Q + NJ, O_F = O_QD + NJ, O_KEY = O_F + 6, O_GOAL = O_KEY + 15, O_SPEED = O_GOAL + 3, O_TASK = O_SPEED + 1;
+  const OBS = O_TASK + HUMAN_NUM_TASKS, ACT = NG, H1 = HUMAN_H1, H2 = HUMAN_H2;
+  const obsMirror = new Int32Array(OBS), obsSign = new Float32Array(OBS).fill(1);
+  for (let i = 0; i < OBS; i++) obsMirror[i] = i;
+  obsSign[1] = -1; obsSign[4] = -1; obsSign[8] = -1; obsSign[9] = -1;
+  for (let j = 0; j < NJ; j++) {
+    obsMirror[O_Q + j] = O_Q + model.jointMirror[j]; obsMirror[O_QD + j] = O_QD + model.jointMirror[j];
+    obsSign[O_Q + j] = model.jointMirrorSign[j]; obsSign[O_QD + j] = model.jointMirrorSign[j];
+  }
+  obsMirror[O_F] = O_F + 1; obsMirror[O_F + 1] = O_F; obsMirror[O_F + 2] = O_F + 3; obsMirror[O_F + 3] = O_F + 2;
+  for (let k = 0; k < 3; k++) { obsMirror[O_KEY + k] = O_KEY + 3 + k; obsMirror[O_KEY + 3 + k] = O_KEY + k; obsMirror[O_KEY + 6 + k] = O_KEY + 9 + k; obsMirror[O_KEY + 9 + k] = O_KEY + 6 + k; }
+  for (const k of [O_KEY, O_KEY + 3, O_KEY + 6, O_KEY + 9, O_KEY + 12, O_GOAL]) obsSign[k] = -1;
+  const actMirror = Int32Array.from(model.groupMirror);
+  const P_MEAN = 0, P_INVSTD = OBS, P_W1 = 2 * OBS, P_B1 = P_W1 + OBS * H1, P_W2 = P_B1 + H1, P_B2 = P_W2 + H1 * H2, P_W3 = P_B2 + H2, P_B3 = P_W3 + H2 * ACT;
+  const WEIGHTS = P_B3 + ACT;
+  const seg = (n) => model.segBody[model.json.segments.findIndex((s) => s.name === n)];
+  const key = { footL: seg('foot_l'), footR: seg('foot_r'), handL: seg('hand_l'), handR: seg('hand_r'), head: seg('head') };
+  return { OBS, ACT, H1, H2, NJ, NG, O_Q, O_QD, O_F, O_KEY, O_GOAL, O_SPEED, O_TASK, OBS_STATE: O_GOAL, obsMirror, obsSign, actMirror, P_MEAN, P_INVSTD, P_W1, P_B1, P_W2, P_B2, P_W3, P_B3, WEIGHTS, key };
+}
+
+const cl = (x, lo, hi) => (x < lo ? lo : (x > hi ? hi : x));
+
+/** Observation from a js/human-body-sim.js state. cmd: { task, goalX, goalZ (or null), speed }. */
+export function packHumanObservation(spec, st, cmd, out = new Float32Array(spec.OBS)) {
+  const R = st.R_w, P = st.p_w, W = st.model.weight;
+  out[0] = cl(st.pos[1] - 0.5, -1, 1);
+  out[1] = R[3]; out[2] = R[4]; out[3] = R[5];
+  for (let k = 0; k < 3; k++) { out[4 + k] = cl(st.v0[3 + k] / 3, -2.5, 2.5); out[7 + k] = cl(st.v0[k] / 4, -2.5, 2.5); }
+  for (let j = 0; j < spec.NJ; j++) { out[spec.O_Q + j] = cl(st.q[j], -3, 3); out[spec.O_QD + j] = cl(st.qd[j] / 12, -2.5, 2.5); }
+  const F = spec.O_F;
+  out[F] = cl(st.footForceL / W, 0, 2.5); out[F + 1] = cl(st.footForceR / W, 0, 2.5); out[F + 2] = cl(st.palmForceL / W, 0, 2.5); out[F + 3] = cl(st.palmForceR / W, 0, 2.5);
+  out[F + 4] = cl(st.handBackForce / W, 0, 2.5); out[F + 5] = cl(st.otherForce / W, 0, 2.5);
+  const k0 = spec.O_KEY, bodies = [spec.key.footL, spec.key.footR, spec.key.handL, spec.key.handR, spec.key.head];
+  for (let i = 0; i < 5; i++) {
+    const b = bodies[i] * 3, dx = P[b] - st.pos[0], dy = P[b + 1] - st.pos[1], dz = P[b + 2] - st.pos[2];
+    out[k0 + i * 3] = cl(R[0] * dx + R[3] * dy + R[6] * dz, -1.5, 1.5); out[k0 + i * 3 + 1] = cl(R[1] * dx + R[4] * dy + R[7] * dz, -1.5, 1.5); out[k0 + i * 3 + 2] = cl(R[2] * dx + R[5] * dy + R[8] * dz, -1.5, 1.5);
+  }
+  const g = spec.O_GOAL;
+  out[g] = 0; out[g + 1] = 0; out[g + 2] = 0;
+  if (cmd.goalX != null) {
+    const gx = cmd.goalX - st.pos[0], gz = cmd.goalZ - st.pos[2], d = Math.hypot(gx, gz);
+    if (d > 1e-4) { const sc = Math.min(1, d) / d; out[g] = (R[0] * gx + R[6] * gz) * sc; out[g + 1] = (R[1] * gx + R[7] * gz) * sc; out[g + 2] = (R[2] * gx + R[8] * gz) * sc; }
+  }
+  out[spec.O_SPEED] = cl(cmd.speed ?? 0, 0, 3);
+  for (let k = 0; k < HUMAN_NUM_TASKS; k++) out[spec.O_TASK + k] = cmd.task === k ? 1 : 0;
+  return out;
+}
+
+/** Filtered action in [-1, 1] to a muscle excitation in [0, 1]. */
+export function humanExcitation(a) { return cl(0.5 + 0.5 * a, HB_ACT_MIN, 1); }
+
+/** Mean action for a raw observation: exactly symmetric average of the network on the observation and its mirror. */
+export function evaluateHumanPolicy(spec, obs, w, out, scratch = null) {
+  const s = scratch ?? (evaluateHumanPolicy.s ??= { n: new Float32Array(spec.OBS), m: new Float32Array(spec.OBS), h1: new Float32Array(spec.H1), h2: new Float32Array(spec.H2), a: new Float32Array(spec.ACT), b: new Float32Array(spec.ACT) });
+  for (let i = 0; i < spec.OBS; i++) s.n[i] = cl((obs[i] - w[spec.P_MEAN + i]) * w[spec.P_INVSTD + i], -5, 5);
+  for (let i = 0; i < spec.OBS; i++) s.m[i] = s.n[spec.obsMirror[i]] * spec.obsSign[i];
+  const fwd = (x, o) => {
+    for (let j = 0; j < spec.H1; j++) { let v = w[spec.P_B1 + j]; const r = spec.P_W1 + j * spec.OBS; for (let i = 0; i < spec.OBS; i++) v += w[r + i] * x[i]; s.h1[j] = Math.tanh(v); }
+    for (let j = 0; j < spec.H2; j++) { let v = w[spec.P_B2 + j]; const r = spec.P_W2 + j * spec.H1; for (let i = 0; i < spec.H1; i++) v += w[r + i] * s.h1[i]; s.h2[j] = Math.tanh(v); }
+    for (let k = 0; k < spec.ACT; k++) { let v = w[spec.P_B3 + k]; const r = spec.P_W3 + k * spec.H2; for (let j = 0; j < spec.H2; j++) v += w[r + j] * s.h2[j]; o[k] = Math.tanh(v); }
+  };
+  fwd(s.n, s.a); fwd(s.m, s.b);
+  for (let k = 0; k < spec.ACT; k++) out[k] = 0.5 * (s.a[k] + s.b[spec.actMirror[k]]);
+  return out;
+}

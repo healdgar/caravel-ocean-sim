@@ -1,0 +1,444 @@
+#!/usr/bin/env python3
+"""The physics body of the game's human: one file, measured from the game's model and the scan it came from.
+
+  segments  the rig's own joints (js/crew-skeleton.js), each carrying its real bones
+  joints    centres and axes measured from the bone shapes: ball fitted to the femoral and humeral heads, hinge
+            axes through the ends of humerus and femur, the ankle through the malleoli; ranges are typed in
+  mass      bone volume from the bone meshes, soft tissue from the bare BodyParts3D skin around them
+  contact   skin points with the real depth of tissue over bone under each one
+  muscles   scripts/build-human-musculature.py lines, with strength from volume and fibre length
+
+  python3 scripts/build-human-body.py            -> assets/crew/human-body/body-male.json
+"""
+from __future__ import annotations
+
+import json
+import math
+import pathlib
+import re
+import sys
+import zipfile
+
+import numpy as np
+from scipy.spatial import cKDTree
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from bodyparts3d_frame import ISA_DIR, ROOT, Frame, parse_obj  # noqa: E402
+
+TOTAL_MASS = 76.0
+BONE_DENSITY, SOFT_DENSITY = 1500.0, 1050.0
+SPECIFIC_TENSION = 60.0e4  # N/m^2 (Rajagopal et al. 2016)
+D = math.radians
+
+# Optimal fibre length (cm) and pennation (deg) from cadaver architecture studies (Ward et al. 2009, lower limb;
+# Holzbaur et al. 2005 and Lieber et al. 1992, upper limb). Muscles not listed get a share of their own length.
+ARCH = {
+    "gluteus maximus": (15.7, 22), "gluteus medius": (7.3, 21), "gluteus minimus": (6.8, 10), "psoas major": (11.7, 11), "iliacus": (10.7, 14),
+    "sartorius": (40.3, 1), "rectus femoris": (7.6, 14), "vastus lateralis": (9.9, 18), "vastus medialis": (9.7, 30), "vastus intermedius": (9.9, 5),
+    "gracilis": (22.8, 8), "adductor longus": (10.8, 7), "adductor brevis": (10.3, 6), "adductor magnus": (14.4, 16), "pectineus": (13.0, 0),
+    "long head of biceps femoris": (9.8, 12), "short head of biceps femoris": (11.0, 12), "semitendinosus": (19.3, 13), "semimembranosus": (6.9, 15),
+    "tibialis anterior": (6.8, 10), "extensor hallucis longus": (7.5, 9), "extensor digitorum longus": (6.9, 11), "fibularis longus": (5.1, 14),
+    "fibularis brevis": (4.5, 11), "fibularis tertius": (5.0, 10), "medial head of gastrocnemius": (5.1, 10), "lateral head of gastrocnemius": (5.9, 12),
+    "soleus": (4.4, 28), "flexor hallucis longus": (5.3, 17), "flexor digitorum longus": (4.5, 14), "tibialis posterior": (3.8, 14),
+    "tensor fasciae latae": (9.5, 3), "piriformis": (2.6, 10), "popliteus": (2.9, 0), "plantaris": (4.0, 4),
+    "clavicular part of deltoid": (9.8, 22), "acromial part of deltoid": (10.8, 15), "spinal part of deltoid": (13.7, 18),
+    "supraspinatus": (6.8, 7), "infraspinatus muscle": (7.6, 19), "subscapularis": (8.7, 20), "teres minor": (7.4, 24), "teres major": (16.2, 16),
+    "clavicular part of pectoralis major": (14.4, 17), "sternocostal part of pectoralis major": (13.9, 25), "abdominal part of pectoralis major": (13.9, 25),
+    "coracobrachialis": (9.3, 27), "long head of triceps brachii": (13.4, 12), "lateral head of triceps brachii": (11.4, 9), "medial head of triceps brachii": (11.4, 9),
+    "anconeus": (2.7, 0), "supinator": (3.3, 0), "long head of biceps brachii": (11.6, 0), "short head of biceps brachii": (13.2, 0), "brachialis": (8.6, 0),
+    "brachioradialis": (17.3, 0), "extensor carpi radialis longus": (8.1, 0), "extensor carpi radialis brevis": (5.9, 9), "extensor carpi ulnaris": (6.2, 4),
+    "flexor carpi radialis": (6.3, 3), "humeral head of flexor carpi ulnaris": (5.1, 12), "palmaris longus": (6.4, 4), "humeral head of pronator teres": (4.9, 10),
+    "pronator quadratus": (2.8, 10), "flexor digitorum profundus": (7.9, 7), "extensor digitorum": (7.0, 3), "extensor digiti minimi": (6.8, 2),
+    "extensor indicis": (5.9, 6), "extensor pollicis longus": (5.4, 6), "extensor pollicis brevis": (6.8, 7), "flexor pollicis longus": (5.5, 7),
+    "abductor pollicis longus": (7.1, 8), "levator scapulae": (11.0, 0), "rhomboid major": (12.0, 0), "rhomboid minor": (10.0, 0), "serratus anterior": (13.0, 0),
+    "pectoralis minor": (11.0, 0), "sternocleidomastoid": (10.8, 0),
+    # Placed from landmarks by scripts/build-human-musculature.py (absent from the scan).
+    "latissimus dorsi": (27.0, 0), "rectus abdominis": (30.0, 0), "internal oblique": (10.0, 0), "quadratus lumborum": (7.0, 0), "multifidus": (6.0, 0),
+}
+
+
+def sphere_fit(p):
+    A = np.c_[2 * p, np.ones(len(p))]
+    x, *_ = np.linalg.lstsq(A, (p ** 2).sum(axis=1), rcond=None)
+    return x[:3], float(np.sqrt(max(x[3] + x[:3] @ x[:3], 0)))
+
+
+def end_cap(v, a, b, frac, near_b):
+    """Vertices in the last `frac` of the bone's extent along a->b (at the b end when near_b)."""
+    u = (v - a) @ (b - a) / max((b - a) @ (b - a), 1e-9)
+    lo, hi = np.percentile(u, 100 * frac), np.percentile(u, 100 * (1 - frac))
+    return v[u >= hi] if near_b else v[u <= lo]
+
+
+def hinge_axis(v, shaft):
+    """Widest direction of a bone end across its shaft: the line through the two condyles."""
+    shaft = shaft / np.linalg.norm(shaft)
+    q = v - v.mean(axis=0)
+    q = q - np.outer(q @ shaft, shaft)
+    w, vec = np.linalg.eigh(np.cov(q.T))
+    return vec[:, -1] / np.linalg.norm(vec[:, -1])
+
+
+def rot(axis, ang):
+    a = axis / np.linalg.norm(axis)
+    K = np.array([[0, -a[2], a[1]], [a[2], 0, -a[0]], [-a[1], a[0], 0]])
+    return np.eye(3) + math.sin(ang) * K + (1 - math.cos(ang)) * K @ K
+
+
+def toward(axis, centre, probe, want):
+    """Sign the axis so that a small positive turn carries `probe` in direction `want`."""
+    moved = np.cross(axis, probe - centre)
+    return axis if moved @ np.asarray(want, dtype=float) >= 0 else -axis
+
+
+def main():
+    fr = Frame(physics=True)
+    spec = fr.spec
+    names, parents, rest = spec["crewNames"], spec["crewParents"], np.asarray(spec["maleRest"], dtype=float)
+    slot = spec["crewSlot"]
+    is_seg = lambda n: n != "root" and not n.startswith("FACIAL_") and ("_twist_" not in n or n.startswith("lowerarm_twist_01_"))
+    seg_names = [n for n in names if is_seg(n)]
+    seg_idx = {n: i for i, n in enumerate(seg_names)}
+
+    def seg_of_joint(j):
+        while not is_seg(names[j]):
+            j = parents[j]
+            if j <= 0:
+                return seg_idx["pelvis"]
+        return seg_idx[names[j]]
+
+    segs = []
+    for n in seg_names:
+        j = slot[n]
+        if n.startswith("lowerarm_twist_01_"):
+            par, label = seg_idx["lowerarm_" + n[-1]], "radius_" + n[-1]
+        elif n.startswith("hand_"):
+            par, label = seg_idx["lowerarm_twist_01_" + n[-1]], n
+        else:
+            par, label = (-1 if n == "pelvis" else seg_of_joint(parents[j])), n
+        segs.append(dict(name=label, rig=n, parent=par, pivot=rest[j].copy(), bones=[]))
+    bone_seg = {}
+    for b in fr.bones:
+        si = seg_of_joint(slot[b["driverName"]]) if b["driverName"] in slot else seg_idx["head"]
+        bone_seg[b["id"]] = si
+        if b["index"] < 202:
+            segs[si]["bones"].append(b["id"])
+    ww = {b["id"]: fr.bone_ww(b["id"])[0] for b in fr.bones if b["index"] < 202}
+    S = lambda n: segs[[s["name"] for s in segs].index(n)]
+    X, Y, Z = np.eye(3)
+
+    # ---- joints -------------------------------------------------------------------------------------------------
+    def dof(name, axis, lo, hi):
+        return dict(name=name, axis=[round(float(x), 6) for x in axis / np.linalg.norm(axis)], min=round(lo, 4), max=round(hi, 4))
+
+    # Lumped passive tissue of each joint (derived, not measured on this body): intervertebral discs as a rotational
+    # spring (N m/rad for the vertebral levels the rig joint spans; Panjabi/White lumbar, thoracic and cervical
+    # stiffness), and capsule-and-ligament end stops that stiffen past the joint's range.
+    DISC = {"spine_01": 30.0, "spine_02": 34.0, "spine_03": 40.0, "spine_04": 55.0, "spine_05": 55.0, "neck_01": 9.0, "neck_02": 7.0, "head": 5.0}
+
+    def passive(n):
+        if n in DISC: return dict(disc=DISC[n], stop=900.0, damping=1.6, armature=2e-3)
+        if re.match(r"(thigh|calf|upperarm)_", n): return dict(disc=0.0, stop=900.0, damping=0.9, armature=1e-3)
+        if re.match(r"(clavicle|lowerarm|radius|foot)_", n): return dict(disc=0.0, stop=500.0, damping=0.45, armature=4e-4)
+        if re.match(r"(hand|ball)_", n): return dict(disc=0.0, stop=150.0, damping=0.12, armature=1e-4)
+        return dict(disc=0.0, stop=12.0, damping=0.012, armature=6e-6)
+
+    SPINE = {  # flexion, extension, side bend, twist (rad), by the vertebrae each rig joint carries
+        "spine_01": (0.35, 0.15, 0.15, 0.05), "spine_02": (0.30, 0.12, 0.15, 0.08), "spine_03": (0.15, 0.08, 0.10, 0.15),
+        "spine_04": (0.10, 0.06, 0.08, 0.15), "spine_05": (0.10, 0.06, 0.08, 0.12), "neck_01": (0.30, 0.35, 0.30, 0.35),
+        "neck_02": (0.30, 0.40, 0.30, 0.75), "head": (0.20, 0.25, 0.08, 0.05),
+    }
+    measured = {}
+    for s in segs:
+        n, c = s["name"], s["pivot"].copy()
+        side = 1.0 if n.endswith("_l") else (-1.0 if n.endswith("_r") else 0.0)
+        sd = n[-1] if side else ""
+        dofs = []
+        if n == "pelvis":
+            pass
+        elif n in SPINE:
+            f, e, l, t = SPINE[n]
+            dofs = [dof("flex", X, -e, f), dof("bend", Z, -l, l), dof("twist", Y, -t, t)]
+        elif n.startswith("clavicle_"):
+            dofs = [dof("elevate", side * Z, D(-10), D(40)), dof("protract", -side * Y, D(-20), D(30))]
+        elif n.startswith("upperarm_"):
+            hum = ww[f"humerus_{sd}"]
+            head = end_cap(hum, rest[slot[f"upperarm_{sd}"]], rest[slot[f"lowerarm_{sd}"]], 0.10, False)
+            head = head[np.linalg.norm(head - head.mean(axis=0), axis=1) < 0.035]
+            cfit, r = sphere_fit(head)
+            if 0.012 < r < 0.035 and np.linalg.norm(cfit - c) < 0.04:
+                measured[n] = f"ball fitted to humeral head, r {r * 1000:.0f} mm, {np.linalg.norm(cfit - c) * 1000:.0f} mm from rig joint"; c = cfit
+            dofs = [dof("abduct", side * Z, D(-95), D(80)), dof("forward", -side * Y, D(-45), D(130)), dof("twist", side * X, D(-80), D(80))]
+        elif n.startswith("lowerarm_"):
+            hum = ww[f"humerus_{sd}"]
+            a, b = rest[slot[f"upperarm_{sd}"]], rest[slot[f"lowerarm_{sd}"]]
+            cap = end_cap(hum, a, b, 0.08, True)
+            ax = hinge_axis(cap, b - a)
+            moved = np.linalg.norm(cap.mean(axis=0) - c)
+            c = cap.mean(axis=0)
+            ax = toward(ax, c, rest[slot[f"hand_{sd}"]], Z)
+            measured[n] = f"hinge through the humeral epicondyles, {math.degrees(math.acos(min(1, abs(ax @ Y)))):.0f} deg from vertical, {moved * 1000:.0f} mm from rig joint"
+            dofs = [dof("flex", ax, 0.0, D(145))]
+        elif n.startswith("radius_"):
+            a, b = rest[slot[f"lowerarm_{sd}"]], rest[slot[f"hand_{sd}"]]
+            c = a.copy()
+            # Zero is the game's palm-down rest pose, the pronated end of the range; the anatomical (palm forward) posture is -90.
+            dofs = [dof("pronate", X, D(-165), D(10))]
+        elif n.startswith("hand_"):
+            ray = rest[slot[f"middle_01_{sd}"]] - c
+            fx = toward(np.cross(ray, Y), c, c + ray, -Y)
+            dofs = [dof("flex", fx, D(-70), D(80)), dof("deviate", toward(Y, c, c + ray, -Z), D(-20), D(30))]
+        elif re.match(r"(index|middle|ring|pinky)_metacarpal_", n):
+            ray = rest[slot[n.replace("metacarpal", "01")]] - c
+            lim = {"index": 2, "middle": 2, "ring": 10, "pinky": 20}[n.split("_")[0]]
+            dofs = [dof("cup", toward(np.cross(ray, Y), c, c + ray, -Y), 0.0, D(lim))]
+        elif re.match(r"(index|middle|ring|pinky|thumb)_0[123]_", n):
+            f, k = n.split("_")[0], int(n.split("_")[1])
+            nxt = f"{f}_0{k + 1}_{sd}"
+            ray = (rest[slot[nxt]] - c) if nxt in slot else (c - rest[slot[f"{f}_0{k - 1}_{sd}"]])
+            up = Y if f != "thumb" else np.cross(ray, side * X) / max(np.linalg.norm(np.cross(ray, side * X)), 1e-6)
+            fx = toward(np.cross(ray, up), c, c + ray, -Y if f != "thumb" else -Y - Z)
+            if f == "thumb":
+                dofs = [dof("flex", fx, D(-15), D(50)), dof("abduct", toward(up, c, c + ray, -Y), D(-15), D(45))] if k == 1 else [dof("flex", fx, D(-10), D(60 if k == 2 else 80))]
+            elif k == 1:
+                dofs = [dof("flex", fx, D(-25), D(90)), dof("spread", up, D(-20), D(20))]
+            else:
+                dofs = [dof("flex", fx, 0.0, D(105 if k == 2 else 80))]
+        elif n.startswith("thigh_"):
+            fem = ww[f"femur_{sd}"]
+            a, b = rest[slot[f"thigh_{sd}"]], rest[slot[f"calf_{sd}"]]
+            head = end_cap(fem, a, b, 0.07, False)
+            med = head[head[:, 0] * side <= np.percentile(head[:, 0] * side, 45)]
+            cfit, r = sphere_fit(med)
+            if 0.015 < r < 0.035 and np.linalg.norm(cfit - c) < 0.05:
+                measured[n] = f"ball fitted to femoral head, r {r * 1000:.0f} mm, {np.linalg.norm(cfit - c) * 1000:.0f} mm from rig joint"; c = cfit
+            dofs = [dof("flex", -X, D(-25), D(125)), dof("abduct", side * Z, D(-30), D(45)), dof("twist", -side * Y, D(-40), D(40))]
+        elif n.startswith("calf_"):
+            fem = ww[f"femur_{sd}"]
+            a, b = rest[slot[f"thigh_{sd}"]], rest[slot[f"calf_{sd}"]]
+            cond = end_cap(fem, a, b, 0.07, True)
+            ax = toward(hinge_axis(cond, b - a), c, rest[slot[f"foot_{sd}"]], -Z)
+            c = cond.mean(axis=0)
+            measured[n] = f"hinge through the femoral condyles, {math.degrees(math.acos(min(1, abs(ax @ X)))):.0f} deg from the left-right line"
+            dofs = [dof("flex", ax, 0.0, D(140))]
+        elif n.startswith("foot_"):
+            tib, fib = ww[f"tibia_{sd}"], ww[f"fibula_{sd}"]
+            mm, lm = tib[np.argsort(tib[:, 1])[:25]].mean(axis=0), fib[np.argsort(fib[:, 1])[:25]].mean(axis=0)
+            toe = rest[slot[f"ball_{sd}"]]
+            ax1 = toward(lm - mm, c, toe, Y)
+            c = 0.5 * (mm + lm) + np.array([0, 0.012, 0])
+            fwd = toe - c; fwd[1] = 0; fwd /= np.linalg.norm(fwd)
+            medial = -side * X
+            ax2 = math.cos(D(42)) * (math.cos(D(23)) * fwd + math.sin(D(23)) * medial) + math.sin(D(42)) * Y
+            measured[n] = f"ankle hinge through the malleoli ({np.linalg.norm(lm - mm) * 1000:.0f} mm apart); subtalar axis from Inman's 42/23 deg"
+            dofs = [dof("dorsiflex", ax1, D(-50), D(25)), dof("invert", toward(ax2, c, c + medial * 0.03 - Y * 0.05, Y), D(-20), D(25))]
+        elif n.startswith("ball_"):
+            m1, m5 = ww[f"metatarsale_1_{sd}"], ww[f"metatarsale_5_{sd}"]
+            h1, h5 = m1[np.argsort(-m1[:, 2])[:20]].mean(axis=0), m5[np.argsort(-m5[:, 2])[:20]].mean(axis=0)
+            c = 0.5 * (h1 + h5)
+            dofs = [dof("extend", toward(h5 - h1, c, c + Z * 0.05, Y), D(-25), D(60))]
+            measured[n] = "hinge through the heads of metatarsals 1 and 5"
+        # Hand joints sit in the bones themselves: each knuckle at the head of the bone before it, the wrist between
+        # lunate and capitate. At this size the rig's pivots are too far off the bones for tendons to pass the right side.
+        FING = {"thumb": 1, "index": 2, "middle": 3, "ring": 4, "pinky": 5}
+        mh = re.match(r"(index|middle|ring|pinky|thumb)_(metacarpal|0[123])_([lr])$", n)
+        if mh:
+            f, part, k = mh.group(1), mh.group(2), FING[mh.group(1)]
+            chain = [f"metacarpale_{k}_{sd}", f"phalanx_prox_{k}_{sd}"] + ([f"phalanx_med_{k}_{sd}"] if f != "thumb" else []) + [f"phalanx_dist_{k}_{sd}"]
+            wrist = rest[slot[f"hand_{sd}"]]
+            def cap(bone, far):
+                v = ww[bone]; d = np.linalg.norm(v - wrist, axis=1)
+                return v[d >= np.percentile(d, 85)].mean(axis=0) if far else v[d <= np.percentile(d, 15)].mean(axis=0)
+            if f == "thumb":
+                c_new = cap(chain[0], False) if part == "01" else cap(chain[int(part) - 2], True)
+            else:
+                c_new = cap(chain[0], False) if part == "metacarpal" else cap(chain[int(part) - 1], True)
+            if np.linalg.norm(c_new - c) < 0.03:
+                c = c_new
+        elif n.startswith("hand_"):
+            c_new = 0.5 * (ww[f"lunatum_{sd}"].mean(axis=0) + ww[f"capitatum_{sd}"].mean(axis=0))
+            measured[n] = f"wrist between lunate and capitate, {np.linalg.norm(c_new - c) * 1000:.0f} mm from rig joint"
+            c = c_new
+        s["centre"], s["dofs"], s["passive"] = c, dofs, passive(n)
+
+    # ---- mass: bones, and soft tissue under the bare skin -------------------------------------------------------
+    bone_ids = [b["id"] for b in fr.bones if b["index"] < 202]
+    tree = cKDTree(np.concatenate([fr.std[b][0] for b in bone_ids]))
+    tag = np.concatenate([np.full(len(fr.std[b][0]), i) for i, b in enumerate(bone_ids)])
+    zf = zipfile.ZipFile(ISA_DIR / "isa_BP3D_4.0_obj_99.zip")
+    sv_bp, sf = parse_obj(zf.read("isa_BP3D_4.0_obj_99/FJ2810.obj"))
+    sv = fr.bp_to_std(sv_bp)
+    # The scan's skin is a thin sheet with an outer and an inner face; the body's surface is the outer one,
+    # the triangles that face away from the bone beneath them.
+    all_bone = np.concatenate([fr.std[b][0] for b in bone_ids])
+    tc = sv[sf].mean(axis=1)
+    _, tb = tree.query(tc)
+    tn = np.cross(sv[sf[:, 1]] - sv[sf[:, 0]], sv[sf[:, 2]] - sv[sf[:, 0]])
+    outer = np.einsum("ij,ij->i", tn, tc - all_bone[tb]) > 0
+    sheet = abs(float(np.einsum("ij,ij->i", sv[sf[:, 0]], np.cross(sv[sf[:, 1]], sv[sf[:, 2]])).sum()) / 6)
+    sf = sf[outer]
+    used = np.unique(sf)
+    remap = np.full(len(sv), -1); remap[used] = np.arange(len(used))
+    sv, sf = sv[used], remap[sf]
+    depth, nb = tree.query(sv)
+    v_bone = np.array([bone_ids[i] for i in tag[nb]])
+    v_seg = np.array([bone_seg[b] for b in v_bone])
+    sw = np.zeros_like(sv)
+    for b in np.unique(v_bone):
+        m = v_bone == b
+        sw[m] = fr.to_ww(b, sv[m])
+    tri_seg = np.array([np.bincount(v_seg[t]).argmax() for t in sf])
+    closed = abs(float(np.einsum("ij,ij->i", sv[sf[:, 0]], np.cross(sv[sf[:, 1]], sv[sf[:, 2]])).sum()) / 6)
+    # Fill the body under the skin with small cubes. Each cube belongs to the segment of the bone nearest it and is
+    # carried into the game's pose with that bone, so the segments tile the whole body with nothing counted twice.
+    H = 0.008
+    lo = sv.min(axis=0) - H
+    nx, ny = int((sv[:, 0].max() - lo[0]) / H) + 2, int((sv[:, 1].max() - lo[1]) / H) + 2
+    cols = {}
+    A, B, C3 = sv[sf[:, 0]], sv[sf[:, 1]], sv[sf[:, 2]]
+    for a3, b3, c3 in zip(A, B, C3):
+        x0, x1 = int((min(a3[0], b3[0], c3[0]) - lo[0]) / H - 0.5), int((max(a3[0], b3[0], c3[0]) - lo[0]) / H + 0.5)
+        y0, y1 = int((min(a3[1], b3[1], c3[1]) - lo[1]) / H - 0.5), int((max(a3[1], b3[1], c3[1]) - lo[1]) / H + 0.5)
+        den = (b3[1] - c3[1]) * (a3[0] - c3[0]) + (c3[0] - b3[0]) * (a3[1] - c3[1])
+        if abs(den) < 1e-14:
+            continue
+        for ix in range(x0, x1 + 1):
+            px = lo[0] + (ix + 0.5) * H
+            for iy in range(y0, y1 + 1):
+                py = lo[1] + (iy + 0.5) * H
+                w0 = ((b3[1] - c3[1]) * (px - c3[0]) + (c3[0] - b3[0]) * (py - c3[1])) / den
+                w1 = ((c3[1] - a3[1]) * (px - c3[0]) + (a3[0] - c3[0]) * (py - c3[1])) / den
+                w2 = 1 - w0 - w1
+                if w0 >= 0 and w1 >= 0 and w2 >= 0:
+                    cols.setdefault((ix, iy), []).append(w0 * a3[2] + w1 * b3[2] + w2 * c3[2])
+    cubes = []
+    for (ix, iy), zs in cols.items():
+        zs.sort()
+        for k in range(0, len(zs) - 1, 2):
+            k0, k1 = int(math.ceil((zs[k] - lo[2]) / H - 0.5)), int(math.floor((zs[k + 1] - lo[2]) / H - 0.5))
+            for iz in range(k0, k1 + 1):
+                cubes.append((lo[0] + (ix + 0.5) * H, lo[1] + (iy + 0.5) * H, lo[2] + (iz + 0.5) * H))
+    cubes = np.array(cubes)
+    _, cnb = tree.query(cubes)
+    c_bone = np.array([bone_ids[i] for i in tag[cnb]])
+    c_seg = np.array([bone_seg[b] for b in c_bone])
+    cw = np.zeros_like(cubes)
+    for b in np.unique(c_bone):
+        m = c_bone == b
+        cw[m] = fr.to_ww(b, cubes[m])
+    filled = len(cubes) * H ** 3
+    for i, s in enumerate(segs):
+        bv = 0.0
+        for b in s["bones"]:
+            v, f = fr.bone_ww(b)
+            t = v[f]
+            bv += abs(float(np.einsum("ij,ij->i", t[:, 0], np.cross(t[:, 1], t[:, 2])).sum()) / 6)
+        pts = cw[c_seg == i]
+        V = len(pts) * H ** 3
+        if len(pts) >= 4:
+            com = pts.mean(axis=0)
+            q = pts - com
+            C = (q.T @ q) * H ** 3 + np.eye(3) * (H ** 5 / 12) * len(pts)
+        else:
+            com = np.concatenate([ww[b] for b in s["bones"]]).mean(axis=0) if s["bones"] else s["pivot"]
+            C = np.zeros((3, 3))
+        s.update(boneVol=bv, vol=max(V, bv * 1.3), com=com, cov=C, skinTris=int((tri_seg == i).sum()))
+        s["rawMass"] = bv * BONE_DENSITY + max(s["vol"] - bv, 0) * SOFT_DENSITY
+    scale = TOTAL_MASS / sum(s["rawMass"] for s in segs)
+    for s in segs:
+        s["mass"] = s["rawMass"] * scale
+        rho = s["mass"] / max(s["vol"], 1e-9)
+        C = s["cov"] * rho
+        I = np.trace(C) * np.eye(3) - C
+        # A sliver of a segment can come out ill-conditioned; never less than a solid sphere of the same mass.
+        rmin = (3 * s["vol"] / (4 * math.pi)) ** (1 / 3)
+        I = 0.5 * (I + I.T)
+        w, vec = np.linalg.eigh(I)
+        w = np.maximum(w, 0.4 * s["mass"] * (0.5 * rmin) ** 2)
+        s["inertia"] = (vec * w) @ vec.T
+
+    # ---- contact: skin points with the tissue depth beneath them ------------------------------------------------
+    vn = np.zeros_like(sw)
+    fn = np.cross(sw[sf[:, 1]] - sw[sf[:, 0]], sw[sf[:, 2]] - sw[sf[:, 0]])
+    for k in range(3):
+        np.add.at(vn, sf[:, k], fn)
+    vn /= np.maximum(np.linalg.norm(vn, axis=1, keepdims=True), 1e-12)
+    area = np.zeros(len(sw)); 
+    for k in range(3):
+        np.add.at(area, sf[:, k], np.linalg.norm(fn, axis=1) / 6)
+    n_contacts = 0
+    for i, s in enumerate(segs):
+        idx = np.where(v_seg == i)[0]
+        s["contacts"] = []
+        if len(idx) < 4:
+            continue
+        seg_area = float(area[idx].sum())
+        k = int(np.clip(round(seg_area / 0.012), 3, 14)) if not re.search(r"_0[123]_|metacarpal", s["name"]) else 2
+        if re.match(r"(foot|ball|hand)_", s["name"]):
+            k = max(k, 10 if s["name"].startswith("foot") else 6)
+        chosen = [idx[np.argmin(sw[idx, 1])]]
+        d = np.linalg.norm(sw[idx] - sw[chosen[0]], axis=1)
+        while len(chosen) < min(k, len(idx)):
+            j = idx[np.argmax(d)]; chosen.append(j)
+            d = np.minimum(d, np.linalg.norm(sw[idx] - sw[j], axis=1))
+        own = np.argmin(np.linalg.norm(sw[idx][:, None, :] - sw[chosen][None, :, :], axis=2), axis=1)
+        for c_i, j in enumerate(chosen):
+            patch = float(area[idx[own == c_i]].sum())
+            dep = float(np.clip(np.median(depth[idx[own == c_i]]), 0.003, 0.06))
+            r = float(np.clip(math.sqrt(patch / math.pi) * 0.6, 0.008, 0.045))
+            s["contacts"].append(dict(p=sw[j] - vn[j] * r, radius=r, depth=dep, area=patch, normal=vn[j]))
+            n_contacts += 1
+
+    # ---- muscles ------------------------------------------------------------------------------------------------
+    mus = json.loads((ROOT / "assets/crew/musculature/muscles.json").read_text())["muscles"]
+    out_m, fmax_tot, n_table = [], 0.0, 0
+    for m in mus:
+        base = re.sub(r"\b(left|right) ", "", m["name"])
+        for ln in m["lines"]:
+            ps = np.array([p["s"] for p in ln["points"]])
+            L_anat = float(np.linalg.norm(np.diff(ps, axis=0), axis=1).sum())
+            if base in ARCH:
+                lf, pen = ARCH[base][0] / 100 * (fr.axial_scale), D(ARCH[base][1]); src = "table"
+            else:
+                lf, pen, src = 0.45 * L_anat, D(5), "share of length"
+            lf = float(np.clip(lf, 0.008, 0.92 * L_anat))
+            vol = m["volumeM3"] * ln["share"]
+            fmax = SPECIFIC_TENSION * vol * math.cos(pen) / lf
+            n_table += src == "table"
+            fmax_tot += fmax
+            pts = [dict(seg=int(bone_seg[p["bone"]]), bone=p["bone"], p=p["p"]) for p in ln["points"]]
+            if len({p["seg"] for p in pts}) < 2:
+                continue  # both ends on one rigid segment: it cannot move anything in this body
+            out_m.append(dict(name=m["name"], side=m["side"], fmax=round(fmax, 1), fibre=round(lf, 4), pennation=round(pen, 4),
+                              tendon=round(max(L_anat - lf * math.cos(pen), 0.0), 4), anatLength=round(L_anat, 4), source=src, points=pts))
+
+    R = lambda a: [round(float(x), 6) for x in np.asarray(a).ravel()]
+    body = dict(
+        sources=dict(rig="js/crew-skeleton.js CREW_REST_MALE_PLACES", bones="BodyParts3D 4.0 via scripts/build-human-skeleton-206.py", soft="BodyParts3D 4.0 skin FJ2810 and muscle meshes (CC BY-SA 2.1 JP)"),
+        totalMass=TOTAL_MASS,
+        segments=[dict(name=s["name"], rig=s["rig"], parent=s["parent"], centre=R(s["centre"]), dofs=s["dofs"], passive=s["passive"], bones=s["bones"], mass=round(s["mass"], 5), com=R(s["com"]), inertia=R(s["inertia"]),
+                       contacts=[dict(p=R(c["p"]), radius=round(c["radius"], 4), depth=round(c["depth"], 4), area=round(c["area"], 5), normal=R(c["normal"])) for c in s["contacts"]]) for s in segs],
+        muscles=out_m,
+    )
+    out = ROOT / "assets/crew/human-body/body-male.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(body))
+
+    ndof = sum(len(s["dofs"]) for s in segs)
+    print(f"{len(segs)} segments, {ndof} joint degrees of freedom (+6 for the pelvis), {n_contacts} skin contact points, {len(out_m)} muscle lines ({n_table} with table fibre lengths)")
+    print(f"skin: outer face {len(sv)} vertices (sheet itself {sheet * 1000:.1f} L), enclosing {closed * 1000:.1f} L, filled with {len(cubes)} cubes = {filled * 1000:.1f} L; segment volumes sum {sum(s['vol'] for s in segs) * 1000:.1f} L; bones {sum(s['boneVol'] for s in segs) * 1000:.2f} L; density scale to {TOTAL_MASS} kg: {scale:.3f}")
+    grp = lambda pat: [s for s in segs if re.match(pat, s["name"])]
+    for label, pat, ref in [("pelvis", r"pelvis$", 11.2), ("spine (5)", r"spine_", 32.3), ("neck + head", r"(neck|head)", 6.9), ("shoulder girdle (each)", r"clavicle_l", None), ("upper arm (each)", r"upperarm_l", 2.7),
+                            ("forearm (each)", r"(lowerarm|radius)_l", 1.6), ("hand (each)", r"(hand|index|middle|ring|pinky|thumb).*_l$", 0.6), ("thigh (each)", r"thigh_l", 14.2), ("shank (each)", r"calf_l", 4.3), ("foot (each)", r"(foot|ball)_l", 1.4)]:
+        g = grp(pat)
+        pct = 100 * sum(s["mass"] for s in g) / TOTAL_MASS
+        print(f"  {label:24s} {sum(s['mass'] for s in g):6.2f} kg  {pct:5.1f}%" + (f"   (De Leva: {ref}%)" if ref else ""))
+    for k, v in measured.items():
+        if k.endswith("_l"):
+            print(f"  {k}: {v}")
+    print(f"  total peak muscle force {fmax_tot / 1000:.0f} kN across {len(out_m)} lines; e.g. " + "; ".join(f"{m['name']} {m['fmax']:.0f} N" for m in out_m if m["name"] in ("left soleus", "left vastus lateralis", "left gluteus maximus", "long head of left biceps brachii"))[:400])
+    print(f"wrote {out} ({out.stat().st_size // 1024} KB)")
+
+
+if __name__ == "__main__":
+    main()

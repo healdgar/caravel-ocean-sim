@@ -1,0 +1,492 @@
+// Copyright (c) 2026 Six Cailloux, LLC. MIT License; see LICENSE.
+// CPU solver for the musculoskeletal human body (js/human-body.js): the reference for the GPU solver
+// (js/wgsl/human-body-physics.js), and the one used for single roll-outs and clips. Same articulated-body method and
+// contact law as js/biped-torque-sim.js, written over the body table so it serves any body laid out that way.
+//
+// What moves the body here is muscle: each line of action has a length measured along its points on the bones, its
+// tension comes from a Hill model (activation, force-length, force-velocity, passive stretch) and acts on every joint
+// it spans through the moment arm its path really has there. Joints resist with discs, ligament end stops and
+// viscosity. There are no joint motors.
+import { HB_BS, HB_JS, HB_CS, HB_LS, HB_PS, HB_XS, HB_MAX_POINTS } from './human-body.js';
+
+export const HB_SUBSTEP_DT = 0.005;
+export const HB_CONTROL_DT = 0.020;
+export const HB_ACCAP = 96;
+const G = 9.80665;
+// Hill muscle constants (Millard et al. 2013 / Thelen 2003 shapes).
+export const HB_TAU_ACT = 0.015, HB_TAU_DEACT = 0.050, HB_VMAX = 10.0, HB_FL_WIDTH = 0.45, HB_ACT_MIN = 0.01;
+
+export function muscleForceLength(n) { const u = (n - 1) / HB_FL_WIDTH; return Math.exp(-u * u); }
+export function musclePassive(n) { return n <= 1 ? 0 : Math.min(2.0, (Math.exp(4.0 * (n - 1) / 0.6) - 1) / (Math.exp(4.0) - 1)); }
+export function musclePassiveSlope(n) { return n <= 1 || musclePassive(n) >= 2.0 ? 0 : (4.0 / 0.6) * Math.exp(4.0 * (n - 1) / 0.6) / (Math.exp(4.0) - 1); }
+// v: fibre velocity in optimal lengths per second / HB_VMAX; negative while shortening.
+export function muscleForceVelocity(v) {
+  if (v <= -1) return 0;
+  if (v < 0) return (1 + v) / (1 - v / 0.25);
+  return 1 + 0.4 * v / (v + 0.1);
+}
+export function muscleForceVelocitySlope(v) {
+  if (v <= -1) return 0;
+  if (v < 0) { const d = 1 - v / 0.25; return (d + (1 + v) / 0.25) / (d * d); }
+  return 0.4 * 0.1 / ((v + 0.1) * (v + 0.1));
+}
+
+export function createHumanState(model) {
+  const L = model.layout, NB = L.NB;
+  const f = (n) => new Float64Array(n);
+  const st = {
+    model, pos: f(3), quat: f(4), v0: f(6), q: f(L.NJ), qd: f(L.NJ), act: f(L.NG), cStuck: new Uint8Array(L.NC), cDefl: f(L.NC * 3), time: 0,
+    R_w: f(NB * 9), p_w: f(NB * 3), v: f(NB * 6), a: f(NB * 6), R_ip: f(NB * 9), cb: f(NB * 6), fext: f(NB * 6),
+    IA: f(NB * 36), IAb: f(NB * 36), pA: f(NB * 6), pAb: f(NB * 6), U: f(NB * 6), D: f(NB), u: f(NB),
+    passR: f(L.NJ), passI: f(L.NJ), romR: f(L.NJ), romI: f(L.NJ), romS: f(L.NJ), qdd: f(L.NJ), tauMuscle: f(L.NJ),
+    lineLength: f(L.NM), lineForce: f(L.NM), lineCap: f(L.NM), linePassive: f(L.NM), arm: f(L.NX),
+    ac: { n: 0, body: new Int32Array(HB_ACCAP), ct: new Int32Array(HB_ACCAP), mode: new Int8Array(HB_ACCAP), slim: f(HB_ACCAP), sden: f(HB_ACCAP), l: f(HB_ACCAP * 3), n3: f(HB_ACCAP * 3), nb: f(HB_ACCAP * 3), vw: f(HB_ACCAP * 3), cw: f(HB_ACCAP * 3), defl: f(HB_ACCAP * 3), fnRhs: f(HB_ACCAP), mn: f(HB_ACCAP), ft: f(HB_ACCAP * 3), mt: f(HB_ACCAP), kt: f(HB_ACCAP), ctD: f(HB_ACCAP), mu: f(HB_ACCAP) },
+    comWorld: f(3), comVelWorld: f(3),
+    footForceL: 0, footForceR: 0, palmForceL: 0, palmForceR: 0, handBackForce: 0, otherForce: 0, contactForce: 0,
+    footContactL: false, footContactR: false, palmContactL: false, palmContactR: false, clampCount: 0,
+  };
+  resetHumanState(st);
+  return st;
+}
+
+/** Place the body: joint angles q (rest pose when omitted), root orientation, and (y null) lowest skin point on the ground. */
+export function resetHumanState(st, { x = 0, y = null, z = 0, yaw = 0, pitch = 0, roll = 0, q = null, groundY = 0 } = {}) {
+  const L = st.model.layout;
+  st.q.fill(0); if (q) st.q.set(q);
+  st.qd.fill(0); st.v0.fill(0); st.act.fill(HB_ACT_MIN); st.cStuck.fill(0); st.cDefl.fill(0); st.time = 0; st.clampCount = 0;
+  const cy = Math.cos(yaw / 2), sy = Math.sin(yaw / 2), cp = Math.cos(pitch / 2), sp = Math.sin(pitch / 2), cr = Math.cos(roll / 2), sr = Math.sin(roll / 2);
+  const qq = [cy * sp * cr + sy * cp * sr, sy * cp * cr - cy * sp * sr, cy * cp * sr - sy * sp * cr, cy * cp * cr + sy * sp * sr];
+  const n = Math.hypot(...qq) || 1;
+  for (let k = 0; k < 4; k++) st.quat[k] = qq[k] / n;
+  st.pos[0] = x; st.pos[1] = y ?? st.model.standHeight; st.pos[2] = z;
+  kinematics(st);
+  if (y == null) {
+    const M = st.model.data;
+    let low = Infinity;
+    for (let c = 0; c < L.NC; c++) {
+      const o = L.M_CT + c * HB_CS, b = M[o] | 0;
+      const wy = st.p_w[b * 3 + 1] + st.R_w[b * 9 + 3] * M[o + 1] + st.R_w[b * 9 + 4] * M[o + 2] + st.R_w[b * 9 + 5] * M[o + 3] - M[o + 4];
+      if (wy < low) low = wy;
+    }
+    st.pos[1] += groundY + 0.0005 - low;
+    kinematics(st);
+  }
+  return st;
+}
+
+const rotW = (R, b, x, y, z, o, k) => { const r = b * 9; o[k] = R[r] * x + R[r + 1] * y + R[r + 2] * z; o[k + 1] = R[r + 3] * x + R[r + 4] * y + R[r + 5] * z; o[k + 2] = R[r + 6] * x + R[r + 7] * y + R[r + 8] * z; };
+const rotWT = (R, b, x, y, z, o, k) => { const r = b * 9; o[k] = R[r] * x + R[r + 3] * y + R[r + 6] * z; o[k + 1] = R[r + 1] * x + R[r + 4] * y + R[r + 7] * z; o[k + 2] = R[r + 2] * x + R[r + 5] * y + R[r + 8] * z; };
+const t3 = new Float64Array(3), t3b = new Float64Array(3), t3c = new Float64Array(3);
+
+export function kinematics(st) {
+  const L = st.model.layout, M = st.model.data, NB = L.NB;
+  const R = st.R_w, P = st.p_w, V = st.v, E = st.R_ip, CB = st.cb;
+  const x = st.quat[0], y = st.quat[1], z = st.quat[2], w = st.quat[3];
+  R[0] = 1 - 2 * (y * y + z * z); R[1] = 2 * (x * y - w * z); R[2] = 2 * (x * z + w * y);
+  R[3] = 2 * (x * y + w * z); R[4] = 1 - 2 * (x * x + z * z); R[5] = 2 * (y * z - w * x);
+  R[6] = 2 * (x * z - w * y); R[7] = 2 * (y * z + w * x); R[8] = 1 - 2 * (x * x + y * y);
+  P[0] = st.pos[0]; P[1] = st.pos[1]; P[2] = st.pos[2];
+  for (let k = 0; k < 6; k++) V[k] = st.v0[k];
+  for (let i = 1; i < NB; i++) {
+    const b = L.M_BODY + i * HB_BS, p = M[b] | 0;
+    const ox = M[b + 1], oy = M[b + 2], oz = M[b + 3], ax = M[b + 4], ay = M[b + 5], az = M[b + 6];
+    const qj = st.q[i - 1], qdj = st.qd[i - 1];
+    const c = Math.cos(qj), s = Math.sin(qj), t = 1 - c, e = i * 9;
+    E[e] = t * ax * ax + c; E[e + 1] = t * ax * ay + s * az; E[e + 2] = t * ax * az - s * ay;
+    E[e + 3] = t * ax * ay - s * az; E[e + 4] = t * ay * ay + c; E[e + 5] = t * ay * az + s * ax;
+    E[e + 6] = t * ax * az + s * ay; E[e + 7] = t * ay * az - s * ax; E[e + 8] = t * az * az + c;
+    const rp = p * 9, rc = i * 9;
+    for (let r = 0; r < 3; r++) for (let cc = 0; cc < 3; cc++) R[rc + r * 3 + cc] = R[rp + r * 3] * E[e + cc * 3] + R[rp + r * 3 + 1] * E[e + cc * 3 + 1] + R[rp + r * 3 + 2] * E[e + cc * 3 + 2];
+    rotW(R, p, ox, oy, oz, t3, 0);
+    P[i * 3] = P[p * 3] + t3[0]; P[i * 3 + 1] = P[p * 3 + 1] + t3[1]; P[i * 3 + 2] = P[p * 3 + 2] + t3[2];
+    const pwx = V[p * 6], pwy = V[p * 6 + 1], pwz = V[p * 6 + 2];
+    const slx = V[p * 6 + 3] + (pwy * oz - pwz * oy), sly = V[p * 6 + 4] + (pwz * ox - pwx * oz), slz = V[p * 6 + 5] + (pwx * oy - pwy * ox);
+    const jwx = ax * qdj, jwy = ay * qdj, jwz = az * qdj;
+    const cwx = E[e] * pwx + E[e + 1] * pwy + E[e + 2] * pwz + jwx, cwy = E[e + 3] * pwx + E[e + 4] * pwy + E[e + 5] * pwz + jwy, cwz = E[e + 6] * pwx + E[e + 7] * pwy + E[e + 8] * pwz + jwz;
+    const cvx = E[e] * slx + E[e + 1] * sly + E[e + 2] * slz, cvy = E[e + 3] * slx + E[e + 4] * sly + E[e + 5] * slz, cvz = E[e + 6] * slx + E[e + 7] * sly + E[e + 8] * slz;
+    const vo = i * 6;
+    V[vo] = cwx; V[vo + 1] = cwy; V[vo + 2] = cwz; V[vo + 3] = cvx; V[vo + 4] = cvy; V[vo + 5] = cvz;
+    CB[vo] = cwy * jwz - cwz * jwy; CB[vo + 1] = cwz * jwx - cwx * jwz; CB[vo + 2] = cwx * jwy - cwy * jwx;
+    CB[vo + 3] = cvy * jwz - cvz * jwy; CB[vo + 4] = cvz * jwx - cvx * jwz; CB[vo + 5] = cvx * jwy - cvy * jwx;
+  }
+  let cx = 0, cyy = 0, cz = 0, vx = 0, vy = 0, vz = 0;
+  for (let i = 0; i < NB; i++) {
+    const b = L.M_BODY + i * HB_BS, m = M[b + 7];
+    if (m <= 0) continue;
+    const lx = M[b + 8], ly = M[b + 9], lz = M[b + 10];
+    rotW(R, i, lx, ly, lz, t3, 0);
+    cx += m * (P[i * 3] + t3[0]); cyy += m * (P[i * 3 + 1] + t3[1]); cz += m * (P[i * 3 + 2] + t3[2]);
+    const vo = i * 6;
+    rotW(R, i, V[vo + 3] + (V[vo + 1] * lz - V[vo + 2] * ly), V[vo + 4] + (V[vo + 2] * lx - V[vo] * lz), V[vo + 5] + (V[vo] * ly - V[vo + 1] * lx), t3, 0);
+    vx += m * t3[0]; vy += m * t3[1]; vz += m * t3[2];
+  }
+  const im = 1 / M[0];
+  st.comWorld[0] = cx * im; st.comWorld[1] = cyy * im; st.comWorld[2] = cz * im;
+  st.comVelWorld[0] = vx * im; st.comVelWorld[1] = vy * im; st.comVelWorld[2] = vz * im;
+}
+
+const tmp36 = new Float64Array(36), w6 = new Float64Array(6), u6 = new Float64Array(6), pa6 = new Float64Array(6), L0 = new Float64Array(36), y6 = new Float64Array(6);
+const ptW = new Float64Array(HB_MAX_POINTS * 3), segU = new Float64Array(HB_MAX_POINTS * 3), armOf = new Float64Array(32);
+
+function addContactImpedance(IA, io, lx, ly, lz, nbx, nby, nbz, mn, mt) {
+  const dm = mn - mt;
+  const M00 = mt + dm * nbx * nbx, M01 = dm * nbx * nby, M02 = dm * nbx * nbz, M11 = mt + dm * nby * nby, M12 = dm * nby * nbz, M22 = mt + dm * nbz * nbz;
+  const L00 = ly * M02 - lz * M01, L10 = lz * M00 - lx * M02, L20 = lx * M01 - ly * M00;
+  const L01 = ly * M12 - lz * M11, L11 = lz * M01 - lx * M12, L21 = lx * M11 - ly * M01;
+  const L02 = ly * M22 - lz * M12, L12 = lz * M02 - lx * M22, L22 = lx * M12 - ly * M02;
+  const A00 = -L01 * lz + L02 * ly, A01 = L00 * lz - L02 * lx, A02 = -L00 * ly + L01 * lx, A11 = L10 * lz - L12 * lx, A12 = -L10 * ly + L11 * lx, A22 = -L20 * ly + L21 * lx;
+  IA[io] += A00; IA[io + 1] += A01; IA[io + 2] += A02; IA[io + 6] += A01; IA[io + 7] += A11; IA[io + 8] += A12; IA[io + 12] += A02; IA[io + 13] += A12; IA[io + 14] += A22;
+  IA[io + 3] += L00; IA[io + 4] += L01; IA[io + 5] += L02; IA[io + 9] += L10; IA[io + 10] += L11; IA[io + 11] += L12; IA[io + 15] += L20; IA[io + 16] += L21; IA[io + 17] += L22;
+  IA[io + 18] += L00; IA[io + 19] += L10; IA[io + 20] += L20; IA[io + 24] += L01; IA[io + 25] += L11; IA[io + 26] += L21; IA[io + 30] += L02; IA[io + 31] += L12; IA[io + 32] += L22;
+  IA[io + 21] += M00; IA[io + 22] += M01; IA[io + 23] += M02; IA[io + 27] += M01; IA[io + 28] += M11; IA[io + 29] += M12; IA[io + 33] += M02; IA[io + 34] += M12; IA[io + 35] += M22;
+}
+
+/**
+ * One physics step. `excitation` holds one value in [0, 1] a muscle group (null = no neural drive).
+ * env: { gravity [3], mu, slope [sx, sz], externalForcePelvis [3], maxIter, dt }.
+ */
+export function stepHumanSubstep(st, excitation, env = null) {
+  const model = st.model, L = model.layout, M = model.data, NB = L.NB, NJ = L.NJ;
+  const dt = env?.dt ?? HB_SUBSTEP_DT;
+  const grav = env?.gravity, gx = grav ? grav[0] : 0, gy = grav ? grav[1] : -G, gz = grav ? grav[2] : 0;
+  const R = st.R_w, P = st.p_w, V = st.v, A = st.a, E = st.R_ip, CB = st.cb, F = st.fext, IA = st.IA, IAb = st.IAb, pA = st.pA, pAb = st.pAb, U = st.U, Dd = st.D, uu = st.u;
+  kinematics(st);
+
+  // Gravity, bare inertias and the velocity-product bias.
+  F.fill(0);
+  for (let i = 0; i < NB; i++) {
+    const b = L.M_BODY + i * HB_BS, m = M[b + 7], io = i * 36, vo = i * 6;
+    for (let k = 0; k < 36; k++) IAb[io + k] = M[b + 12 + k];
+    if (m <= 0) { for (let k = 0; k < 6; k++) pAb[vo + k] = 0; continue; }
+    rotWT(R, i, gx * m, gy * m, gz * m, t3, 0);
+    const cx = M[b + 8], cy = M[b + 9], cz = M[b + 10];
+    F[vo] = cy * t3[2] - cz * t3[1]; F[vo + 1] = cz * t3[0] - cx * t3[2]; F[vo + 2] = cx * t3[1] - cy * t3[0]; F[vo + 3] = t3[0]; F[vo + 4] = t3[1]; F[vo + 5] = t3[2];
+    for (let r = 0; r < 6; r++) { let s = 0; for (let c = 0; c < 6; c++) s += IAb[io + r * 6 + c] * V[vo + c]; w6[r] = s; }
+    const v0 = V[vo], v1 = V[vo + 1], v2 = V[vo + 2], v3 = V[vo + 3], v4 = V[vo + 4], v5 = V[vo + 5];
+    pAb[vo] = (v1 * w6[2] - v2 * w6[1]) + (v4 * w6[5] - v5 * w6[4]); pAb[vo + 1] = (v2 * w6[0] - v0 * w6[2]) + (v5 * w6[3] - v3 * w6[5]); pAb[vo + 2] = (v0 * w6[1] - v1 * w6[0]) + (v3 * w6[4] - v4 * w6[3]);
+    pAb[vo + 3] = v1 * w6[5] - v2 * w6[4]; pAb[vo + 4] = v2 * w6[3] - v0 * w6[5]; pAb[vo + 5] = v0 * w6[4] - v1 * w6[3];
+  }
+  if (env?.externalForcePelvis) { const ef = env.externalForcePelvis; rotWT(R, 0, ef[0], ef[1], ef[2], t3, 0); F[3] += t3[0]; F[4] += t3[1]; F[5] += t3[2]; }
+  for (let k = 0; k < NB * 6; k++) pAb[k] -= F[k];
+
+  // Skin contacts with the ground: candidates in stick mode; the active set below releases and slides them.
+  const ac = st.ac;
+  ac.n = 0;
+  const sx = env?.slope ? env.slope[0] : 0, sz = env?.slope ? env.slope[1] : 0, gl = Math.hypot(sx, 1, sz);
+  const nx = -sx / gl, ny = 1 / gl, nz = -sz / gl, gmu = env?.mu ?? 0.85;
+  for (let ci = 0; ci < L.NC; ci++) {
+    const o = L.M_CT + ci * HB_CS, bi = M[o] | 0;
+    rotW(R, bi, M[o + 1], M[o + 2], M[o + 3], t3, 0);
+    const wx = P[bi * 3] + t3[0], wy = P[bi * 3 + 1] + t3[1], wz = P[bi * 3 + 2] + t3[2];
+    const radius = M[o + 4];
+    const pen = radius + ny * ((sx * wx + sz * wz) - wy);
+    if (pen <= 0 || ac.n >= HB_ACCAP) { if (pen <= 0) st.cStuck[ci] = 0; continue; }
+    rotWT(R, bi, nx, ny, nz, t3b, 0);
+    const nbx = t3b[0], nby = t3b[1], nbz = t3b[2];
+    const lsx = M[o + 1] - radius * nbx, lsy = M[o + 2] - radius * nby, lsz = M[o + 3] - radius * nbz;
+    const vo = bi * 6, wxB = V[vo], wyB = V[vo + 1], wzB = V[vo + 2];
+    const vbx = V[vo + 3] + (wyB * lsz - wzB * lsy), vby = V[vo + 4] + (wzB * lsx - wxB * lsz), vbz = V[vo + 5] + (wxB * lsy - wyB * lsx);
+    rotW(R, bi, vbx, vby, vbz, t3, 0); const vwx = t3[0], vwy = t3[1], vwz = t3[2];
+    rotW(R, bi, wyB * vbz - wzB * vby, wzB * vbx - wxB * vbz, wxB * vby - wyB * vbx, t3, 0); const cwx = t3[0], cwy = t3[1], cwz = t3[2];
+    const vn = vwx * nx + vwy * ny + vwz * nz, convN = cwx * nx + cwy * ny + cwz * nz;
+    const penC = Math.min(pen, 0.08), penBone = Math.max(0, penC - M[o + 7]);
+    const fEl = M[o + 5] * penC + M[o + 6] * penBone * penBone, kEff = M[o + 5] + 2 * M[o + 6] * penBone;
+    const cnEff = M[o + 8] * Math.min(1, penC / 0.004);
+    const mn = dt * cnEff + dt * dt * kEff;
+    const fnRhs = fEl - (cnEff + dt * kEff) * vn - mn * convN;
+    if (fnRhs <= 0) { st.cStuck[ci] = 0; continue; }
+    // The back of a hand is bony and slippery; the palm side is padded and grips.
+    const effMu = M[o + 15] > 0.5 && M[o + 13] < 0.5 ? gmu * 0.28 : gmu;
+    let dx = 0, dy = 0, dz = 0;
+    if (st.cStuck[ci]) { dx = st.cDefl[ci * 3]; dy = st.cDefl[ci * 3 + 1]; dz = st.cDefl[ci * 3 + 2]; const sn = dx * nx + dy * ny + dz * nz; dx -= sn * nx; dy -= sn * ny; dz -= sn * nz; } else { st.cStuck[ci] = 1; st.cDefl[ci * 3] = 0; st.cDefl[ci * 3 + 1] = 0; st.cDefl[ci * 3 + 2] = 0; }
+    const k = ac.n++, k3 = k * 3;
+    ac.body[k] = bi; ac.ct[k] = ci; ac.mode[k] = 1; ac.slim[k] = effMu * fnRhs; ac.sden[k] = 0;
+    ac.l[k3] = lsx; ac.l[k3 + 1] = lsy; ac.l[k3 + 2] = lsz; ac.n3[k3] = nx; ac.n3[k3 + 1] = ny; ac.n3[k3 + 2] = nz; ac.nb[k3] = nbx; ac.nb[k3 + 1] = nby; ac.nb[k3 + 2] = nbz;
+    ac.vw[k3] = vwx; ac.vw[k3 + 1] = vwy; ac.vw[k3 + 2] = vwz; ac.cw[k3] = cwx; ac.cw[k3 + 1] = cwy; ac.cw[k3 + 2] = cwz; ac.defl[k3] = dx; ac.defl[k3 + 1] = dy; ac.defl[k3 + 2] = dz;
+    ac.fnRhs[k] = fnRhs; ac.mn[k] = mn; ac.kt[k] = M[o + 9]; ac.ctD[k] = M[o + 10]; ac.mu[k] = effMu;
+  }
+
+  // Joint tissue: viscosity, disc spring, and capsule-and-ligament end stops.
+  const passR = st.passR, passI = st.passI, romR = st.romR, romI = st.romI, romS = st.romS;
+  for (let j = 0; j < NJ; j++) {
+    const o = L.M_JOINT + j * HB_JS, qj = st.q[j], qdj = st.qd[j];
+    const kd = M[o + 5], kDisc = M[o + 4];
+    passR[j] = -kd * qdj - kDisc * qj - dt * kDisc * qdj;
+    passI[j] = dt * kd + dt * dt * kDisc;
+    const qmin = M[o], qmax = M[o + 1], k0 = M[o + 2], c0 = Math.sqrt(k0 * Math.max(0.0005, M[o + 3] * 20)) * 1.1, qPred = qj + dt * qdj;
+    romR[j] = 0; romI[j] = 0; romS[j] = 0;
+    if (qj < qmin || qPred < qmin) {
+      const pen = Math.max(0, qmin - qj), kE = k0 * (1 + 2 * pen / 0.05);
+      const tRom = k0 * pen * (1 + pen / 0.05) + kE * Math.max(0, qmin - qPred - pen) - kE * dt * qdj - c0 * qdj;
+      if (tRom > 0) { romR[j] = tRom; romI[j] = dt * c0 + dt * dt * kE; romS[j] = 1; }
+    } else if (qj > qmax || qPred > qmax) {
+      const pen = Math.max(0, qj - qmax), kE = k0 * (1 + 2 * pen / 0.05);
+      const tRom = -k0 * pen * (1 + pen / 0.05) - kE * Math.max(0, qPred - qmax - pen) - kE * dt * qdj - c0 * qdj;
+      if (tRom < 0) { romR[j] = tRom; romI[j] = dt * c0 + dt * dt * kE; romS[j] = -1; }
+    }
+    st.tauMuscle[j] = 0;
+  }
+
+  // Muscles: activation dynamics, then each line's length, moment arms and Hill tension.
+  for (let g = 0; g < L.NG; g++) {
+    const e = excitation ? Math.max(HB_ACT_MIN, Math.min(1, excitation[g])) : HB_ACT_MIN;
+    st.act[g] += (e - st.act[g]) * (e > st.act[g] ? 1 - Math.exp(-dt / HB_TAU_ACT) : 1 - Math.exp(-dt / HB_TAU_DEACT));
+  }
+  for (let m = 0; m < L.NM; m++) {
+    const o = L.M_LINE + m * HB_LS, np = M[o + 5] | 0, p0 = M[o + 6] | 0, nj = M[o + 7] | 0, j0 = M[o + 8] | 0;
+    for (let i = 0; i < np; i++) {
+      const po = L.M_PT + (p0 + i) * HB_PS, b = M[po] | 0;
+      rotW(R, b, M[po + 1], M[po + 2], M[po + 3], t3, 0);
+      ptW[i * 3] = P[b * 3] + t3[0]; ptW[i * 3 + 1] = P[b * 3 + 1] + t3[1]; ptW[i * 3 + 2] = P[b * 3 + 2] + t3[2];
+    }
+    let len = 0;
+    for (let i = 0; i + 1 < np; i++) {
+      const dx = ptW[i * 3 + 3] - ptW[i * 3], dy = ptW[i * 3 + 4] - ptW[i * 3 + 1], dz = ptW[i * 3 + 5] - ptW[i * 3 + 2], d = Math.hypot(dx, dy, dz) || 1e-9;
+      segU[i * 3] = dx / d; segU[i * 3 + 1] = dy / d; segU[i * 3 + 2] = dz / d; len += d;
+    }
+    // Moment arm at each spanned joint: how fast the line lengthens per radian there.
+    let lenDot = 0, armSum = 0;
+    for (let x = 0; x < nj; x++) {
+      const xo = L.M_LJ + (j0 + x) * HB_XS, jb = M[xo] | 0, mask = M[xo + 1] | 0;
+      const bo = L.M_BODY + jb * HB_BS;
+      rotW(R, jb, M[bo + 4], M[bo + 5], M[bo + 6], t3, 0);
+      const ox = P[jb * 3], oy = P[jb * 3 + 1], oz = P[jb * 3 + 2];
+      let r = 0;
+      for (let i = 0; i + 1 < np; i++) {
+        const a = (mask >> i) & 1, b = (mask >> (i + 1)) & 1;
+        if (a === b) continue;
+        const k = b ? i + 1 : i, sg = b ? 1 : -1;
+        const rx = ptW[k * 3] - ox, ry = ptW[k * 3 + 1] - oy, rz = ptW[k * 3 + 2] - oz;
+        r += sg * (segU[i * 3] * (t3[1] * rz - t3[2] * ry) + segU[i * 3 + 1] * (t3[2] * rx - t3[0] * rz) + segU[i * 3 + 2] * (t3[0] * ry - t3[1] * rx));
+      }
+      armOf[x] = r; st.arm[j0 + x] = r; lenDot += r * st.qd[jb - 1]; armSum += Math.abs(r);
+    }
+    const fmax = M[o + 1], lopt = M[o + 2], tendon = M[o + 3], cosP = M[o + 4], act = st.act[M[o] | 0];
+    const nf = Math.max(0.05, (len - tendon) / (cosP * lopt)), vf = lenDot / (cosP * lopt * HB_VMAX);
+    const fl = muscleForceLength(nf), fv = muscleForceVelocity(vf), fp = musclePassive(nf);
+    const force = fmax * (act * fl * fv + fp) * cosP;
+    const cDamp = fmax * act * fl * muscleForceVelocitySlope(vf) / (lopt * HB_VMAX);
+    const kPass = fmax * musclePassiveSlope(nf) / lopt;
+    st.lineLength[m] = len; st.lineForce[m] = force; st.lineCap[m] = fmax * fl * fv * cosP; st.linePassive[m] = fmax * fp * cosP;
+    for (let x = 0; x < nj; x++) {
+      const j = (M[L.M_LJ + (j0 + x) * HB_XS] | 0) - 1, r = armOf[x];
+      const tq = -r * force - dt * kPass * r * lenDot;
+      passR[j] += tq; st.tauMuscle[j] += -r * force;
+      // Diagonal bound on the line's implicit damping and stiffness across the joints it couples.
+      passI[j] += (dt * cDamp + dt * dt * kPass) * Math.abs(r) * armSum;
+    }
+  }
+
+  const maxIter = env?.maxIter ?? 12;
+  for (let iter = 0; iter < maxIter; iter++) {
+    IA.set(IAb); pA.set(pAb);
+    for (let k = 0; k < ac.n; k++) {
+      const mode = ac.mode[k]; if (mode === 0) continue;
+      const k3 = k * 3, bi = ac.body[k];
+      const cnx = ac.n3[k3], cny = ac.n3[k3 + 1], cnz = ac.n3[k3 + 2];
+      const vwx = ac.vw[k3], vwy = ac.vw[k3 + 1], vwz = ac.vw[k3 + 2], vn = vwx * cnx + vwy * cny + vwz * cnz;
+      const vtx = vwx - vn * cnx, vty = vwy - vn * cny, vtz = vwz - vn * cnz;
+      const cn = ac.cw[k3] * cnx + ac.cw[k3 + 1] * cny + ac.cw[k3 + 2] * cnz;
+      const ctx = ac.cw[k3] - cn * cnx, cty = ac.cw[k3 + 1] - cn * cny, ctz = ac.cw[k3 + 2] - cn * cnz;
+      let ftx, fty, ftz, mt;
+      if (mode === 1) {
+        const kt = ac.kt[k], ctD = ac.ctD[k]; mt = dt * ctD + dt * dt * kt;
+        ftx = -kt * (ac.defl[k3] + dt * vtx) - ctD * vtx - mt * ctx; fty = -kt * (ac.defl[k3 + 1] + dt * vty) - ctD * vty - mt * cty; ftz = -kt * (ac.defl[k3 + 2] + dt * vtz) - ctD * vtz - mt * ctz;
+      } else {
+        const maxFt = Math.max(0, ac.slim[k]), vtMag = Math.hypot(vtx, vty, vtz), denom = Math.max(ac.sden[k], vtMag, 0.04);
+        if (vtMag > 1e-4 || ac.sden[k] > 0) { const cS = maxFt / denom; mt = dt * cS; ftx = -cS * vtx - mt * ctx; fty = -cS * vty - mt * cty; ftz = -cS * vtz - mt * ctz; }
+        else {
+          const sMag = Math.hypot(ac.defl[k3], ac.defl[k3 + 1], ac.defl[k3 + 2]); mt = dt * ac.ctD[k];
+          if (sMag > 1e-8) { const sc = -maxFt / sMag; ftx = sc * ac.defl[k3] - mt * ctx; fty = sc * ac.defl[k3 + 1] - mt * cty; ftz = sc * ac.defl[k3 + 2] - mt * ctz; }
+          else { ftx = -ac.ctD[k] * vtx; fty = -ac.ctD[k] * vty; ftz = -ac.ctD[k] * vtz; }
+        }
+      }
+      ac.ft[k3] = ftx; ac.ft[k3 + 1] = fty; ac.ft[k3 + 2] = ftz; ac.mt[k] = mt;
+      rotWT(R, bi, ac.fnRhs[k] * cnx + ftx, ac.fnRhs[k] * cny + fty, ac.fnRhs[k] * cnz + ftz, t3, 0);
+      const lx = ac.l[k3], ly = ac.l[k3 + 1], lz = ac.l[k3 + 2], fo = bi * 6;
+      pA[fo] -= ly * t3[2] - lz * t3[1]; pA[fo + 1] -= lz * t3[0] - lx * t3[2]; pA[fo + 2] -= lx * t3[1] - ly * t3[0]; pA[fo + 3] -= t3[0]; pA[fo + 4] -= t3[1]; pA[fo + 5] -= t3[2];
+      addContactImpedance(IA, bi * 36, lx, ly, lz, ac.nb[k3], ac.nb[k3 + 1], ac.nb[k3 + 2], ac.mn[k], mt);
+    }
+    for (let i = NB - 1; i >= 1; i--) {
+      const b = L.M_BODY + i * HB_BS, p = M[b] | 0, ox = M[b + 1], oy = M[b + 2], oz = M[b + 3], ax = M[b + 4], ay = M[b + 5], az = M[b + 6], j = i - 1;
+      const io = i * 36, vo = i * 6, e = i * 9;
+      for (let r = 0; r < 6; r++) { u6[r] = IA[io + r * 6] * ax + IA[io + r * 6 + 1] * ay + IA[io + r * 6 + 2] * az; U[vo + r] = u6[r]; }
+      const Di = ax * u6[0] + ay * u6[1] + az * u6[2] + M[L.M_JOINT + j * HB_JS + 3] + passI[j] + romI[j];
+      Dd[i] = Di;
+      const invD = 1 / Di, ui = (passR[j] + romR[j]) - (ax * pA[vo] + ay * pA[vo + 1] + az * pA[vo + 2]);
+      uu[i] = ui;
+      for (let r = 0; r < 6; r++) for (let c = 0; c < 6; c++) tmp36[r * 6 + c] = IA[io + r * 6 + c] - u6[r] * invD * u6[c];
+      const uOverD = ui * invD;
+      for (let r = 0; r < 6; r++) { let s = pA[vo + r] + u6[r] * uOverD; for (let c = 0; c < 6; c++) s += tmp36[r * 6 + c] * CB[vo + c]; pa6[r] = s; }
+      const e0 = E[e], e1 = E[e + 1], e2 = E[e + 2], e3 = E[e + 3], e4 = E[e + 4], e5 = E[e + 5], e6 = E[e + 6], e7 = E[e + 7], e8 = E[e + 8];
+      const fpX = e0 * pa6[3] + e3 * pa6[4] + e6 * pa6[5], fpY = e1 * pa6[3] + e4 * pa6[4] + e7 * pa6[5], fpZ = e2 * pa6[3] + e5 * pa6[4] + e8 * pa6[5];
+      const pv = p * 6;
+      pA[pv] += (e0 * pa6[0] + e3 * pa6[1] + e6 * pa6[2]) + (oy * fpZ - oz * fpY); pA[pv + 1] += (e1 * pa6[0] + e4 * pa6[1] + e7 * pa6[2]) + (oz * fpX - ox * fpZ); pA[pv + 2] += (e2 * pa6[0] + e5 * pa6[1] + e8 * pa6[2]) + (ox * fpY - oy * fpX);
+      pA[pv + 3] += fpX; pA[pv + 4] += fpY; pA[pv + 5] += fpZ;
+      const pio = p * 36;
+      for (let col = 0; col < 6; col++) {
+        let ma0 = 0, ma1 = 0, ma2 = 0, ml0 = 0, ml1 = 0, ml2 = 0;
+        if (col < 3) {
+          if (col === 0) { ma0 = e0; ma1 = e3; ma2 = e6; } else if (col === 1) { ma0 = e1; ma1 = e4; ma2 = e7; } else { ma0 = e2; ma1 = e5; ma2 = e8; }
+          const ea0 = col === 0 ? 1 : 0, ea1 = col === 1 ? 1 : 0, ea2 = col === 2 ? 1 : 0;
+          const rx = ea1 * oz - ea2 * oy, ry = ea2 * ox - ea0 * oz, rz = ea0 * oy - ea1 * ox;
+          ml0 = e0 * rx + e1 * ry + e2 * rz; ml1 = e3 * rx + e4 * ry + e5 * rz; ml2 = e6 * rx + e7 * ry + e8 * rz;
+        } else if (col === 3) { ml0 = e0; ml1 = e3; ml2 = e6; } else if (col === 4) { ml0 = e1; ml1 = e4; ml2 = e7; } else { ml0 = e2; ml1 = e5; ml2 = e8; }
+        for (let r = 0; r < 6; r++) w6[r] = tmp36[r * 6] * ma0 + tmp36[r * 6 + 1] * ma1 + tmp36[r * 6 + 2] * ma2 + tmp36[r * 6 + 3] * ml0 + tmp36[r * 6 + 4] * ml1 + tmp36[r * 6 + 5] * ml2;
+        const flX = e0 * w6[3] + e3 * w6[4] + e6 * w6[5], flY = e1 * w6[3] + e4 * w6[4] + e7 * w6[5], flZ = e2 * w6[3] + e5 * w6[4] + e8 * w6[5];
+        IA[pio + col] += (e0 * w6[0] + e3 * w6[1] + e6 * w6[2]) + (oy * flZ - oz * flY); IA[pio + 6 + col] += (e1 * w6[0] + e4 * w6[1] + e7 * w6[2]) + (oz * flX - ox * flZ); IA[pio + 12 + col] += (e2 * w6[0] + e5 * w6[1] + e8 * w6[2]) + (ox * flY - oy * flX);
+        IA[pio + 18 + col] += flX; IA[pio + 24 + col] += flY; IA[pio + 30 + col] += flZ;
+      }
+    }
+    for (let i = 0; i < 6; i++) for (let j = 0; j <= i; j++) { let s = IA[i * 6 + j]; for (let k = 0; k < j; k++) s -= L0[i * 6 + k] * L0[j * 6 + k]; L0[i * 6 + j] = i === j ? Math.sqrt(Math.max(s, 1e-12)) : s / L0[j * 6 + j]; }
+    for (let i = 0; i < 6; i++) { let s = -pA[i]; for (let k = 0; k < i; k++) s -= L0[i * 6 + k] * y6[k]; y6[i] = s / L0[i * 6 + i]; }
+    for (let i = 5; i >= 0; i--) { let s = y6[i]; for (let k = i + 1; k < 6; k++) s -= L0[k * 6 + i] * A[k]; A[i] = s / L0[i * 6 + i]; }
+    for (let i = 1; i < NB; i++) {
+      const b = L.M_BODY + i * HB_BS, p = M[b] | 0, ox = M[b + 1], oy = M[b + 2], oz = M[b + 3], e = i * 9, pa = p * 6, ca = i * 6;
+      const w0 = A[pa], w1 = A[pa + 1], w2 = A[pa + 2];
+      const l0 = A[pa + 3] + (w1 * oz - w2 * oy), l1 = A[pa + 4] + (w2 * ox - w0 * oz), l2 = A[pa + 5] + (w0 * oy - w1 * ox);
+      const a0 = E[e] * w0 + E[e + 1] * w1 + E[e + 2] * w2 + CB[ca], a1 = E[e + 3] * w0 + E[e + 4] * w1 + E[e + 5] * w2 + CB[ca + 1], a2 = E[e + 6] * w0 + E[e + 7] * w1 + E[e + 8] * w2 + CB[ca + 2];
+      const a3 = E[e] * l0 + E[e + 1] * l1 + E[e + 2] * l2 + CB[ca + 3], a4 = E[e + 3] * l0 + E[e + 4] * l1 + E[e + 5] * l2 + CB[ca + 4], a5 = E[e + 6] * l0 + E[e + 7] * l1 + E[e + 8] * l2 + CB[ca + 5];
+      const qdd = (uu[i] - (U[ca] * a0 + U[ca + 1] * a1 + U[ca + 2] * a2 + U[ca + 3] * a3 + U[ca + 4] * a4 + U[ca + 5] * a5)) / Dd[i];
+      st.qdd[i - 1] = qdd;
+      A[ca] = a0 + M[b + 4] * qdd; A[ca + 1] = a1 + M[b + 5] * qdd; A[ca + 2] = a2 + M[b + 6] * qdd; A[ca + 3] = a3; A[ca + 4] = a4; A[ca + 5] = a5;
+    }
+    if (iter === maxIter - 1) break;
+    let changed = false;
+    for (let k = 0; k < ac.n; k++) {
+      const mode = ac.mode[k]; if (mode === 0) continue;
+      const k3 = k * 3, bi = ac.body[k], ao = bi * 6, lx = ac.l[k3], ly = ac.l[k3 + 1], lz = ac.l[k3 + 2];
+      rotW(R, bi, A[ao + 3] + (A[ao + 1] * lz - A[ao + 2] * ly), A[ao + 4] + (A[ao + 2] * lx - A[ao] * lz), A[ao + 5] + (A[ao] * ly - A[ao + 1] * lx), t3, 0);
+      const cnx = ac.n3[k3], cny = ac.n3[k3 + 1], cnz = ac.n3[k3 + 2], an = t3[0] * cnx + t3[1] * cny + t3[2] * cnz;
+      const fnPost = ac.fnRhs[k] - ac.mn[k] * an;
+      if (fnPost < -1e-3) { ac.mode[k] = 0; changed = true; continue; }
+      const ftxP = ac.ft[k3] - ac.mt[k] * (t3[0] - an * cnx), ftyP = ac.ft[k3 + 1] - ac.mt[k] * (t3[1] - an * cny), ftzP = ac.ft[k3 + 2] - ac.mt[k] * (t3[2] - an * cnz);
+      const ftMag = Math.hypot(ftxP, ftyP, ftzP), cone = ac.mu[k] * Math.max(0, fnPost);
+      const vpx = ac.vw[k3] + dt * (t3[0] + ac.cw[k3]), vpy = ac.vw[k3 + 1] + dt * (t3[1] + ac.cw[k3 + 1]), vpz = ac.vw[k3 + 2] + dt * (t3[2] + ac.cw[k3 + 2]);
+      const vpn = vpx * cnx + vpy * cny + vpz * cnz, vtPost = Math.hypot(vpx - vpn * cnx, vpy - vpn * cny, vpz - vpn * cnz);
+      if (mode === 1) { if (ftMag > cone + 1e-2) { ac.mode[k] = 2; ac.slim[k] = cone; ac.sden[k] = Math.max(vtPost, 0.04); changed = true; } }
+      else {
+        const nd = Math.max(vtPost, 0.04);
+        if (ftMag > cone + 0.05 || Math.abs(ac.slim[k] - cone) > Math.max(0.25, 0.01 * cone) || Math.abs(ac.sden[k] - nd) > 0.02 * nd) {
+          if (iter >= 5) { ac.slim[k] = Math.min(cone, 0.5 * (ac.slim[k] + cone)); ac.sden[k] = Math.max(ac.sden[k], nd); } else { ac.slim[k] = cone; ac.sden[k] = nd; }
+          changed = true;
+        }
+      }
+    }
+    for (let j = 0; j < NJ; j++) {
+      if (romS[j] === 0) continue;
+      if ((romR[j] - romI[j] * st.qdd[j]) * romS[j] < -1e-3) { romR[j] = 0; romI[j] = 0; romS[j] = 0; changed = true; }
+    }
+    if (!changed) break;
+  }
+
+  // Contact forces as solved; carry the tangential deflection of sticking contacts.
+  let fL = 0, fR = 0, pL = 0, pR = 0, back = 0, other = 0, total = 0;
+  for (let k = 0; k < ac.n; k++) {
+    const ci = ac.ct[k];
+    if (ac.mode[k] === 0) { st.cStuck[ci] = 0; continue; }
+    const k3 = k * 3, bi = ac.body[k], ao = bi * 6, lx = ac.l[k3], ly = ac.l[k3 + 1], lz = ac.l[k3 + 2];
+    rotW(R, bi, A[ao + 3] + (A[ao + 1] * lz - A[ao + 2] * ly), A[ao + 4] + (A[ao + 2] * lx - A[ao] * lz), A[ao + 5] + (A[ao] * ly - A[ao + 1] * lx), t3, 0);
+    const cnx = ac.n3[k3], cny = ac.n3[k3 + 1], cnz = ac.n3[k3 + 2], an = t3[0] * cnx + t3[1] * cny + t3[2] * cnz;
+    const fn = Math.max(0, ac.fnRhs[k] - ac.mn[k] * an);
+    const vpx = ac.vw[k3] + dt * (t3[0] + ac.cw[k3]), vpy = ac.vw[k3 + 1] + dt * (t3[1] + ac.cw[k3 + 1]), vpz = ac.vw[k3 + 2] + dt * (t3[2] + ac.cw[k3 + 2]);
+    const vpn = vpx * cnx + vpy * cny + vpz * cnz;
+    let dx = ac.defl[k3] + dt * (vpx - vpn * cnx), dy = ac.defl[k3 + 1] + dt * (vpy - vpn * cny), dz = ac.defl[k3 + 2] + dt * (vpz - vpn * cnz);
+    const sn = dx * cnx + dy * cny + dz * cnz; dx -= sn * cnx; dy -= sn * cny; dz -= sn * cnz;
+    const maxS = ac.mu[k] * fn / Math.max(1, ac.kt[k]), sMag = Math.hypot(dx, dy, dz);
+    if (sMag > maxS && sMag > 1e-12) { const sc = maxS / sMag; dx *= sc; dy *= sc; dz *= sc; }
+    st.cDefl[ci * 3] = dx; st.cDefl[ci * 3 + 1] = dy; st.cDefl[ci * 3 + 2] = dz;
+    const o = L.M_CT + ci * HB_CS, side = M[o + 14];
+    total += fn;
+    if (M[o + 11] > 0.5) { if (side > 0) fL += fn; else fR += fn; }
+    else if (M[o + 13] > 0.5) { if (side > 0) pL += fn; else pR += fn; }
+    else if (ac.mu[k] < gmu * 0.5) back += fn;
+    else other += fn;
+  }
+  st.footForceL = fL; st.footForceR = fR; st.palmForceL = pL; st.palmForceR = pR; st.handBackForce = back; st.otherForce = other; st.contactForce = total;
+
+  // Integrate the root (world-frame velocity, midpoint rotation) and the joints.
+  const w0x = st.v0[0], w0y = st.v0[1], w0z = st.v0[2], b0x = st.v0[3], b0y = st.v0[4], b0z = st.v0[5];
+  const al = [A[0], A[1], A[2], A[3], A[4], A[5]];
+  for (let k = 0; k < 6; k++) if (Math.abs(al[k]) > 2500) { st.clampCount++; al[k] = Math.sign(al[k]) * 2500; }
+  rotW(R, 0, b0x, b0y, b0z, t3, 0);
+  rotW(R, 0, al[3] + (w0y * b0z - w0z * b0y), al[4] + (w0z * b0x - w0x * b0z), al[5] + (w0x * b0y - w0y * b0x), t3b, 0);
+  let v1x = t3[0] + t3b[0] * dt, v1y = t3[1] + t3b[1] * dt, v1z = t3[2] + t3b[2] * dt;
+  const sp = Math.hypot(v1x, v1y, v1z);
+  if (sp > 30) { st.clampCount++; v1x *= 30 / sp; v1y *= 30 / sp; v1z *= 30 / sp; }
+  st.pos[0] += 0.5 * (t3[0] + v1x) * dt; st.pos[1] += 0.5 * (t3[1] + v1y) * dt; st.pos[2] += 0.5 * (t3[2] + v1z) * dt;
+  let w1x = w0x + al[0] * dt, w1y = w0y + al[1] * dt, w1z = w0z + al[2] * dt;
+  const ws = Math.hypot(w1x, w1y, w1z);
+  if (ws > 40) { st.clampCount++; w1x *= 40 / ws; w1y *= 40 / ws; w1z *= 40 / ws; }
+  const mx = 0.5 * (w0x + w1x), my = 0.5 * (w0y + w1y), mz = 0.5 * (w0z + w1z), mm = Math.hypot(mx, my, mz), ha = 0.5 * mm * dt;
+  const dqw = Math.cos(ha), dqs = mm > 1e-10 ? Math.sin(ha) / mm : 0.5 * dt, dqx = mx * dqs, dqy = my * dqs, dqz = mz * dqs;
+  const qx = st.quat[0], qy = st.quat[1], qz = st.quat[2], qw = st.quat[3];
+  const nq = [qw * dqx + qx * dqw + qy * dqz - qz * dqy, qw * dqy - qx * dqz + qy * dqw + qz * dqx, qw * dqz + qx * dqy - qy * dqx + qz * dqw, qw * dqw - qx * dqx - qy * dqy - qz * dqz];
+  const qn = Math.hypot(...nq) || 1;
+  for (let k = 0; k < 4; k++) st.quat[k] = nq[k] / qn;
+  const X = st.quat[0], Y = st.quat[1], Z = st.quat[2], W = st.quat[3];
+  R[0] = 1 - 2 * (Y * Y + Z * Z); R[1] = 2 * (X * Y - W * Z); R[2] = 2 * (X * Z + W * Y); R[3] = 2 * (X * Y + W * Z); R[4] = 1 - 2 * (X * X + Z * Z); R[5] = 2 * (Y * Z - W * X); R[6] = 2 * (X * Z - W * Y); R[7] = 2 * (Y * Z + W * X); R[8] = 1 - 2 * (X * X + Y * Y);
+  rotWT(R, 0, v1x, v1y, v1z, t3c, 0);
+  st.v0[0] = w1x; st.v0[1] = w1y; st.v0[2] = w1z; st.v0[3] = t3c[0]; st.v0[4] = t3c[1]; st.v0[5] = t3c[2];
+  for (let j = 0; j < NJ; j++) {
+    let qdd = st.qdd[j];
+    if (Math.abs(qdd) > 6000) { st.clampCount++; qdd = Math.sign(qdd) * 6000; }
+    let qd = st.qd[j] + qdd * dt;
+    if (Math.abs(qd) > 42) { st.clampCount++; qd = Math.sign(qd) * 42; }
+    st.qd[j] = qd; st.q[j] += qd * dt;
+  }
+  st.time += dt;
+}
+
+/** One control tick: `nSub` physics steps, then kinematics; contact forces are the tick's mean, flags are "at any step". */
+export function stepHumanControl(st, excitation, env = null, controlDt = HB_CONTROL_DT) {
+  const nSub = Math.max(1, Math.round(controlDt / HB_SUBSTEP_DT)), e = env ? { ...env, dt: controlDt / nSub } : { dt: controlDt / nSub };
+  let fL = 0, fR = 0, pL = 0, pR = 0, back = 0, other = 0, total = 0, aL = false, aR = false, apL = false, apR = false;
+  for (let s = 0; s < nSub; s++) {
+    stepHumanSubstep(st, excitation, e);
+    fL += st.footForceL; fR += st.footForceR; pL += st.palmForceL; pR += st.palmForceR; back += st.handBackForce; other += st.otherForce; total += st.contactForce;
+    aL ||= st.footForceL > 15; aR ||= st.footForceR > 15; apL ||= st.palmForceL > 8; apR ||= st.palmForceR > 8;
+  }
+  st.footForceL = fL / nSub; st.footForceR = fR / nSub; st.palmForceL = pL / nSub; st.palmForceR = pR / nSub; st.handBackForce = back / nSub; st.otherForce = other / nSub; st.contactForce = total / nSub;
+  st.footContactL = aL; st.footContactR = aR; st.palmContactL = apL; st.palmContactR = apR;
+  kinematics(st);
+  return st;
+}
+
+/** Length of muscle line m in the state's current pose (kinematics must be current). */
+export function humanLineLength(st, m) {
+  const L = st.model.layout, M = st.model.data, o = L.M_LINE + m * HB_LS, np = M[o + 5] | 0, p0 = M[o + 6] | 0;
+  let len = 0, px = 0, py = 0, pz = 0;
+  for (let i = 0; i < np; i++) {
+    const po = L.M_PT + (p0 + i) * HB_PS, b = M[po] | 0;
+    rotW(st.R_w, b, M[po + 1], M[po + 2], M[po + 3], t3, 0);
+    const x = st.p_w[b * 3] + t3[0], y = st.p_w[b * 3 + 1] + t3[1], z = st.p_w[b * 3 + 2] + t3[2];
+    if (i > 0) len += Math.hypot(x - px, y - py, z - pz);
+    px = x; py = y; pz = z;
+  }
+  return len;
+}
+
+/**
+ * Sets every tendon's slack length from the model's own geometry: in the anatomical posture (standing, arms at the
+ * sides) each muscle's fibres sit at their optimal length, so tendon = line length there - fibre length along it.
+ * A muscle shorter than its fibre length keeps a tenth of its length as tendon and its fibres are shortened to fit.
+ */
+export function calibrateHumanBody(model) {
+  const L = model.layout, M = model.data;
+  const st = createHumanState(model);
+  const q = new Float64Array(L.NJ);
+  for (const s of ['l', 'r']) { q[model.jointIndex(`upperarm_${s}.abduct`)] = -80 * Math.PI / 180; q[model.jointIndex(`radius_${s}.pronate`)] = -90 * Math.PI / 180; }
+  resetHumanState(st, { q });
+  let shortened = 0;
+  for (let m = 0; m < L.NM; m++) {
+    const o = L.M_LINE + m * HB_LS, len = humanLineLength(st, m);
+    let fibre = M[o + 2];
+    if (fibre * M[o + 4] > 0.9 * len) { M[o + 1] *= fibre / (0.9 * len / M[o + 4]); fibre = 0.9 * len / M[o + 4]; M[o + 2] = fibre; shortened++; }
+    M[o + 3] = len - fibre * M[o + 4];
+    model.lines[m].fibre = fibre; model.lines[m].tendon = M[o + 3]; model.lines[m].refLength = len;
+  }
+  model.anatomicalPose = q;
+  model.calibration = { shortened };
+  return model;
+}

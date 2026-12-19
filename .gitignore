@@ -62,3 +62,13 @@ docs/assets/ground-cover/*/meadows-gpu/atlas.bin.*gz
 desktop/node_modules/
 desktop/dist/
 desktop/raw-assets/
+
+# Local gait/get-up capture output (scripts/capture-biped-clips.mjs)
+captures/
+
+# Developmental motor curriculum training checkpoints
+js/models/.biped-develop-*.json
+
+# Regenerable: node scripts/build-human-pose-library.mjs (from .cache/cmu-mocap/allasfamc.zip)
+assets/mocap/human-pose-library.bin
+assets/mocap/human-pose-library.json
