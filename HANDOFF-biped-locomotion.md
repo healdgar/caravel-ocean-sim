@@ -582,3 +582,7 @@ triceps 12 (20-26); rectus femoris at the hip 26 (38-48); middle deltoid with th
 flexion 25 N.m with the arm straight; shoulder extension 21-37 N.m); sartorius extends the straight knee; wrist and
 ankle tendons 5-8 mm into bone at range ends; finger/toe/wrist joint centres unmeasured; fascia length uncalibrated.
 Legs and trunk are in far better order than the arms.
+
+- Triceps: the three heads end on the back edge of the olecranon's top (22 mm from the elbow axis, measured on the
+  ulna). Leverage 19-21 mm with the arm straight (was 12), 11-17 through the bend; elbow extension 31-39 N.m.
+  Published check unchanged at 14 of 19 (triceps still low at 60 deg: 12 against 20-26).

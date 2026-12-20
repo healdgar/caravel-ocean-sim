@@ -530,6 +530,9 @@ def main():
     # then fell as the foot pointed, where on people it rises).
     # Rectus femoris arises from the anterior inferior iliac spine, the forward point of the hip bone just above the
     # socket; its mesh's upper end met the bone on the socket's rim, 11 mm in front of the hip's centre.
+    # The three heads of triceps end in one tendon on the back of the top of the olecranon; their meshes' ends met the
+    # ulna 13-24 mm from the elbow's axis, nearer than the olecranon stands, and elbow extension had half its leverage.
+    TRICEPS = re.compile(r"^(long|lateral|medial) head of triceps brachii$")
     ACHILLES = re.compile(r"^(soleus|lateral head of gastrocnemius|medial head of gastrocnemius|plantaris)$")
     landmark_at = {}
 
@@ -548,6 +551,21 @@ def main():
             # shank are dropped, since the heel rises past them when the foot points.
             head = [dict(q) for q in pts if q["seg"] not in foot and not q["bone"].startswith("calcaneus")]
             return head + [dict(seg=int(name_to[f"foot_{side}"]), bone=f"calcaneus_{side}", p=[float(x) for x in landmark_at[key]], landmark=True)] if head else pts
+        if TRICEPS.match(base):
+            key = (side, "olecranon")
+            if key not in landmark_at:
+                ie = name_to[f"lowerarm_{side}"]; ec = segs[ie]["centre"]; along = seg_axis[ie]
+                ul = ww[f"ulna_{side}"]; h = (ul - ec) @ along
+                tip = ul[h <= h.min() + 0.012]                              # the top of the olecranon
+                eax = np.asarray(segs[ie]["dofs"][0]["axis"], dtype=float); eax = eax / np.linalg.norm(eax)
+                back = np.cross(eax, along); back = back if (tip.mean(axis=0) - ec) @ back > 0 else -back   # behind the elbow
+                far = (tip - ec) @ back
+                landmark_at[key] = tip[far >= np.percentile(far, 90)].mean(axis=0)   # its back edge, where the tendon ends
+                d = landmark_at[key] - ec; d = d - (d @ eax) * eax
+                print(f"  olecranon_{side}: triceps tendon meets the ulna {np.linalg.norm(d) * 1000:.0f} mm from the elbow's axis")
+            fore = (name_to[f"lowerarm_{side}"],)
+            head = [dict(q) for q in pts if q["seg"] not in fore]
+            return head + [dict(seg=int(name_to[f"lowerarm_{side}"]), bone=f"ulna_{side}", p=[float(x) for x in landmark_at[key]], landmark=True)] if head else pts
         if base == "rectus femoris":
             key = (side, "aiis")
             if key not in landmark_at:
