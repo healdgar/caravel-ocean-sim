@@ -78,3 +78,5 @@ js/models/.human-motor-*.json
 assets/crew/human-body/bone-occupancy-male.bin
 assets/crew/human-body/bone-occupancy-male.json
 assets/crew/musculature/path-audit.json
+assets/crew/human-body/skin-rest-male.f32
+assets/crew/musculature/path-audit-straight.json

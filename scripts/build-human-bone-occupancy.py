@@ -13,13 +13,14 @@ import sys
 import pathlib
 import numpy as np
 import trimesh
-from scipy.ndimage import distance_transform_edt
+from scipy.ndimage import distance_transform_edt, gaussian_filter
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from bodyparts3d_frame import ROOT, Frame  # noqa: E402
 
 PITCH = 0.003
-PAD = 14   # cells of margin round each segment's bone, so distance outside it is known to 42 mm
+UNIT = 0.00005
+PAD = 24   # cells of margin round each segment's bone, so distance outside it is known to 72 mm
 
 
 def main():
@@ -45,14 +46,15 @@ def main():
         dims = (hi - lo + 1)
         grid = np.zeros(dims, dtype=bool)
         grid[tuple((ijk - lo).T)] = True
-        # Signed distance to the bone surface in mm: negative inside (depth), positive outside, clamped to +-127.
-        sd = (distance_transform_edt(~grid) - distance_transform_edt(grid)) * PITCH * 1000
-        q = np.clip(np.round(sd), -127, 127).astype(np.int8)
-        index.append(dict(segment=s["name"], origin=[int(x) for x in lo], dims=[int(x) for x in dims], offset=len(blob), bytes=int(q.size), cells=int(len(ijk))))
+        # Signed distance to the bone surface, negative inside (depth), in units of 0.05 mm. The distance from the
+        # voxels is smoothed over one cell so the surface a tendon slides on has no voxel staircase in it.
+        sd = gaussian_filter((distance_transform_edt(~grid) - distance_transform_edt(grid)) * PITCH, 1.0)
+        q = np.clip(np.round(sd / UNIT), -32000, 32000).astype('<i2')
+        index.append(dict(segment=s["name"], origin=[int(x) for x in lo], dims=[int(x) for x in dims], offset=len(blob) // 2, bytes=int(q.size), cells=int(len(ijk))))
         blob += q.tobytes()
     out = ROOT / "assets/crew/human-body/bone-occupancy-male"
     out.with_suffix(".bin").write_bytes(bytes(blob))
-    out.with_suffix(".json").write_text(json.dumps(dict(pitch=PITCH, frame="game rest pose, metres; cell (i, j, k) is centred at (i, j, k) * pitch; int8 signed distance to the bone surface in mm, negative inside", segments=index)))
+    out.with_suffix(".json").write_text(json.dumps(dict(pitch=PITCH, unit=UNIT, frame="game rest pose, metres; cell (i, j, k) is centred at (i, j, k) * pitch; int16 signed distance to the bone surface in units of `unit` metres, negative inside; offset and bytes count values", segments=index)))
     total = sum(x["cells"] for x in index if x) * PITCH ** 3
     print(f"bone occupancy: {sum(1 for x in index if x)} segments, {total * 1000:.2f} L of bone at {PITCH * 1000:.0f} mm -> {out}.bin ({len(blob) / 1e6:.1f} MB)")
 

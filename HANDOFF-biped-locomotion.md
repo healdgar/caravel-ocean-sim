@@ -500,3 +500,55 @@ Fix direction (not yet built): routes solved per body from its own bones — a t
 field through each joint's range, reproduced at run time by wrap surfaces fitted to those bones (the knee mechanism,
 many per line, CPU and GPU), so a wider or larger skeleton gets its own leverage. Gate: audit at 0 lines inside bone,
 and leverage against published moment-arm measurements.
+
+
+## 2026-12-19/20 — Muscle routes solved round the bones (owner: "Build the routes")
+
+Replaces straight-chord lines of action (and the one-off knee wrap) for all 792 muscle lines. NO TRAINING until the
+open faults below are closed; every existing policy is on the old leverage and must be retrained.
+
+**Build order now:** `build-human-musculature.py` -> `build-human-body.py` -> `build-human-bone-occupancy.py` ->
+`build-human-rest-routes.py` -> `build-human-pose-library.mjs` -> `build-human-routes.mjs` (3.5 min, 14 workers) ->
+`build-human-muscle-reach.mjs`. The body builder rewrites body-male.json, so everything after it must be re-run.
+
+**What was wrong, in order found (each measured on the bones):**
+- Lines were straight chords: 495 of 790 through bone (74% of muscle force).
+- Hinge joint centres sat in the gap between the bones, not in the rounded bone end: knee 23 mm too low (now the
+  centre of the femoral condyles, r 26 mm), elbow 14 mm (trochlea/capitulum, r 16 mm), ankle per Inman's axis
+  (I had typed +12 mm; wrong way). Hip and shoulder balls were already fitted.
+- Centreline points are slice centroids, which fall inside the bone a muscle wraps (1126 points moved into the muscle's
+  own flesh using its mesh); attachments were slice centroids too (1248 now at the far end of the muscle's contact
+  patch on the bone). Gastrocnemius had extended the knee because of this.
+- Half the quadriceps lines bypassed the kneecap. All now run to one kneecap, which is placed in each posture in the
+  femur's groove plane, at its rest clearance, at the patellar ligament's length from the tuberosity.
+
+**Method** (`scripts/human-route-solver.mjs`): taut string between attachments, kept out of bone (signed distance
+grids, 3 mm, smoothed), held sideways to its bed (the rest course carried by the bones) by fascia (30 mm; 6 mm in hand
+and foot sheaths: the one typed constant, not yet calibrated), free to slide along it, kept inside the rest skin
+thickness. `build-human-routes.mjs` solves each line over a lattice of each joint it crosses, stepping outward from
+the anatomical posture; lengths are stored and read as a quadratic B-spline (`humanRouteSpline`, CPU; `routeSpline`,
+WGSL), length = rest length + sum over joints; leverage = slope. Neighbouring postures whose lengths differ by more
+than the route's distance from the joint axis allows (a snap across a bone: 0.19% of pairs, 69 lines) are held to it.
+Look at any route: `node scripts/render-human-route.mjs "<muscle>" <joint> <degs> out.svg`.
+
+**Measured now** (`audit-human-muscle-paths.mjs`, `check-human-leverage.mjs`):
+- Through bone 5 mm+: 26 of 792 lines (3% of force), all wrist and ankle tendons (was 495, 74%).
+- Physics vs solved route: length median 0.2 mm, leverage median 0.9 mm (95th percentile 22 mm: the snapped lines).
+- CPU/GPU <= 0.003 rad at 100 ticks. Teacher: spine 2.6, shoulder 9.7 (worse, was 7.7), elbow 3.2, wrist 3.1,
+  hip 5.6 (was 4.8), knee 0.3, ankle 0.7 deg.
+- Knee extension 274 N.m at 0, 302 at 60, 315 at 90, 210 at 120 deg (was 239 / 162 / 94 / 144).
+- Leverage: quadriceps 26-35 mm (published ~40: this body's kneecap is 17 mm thick, 28 mm in front of the axis),
+  soleus 36-51, tibialis anterior 27-47, gluteus maximus 58 falling to 5 at 120 deg, middle deltoid 20-25 from arm
+  down to 40 deg, biceps 13-33, brachialis 12-33, triceps 12-20.
+
+**Open faults (do not train on these yet):**
+- Semitendinosus leverage 19 mm at 0 rising to 183 at 120 deg (published ~55): its mesh inserts 11 cm below the knee
+  axis and nothing holds it at the pes anserinus. Semimembranosus and sartorius extend the straight knee by 7-15 mm.
+- Knee flexion at 0 deg only 87 N.m; elbow flexion at 0 deg 22-26 N.m; shoulder extension 19 N.m; brachioradialis 88 mm
+  at 120 deg (bowstrings); hip adduction 462 N.m (adductor magnus leverage ~100 mm).
+- 69 lines snap somewhere (latissimus, pectoralis, deltoid at the shoulder's range corners, anconeus, supinator).
+- Wrist and ankle tendons 5-8 mm into bone at range ends; fibularis longus wrong at the ankle.
+- Muscle-action check 52 of 60 (was 56 on straight lines with different faults).
+- Finger, toe and wrist joint centres not yet measured from the bone ends the way knee and elbow now are.
+- Fascia length is uncalibrated; no table of published moment arms is checked automatically yet.
+- Routes are length tables for this one body: another body (size, bone width) needs its own bake (3.5 min).

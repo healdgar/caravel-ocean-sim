@@ -63,6 +63,31 @@ def sphere_fit(p):
     return x[:3], float(np.sqrt(max(x[3] + x[:3] @ x[:3], 0)))
 
 
+def hinge_centre(v, c, ax, shaft, a0, a1):
+    """Centre of curvature of a hinge's convex joint surface, measured on the bone.
+
+    A hinge turns about the middle of the rounded end that rolls in it (the femoral condyles, the trochlea of the
+    humerus, the dome of the talus), not about the gap between the two bones. v: the convex bone's vertices near the
+    joint; c: a first estimate of the joint; ax: the hinge direction; shaft: from the joint toward that bone's body.
+    The outline of each half of the bone (either side of its middle along the hinge) is taken over the arc a0..a1
+    (radians, 0 = across the shaft, pi/2 = along it) and a circle fitted; returns the mean centre and radius.
+    """
+    ax = ax / np.linalg.norm(ax)
+    e_up = shaft - (shaft @ ax) * ax; e_up = e_up / np.linalg.norm(e_up)
+    e_f = np.cross(ax, e_up)
+    r = v - c; lat = r @ ax; mid = 0.5 * (lat.min() + lat.max())
+    cents, rads = [], []
+    for m in (lat < mid - 0.15 * (lat.max() - mid), lat > mid + 0.15 * (lat.max() - mid)):
+        if m.sum() < 30:
+            continue
+        U = np.c_[r[m] @ e_f, r[m] @ e_up]
+        S = np.array([U[np.argmax(U @ np.array([math.cos(t), math.sin(t)]))] for t in np.linspace(a0, a1, 24)])
+        A = np.c_[2 * S, np.ones(len(S))]; x = np.linalg.lstsq(A, (S ** 2).sum(1), rcond=None)[0]
+        cents.append(x[:2]); rads.append(math.sqrt(x[2] + x[:2] @ x[:2]))
+    cc = np.mean(cents, axis=0)
+    return c + cc[0] * e_f + cc[1] * e_up, float(np.mean(rads))
+
+
 def end_cap(v, a, b, frac, near_b):
     """Vertices in the last `frac` of the bone's extent along a->b (at the b end when near_b)."""
     u = (v - a) @ (b - a) / max((b - a) @ (b - a), 1e-9)
@@ -196,10 +221,12 @@ def main():
             a, b = rest[slot[f"upperarm_{sd}"]], rest[slot[f"lowerarm_{sd}"]]
             cap = end_cap(hum, a, b, 0.08, True)
             ax = hinge_axis(cap, b - a)
-            moved = np.linalg.norm(cap.mean(axis=0) - c)
-            c = cap.mean(axis=0)
-            ax = toward(ax, c, rest[slot[f"hand_{sd}"]], Z)
-            measured[n] = f"hinge through the humeral epicondyles, {math.degrees(math.acos(min(1, abs(ax @ Y)))):.0f} deg from vertical, {moved * 1000:.0f} mm from rig joint"
+            c0 = cap.mean(axis=0)
+            ax = toward(ax, c0, rest[slot[f"hand_{sd}"]], Z)
+            # The elbow turns about the middle of the trochlea and capitulum (the rounded lower end of the humerus).
+            c_new, rad = hinge_centre(hum[(np.linalg.norm(hum - c0, axis=1) < 0.05) & (np.abs((hum - c0) @ ax) < 0.022)], c0, ax, a - b, math.pi, 2 * math.pi)   # between the epicondyles, which stand out past the joint surface
+            moved = np.linalg.norm(c_new - c); c = c_new
+            measured[n] = f"hinge through the middle of the trochlea and capitulum (r {rad * 1000:.0f} mm), {math.degrees(math.acos(min(1, abs(ax @ Y)))):.0f} deg from vertical, {moved * 1000:.0f} mm from rig joint, {np.linalg.norm(c_new - c0) * 1000:.0f} mm from the end of the bone"
             dofs = [dof("flex", ax, 0.0, D(145))]
         elif n.startswith("radius_"):
             a, b = rest[slot[f"lowerarm_{sd}"]], rest[slot[f"hand_{sd}"]]
@@ -241,19 +268,30 @@ def main():
             a, b = rest[slot[f"thigh_{sd}"]], rest[slot[f"calf_{sd}"]]
             cond = end_cap(fem, a, b, 0.07, True)
             ax = toward(hinge_axis(cond, b - a), c, rest[slot[f"foot_{sd}"]], -Z)
-            c = cond.mean(axis=0)
-            measured[n] = f"hinge through the femoral condyles, {math.degrees(math.acos(min(1, abs(ax @ X)))):.0f} deg from the left-right line"
+            c0 = cond.mean(axis=0)
+            # The knee turns about the middle of the femoral condyles' rounded backs and undersides, some 2 cm above
+            # the gap between femur and tibia. Outline taken from straight back, round underneath, to 30 deg forward.
+            fwd_k = np.cross(ax, a - b); fwd_k = fwd_k if (ww[f"patella_{sd}"].mean(axis=0) - c0) @ fwd_k > 0 else -fwd_k
+            ax_k = ax if np.cross(ax, a - b) @ fwd_k > 0 else -ax
+            c_new, rad = hinge_centre(fem[np.linalg.norm(fem - c0, axis=1) < 0.09], c0, ax_k, a - b, 0.95 * math.pi, 1.65 * math.pi)
+            measured[n] = f"hinge through the middle of the femoral condyles (r {rad * 1000:.0f} mm), {math.degrees(math.acos(min(1, abs(ax @ X)))):.0f} deg from the left-right line, {np.linalg.norm(c_new - c0) * 1000:.0f} mm from the joint gap"
+            c = c_new
             dofs = [dof("flex", ax, 0.0, D(140))]
         elif n.startswith("foot_"):
             tib, fib = ww[f"tibia_{sd}"], ww[f"fibula_{sd}"]
             mm, lm = tib[np.argsort(tib[:, 1])[:25]].mean(axis=0), fib[np.argsort(fib[:, 1])[:25]].mean(axis=0)
             toe = rest[slot[f"ball_{sd}"]]
             ax1 = toward(lm - mm, c, toe, Y)
-            c = 0.5 * (mm + lm) + np.array([0, 0.012, 0])
+            # The ankle's axis, as Inman measured it on the bones (The Joints of the Ankle, 1976): 5 mm below the tip of
+            # the medial malleolus, and 3 mm below and 8 mm in front of the tip of the lateral one.
+            f0 = toe - 0.5 * (mm + lm); f0[1] = 0; f0 /= np.linalg.norm(f0)
+            pm, pl = mm - 0.005 * Y, lm - 0.003 * Y + 0.008 * f0
+            ax1 = toward(pl - pm, c, toe, Y)
+            c = 0.5 * (pm + pl)
             fwd = toe - c; fwd[1] = 0; fwd /= np.linalg.norm(fwd)
             medial = -side * X
             ax2 = math.cos(D(42)) * (math.cos(D(23)) * fwd + math.sin(D(23)) * medial) + math.sin(D(42)) * Y
-            measured[n] = f"ankle hinge through the malleoli ({np.linalg.norm(lm - mm) * 1000:.0f} mm apart); subtalar axis from Inman's 42/23 deg"
+            measured[n] = f"ankle hinge just below the malleolar tips (Inman 1976; tips {np.linalg.norm(lm - mm) * 1000:.0f} mm apart); subtalar axis from Inman's 42/23 deg"
             dofs = [dof("dorsiflex", ax1, D(-50), D(25)), dof("invert", toward(ax2, c, c + medial * 0.03 - Y * 0.05, Y), D(-20), D(25))]
         elif n.startswith("ball_"):
             m1, m5 = ww[f"metatarsale_1_{sd}"], ww[f"metatarsale_5_{sd}"]
@@ -311,6 +349,8 @@ def main():
         m = v_bone == b
         sw[m] = fr.to_ww(b, sv[m])
     tri_seg = np.array([np.bincount(v_seg[t]).argmax() for t in sf])
+    # The skin's outer face in the rest posture, for the muscle-route solver (a muscle cannot leave the body).
+    (ROOT / "assets/crew/human-body/skin-rest-male.f32").write_bytes(sw.astype('<f4').tobytes())
     closed = abs(float(np.einsum("ij,ij->i", sv[sf[:, 0]], np.cross(sv[sf[:, 1]], sv[sf[:, 2]])).sum()) / 6)
     # Fill the body under the skin with small cubes. Each cube belongs to the segment of the bone nearest it and is
     # carried into the game's pose with that bone, so the segments tile the whole body with nothing counted twice.
@@ -425,18 +465,13 @@ def main():
             seg_axis[ia] = d / np.linalg.norm(d)
     out_m, fmax_tot, n_table = [], 0.0, 0
 
-    # ---- tendons that wrap round the knee -------------------------------------------------------------------------
-    # A line of action runs straight between its points, but at the knee the real tendons do not: the kneecap carries
-    # the quadriceps tendon round the front of the femoral condyles, and the hamstring tendons and the heads of
-    # gastrocnemius run round the back of them. Straight, the quadriceps had 2 cm of leverage with the knee straight
-    # and under 1 cm at 90 degrees (94 N.m of knee extension there: it could not rise from a squat), and past 120
-    # degrees the hamstrings and gastrocnemius crossed in front of the axis and extended the knee. So these lines
-    # carry a wrap (js/human-body.js): a cylinder on the knee's axis, fixed to the femur, that the run across the
-    # joint goes round instead of through. Its radius is measured on this body's bones: for the front, the distance
-    # from the axis to the front face of the kneecap; for the back, to the back of the condyles.
+    # ---- the quadriceps tendon at the knee ------------------------------------------------------------------------
+    # The quadriceps' centrelines end at the kneecap. The pull goes on through the kneecap and the patellar ligament
+    # to the tibial tuberosity, and the kneecap, bridging the two condyles, holds the tendon off the femur. All of it
+    # is measured on this body's bones: the line gains a point at the tuberosity, and its kneecap point is marked as a
+    # strap of the kneecap's width, which the route solver (scripts/human-route-solver.mjs) keeps as far from the
+    # femur, at its middle and at both sides, as the kneecap lies in the rest posture.
     KNEE_EXT = re.compile(r"^(vastus (lateralis|medialis|intermedius)|rectus femoris)$")
-    KNEE_FLEX = re.compile(r"^(long head of biceps femoris|short head of biceps femoris|semimembranosus|semitendinosus|gracilis|sartorius)$")
-    KNEE_CALF = re.compile(r"^(lateral head of gastrocnemius|medial head of gastrocnemius|plantaris)$")
     knee_geom = {}
 
     def knee_of(side):
@@ -444,52 +479,32 @@ def main():
             it, ic = name_to[f"thigh_{side}"], name_to[f"calf_{side}"]
             c, down_t, down_c = segs[ic]["centre"], seg_axis[it], seg_axis[ic]
             hinge = np.asarray(segs[ic]["dofs"][0]["axis"], dtype=float); hinge = hinge / np.linalg.norm(hinge)
-            flat = lambda v: v - np.outer(v @ hinge, hinge) if v.ndim == 2 else v - (v @ hinge) * hinge
-            front = flat(ww[f"patella_{side}"].mean(axis=0) - c); front = front - (front @ down_t) * down_t; front = front / np.linalg.norm(front)
-            # The quadriceps tendon and the patellar ligament attach to the front of the kneecap, so the pull runs over
-            # its front face, not through its middle.
-            r_front = float(np.percentile(np.linalg.norm(flat(ww[f"patella_{side}"] - c), axis=1), 90))
-            fem = ww[f"femur_{side}"] - c
-            near = fem[(np.abs(fem @ down_t) < 0.03) & (fem @ front < -0.005)]
-            r_back = float(np.percentile(np.linalg.norm(flat(near), axis=1), 90)) + 0.004
+            pat = ww[f"patella_{side}"]
+            front = pat.mean(axis=0) - c; front = front - (front @ hinge) * hinge; front = front - (front @ down_t) * down_t; front = front / np.linalg.norm(front)
+            half = float(np.percentile(pat @ front, 97) - np.percentile(pat @ front, 3)) / 2
             tib = ww[f"tibia_{side}"] - c
             band = tib[(tib @ down_c > 0.03) & (tib @ down_c < 0.07)]
             tub = band[band @ front >= np.percentile(band @ front, 95)].mean(axis=0) + c   # tibial tuberosity: front of the tibia, 3-7 cm below the joint
-            knee_geom[side] = dict(it=it, ic=ic, c=c, down_t=down_t, down_c=down_c, hinge=hinge, front=front, r_front=r_front, r_back=r_back, tub=tub)
-            print(f"  knee_{side}: front of the kneecap {r_front * 1000:.0f} mm from the axis, back of the condyles {r_back * 1000:.0f} mm behind it")
+            knee_geom[side] = dict(ic=ic, it=it, down_t=down_t, hinge=hinge, c=c, tub=tub, half=half, front=front, pat=pat.mean(axis=0), tall=float(np.percentile(pat @ down_t, 97) - np.percentile(pat @ down_t, 3)) / 2, wide=0.6 * float(np.percentile(pat @ hinge, 97) - np.percentile(pat @ hinge, 3)) / 2)
+            print(f"  knee_{side}: kneecap {half * 2000:.0f} mm thick; tuberosity {np.linalg.norm(tub - c) * 1000:.0f} mm from the joint centre")
         return knee_geom[side]
 
     def knee_wrap(base, side, pts):
-        if side not in ("l", "r") or not (KNEE_EXT.match(base) or KNEE_FLEX.match(base) or KNEE_CALF.match(base)):
+        if side not in ("l", "r") or not KNEE_EXT.match(base):
             return pts, None
         k = knee_of(side)
-        c, hinge, it, ic = k["c"], k["hinge"], k["it"], k["ic"]
-        P = lambda q: np.asarray(q["p"], dtype=float)
-        lower = (ic, name_to[f"foot_{side}"], name_to[f"ball_{side}"])
-        below = [q for q in pts if q["seg"] in lower]
-        if not below:
+        # All four heads pull through the kneecap, which sits in the groove of the femur, and their tendon runs on
+        # over its front face into the patellar ligament. Whatever bone the end of a head's own mesh was nearest
+        # (kneecap, femur or tibia), its line runs down the thigh to above the kneecap, then to the middle of the
+        # kneecap's front face, then to the tuberosity.
+        below = (k["ic"], name_to[f"foot_{side}"], name_to[f"ball_{side}"])
+        head = [dict(q) for q in pts if q["seg"] not in below and (q["seg"] != k["it"] or float((np.asarray(q["p"], dtype=float) - k["pat"]) @ -k["down_t"]) > k["tall"] + 0.01)]
+        if not head:
             return pts, None
-        if KNEE_CALF.match(base):
-            head = [q for q in pts if q["seg"] not in lower][:1]
-            tail = [q for q in below if float((P(q) - c) @ k["down_c"]) > 0.03] or below[-1:]
-        else:
-            head = [q for q in pts if q["seg"] not in lower and float((P(q) - c) @ k["down_t"]) < -0.06]
-            if KNEE_EXT.match(base):
-                lat = float(np.mean([(P(q) - c) @ hinge for q in head[-2:]])) if head else 0.0
-                tail = [dict(seg=int(ic), bone=f"tibia_{side}", p=[float(x) for x in k["tub"] + 0.3 * lat * hinge])]
-            else:
-                tail = [q for q in below if float((P(q) - c) @ k["down_c"]) > 0.02] or below[-1:]
-        if not head or head[-1]["seg"] != it:
-            return pts, None
-        # Which way round: in front of the axis for the extensors, behind it for the flexors and the calf heads, whatever
-        # side of it the muscle's own points happen to lie at rest (sartorius comes down the front of the thigh and
-        # still passes behind the knee).
-        side_of = k["front"] if KNEE_EXT.match(base) else -k["front"]
-        a, b = 0.05 * side_of - 0.10 * k["down_t"], 0.05 * side_of + 0.10 * k["down_c"]
-        turn = 1.0 if float(np.cross(a, b) @ hinge) > 0 else -1.0
-        radius = k["r_front"] if KNEE_EXT.match(base) else k["r_back"]
-        wrap = dict(after=len(head) - 1, onNext=0, centre=[float(x) for x in c], axis=[float(x) for x in hinge], radius=round(radius, 4), turn=turn)
-        return head + tail, wrap
+        head.append(dict(seg=int(k["ic"]), bone=f"patella_{side}", p=[float(x) for x in k["pat"] + k["half"] * k["front"]],
+                         strap=dict(axis=[float(x) for x in k["hinge"]], half=round(k["wide"], 4), tall=round(k["tall"], 4))))
+        head.append(dict(seg=int(k["ic"]), bone=f"tibia_{side}", p=[float(x) for x in k["tub"]]))
+        return head, None
     moved_down, line_recs, reach_cache = [0], [], {}
 
     def bone_reach(si, child):
