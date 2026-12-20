@@ -617,3 +617,15 @@ flexion 40/88/74 at 0/60/90, extension 37-54; shoulder abduction 46-88, flexion 
 quadriceps 27-31 mm (40-50): the patellar ligament runs 30 mm in front of the fitted axis; biceps femoris at the knee 45
 (21-30): the fibular head is 48 mm from the axis; rectus femoris at the hip 26 (38-48); triceps at 60 deg 11 (20-26;
 19-21 with the arm straight) which may be a route fault. Sartorius still extends the straight knee by 10 mm.
+
+- **Build the body with `sh scripts/build-human-all.sh` only.** Running `build-human-body.py` alone rewrites
+  body-male.json without rest routes, routes or reach; commit 36fa4dfb carried such a file (fixed in 35b41ccc), and the
+  GPU teacher and gym checks run against it were meaningless. On the rebuilt body CPU and GPU teachers agree
+  (shoulder 5.8, elbow 5.2, hip 6.0, knee 0.3 deg).
+- Old policies do not survive the corrected body (crawl 0.24 m in 6 s; stand-up from a crouch holds 2.3 s), as expected.
+- **Retraining started 2026-12-20:** crawl, same rewards as the approved round, from the old crawl policy, level reset
+  to 0.3, lr from 2e-5 (the first update at 2e-4 moved the policy by kl 33). Log: scratchpad human-c21.log. Then
+  stand-up from crouch and squat with the approved rewards. Old-body policies are backed up in the scratchpad
+  (ckpt-crawl-oldbody-7102.json, human-motor-crawl-weights.oldbody.js).
+- Open: fingers differ between CPU and GPU within one control tick under the teacher (about 0.1 rad), then come
+  together; not yet explained. Straight-leg hip flexion stops near 46 deg (hamstrings); people reach 70-90.
