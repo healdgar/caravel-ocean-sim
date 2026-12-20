@@ -539,6 +539,20 @@ def main():
     def landmark_ends(base, side, pts):
         if side not in ("l", "r"):
             return pts
+        if base in ("lateral head of gastrocnemius", "medial head of gastrocnemius") and pts[0]["seg"] == name_to[f"thigh_{side}"]:
+            # The heads of gastrocnemius arise from the back of the femur just above each condyle and lie against the
+            # back of the condyle below that; the middle of that contact is on the condyle, below the knee's axis, and
+            # from there the muscle straightened the knee instead of bending it.
+            k = knee_of(side); half = "lateral" if base.startswith("lateral") else "medial"; key = (side, "gastroc " + half)
+            if key not in landmark_at:
+                fem = ww[f"femur_{side}"]; up = -k["down_t"]; r = fem - k["c"]
+                out = k["hinge"] if (ww[f"fibula_{side}"].mean(axis=0) - k["c"]) @ k["hinge"] > 0 else -k["hinge"]   # toward the outer side
+                band = r[(r @ up > 0.025) & (r @ up < 0.045) & ((r @ out > 0.005) if half == "lateral" else (r @ out < -0.005))]
+                d = band @ -k["front"]
+                landmark_at[key] = band[d >= np.percentile(d, 92)].mean(axis=0) + k["c"]
+                e = landmark_at[key] - k["c"]
+                print(f"  gastrocnemius_{side} {half}: arises {e @ up * 1000:.0f} mm above and {-(e @ k['front']) * 1000:.0f} mm behind the knee's axis")
+            pts = [dict(pts[0], bone=f"femur_{side}", p=[float(x) for x in landmark_at[key]], landmark=True)] + [dict(q) for q in pts[1:]]
         if ACHILLES.match(base):
             key = (side, "heel")
             if key not in landmark_at:
@@ -566,6 +580,40 @@ def main():
             fore = (name_to[f"lowerarm_{side}"],)
             head = [dict(q) for q in pts if q["seg"] not in fore]
             return head + [dict(seg=int(name_to[f"lowerarm_{side}"]), bone=f"ulna_{side}", p=[float(x) for x in landmark_at[key]], landmark=True)] if head else pts
+        if base in ("long head of biceps brachii", "short head of biceps brachii"):
+            # Both heads of biceps end in one tendon on the tuberosity of the radius, the knob on the side of the radius
+            # facing the ulna, 3-5 cm below the elbow. The meshes' ends lay 16 mm below the elbow's axis, or (the short
+            # head) on the humerus, never crossing the elbow at all.
+            key = (side, "radial tuberosity")
+            ie, ir = name_to[f"lowerarm_{side}"], name_to[f"radius_{side}"]
+            if key not in landmark_at:
+                ec = segs[ie]["centre"]; along = seg_axis[ie]
+                rad, uln = ww[f"radius_{side}"], ww[f"ulna_{side}"]
+                hr, hu = (rad - ec) @ along, (uln - ec) @ along
+                band, other = rad[(hr > 0.03) & (hr < 0.05)], uln[(hu > 0.03) & (hu < 0.05)]
+                to_ulna = other.mean(axis=0) - band.mean(axis=0); to_ulna = to_ulna - (to_ulna @ along) * along; to_ulna = to_ulna / np.linalg.norm(to_ulna)
+                d = band @ to_ulna
+                landmark_at[key] = band[d >= np.percentile(d, 90)].mean(axis=0)
+                print(f"  radial_tuberosity_{side}: biceps tendon meets the radius {(landmark_at[key] - ec) @ along * 1000:.0f} mm below the elbow's axis")
+            fore = (ie, ir, name_to[f"hand_{side}"])
+            head = [dict(q) for q in pts if q["seg"] not in fore]
+            return head + [dict(seg=int(ir), bone=f"radius_{side}", p=[float(x) for x in landmark_at[key]], landmark=True)] if head else pts
+        if base == "latissimus dorsi":
+            # Latissimus dorsi winds round under the arm to the floor of the groove on the front of the humerus, a
+            # fifth to a quarter of the way down it. Carried from the scan's arms-down posture to this body's rest
+            # posture, the end of its mesh had landed under the head of the humerus, 23 mm from the joint's centre,
+            # and it could hardly move the arm at all.
+            key = (side, "groove")
+            if key not in landmark_at:
+                iu = name_to[f"upperarm_{side}"]; hc = segs[iu]["centre"]; along = seg_axis[iu]
+                hum = ww[f"humerus_{side}"]; h = (hum - hc) @ along; length = float(h.max() - h.min())
+                band = hum[(h > 0.20 * length) & (h < 0.26 * length)]
+                d = band @ (Z - Y)                                           # front of the bone, toward its under side
+                landmark_at[key] = band[d >= np.percentile(d, 95)].mean(axis=0)
+                print(f"  groove_{side}: latissimus dorsi meets the humerus {(landmark_at[key] - hc) @ along * 1000:.0f} mm down it from the joint")
+            if pts[-1]["seg"] != name_to[f"upperarm_{side}"]:
+                return pts
+            return [dict(q) for q in pts[:-1]] + [dict(pts[-1], bone=f"humerus_{side}", p=[float(x) for x in landmark_at[key]], landmark=True)]
         if base == "rectus femoris":
             key = (side, "aiis")
             if key not in landmark_at:

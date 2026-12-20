@@ -536,7 +536,9 @@ export function calibrateHumanBody(model) {
       continue;
     }
     let fibre = M[o + 2];
-    if (fibre * M[o + 4] > 0.9 * len) { M[o + 1] *= fibre / (0.9 * len / M[o + 4]); fibre = 0.9 * len / M[o + 4]; M[o + 2] = fibre; shortened++; }
+    // (A line too short for its fibres has them shortened and its force raised to keep its volume; the raise is
+    // limited to fourfold, so a line a millimetre long cannot become thousands of newtons.)
+    if (fibre * M[o + 4] > 0.9 * len) { const lenSafe = Math.max(len, 0.25 * fibre * M[o + 4] / 0.9); M[o + 1] *= fibre / (0.9 * lenSafe / M[o + 4]); fibre = 0.9 * Math.max(len, 1e-3) / M[o + 4]; M[o + 2] = fibre; shortened++; }
     M[o + 3] = len - fibre * M[o + 4];
     // Range of movement: `reach` is the longest this line gets across captured human movement
     // (scripts/build-human-muscle-reach.mjs). People reach those postures without their muscles binding, so the

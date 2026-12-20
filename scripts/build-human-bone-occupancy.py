@@ -52,6 +52,25 @@ def main():
         q = np.clip(np.round(sd / UNIT), -32000, 32000).astype('<i2')
         index.append(dict(segment=s["name"], origin=[int(x) for x in lo], dims=[int(x) for x in dims], offset=len(blob) // 2, bytes=int(q.size), cells=int(len(ijk))))
         blob += q.tobytes()
+    # The rib cage is a closed wall (ribs joined by the intercostal muscles and membranes), not a row of bars a
+    # muscle could slip between. For each segment that carries ribs, the solid they enclose with their vertebrae and
+    # sternum (their convex hull) is stored as a second grid, which the route solver uses for the muscles that pass
+    # over the chest to the shoulder blade and arm.
+    cages = 0
+    for si, s in enumerate(body["segments"]):
+        if index[si] is None or sum(1 for b in s["bones"] if b.startswith("costa")) < 2:
+            continue
+        v = np.concatenate([fr.bone_ww(b)[0] for b in s["bones"]])
+        hull = trimesh.Trimesh(vertices=v, process=False).convex_hull
+        ijk = np.unique(np.round(hull.voxelized(PITCH).fill().points / PITCH).astype(np.int32), axis=0)
+        lo, hi = ijk.min(axis=0) - PAD, ijk.max(axis=0) + PAD
+        dims = (hi - lo + 1)
+        grid = np.zeros(dims, dtype=bool); grid[tuple((ijk - lo).T)] = True
+        sd = gaussian_filter((distance_transform_edt(~grid) - distance_transform_edt(grid)) * PITCH, 1.0)
+        q = np.clip(np.round(sd / UNIT), -32000, 32000).astype('<i2')
+        index[si]["cage"] = dict(origin=[int(x) for x in lo], dims=[int(x) for x in dims], offset=len(blob) // 2, bytes=int(q.size))
+        blob += q.tobytes(); cages += 1
+    print(f"rib cage solids for {cages} segments")
     out = ROOT / "assets/crew/human-body/bone-occupancy-male"
     out.with_suffix(".bin").write_bytes(bytes(blob))
     out.with_suffix(".json").write_text(json.dumps(dict(pitch=PITCH, unit=UNIT, frame="game rest pose, metres; cell (i, j, k) is centred at (i, j, k) * pitch; int16 signed distance to the bone surface in units of `unit` metres, negative inside; offset and bytes count values", segments=index)))

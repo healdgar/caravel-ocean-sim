@@ -74,7 +74,7 @@ def main():
                 mesh_cache[name] = (w[d > 0.001], w[d < 0.003])
         return mesh_cache[name]
 
-    moved = by_mesh = by_surface = ends = dropped = patched = 0
+    moved = by_mesh = by_surface = ends = dropped = patched = undone = 0
     worst = []
     for m in body["muscles"]:
         # A point where the line doubles back on itself (the join of a muscle's own centreline to a free tendon's
@@ -89,19 +89,21 @@ def main():
             else:
                 k += 1
         # An attachment is where the muscle's mesh meets the bone: the middle of the patch of its surface that lies on
-        # bone near the line's end (not the centroid of its last slice, which for a muscle arising from the back of a
-        # bone lies inside or in front of it). Failing a patch, an end buried in bone comes out to the surface on the
+        # bone near the line's end (not the centroid of its last slice, which lies inside the bone or off it). Taking
+        # the far end of the patch instead put the deltoid's origin on the base of the acromion, 35 mm inside the
+        # shoulder, and its route then snapped round the head of the humerus; muscles whose bellies lie against the
+        # bone beyond their attachment (the heads of gastrocnemius) are given landmarks in build-human-body.py. Failing a patch, an end buried in bone comes out to the surface on the
         # side the muscle leaves it.
         touch = (flesh(m["name"]) or (None, None))[1]
+        before = [list(q["p"]) for q in pts]
+        span0 = sum(np.linalg.norm(np.array(pts[i + 1]["p"]) - np.array(pts[i]["p"])) for i in range(len(pts) - 1))
         for e, nxt in ((0, 1), (len(pts) - 1, len(pts) - 2)):
             p = np.array(pts[e]["p"], dtype=float); q = np.array(pts[nxt]["p"], dtype=float)
+            if pts[e].get("landmark"):
+                continue  # an attachment placed on a bony landmark stays there
             if touch is not None and len(touch) and not pts[e].get("strap") and not pts[nxt].get("strap"):
                 patch = touch[np.linalg.norm(touch - p, axis=1) < 0.04]
-                if len(patch) >= 5 and np.linalg.norm(p - q) > 1e-6:
-                    # The muscle may also lie against the bone on its way past; its attachment is the far end of that
-                    # contact, away from the belly.
-                    away = (patch - p) @ ((p - q) / np.linalg.norm(p - q))
-                    patch = patch[away >= np.percentile(away, 70)]
+                if len(patch) >= 5:
                     mid = patch[np.argmin(np.linalg.norm(patch - patch.mean(axis=0), axis=1))]
                     if np.linalg.norm(mid - p) > 0.003:
                         pts[e]["p"] = [round(float(v), 5) for v in mid]; patched += 1; p = mid
@@ -110,6 +112,13 @@ def main():
                 out = np.nonzero(sdf(p + np.outer(t, u)) >= 0.0)[0]
                 if len(out) and t[out[0]] < 0.03:
                     pts[e]["p"] = [round(float(v), 5) for v in p + u * t[out[0]]]; ends += 1
+        # A short muscle whose two attachments were both drawn toward the middle of one small contact must not be
+        # shortened to nothing: if moving its ends took more than 30% off its length, they go back where they were.
+        span1 = sum(np.linalg.norm(np.array(pts[i + 1]["p"]) - np.array(pts[i]["p"])) for i in range(len(pts) - 1))
+        if span1 < 0.7 * span0:
+            for q, old in zip(pts, before):
+                q["p"] = old
+            undone += 1
         P = np.array([q["p"] for q in m["points"]], dtype=float)
         if len(P) < 3:
             continue
@@ -148,7 +157,7 @@ def main():
             m["points"][i]["p"] = [round(float(v), 5) for v in new]; moved += 1
     body_path.write_text(json.dumps(body))
     worst.sort(reverse=True)
-    print(f"rest routes: {patched} attachments set at the middle of the muscle's contact with the bone, {ends} buried ones brought to the surface, {dropped} doubled-back points dropped")
+    print(f"rest routes: {patched} attachments set at the middle of the muscle's contact with the bone, {ends} buried ones brought to the surface, {dropped} doubled-back points dropped, {undone} short lines left as they were")
     print(f"rest routes: {moved} points moved out of bone ({by_mesh} into the muscle's flesh by its mesh, {by_surface} to the nearest bone surface)")
     print("  furthest moved: " + "; ".join(f"{n} {d * 1000:.0f} mm" for d, n in worst[:6]))
 

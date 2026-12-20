@@ -29,8 +29,14 @@ export function createRouteSolver(root, body, json, opts = {}) {
   const sheathed = (b) => /^(hand|thumb|index|middle|ring|pinky|foot|ball)/.test(json.segments[segOfBody[b]].name);
 
   // Signed distance (m) from a point in body b's rest frame (centre already added) to that body's bone, trilinear.
+  // cageOn: whether the rib cage counts as solid for the line in hand (see prepare).
+  let cageOn = false;
   const local = (b, lx, ly, lz) => {
-    const g = occ.segments[segOfBody[b]]; if (!g) return FAR;
+    const g0 = occ.segments[segOfBody[b]]; if (!g0) return FAR;
+    const v = grid(g0, lx, ly, lz);
+    return cageOn && g0.cage ? Math.min(v, grid(g0.cage, lx, ly, lz)) : v;
+  };
+  const grid = (g, lx, ly, lz) => {
     const fx = lx / PITCH - g.origin[0], fy = ly / PITCH - g.origin[1], fz = lz / PITCH - g.origin[2];
     const i = Math.floor(fx), j = Math.floor(fy), k = Math.floor(fz);
     if (i < 0 || j < 0 || k < 0 || i + 1 >= g.dims[0] || j + 1 >= g.dims[1] || k + 1 >= g.dims[2]) return FAR;
@@ -63,6 +69,10 @@ export function createRouteSolver(root, body, json, opts = {}) {
     const chainSet = new Set();
     const pts = [];
     for (let i = 0; i < np; i++) chainSet.add(M[L.M_PT + (p0 + i) * HB_PS] | 0);
+    // A muscle of the shoulder girdle or upper arm passes over the chest: for it the rib cage is a closed solid.
+    const cage = [...chainSet].some((bb) => /^(clavicle|upperarm)/.test(json.segments[segOfBody[bb]].name));
+    if (cage) occ.segments.forEach((g, si) => { if (g && g.cage) chainSet.add(body.segBody[si]); });
+    cageOn = cage;
     for (let x = 0; x < nj; x++) { const jb = M[L.M_LJ + (j0 + x) * HB_XS] | 0; if (segOfBody[jb] >= 0) chainSet.add(jb); let pb = M[L.M_BODY + jb * HB_BS] | 0; while (pb > 0 && segOfBody[pb] < 0) pb = M[L.M_BODY + pb * HB_BS] | 0; if (segOfBody[pb] >= 0) chainSet.add(pb); }
     for (const bb of [...chainSet]) if (!occ.segments[segOfBody[bb]]) chainSet.delete(bb);
     for (let i = 0; i < np; i++) { const po = L.M_PT + (p0 + i) * HB_PS, b = M[po] | 0, c = json.segments[segOfBody[b]].centre; chainSet.add(b); const p = [M[po + 1] + c[0], M[po + 2] + c[1], M[po + 3] + c[2]], strap = src.points[i].strap;
@@ -104,7 +114,7 @@ export function createRouteSolver(root, body, json, opts = {}) {
     }
     const N = nodes.length;
     const strap = null;
-    return { m, N, chain, nodes, strap, kneecap, body: Int32Array.from(nodes.map((n) => n.b)), l: Float64Array.from(nodes.flatMap((n) => n.l)), r: new Float64Array(N).fill(ROUTE_CLEAR), tie: Float64Array.from(nodes.map((n) => n.tie)), isStrap: new Uint8Array(N), sw: new Float64Array(N), near: new Int32Array(N),
+    return { m, N, chain, nodes, strap, kneecap, cage, body: Int32Array.from(nodes.map((n) => n.b)), l: Float64Array.from(nodes.flatMap((n) => n.l)), r: new Float64Array(N).fill(ROUTE_CLEAR), tie: Float64Array.from(nodes.map((n) => n.tie)), isStrap: new Uint8Array(N), sw: new Float64Array(N), near: new Int32Array(N),
       s: new Float64Array(N * 3), x: new Float64Array(N * 3) };
   }
 
@@ -153,6 +163,7 @@ export function createRouteSolver(root, body, json, opts = {}) {
    */
   function solve(st, line, warm) {
     const { N, chain, s, x, r, tie } = line, R = st.R_w, P = st.p_w;
+    cageOn = line.cage;
     for (let i = 0; i < N; i++) {
       const b = line.body[i], q = b * 9, lx = line.l[i * 3], ly = line.l[i * 3 + 1], lz = line.l[i * 3 + 2];
       s[i * 3] = P[b * 3] + R[q] * lx + R[q + 1] * ly + R[q + 2] * lz; s[i * 3 + 1] = P[b * 3 + 1] + R[q + 3] * lx + R[q + 4] * ly + R[q + 5] * lz; s[i * 3 + 2] = P[b * 3 + 2] + R[q + 6] * lx + R[q + 7] * ly + R[q + 8] * lz;
@@ -243,6 +254,7 @@ export function createRouteSolver(root, body, json, opts = {}) {
   }
   /** The line's own points joined by straight runs (the model before routes were solved), measured the same way. */
   function straight(st, line) {
+    cageOn = false;
     const o = L.M_LINE + line.m * HB_LS, np = M[o + 5] | 0, p0 = M[o + 6] | 0, R = st.R_w, P = st.p_w, pts = [];
     for (let i = 0; i < np; i++) { const po = L.M_PT + (p0 + i) * HB_PS, b = M[po] | 0, q = b * 9, lx = M[po + 1], ly = M[po + 2], lz = M[po + 3]; pts.push([P[b * 3] + R[q] * lx + R[q + 1] * ly + R[q + 2] * lz, P[b * 3 + 1] + R[q + 3] * lx + R[q + 4] * ly + R[q + 5] * lz, P[b * 3 + 2] + R[q + 6] * lx + R[q + 7] * ly + R[q + 8] * lz]); }
     let total = 0; for (let i = 0; i + 1 < np; i++) total += Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1], pts[i + 1][2] - pts[i][2]);
@@ -267,8 +279,12 @@ export function createRouteSolver(root, body, json, opts = {}) {
   };
   /** How deep (m) the posture drives the inside of one of the line's bones into another of them. */
   function boneClash(st, line) {
+    // For a shoulder muscle the rib cage counts: an arm driven into the chest is an impossible posture. (The cage
+    // segments' own solids overlap one another, so only the other bones are tested against them.)
+    cageOn = line.cage;
     const R = st.R_w, P = st.p_w; let worst = 0;
     for (const a of line.chain) {
+      if (line.cage && occ.segments[segOfBody[a]].cage) continue;
       const pts = coreOf(a), q = a * 9;
       for (let i = 0; i < pts.length; i += 3) {
         const x = P[a * 3] + R[q] * pts[i] + R[q + 1] * pts[i + 1] + R[q + 2] * pts[i + 2], y = P[a * 3 + 1] + R[q + 3] * pts[i] + R[q + 4] * pts[i + 1] + R[q + 5] * pts[i + 2], z = P[a * 3 + 2] + R[q + 6] * pts[i] + R[q + 7] * pts[i + 1] + R[q + 8] * pts[i + 2];

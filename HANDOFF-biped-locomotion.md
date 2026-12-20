@@ -586,3 +586,34 @@ Legs and trunk are in far better order than the arms.
 - Triceps: the three heads end on the back edge of the olecranon's top (22 mm from the elbow axis, measured on the
   ulna). Leverage 19-21 mm with the arm straight (was 12), 11-17 through the bend; elbow extension 31-39 N.m.
   Published check unchanged at 14 of 19 (triceps still low at 60 deg: 12 against 20-26).
+
+
+## 2026-12-20 — Routes, third pass: arms, rib cage, attachments (body now fit to retrain on)
+
+- **What had broken the shoulder teacher:** (1) attachments. The "far end of the contact patch" rule put the deltoid's
+  origin 35 mm inside the shoulder and several short muscles' two ends on top of each other; one (rectus capitis
+  lateralis) then had its force scaled to -31 kN and wrenched the head 95 deg. Now: attachment = middle of the contact
+  patch; a line shortened more than 30% by that keeps its old ends; the short-line force raise is capped fourfold.
+  (2) latissimus dorsi's end had landed under the humeral head (23 mm from the joint) when the scan was carried from
+  arms-down to the rest posture: landmark at the groove, 57 mm down the humerus. Extension leverage 45-50 mm when the
+  arm is raised (Ackland: 46-54).
+- Landmarks added, all measured on this body's bones: gastrocnemius heads (back of the femur 27-28 mm above the knee
+  axis), biceps (radial tuberosity, 47 mm below the elbow axis; the short head had ended on the humerus and never
+  crossed the elbow), triceps (olecranon), latissimus (groove).
+- Rib cage: for muscles of the shoulder girdle and arm the ribs of each segment, with their vertebrae and sternum, are a
+  closed solid (convex hull) so the string cannot slip between ribs.
+- Tried and REJECTED: carrying leverage on in a straight line into impossible postures (it gave the quadriceps 178 mm
+  at the knee and broke the teacher everywhere).
+- Finger, toe and wrist joint centres were already measured from the bones (knuckles at the heads of the bones, wrist
+  between lunate and capitate); my earlier note that they were not was wrong.
+
+**Now:** published leverage 15 of 19; muscle actions 58 of 60; through bone 35 of 795 lines (4% of force, wrist and
+ankle tendons at range ends); snapped pairs 0.21% in 86 lines (held to the physical limit); CPU/GPU <= 0.001 rad.
+Teacher: spine 2.7, shoulder 5.8 (straight lines: 7.7), elbow 5.1, wrist 1.4, hip 6.0, knee 0.3, ankle 0.3 deg.
+Knee extension 267/289/307/195 N.m at 0/60/90/120; knee flexion 122/178/138; hip extension 226 at 0, 576 at 60; elbow
+flexion 40/88/74 at 0/60/90, extension 37-54; shoulder abduction 46-88, flexion 103-121, extension 39-86.
+
+**Still outside the published range (geometry of this body or its landmarks, not solver faults as far as I can tell):**
+quadriceps 27-31 mm (40-50): the patellar ligament runs 30 mm in front of the fitted axis; biceps femoris at the knee 45
+(21-30): the fibular head is 48 mm from the axis; rectus femoris at the hip 26 (38-48); triceps at 60 deg 11 (20-26;
+19-21 with the arm straight) which may be a route fault. Sartorius still extends the straight knee by 10 mm.
