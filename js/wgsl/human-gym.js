@@ -928,11 +928,12 @@ fn criticAt(e: i32) -> f32 {
       let comOff = length(comXZ - stanceXZ);
       let jt = select(J_THIGH_R, J_THIGH_L, lift > 0.0); let jc = select(J_CALF_R, J_CALF_L, lift > 0.0);
       let dt_ = O[o + O_Q + jt] - LIFT_THIGH; let dc = O[o + O_Q + jc] - LIFT_CALF;
-      let endState = 0.30 * exp(-liftedF / (0.03 * WEIGHT)) * clamp(stanceF / (0.3 * WEIGHT), 0.0, 1.0)
+      let unload = (0.45 * clamp(1.0 - liftedF / (0.60 * WEIGHT), 0.0, 1.0) + 0.55 * exp(-liftedF / (0.04 * WEIGHT))) * clamp(stanceF / (0.3 * WEIGHT), 0.0, 1.0);
+      let endState = 0.35 * unload
         + 0.25 * clamp((footY - stanceY) / 0.12, 0.0, 1.0)
-        + 0.20 * exp(-(comOff * comOff) / 0.0064)
-        + 0.25 * exp(-3.0 * (dt_ * dt_ + dc * dc));
-      r = 0.15 * upr * upr + 0.10 * exp(-0.25 * hd * hd) + 0.10 * exp(-4.0 * spd * spd) + 0.65 * endState - min(0.3, (otherF + palmF) / WEIGHT);
+        + 0.15 * exp(-(comOff * comOff) / 0.0144)
+        + 0.25 * exp(-0.8 * (dt_ * dt_ + dc * dc));
+      r = 0.15 * upr * upr + 0.10 * exp(-0.25 * hd * hd) + 0.10 * exp(-4.0 * spd * spd) + 0.85 * endState - min(0.3, (otherF + palmF) / WEIGHT);
     }
     var back = 0.0;
     for (var k = 0; k < 8; k++) { back += max(0.0, -O[o + O_Q + J_BACK[k]]); }
@@ -1025,8 +1026,9 @@ fn criticAt(e: i32) -> f32 {
     // Straight stance leg during single support (avoids Groucho crouch-walking).
     let stanceKnee = select(select(0.0, max(0.0, calfR - 0.32), footR && !footL), max(0.0, calfL - 0.32), footL && !footR);
     let stanceR = 0.10 * exp(-4.0 * stanceKnee * stanceKnee) * select(0.0, 1.0, footL != footR);
-    let sv = (toward - speed) / 0.30;
-    r = 1.0 * exp(-sv * sv) * clamp(facing, 0.0, 1.0)
+    let sv = (toward - speed) / 0.45;
+    let velR = (0.45 * clamp(toward / max(speed, 0.40), -0.3, 1.0) + 0.65 * exp(-sv * sv)) * clamp(facing, 0.0, 1.0);
+    r = velR
       + 0.25 * clamp(facing, -1.0, 1.0) + 0.25 * upr * upr + 0.15 * exp(-hd * hd)
       + 0.15 * headStab + 0.22 * armAnti * moveFrac + 0.10 * elbowR * moveFrac + stanceR + stepR
       - limp - 0.35 * min(1.0, max(0.0, sideways - 0.15) / 0.30) - 0.15 * min(1.5, armSplay)
