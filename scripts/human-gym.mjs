@@ -136,6 +136,9 @@ export async function runHumanGym(cfg) {
     }
     const tl = performance.now();
     rollMs += tl - tr;
+    // --std-to: the ceiling on exploration noise comes down steadily to that value over --std-over updates, so that
+    // by the end the policy's own actions do the work (stand-up passed 90% with noise 0.31 and 0% without it).
+    if (cfg.stdTo > 0) gym.hyper.maxLs = Math.log(cfg.maxStd + (cfg.stdTo - cfg.maxStd) * Math.min(1, upd / cfg.stdOver));
     let stop = false;
     // After a fresh value network (a repaired checkpoint) the policy holds still while it learns to judge.
     const heldLr = gym.hyper.lrA, hold = badCritic > 0 && upd <= 10;
