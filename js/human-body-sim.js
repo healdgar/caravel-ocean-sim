@@ -7,7 +7,7 @@
 // tension comes from a Hill model (activation, force-length, force-velocity, passive stretch) and acts on every joint
 // it spans through the moment arm its path really has there. Joints resist with discs, ligament end stops and
 // viscosity. There are no joint motors.
-import { HB_BS, HB_JS, HB_CS, HB_LS, HB_PS, HB_XS, HB_MAX_POINTS } from './human-body.js';
+import { HB_BS, HB_JS, HB_CS, HB_LS, HB_PS, HB_XS, HB_WS, HB_MAX_POINTS } from './human-body.js';
 
 export const HB_SUBSTEP_DT = 0.005;
 export const HB_CONTROL_DT = 0.020;
@@ -128,7 +128,57 @@ export function kinematics(st) {
 }
 
 const tmp36 = new Float64Array(36), w6 = new Float64Array(6), u6 = new Float64Array(6), pa6 = new Float64Array(6), L0 = new Float64Array(36), y6 = new Float64Array(6);
-const ptW = new Float64Array(HB_MAX_POINTS * 3), segU = new Float64Array(HB_MAX_POINTS * 3), armOf = new Float64Array(32);
+const ptW = new Float64Array((HB_MAX_POINTS + 2) * 3), segU = new Float64Array((HB_MAX_POINTS + 2) * 3), armOf = new Float64Array(32);
+const ptIdx = new Int32Array(HB_MAX_POINTS + 2), segLen = new Float64Array(HB_MAX_POINTS + 2);
+
+/**
+ * World path of muscle line m in the present pose: fills ptW (points), ptIdx (which of the line's own points each
+ * stands for, for the joint masks), segLen and segU (length and direction of each run) and returns the number of
+ * points. Where the line has a wrap and its straight run would cut the cylinder, two tangent points are put in and
+ * the run between them is the arc round it.
+ */
+function linePath(st, m) {
+  const L = st.model.layout, M = st.model.data, R = st.R_w, P = st.p_w;
+  const o = L.M_LINE + m * HB_LS, np = M[o + 5] | 0, p0 = M[o + 6] | 0, wi = (M[o + 11] | 0) - 1;
+  let n = np, arcAt = -1, arc = 0;
+  for (let i = 0; i < np; i++) {
+    const po = L.M_PT + (p0 + i) * HB_PS, b = M[po] | 0;
+    rotW(R, b, M[po + 1], M[po + 2], M[po + 3], t3, 0);
+    ptW[i * 3] = P[b * 3] + t3[0]; ptW[i * 3 + 1] = P[b * 3 + 1] + t3[1]; ptW[i * 3 + 2] = P[b * 3 + 2] + t3[2]; ptIdx[i] = i;
+  }
+  if (wi >= 0) {
+    const w = L.M_WRAP + wi * HB_WS, i = M[w] | 0, own = i + (M[w + 1] | 0), wb = M[L.M_PT + (p0 + own) * HB_PS] | 0, rad = M[w + 8], turn = M[w + 9];
+    rotW(R, wb, M[w + 2], M[w + 3], M[w + 4], t3, 0);
+    const cx = P[wb * 3] + t3[0], cy = P[wb * 3 + 1] + t3[1], cz = P[wb * 3 + 2] + t3[2];
+    rotW(R, wb, M[w + 5], M[w + 6], M[w + 7], t3, 0);
+    const ax = t3[0], ay = t3[1], az = t3[2];
+    let px = ptW[i * 3] - cx, py = ptW[i * 3 + 1] - cy, pz = ptW[i * 3 + 2] - cz, qx = ptW[i * 3 + 3] - cx, qy = ptW[i * 3 + 4] - cy, qz = ptW[i * 3 + 5] - cz;
+    const zp = px * ax + py * ay + pz * az, zq = qx * ax + qy * ay + qz * az;
+    px -= zp * ax; py -= zp * ay; pz -= zp * az; qx -= zq * ax; qy -= zq * ay; qz -= zq * az;
+    const rp = Math.hypot(px, py, pz), rq = Math.hypot(qx, qy, qz);
+    if (rp > rad * 1.001 && rq > rad * 1.001) {
+      // In the plane across the axis: e1 toward the first point, e2 a quarter turn anticlockwise from it.
+      const e1x = px / rp, e1y = py / rp, e1z = pz / rp, e2x = ay * e1z - az * e1y, e2y = az * e1x - ax * e1z, e2z = ax * e1y - ay * e1x;
+      const qu = qx * e1x + qy * e1y + qz * e1z, qv = qx * e2x + qy * e2y + qz * e2z, chord = Math.hypot(qu - rp, qv) || 1e-9;
+      if (turn * (rp * qv) / chord < rad) {   // the straight run passes inside the cylinder, or the wrong side of it
+        const t1 = turn * Math.acos(rad / rp), t2 = Math.atan2(qv, qu) - turn * Math.acos(rad / rq);
+        let phi = turn * (t2 - t1); phi -= 2 * Math.PI * Math.floor(phi / (2 * Math.PI));
+        if (phi < 1.5 * Math.PI) {
+          const l1 = Math.sqrt(rp * rp - rad * rad), l2 = Math.sqrt(rq * rq - rad * rad), flat = l1 + rad * phi + l2, dz = zq - zp, k3 = Math.sqrt(flat * flat + dz * dz) / flat;
+          for (let k = np - 1; k > i; k--) { ptW[(k + 2) * 3] = ptW[k * 3]; ptW[(k + 2) * 3 + 1] = ptW[k * 3 + 1]; ptW[(k + 2) * 3 + 2] = ptW[k * 3 + 2]; ptIdx[k + 2] = k; }
+          const put = (k, ang, z) => { const u = rad * Math.cos(ang), v = rad * Math.sin(ang); ptW[k * 3] = cx + u * e1x + v * e2x + z * ax; ptW[k * 3 + 1] = cy + u * e1y + v * e2y + z * ay; ptW[k * 3 + 2] = cz + u * e1z + v * e2z + z * az; ptIdx[k] = own; };
+          put(i + 1, t1, zp + dz * l1 / flat); put(i + 2, t2, zp + dz * (l1 + rad * phi) / flat);
+          n = np + 2; arcAt = i + 1; arc = rad * phi * k3;
+        }
+      }
+    }
+  }
+  for (let i = 0; i + 1 < n; i++) {
+    const dx = ptW[i * 3 + 3] - ptW[i * 3], dy = ptW[i * 3 + 4] - ptW[i * 3 + 1], dz = ptW[i * 3 + 5] - ptW[i * 3 + 2], d = Math.hypot(dx, dy, dz) || 1e-9;
+    segU[i * 3] = dx / d; segU[i * 3 + 1] = dy / d; segU[i * 3 + 2] = dz / d; segLen[i] = i === arcAt ? arc : d;
+  }
+  return n;
+}
 
 function addContactImpedance(IA, io, lx, ly, lz, nbx, nby, nbz, mn, mt) {
   const dm = mn - mt;
@@ -235,17 +285,9 @@ export function stepHumanSubstep(st, excitation, env = null) {
     st.act[g] += (e - st.act[g]) * (e > st.act[g] ? 1 - Math.exp(-dt / HB_TAU_ACT) : 1 - Math.exp(-dt / HB_TAU_DEACT));
   }
   for (let m = 0; m < L.NM; m++) {
-    const o = L.M_LINE + m * HB_LS, np = M[o + 5] | 0, p0 = M[o + 6] | 0, nj = M[o + 7] | 0, j0 = M[o + 8] | 0;
-    for (let i = 0; i < np; i++) {
-      const po = L.M_PT + (p0 + i) * HB_PS, b = M[po] | 0;
-      rotW(R, b, M[po + 1], M[po + 2], M[po + 3], t3, 0);
-      ptW[i * 3] = P[b * 3] + t3[0]; ptW[i * 3 + 1] = P[b * 3 + 1] + t3[1]; ptW[i * 3 + 2] = P[b * 3 + 2] + t3[2];
-    }
+    const o = L.M_LINE + m * HB_LS, nj = M[o + 7] | 0, j0 = M[o + 8] | 0, np = linePath(st, m);
     let len = 0;
-    for (let i = 0; i + 1 < np; i++) {
-      const dx = ptW[i * 3 + 3] - ptW[i * 3], dy = ptW[i * 3 + 4] - ptW[i * 3 + 1], dz = ptW[i * 3 + 5] - ptW[i * 3 + 2], d = Math.hypot(dx, dy, dz) || 1e-9;
-      segU[i * 3] = dx / d; segU[i * 3 + 1] = dy / d; segU[i * 3 + 2] = dz / d; len += d;
-    }
+    for (let i = 0; i + 1 < np; i++) len += segLen[i];
     // Moment arm at each spanned joint: how fast the line lengthens per radian there.
     let lenDot = 0, armSum = 0;
     for (let x = 0; x < nj; x++) {
@@ -255,7 +297,7 @@ export function stepHumanSubstep(st, excitation, env = null) {
       const ox = P[jb * 3], oy = P[jb * 3 + 1], oz = P[jb * 3 + 2];
       let r = 0;
       for (let i = 0; i + 1 < np; i++) {
-        const a = (mask >> i) & 1, b = (mask >> (i + 1)) & 1;
+        const a = (mask >> ptIdx[i]) & 1, b = (mask >> ptIdx[i + 1]) & 1;
         if (a === b) continue;
         const k = b ? i + 1 : i, sg = b ? 1 : -1;
         const rx = ptW[k * 3] - ox, ry = ptW[k * 3 + 1] - oy, rz = ptW[k * 3 + 2] - oz;
@@ -460,15 +502,9 @@ export function stepHumanControl(st, excitation, env = null, controlDt = HB_CONT
 
 /** Length of muscle line m in the state's current pose (kinematics must be current). */
 export function humanLineLength(st, m) {
-  const L = st.model.layout, M = st.model.data, o = L.M_LINE + m * HB_LS, np = M[o + 5] | 0, p0 = M[o + 6] | 0;
-  let len = 0, px = 0, py = 0, pz = 0;
-  for (let i = 0; i < np; i++) {
-    const po = L.M_PT + (p0 + i) * HB_PS, b = M[po] | 0;
-    rotW(st.R_w, b, M[po + 1], M[po + 2], M[po + 3], t3, 0);
-    const x = st.p_w[b * 3] + t3[0], y = st.p_w[b * 3 + 1] + t3[1], z = st.p_w[b * 3 + 2] + t3[2];
-    if (i > 0) len += Math.hypot(x - px, y - py, z - pz);
-    px = x; py = y; pz = z;
-  }
+  const n = linePath(st, m);
+  let len = 0;
+  for (let i = 0; i + 1 < n; i++) len += segLen[i];
   return len;
 }
 

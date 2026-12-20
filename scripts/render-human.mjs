@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { buildHumanBody, HB_LS, HB_PS, HB_CS } from '../js/human-body.js';
+import { buildHumanBody, HB_LS, HB_PS, HB_CS, HB_XS } from '../js/human-body.js';
 import * as sim from '../js/human-body-sim.js';
 import { createMuscleTeacher, stepHumanControlTeacher } from '../js/human-muscle-teacher.js';
 import { packHumanPoseLibrary, humanPoseStride } from '../js/human-pose-library.js';
@@ -150,6 +150,14 @@ for (let k = 0; k < steps; k++) {
     gait.prev = [hL.slice(), hR.slice(), kL.slice(), kR.slice()];
     gait.ticks++; if (st.palmForceL < 1 && st.palmForceR < 1) gait.bothUp++; gait.handSum += hand; gait.kneeSum += knee;
     if (Math.abs(hand) > 0.04 && Math.sign(hand) !== gait.sign) { if (gait.sign) { gait.changes++; if (hand * knee < 0) gait.diagonal++; } gait.sign = Math.sign(hand); }
+  }
+  if (args.includes('--muscles') && [5, 15, 30, 60].includes(k)) {
+    // Which muscles are working, and what the hips, knees and low back are asked for against what they get.
+    const actOf = (re) => { let a = 0, f = 0; for (let m2 = 0; m2 < L.NM; m2++) { const o = L.M_LINE + m2 * HB_LS; if (M[o + 10] > 0 && re.test(body.lines[m2].name)) { a += st.act[M[o] | 0] * M[o + 1]; f += M[o + 1]; } } return f ? (100 * a / f).toFixed(0) : '-'; };
+    const tq = (jn) => { const j = J(jn); let got = 0, pos = 0, neg = 0; for (let m2 = 0; m2 < L.NM; m2++) { const o = L.M_LINE + m2 * HB_LS, nj = M[o + 7] | 0, j0 = M[o + 8] | 0; for (let x = 0; x < nj; x++) if ((M[L.M_LJ + (j0 + x) * HB_XS] | 0) - 1 === j) { const v = -st.arm[j0 + x] * st.lineCap[m2] * (M[o + 10] > 0 ? 1 : 0); got += v * st.act[M[o] | 0] - st.arm[j0 + x] * st.linePassive[m2]; if (v > 0) pos += v; else neg -= v; } } return `${jn.replace('_l', '')}: at ${(st.q[j] * 57.3).toFixed(0)} deg, target ${(target[j] * 57.3).toFixed(0)}, muscles give ${got.toFixed(0)} N.m (could give +${pos.toFixed(0)} / -${neg.toFixed(0)})`; };
+    console.log(`t=${(k * 0.02).toFixed(1)}s pelvis ${st.pos[1].toFixed(2)} m, trunk upright ${st.R_w[4].toFixed(2)}, feet ${((st.footForceL + st.footForceR) / body.weight).toFixed(2)} x weight`);
+    console.log(`   activation %: gluteus maximus ${actOf(/gluteus maximus/)}, hamstrings ${actOf(/biceps femoris|semimembranosus|semitendinosus/)}, vasti ${actOf(/vastus/)}, rectus femoris ${actOf(/rectus femoris/)}, calf ${actOf(/soleus|gastrocnemius/)}, shin ${actOf(/tibialis anterior/)}, back extensors ${actOf(/longissimus thoracis|iliocostalis lumborum|multifidus/)}, abdominals ${actOf(/rectus abdominis|external oblique|internal oblique/)}, hip flexors ${actOf(/iliacus|psoas/)}`);
+    console.log(`   ${tq('thigh_l.flex')}; ${tq('calf_l.flex')}; ${tq('foot_l.dorsiflex')}; ${tq('spine_01.flex')}`);
   }
   let m = 0; for (let g = 0; g < L.NG; g++) m += e[g]; exc += m / L.NG; n++;
   backF += st.handBackForce; palmF += st.palmForceL + st.palmForceR;

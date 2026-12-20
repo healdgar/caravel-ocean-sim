@@ -2,7 +2,7 @@
 // The musculoskeletal human body solver (js/human-body-sim.js) as one compute program, one invocation a body, for the
 // training gym and for crowds. Table-driven: every count and offset comes from the body's layout (js/human-body.js),
 // so the shader is generated for the body it is given. Same steps in the same order as the CPU solver, in 32-bit floats.
-import { HB_BS, HB_JS, HB_CS, HB_LS, HB_PS, HB_XS, HB_MAX_POINTS } from '../human-body.js';
+import { HB_BS, HB_JS, HB_CS, HB_LS, HB_PS, HB_XS, HB_WS, HB_MAX_POINTS } from '../human-body.js';
 import { HB_ACCAP, HB_TAU_ACT, HB_TAU_DEACT, HB_VMAX, HB_FL_WIDTH, HB_ACT_MIN, HB_SUBSTEP_DT } from '../human-body-sim.js';
 
 export const HB_MAX_LINE_JOINTS = 24;
@@ -37,7 +37,7 @@ export function humanBodyPhysicsWgsl(model) {
   return /* wgsl */`
 ${consts}
 const BS: i32 = ${HB_BS}; const JS: i32 = ${HB_JS}; const CS: i32 = ${HB_CS}; const LS: i32 = ${HB_LS}; const PS: i32 = ${HB_PS}; const XS: i32 = ${HB_XS};
-const ACCAP: i32 = ${HB_ACCAP}; const MAXP: i32 = ${HB_MAX_POINTS};
+const ACCAP: i32 = ${HB_ACCAP}; const MAXP: i32 = ${HB_MAX_POINTS}; const WS: i32 = ${HB_WS};
 const JR_PASSR: i32 = 0; const JR_PASSI: i32 = 1; const JR_ROMR: i32 = 2; const JR_ROMI: i32 = 3; const JR_ROMS: i32 = 4; const JR_QDD: i32 = 5; const JR_TAU: i32 = 6; const JR_RES: i32 = 7; const JR_TPAS: i32 = 8;
 const AF_BODY: i32 = 0; const AF_CT: i32 = 1; const AF_MODE: i32 = 2; const AF_SLIM: i32 = 3; const AF_SDEN: i32 = 4;
 const AF_L: i32 = 5; const AF_N: i32 = 8; const AF_NB: i32 = 11; const AF_VW: i32 = 14; const AF_CW: i32 = 17; const AF_DEFL: i32 = 20;
@@ -268,19 +268,51 @@ const PE_DEN: f32 = 53.598150033144236; // exp(4) - 1
 
 // Muscle geometry in the current pose: each line's length, its moment arm at every joint it spans, and its Hill terms.
 fn muscleGeometry() {
-  var pt: array<vec3f, ${HB_MAX_POINTS}>; var su: array<vec3f, ${HB_MAX_POINTS}>;
+  var pt: array<vec3f, ${HB_MAX_POINTS + 2}>; var su: array<vec3f, ${HB_MAX_POINTS + 2}>;
+  var pidx: array<u32, ${HB_MAX_POINTS + 2}>;
   for (var m = 0; m < NM; m++) {
     let o = M_LINE + m * LS;
-    let np = i32(M[o + 5]); let p0 = i32(M[o + 6]); let nj = i32(M[o + 7]); let j0 = i32(M[o + 8]);
-    for (var i = 0; i < np; i++) {
+    let np0 = i32(M[o + 5]); let p0 = i32(M[o + 6]); let nj = i32(M[o + 7]); let j0 = i32(M[o + 8]);
+    for (var i = 0; i < np0; i++) {
       let po = M_PT + (p0 + i) * PS; let b = i32(M[po]);
-      pt[i] = ld3(eB + B_PW + b * 3) + rotW(b, mld3(po + 1));
+      pt[i] = ld3(eB + B_PW + b * 3) + rotW(b, mld3(po + 1)); pidx[i] = u32(i);
+    }
+    // A wrap (js/human-body.js): where the straight run between two points would cut the cylinder, two tangent
+    // points go in and the run between them is the arc round it. Same construction as linePath in js/human-body-sim.js.
+    var np = np0; var arcAt = -1; var arc = 0.0;
+    let wi = i32(M[o + 11]) - 1;
+    if (wi >= 0) {
+      let w = M_WRAP + wi * WS; let i = i32(M[w]); let own = i + i32(M[w + 1]);
+      let wb = i32(M[M_PT + (p0 + own) * PS]); let rad = M[w + 8]; let turn = M[w + 9];
+      let cw = ld3(eB + B_PW + wb * 3) + rotW(wb, mld3(w + 2));
+      let ax = rotW(wb, mld3(w + 5));
+      var p = pt[i] - cw; var q = pt[i + 1] - cw;
+      let zp = dot(p, ax); let zq = dot(q, ax);
+      p -= zp * ax; q -= zq * ax;
+      let rp = length(p); let rq = length(q);
+      if (rp > rad * 1.001 && rq > rad * 1.001) {
+        let e1 = p / rp; let e2 = cross(ax, e1);
+        let qu = dot(q, e1); let qv = dot(q, e2);
+        let chord = max(length(vec2f(qu - rp, qv)), 1e-9);
+        if (turn * (rp * qv) / chord < rad) {
+          let t1 = turn * acos(rad / rp); let t2 = atan2(qv, qu) - turn * acos(rad / rq);
+          var phi = turn * (t2 - t1); phi -= 6.283185307 * floor(phi / 6.283185307);
+          if (phi < 4.71238898) {
+            let l1 = sqrt(rp * rp - rad * rad); let l2 = sqrt(rq * rq - rad * rad);
+            let flat = l1 + rad * phi + l2; let dz = zq - zp; let k3 = sqrt(flat * flat + dz * dz) / flat;
+            for (var k = np0 - 1; k > i; k--) { pt[k + 2] = pt[k]; pidx[k + 2] = u32(k); }
+            pt[i + 1] = cw + rad * cos(t1) * e1 + rad * sin(t1) * e2 + (zp + dz * l1 / flat) * ax; pidx[i + 1] = u32(own);
+            pt[i + 2] = cw + rad * cos(t2) * e1 + rad * sin(t2) * e2 + (zp + dz * (l1 + rad * phi) / flat) * ax; pidx[i + 2] = u32(own);
+            np = np0 + 2; arcAt = i + 1; arc = rad * phi * k3;
+          }
+        }
+      }
     }
     var len = 0.0;
     for (var i = 0; i + 1 < np; i++) {
       let d = pt[i + 1] - pt[i];
       let dl = max(length(d), 1e-9);
-      su[i] = d / dl; len += dl;
+      su[i] = d / dl; len += select(dl, arc, i == arcAt);
     }
     var lenDot = 0.0; var armSum = 0.0;
     for (var x = 0; x < nj; x++) {
@@ -289,7 +321,7 @@ fn muscleGeometry() {
       let org = ld3(eB + B_PW + jb * 3);
       var r = 0.0;
       for (var i = 0; i + 1 < np; i++) {
-        let a = (mask >> u32(i)) & 1u; let b = (mask >> u32(i + 1)) & 1u;
+        let a = (mask >> pidx[i]) & 1u; let b = (mask >> pidx[i + 1]) & 1u;
         if (a == b) { continue; }
         let k = select(i, i + 1, b == 1u);
         r += select(-1.0, 1.0, b == 1u) * dot(su[i], cross(axW, pt[k] - org));

@@ -424,6 +424,72 @@ def main():
             d = segs[ib]["centre"] - segs[ia]["centre"]
             seg_axis[ia] = d / np.linalg.norm(d)
     out_m, fmax_tot, n_table = [], 0.0, 0
+
+    # ---- tendons that wrap round the knee -------------------------------------------------------------------------
+    # A line of action runs straight between its points, but at the knee the real tendons do not: the kneecap carries
+    # the quadriceps tendon round the front of the femoral condyles, and the hamstring tendons and the heads of
+    # gastrocnemius run round the back of them. Straight, the quadriceps had 2 cm of leverage with the knee straight
+    # and under 1 cm at 90 degrees (94 N.m of knee extension there: it could not rise from a squat), and past 120
+    # degrees the hamstrings and gastrocnemius crossed in front of the axis and extended the knee. So these lines
+    # carry a wrap (js/human-body.js): a cylinder on the knee's axis, fixed to the femur, that the run across the
+    # joint goes round instead of through. Its radius is measured on this body's bones: for the front, the distance
+    # from the axis to the front face of the kneecap; for the back, to the back of the condyles.
+    KNEE_EXT = re.compile(r"^(vastus (lateralis|medialis|intermedius)|rectus femoris)$")
+    KNEE_FLEX = re.compile(r"^(long head of biceps femoris|short head of biceps femoris|semimembranosus|semitendinosus|gracilis|sartorius)$")
+    KNEE_CALF = re.compile(r"^(lateral head of gastrocnemius|medial head of gastrocnemius|plantaris)$")
+    knee_geom = {}
+
+    def knee_of(side):
+        if side not in knee_geom:
+            it, ic = name_to[f"thigh_{side}"], name_to[f"calf_{side}"]
+            c, down_t, down_c = segs[ic]["centre"], seg_axis[it], seg_axis[ic]
+            hinge = np.asarray(segs[ic]["dofs"][0]["axis"], dtype=float); hinge = hinge / np.linalg.norm(hinge)
+            flat = lambda v: v - np.outer(v @ hinge, hinge) if v.ndim == 2 else v - (v @ hinge) * hinge
+            front = flat(ww[f"patella_{side}"].mean(axis=0) - c); front = front - (front @ down_t) * down_t; front = front / np.linalg.norm(front)
+            # The quadriceps tendon and the patellar ligament attach to the front of the kneecap, so the pull runs over
+            # its front face, not through its middle.
+            r_front = float(np.percentile(np.linalg.norm(flat(ww[f"patella_{side}"] - c), axis=1), 90))
+            fem = ww[f"femur_{side}"] - c
+            near = fem[(np.abs(fem @ down_t) < 0.03) & (fem @ front < -0.005)]
+            r_back = float(np.percentile(np.linalg.norm(flat(near), axis=1), 90)) + 0.004
+            tib = ww[f"tibia_{side}"] - c
+            band = tib[(tib @ down_c > 0.03) & (tib @ down_c < 0.07)]
+            tub = band[band @ front >= np.percentile(band @ front, 95)].mean(axis=0) + c   # tibial tuberosity: front of the tibia, 3-7 cm below the joint
+            knee_geom[side] = dict(it=it, ic=ic, c=c, down_t=down_t, down_c=down_c, hinge=hinge, front=front, r_front=r_front, r_back=r_back, tub=tub)
+            print(f"  knee_{side}: front of the kneecap {r_front * 1000:.0f} mm from the axis, back of the condyles {r_back * 1000:.0f} mm behind it")
+        return knee_geom[side]
+
+    def knee_wrap(base, side, pts):
+        if side not in ("l", "r") or not (KNEE_EXT.match(base) or KNEE_FLEX.match(base) or KNEE_CALF.match(base)):
+            return pts, None
+        k = knee_of(side)
+        c, hinge, it, ic = k["c"], k["hinge"], k["it"], k["ic"]
+        P = lambda q: np.asarray(q["p"], dtype=float)
+        lower = (ic, name_to[f"foot_{side}"], name_to[f"ball_{side}"])
+        below = [q for q in pts if q["seg"] in lower]
+        if not below:
+            return pts, None
+        if KNEE_CALF.match(base):
+            head = [q for q in pts if q["seg"] not in lower][:1]
+            tail = [q for q in below if float((P(q) - c) @ k["down_c"]) > 0.03] or below[-1:]
+        else:
+            head = [q for q in pts if q["seg"] not in lower and float((P(q) - c) @ k["down_t"]) < -0.06]
+            if KNEE_EXT.match(base):
+                lat = float(np.mean([(P(q) - c) @ hinge for q in head[-2:]])) if head else 0.0
+                tail = [dict(seg=int(ic), bone=f"tibia_{side}", p=[float(x) for x in k["tub"] + 0.3 * lat * hinge])]
+            else:
+                tail = [q for q in below if float((P(q) - c) @ k["down_c"]) > 0.02] or below[-1:]
+        if not head or head[-1]["seg"] != it:
+            return pts, None
+        # Which way round: in front of the axis for the extensors, behind it for the flexors and the calf heads, whatever
+        # side of it the muscle's own points happen to lie at rest (sartorius comes down the front of the thigh and
+        # still passes behind the knee).
+        side_of = k["front"] if KNEE_EXT.match(base) else -k["front"]
+        a, b = 0.05 * side_of - 0.10 * k["down_t"], 0.05 * side_of + 0.10 * k["down_c"]
+        turn = 1.0 if float(np.cross(a, b) @ hinge) > 0 else -1.0
+        radius = k["r_front"] if KNEE_EXT.match(base) else k["r_back"]
+        wrap = dict(after=len(head) - 1, onNext=0, centre=[float(x) for x in c], axis=[float(x) for x in hinge], radius=round(radius, 4), turn=turn)
+        return head + tail, wrap
     moved_down, line_recs, reach_cache = [0], [], {}
 
     def bone_reach(si, child):
@@ -473,11 +539,12 @@ def main():
                     if float((np.asarray(p["p"]) - segs[child]["centre"]) @ seg_axis[child]) <= bone_reach(p["seg"], child) + 0.01:
                         break
                     p["seg"] = child; moved_down[0] += 1
+            pts, wrap = knee_wrap(base, m["side"], pts)
             if len({p["seg"] for p in pts}) < 2:
                 continue  # both ends on one rigid segment: it cannot move anything in this body
             line_recs.append((m["name"], len(out_m)))
             out_m.append(dict(name=m["name"], side=m["side"], fmax=round(fmax, 1), fibre=round(lf, 4), pennation=round(pen, 4),
-                              tendon=round(max(L_anat - lf * math.cos(pen), 0.0), 4), anatLength=round(L_anat, 4), source=src, points=pts))
+                              tendon=round(max(L_anat - lf * math.cos(pen), 0.0), 4), anatLength=round(L_anat, 4), source=src, points=pts, **({"wrap": wrap} if wrap else {})))
 
     # A slip that ends on a bone the same muscle's other slip passes on its way further down the limb (a hamstring
     # mesh touching the femoral condyle on its way to the tibia) is not an insertion: the muscle only lies against

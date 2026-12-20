@@ -16,6 +16,7 @@ export const HB_LS = 12;   // line: group, fmax, fibre, tendon, cos(pennation), 
 export const HB_PS = 4;    // point: body, local[3]
 export const HB_XS = 2;    // line joint: body whose joint the line spans, bitmask of the line's points beyond that joint
 export const HB_MAX_POINTS = 20;
+export const HB_WS = 10;   // wrap: after point, 0 its body / 1 the next point's, centre[3] and axis[3] (local to that body), radius, turn (+1 / -1)
 
 export function buildHumanBody(json) {
   const segs = json.segments;
@@ -51,7 +52,7 @@ export function buildHumanBody(json) {
     }
   });
   const groupIdx = new Map(), groups = [];
-  const lines = [], points = [], lineJoints = [];
+  const lines = [], points = [], lineJoints = [], wraps = [];
   // Muscles first, each muscle's lines together (the solvers walk a muscle's lines as one run), ligaments last.
   const ordered = json.muscles.map((m, i) => [m, i]).sort((x, y) => (x[0].ligament ? 1 : 0) - (y[0].ligament ? 1 : 0) || (x[0].name < y[0].name ? -1 : x[0].name > y[0].name ? 1 : x[1] - y[1])).map(([m]) => m);
   for (const m of ordered) {
@@ -72,7 +73,16 @@ export function buildHumanBody(json) {
       pts.forEach((p, i) => { if (ancestor(jb, p.body)) mask |= 1 << i; });
       lineJoints.push({ body: jb, mask });
     }
-    lines.push({ group: g, fmax: m.fmax, fibre: m.fibre, tendon: m.tendon, cosPen: Math.cos(m.pennation), nPoints: pts.length, firstPoint: points.length, nJoints: span.size, firstJoint, source: json.muscles.indexOf(m), reach: m.reach ?? 0, name: m.name, ligament: !!m.ligament });
+    // A wrap: between two consecutive points the tendon may not cut through a cylinder fixed to one of their bones
+    // (the end of the femur with the kneecap, for the quadriceps) but runs round it. Centre and axis are given in
+    // the rest frame; `turn` is the way round (+1 anticlockwise about the axis from the first point to the second).
+    let wrap = 0;
+    if (m.wrap && m.wrap.after + 1 < pts.length) {
+      const sgi = m.points[m.wrap.after + (m.wrap.onNext ? 1 : 0)].seg, ce = segs[sgi].centre, an = Math.hypot(...m.wrap.axis);
+      wraps.push({ after: m.wrap.after, onNext: m.wrap.onNext ? 1 : 0, c: [m.wrap.centre[0] - ce[0], m.wrap.centre[1] - ce[1], m.wrap.centre[2] - ce[2]], a: m.wrap.axis.map((v) => v / an), radius: m.wrap.radius, turn: m.wrap.turn });
+      wrap = wraps.length;
+    }
+    lines.push({ wrap, group: g, fmax: m.fmax, fibre: m.fibre, tendon: m.tendon, cosPen: Math.cos(m.pennation), nPoints: pts.length, firstPoint: points.length, nJoints: span.size, firstJoint, source: json.muscles.indexOf(m), reach: m.reach ?? 0, name: m.name, ligament: !!m.ligament });
     points.push(...pts);
     if (!m.ligament) { groups[g].lines++; groups[g].fmax += m.fmax; }
   }
@@ -83,7 +93,7 @@ export function buildHumanBody(json) {
   };
   L.M_CT = L.M_JOINT + NJ * HB_JS; L.M_LINE = L.M_CT + NC * HB_CS; L.M_PT = L.M_LINE + NM * HB_LS; L.M_LJ = L.M_PT + NP * HB_PS;
   // First line of each muscle group (NG + 1 entries), then the pose teacher's joint spring, damper and strength (3 per joint).
-  L.M_GRP = L.M_LJ + NX * HB_XS; L.M_TEACH = L.M_GRP + NG + 1; L.MS = L.M_TEACH + NJ * 3;
+  L.M_GRP = L.M_LJ + NX * HB_XS; L.M_TEACH = L.M_GRP + NG + 1; L.M_WRAP = L.M_TEACH + NJ * 3; L.NW = wraps.length; L.MS = L.M_WRAP + Math.max(1, wraps.length) * HB_WS;
   const M = new Float32Array(L.MS);
   M[0] = json.totalMass;
   bodies.forEach((b, i) => {
@@ -107,7 +117,8 @@ export function buildHumanBody(json) {
     M[o] = c.body; M.set(c.l, o + 1); M[o + 4] = c.radius; M[o + 5] = c.ks; M[o + 6] = c.kb; M[o + 7] = c.hs; M[o + 8] = c.cn; M[o + 9] = c.kt; M[o + 10] = c.ctD;
     M[o + 11] = c.isFoot; M[o + 12] = c.isToe; M[o + 13] = c.isPalm; M[o + 14] = c.side; M[o + 15] = c.isHand;
   });
-  lines.forEach((l, i) => { const o = L.M_LINE + i * HB_LS; M.set([l.group, l.fmax, l.fibre, l.tendon, l.cosPen, l.nPoints, l.firstPoint, l.nJoints, l.firstJoint, 1, l.ligament ? 0 : 1], o); });
+  lines.forEach((l, i) => { const o = L.M_LINE + i * HB_LS; M.set([l.group, l.fmax, l.fibre, l.tendon, l.cosPen, l.nPoints, l.firstPoint, l.nJoints, l.firstJoint, 1, l.ligament ? 0 : 1, l.wrap], o); });
+  wraps.forEach((w, i) => { M.set([w.after, w.onNext, ...w.c, ...w.a, w.radius, w.turn], L.M_WRAP + i * HB_WS); });
   points.forEach((p, i) => { const o = L.M_PT + i * HB_PS; M[o] = p.body; M.set(p.l, o + 1); });
   lineJoints.forEach((x, i) => { const o = L.M_LJ + i * HB_XS; M[o] = x.body; M[o + 1] = x.mask; });
   { let g = -1; lines.forEach((l, i) => { if (!l.ligament && l.group !== g) { if (l.group !== g + 1) throw new Error('muscle lines are not grouped in order'); g = l.group; M[L.M_GRP + g] = i; } }); M[L.M_GRP + NG] = lines.findIndex((l) => l.ligament) < 0 ? NM : lines.findIndex((l) => l.ligament); }
