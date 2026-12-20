@@ -102,7 +102,7 @@ function draw(camU) {
 const ff = args.includes('--no-video') ? null : spawn('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', `${Wd}x${Hd}`, '-r', '50', '-i', '-', '-pix_fmt', 'yuv420p', '-r', '25', `${outBase}.mp4`], { stdio: ['pipe', 'inherit', 'inherit'] });
 const liftCentre = (lift) => { if (!lift) return null; const c = Array.from(spec.ref), sd = lift > 0 ? 'l' : 'r'; c[J(`thigh_${sd}.flex`)] = HUMAN_LIFT_POSE.thigh; c[J(`calf_${sd}.flex`)] = HUMAN_LIFT_POSE.calf; return c; };
 let oneN = 0, oneOk = 0;
-const stood = { run: 0, at: -1, held: 0 };
+const stood = { run: 0, at: -1, held: 0, offMax: 0, offSum: 0, offN: 0, backMax: 0 };
 const gait = { ticks: 0, bothUp: 0, changes: 0, diagonal: 0, sign: 0, handSum: 0, kneeSum: 0, hands: [0, 0, 0, 0], knees: [0, 0, 0, 0], diagStep: 0, sameStep: 0, bout: [null, null], steps: [], prev: null };
 const obs = new Float32Array(spec.OBS), act = new Float32Array(spec.ACT), fa = new Float32Array(spec.ACT), target = new Float64Array(L.NJ);
 const x0 = st.pos[0], z0 = st.pos[2];
@@ -163,7 +163,12 @@ for (let k = 0; k < steps; k++) {
   } else if (taskName === 'standup') {
     const sp = Math.hypot(st.comVelWorld[0], st.comVelWorld[2]), isUp = st.pos[1] > 0.10 + 0.9 * (body.standPelvisY * 0.97 - 0.10) && st.R_w[4] > 0.9;
     if (isUp && sp < 0.35) { stood.run++; if (stood.run === 25 && stood.at < 0) stood.at = k * 0.02; stood.held = Math.max(stood.held, stood.run); } else stood.run = 0;
-    if (k % 25 === 0) track.push(`${(k * 0.02).toFixed(1)}s: pelvis ${st.pos[1].toFixed(2)} m, head ${st.p_w[spec.key.head * 3 + 1].toFixed(2)} m, trunk upright ${st.R_w[4].toFixed(2)}; carried by feet ${((st.footForceL + st.footForceR) / body.weight).toFixed(2)}, palms ${((st.palmForceL + st.palmForceR) / body.weight).toFixed(2)}, knees and the rest ${(st.otherForce / body.weight).toFixed(2)} x weight`);
+    const segB = (nm) => body.segBody[body.json.segments.findIndex((x) => x.name === nm)], sup = ['foot_l', 'foot_r', 'ball_l', 'ball_r'].reduce((t, nm) => [t[0] + st.p_w[segB(nm) * 3] / 4, t[1] + st.p_w[segB(nm) * 3 + 2] / 4], [0, 0]);
+    const comOff = Math.hypot(st.comWorld[0] - sup[0], st.comWorld[2] - sup[1]);
+    const backBend = ['spine_01', 'spine_02', 'spine_03', 'spine_04', 'spine_05', 'neck_01', 'neck_02', 'head'].reduce((t, nm) => t + Math.max(0, -st.q[J(nm + '.flex')]), 0) * 57.3;
+    if (st.footForceL + st.footForceR > 0.6 * body.weight) { stood.offMax = Math.max(stood.offMax, comOff); stood.offSum += comOff; stood.offN++; }
+    stood.backMax = Math.max(stood.backMax, backBend);
+    if (k % 25 === 0) track.push(`${(k * 0.02).toFixed(1)}s: weight ${(100 * comOff).toFixed(0)} cm from over the feet, back and neck bent back ${backBend.toFixed(0)} deg; pelvis ${st.pos[1].toFixed(2)} m, head ${st.p_w[spec.key.head * 3 + 1].toFixed(2)} m, trunk upright ${st.R_w[4].toFixed(2)}; carried by feet ${((st.footForceL + st.footForceR) / body.weight).toFixed(2)}, palms ${((st.palmForceL + st.palmForceR) / body.weight).toFixed(2)}, knees and the rest ${(st.otherForce / body.weight).toFixed(2)} x weight`);
   } else if (taskName === 'onefoot') {
     const lf = cmd.lift > 0 ? st.footForceL : st.footForceR, sf = cmd.lift > 0 ? st.footForceR : st.footForceL;
     if (cmd.lift) { oneN++; if (lf < 0.02 * body.weight && sf > 0.2 * body.weight) oneOk++; }
@@ -184,7 +189,7 @@ for (let k = 0; k < steps; k++) {
 if (ff) { ff.stdin.end(); await new Promise((r) => ff.on('close', r)); execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', `${outBase}.mp4`, '-vf', `select='not(mod(n\\,${Math.max(1, Math.floor(n / 2 / 12))}))',scale=480:-1,tile=4x3`, '-frames:v', '1', `${outBase}_sheet.png`]); }
 const moved = (st.pos[0] - x0) * fwd[0] + (st.pos[2] - z0) * fwd[1];
 if (goal) console.log(`pose ${opt('--trial', '140_01')}: last goal started ${err0.toFixed(2)} away (rad of joint error + pelvis tilt + metres of height), came within ${best.toFixed(2)} (pass under ${(0.20 + 0.3 * err0).toFixed(2)}); mean muscle excitation ${(exc / n).toFixed(2)}`);
-else if (taskName === 'standup') console.log(`standup from ${opt('--start', 'crawl')}: ${stood.at >= 0 ? `stood (hips at standing height, upright, nearly still for half a second) at ${stood.at.toFixed(1)} s and held it ${(stood.held * 0.02).toFixed(1)} s` : 'did not reach a held stand'}; pelvis ended at ${st.pos[1].toFixed(2)} m (standing is ${body.standPelvisY.toFixed(2)}), upright ${st.R_w[4].toFixed(2)}`);
+else if (taskName === 'standup') console.log(`standup from ${opt('--start', 'crawl')}: ${stood.at >= 0 ? `stood (hips at standing height, upright, nearly still for half a second) at ${stood.at.toFixed(1)} s and held it ${(stood.held * 0.02).toFixed(1)} s` : 'did not reach a held stand'}; pelvis ended at ${st.pos[1].toFixed(2)} m (standing is ${body.standPelvisY.toFixed(2)}), upright ${st.R_w[4].toFixed(2)}; while on its feet the weight was on average ${(100 * stood.offSum / Math.max(1, stood.offN)).toFixed(0)} cm from over them (at most ${(100 * stood.offMax).toFixed(0)} cm); back and neck bent back at most ${stood.backMax.toFixed(0)} deg`);
 else if (taskName === 'onefoot') console.log(`onefoot: ${seconds} s; on the commanded single foot ${(100 * oneOk / Math.max(1, oneN)).toFixed(0)}% of the lift time; pelvis ended at ${st.pos[1].toFixed(2)} m, upright ${st.R_w[4].toFixed(2)}`);
 else console.log(`${taskName}: ${seconds} s, moved ${moved.toFixed(2)} m toward the goal (${(moved / seconds).toFixed(2)} m/s), mean muscle excitation ${(exc / n).toFixed(2)}, mean weight on palms ${(palmF / n / body.weight).toFixed(2)} and on backs of hands ${(backF / n / body.weight).toFixed(2)} x body weight, pelvis up to ${maxPelv.toFixed(2)} m, head up to ${maxHead.toFixed(2)} m, clamps ${st.clampCount}`);
 if (taskName === 'crawl') console.log(`gait: the leading hand changed ${gait.changes} times (${(gait.changes / seconds).toFixed(1)} a second), ${gait.diagonal} of them with the opposite knee leading; both hands off the floor ${(100 * gait.bothUp / gait.ticks).toFixed(0)}% of the time; on average the left hand is ${(100 * gait.handSum / gait.ticks).toFixed(0)} cm ahead of the right and the left knee ${(100 * gait.kneeSum / gait.ticks).toFixed(0)} cm ahead of the right`);

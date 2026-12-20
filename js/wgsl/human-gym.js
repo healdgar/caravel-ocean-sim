@@ -312,7 +312,9 @@ const JOINT_SEEN = ${fArr(spec.jointSeen)};   // 0 for the finger and thumb join
 const LEG_JOINT = ${fArr(Float32Array.from(legMask))};
 const EP_STEPS = array<f32, 8>(300.0, 300.0, 300.0, 400.0, 400.0, 400.0, 500.0, 150.0);
 const WEIGHT: f32 = ${model.weight}; const THIGH_LEN: f32 = ${thighLen}; const STAND_Y: f32 = ${standY}; const STAND_HEAD: f32 = ${standHead};
-const B_HEAD: i32 = ${segBody('head')}; const B_THORAX: i32 = ${segBody('spine_05')}; const B_TIP_L: i32 = ${segBody('middle_03_l')}; const B_TIP_R: i32 = ${segBody('middle_03_r')}; const B_KNU_L: i32 = ${segBody('middle_01_l')}; const B_KNU_R: i32 = ${segBody('middle_01_r')};
+const B_HEAD: i32 = ${segBody('head')}; const B_THORAX: i32 = ${segBody('spine_05')}; const B_BALL_L: i32 = ${segBody('ball_l')}; const B_BALL_R: i32 = ${segBody('ball_r')};
+const J_BACK = ${iArr(['spine_01', 'spine_02', 'spine_03', 'spine_04', 'spine_05', 'neck_01', 'neck_02', 'head'].map((n) => J(n + '.flex')))};   // spine and neck, flexion positive
+const B_TIP_L: i32 = ${segBody('middle_03_l')}; const B_TIP_R: i32 = ${segBody('middle_03_r')}; const B_KNU_L: i32 = ${segBody('middle_01_l')}; const B_KNU_R: i32 = ${segBody('middle_01_r')};
 const B_HAND_L: i32 = ${segBody('hand_l')}; const B_HAND_R: i32 = ${segBody('hand_r')};
 const B_FOOT_L: i32 = ${segBody('foot_l')}; const B_FOOT_R: i32 = ${segBody('foot_r')}; const B_KNEE_L: i32 = ${segBody('calf_l')}; const B_KNEE_R: i32 = ${segBody('calf_r')};
 const B_ELBOW_L: i32 = ${segBody('lowerarm_l')}; const B_ELBOW_R: i32 = ${segBody('lowerarm_r')}; const B_SHOULDER_L: i32 = ${segBody('upperarm_l')}; const B_SHOULDER_R: i32 = ${segBody('upperarm_r')};
@@ -718,6 +720,17 @@ fn criticAt(e: i32) -> f32 {
     // the way up (owner: "Trunk doesn't necessarily have to be upright until the end"): upright counts only in the
     // finished standing state below.
     r = 0.35 * hh + 0.30 * ph + 0.15 * feet * ph;
+    // Weight over the feet all the way up (owner: reward keeping the centre of mass stable on the way up, which may
+    // mean leaning forward; it had been springing up and back with the trunk and neck arched to their limits):
+    // the centre of mass within about 8 cm of the middle of the feet, counted while the feet carry the body.
+    let support = 0.25 * (ob3(o + O_PW + B_FOOT_L * 3).xz + ob3(o + O_PW + B_FOOT_R * 3).xz + ob3(o + O_PW + B_BALL_L * 3).xz + ob3(o + O_PW + B_BALL_R * 3).xz);
+    let off = length(ob3(o + O_COM).xz - support);
+    r += 0.30 * exp(-(off * off) / 0.0064) * clamp(footF / (0.6 * WEIGHT), 0.0, 1.0);
+    // The centre of mass lurching (over 0.3 m/s over the ground), and the spine and neck arched backward (more
+    // than about 10 degrees in all; bending forward is free), are charged.
+    var back = 0.0;
+    for (var k = 0; k < 8; k++) { back += max(0.0, -O[o + O_Q + J_BACK[k]]); }
+    pen += 0.15 * clamp((spd - 0.3) / 0.5, 0.0, 1.0) + 0.30 * clamp((back - 0.17) / 0.5, 0.0, 1.0);
     if (isUp) { r += 0.5 * exp(-3.0 * spd * spd) * exp(-(otherF + palmF) / (0.05 * WEIGHT)); }
     pen += 0.20 * qdN;
     if (isUp && spd < 0.35) {
