@@ -358,6 +358,11 @@ fn packObs(e: i32, x: ptr<function, array<f32, ${G.OBS}>>) {
     if (d > 1e-4) { let sc = min(1.0, d) / d; (*x)[OB_GOAL] = dot(r0, g) * sc; (*x)[OB_GOAL + 1] = dot(r1, g) * sc; (*x)[OB_GOAL + 2] = dot(r2, g) * sc; }
   }
   for (var k = OB_POSE; k < OBS; k++) { (*x)[k] = 0.0; }   // (before the blocks below: after them it blanked what they showed)
+  if (i32(EP[ep + E_TASK]) == T_STANDUP) {
+    // Shown the end result: the standing posture and upright.
+    for (var j = 0; j < NJ; j++) { (*x)[OB_POSE + j] = JOINT_SEEN[j] * clamp(Q_STAND[j] - O[o + O_Q + j], -3.0, 3.0); }
+    (*x)[OB_POSEUP + 1] = 1.0;
+  }
   if (i32(EP[ep + E_TASK]) == T_CRAWL) {
     // Shown, not done for it: the hands-and-knees posture as goal-minus-present joint angles and where up points in
     // that posture's pelvis frame. (The direction to travel is in the goal slots already.)
@@ -470,7 +475,9 @@ fn startEpisode(e: i32) {
     if (rand() < 0.35 * level) { poseQuadruped(s); pitch = QUAD_PITCH; } else { posePlank(s); pitch = 1.15; }
     EP[ep + E_PUSHMAX] = 30.0 + 120.0 * level; EP[ep + E_PUSHNEXT] = 40.0 + floor(rand() * 60.0);
   } else if (task == T_STANDUP) {
-    let tiers = min(4, i32(floor(level * 5.0)));
+    // Easiest first, then back toward the crawl: a shallow crouch, a deep squat, hands and knees. (Lying prone or
+    // supine come later.)
+    let tiers = min(2, i32(floor(level * 3.0)));
     var tier = tiers;
     if (rand() >= 0.55) { tier = i32(floor(rand() * f32(tiers + 1))); }
     if (tier == 0) { poseCrouch(s, 0.15 + rand() * 0.45); }
@@ -707,7 +714,10 @@ fn criticAt(e: i32) -> f32 {
     let ph = clamp((pelvisH - 0.10) / (STAND_Y * 0.97 - 0.10), 0.0, 1.0);
     let upr = clamp(up, 0.0, 1.0);
     let isUp = ph > 0.9 && upr > 0.9;
-    r = 0.35 * hh + 0.30 * ph + 0.20 * upr * ph + 0.15 * feet * ph;
+    // Paid for rising (head and hips) and for the feet carrying it as it rises. The trunk may be at any angle on
+    // the way up (owner: "Trunk doesn't necessarily have to be upright until the end"): upright counts only in the
+    // finished standing state below.
+    r = 0.35 * hh + 0.30 * ph + 0.15 * feet * ph;
     if (isUp) { r += 0.5 * exp(-3.0 * spd * spd) * exp(-(otherF + palmF) / (0.05 * WEIGHT)); }
     pen += 0.20 * qdN;
     if (isUp && spd < 0.35) {

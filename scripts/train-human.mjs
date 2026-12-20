@@ -24,8 +24,11 @@ const args = process.argv.slice(2);
 const num = (f, d) => { const h = args.find((a) => a.startsWith(f + '=')); return h ? Number(h.split('=')[1]) : d; };
 const str = (f, d) => { const h = args.find((a) => a.startsWith(f + '=')); return h ? h.split('=')[1] : d; };
 const STAGE = num('--stage', 1);
-const ckptPath = path.join(ROOT, 'js/models/.human-motor-ckpt.json');
-const weightsPath = path.join(ROOT, 'js/models/human-motor-weights.js');
+// --name=<skill>: a specialist of its own (checkpoint .human-motor-<skill>-ckpt.json, weights human-motor-<skill>-weights.js).
+// --from=<checkpoint file>: start a new specialist from another's checkpoint (its difficulty levels are not carried).
+const NAME = str('--name', '');
+const ckptPath = path.join(ROOT, `js/models/.human-motor-${NAME ? NAME + '-' : ''}ckpt.json`);
+const weightsPath = path.join(ROOT, `js/models/human-motor-${NAME ? NAME + '-' : ''}weights.js`);
 
 // Stage N: 65% the new task, the rest spread over the tasks already learned. --tasks=drag:1,crawl:2 overrides.
 const taskWeights = new Array(DEV_NUM_TASKS).fill(0);
@@ -36,7 +39,8 @@ if (str('--tasks', null)) {
   taskWeights[cur] = cur === 0 ? 1 : 0.65;
   for (let k = 0; k < cur; k++) taskWeights[k] = 0.35 / cur;
 }
-const resume = !args.includes('--fresh') && fs.existsSync(ckptPath) ? JSON.parse(fs.readFileSync(ckptPath, 'utf8')) : null;
+let resume = !args.includes('--fresh') && fs.existsSync(ckptPath) ? JSON.parse(fs.readFileSync(ckptPath, 'utf8')) : null;
+if (!resume && str('--from', null)) { resume = JSON.parse(fs.readFileSync(path.resolve(ROOT, str('--from')), 'utf8')); resume.levels = resume.levels.map(() => 0); resume.updates = 0; }
 const cfg = {
   bodies: num('--bodies', 4096), horizon: num('--horizon', 32), minibatch: num('--minibatch', 16384), epochs: num('--epochs', 2), solverPasses: num('--solver-passes', 4),
   updates: num('--updates', 200), lr: num('--lr', 3e-4), lrMax: num('--lr-max', 1e-3), entCoef: num('--ent', 0.0005),
