@@ -53,6 +53,7 @@ if (str('--levels', null)) { cfg.levels = new Array(DEV_NUM_TASKS).fill(null); f
 // then lose a skill outright (stand-up went 85% -> 0% inside one run and its only checkpoint was the collapsed one).
 // Best = furthest along: each trained task's difficulty level plus its latest pass rate.
 let lastScore = -1, bestScore = -1;
+try { bestScore = JSON.parse(fs.readFileSync(ckptPath.replace(/ckpt\.json$/, 'best.json'), 'utf8')).score ?? -1; } catch { /* none yet */ }
 function saveCheckpoint(ck) {
   if (lastScore > bestScore) {
     bestScore = lastScore;
