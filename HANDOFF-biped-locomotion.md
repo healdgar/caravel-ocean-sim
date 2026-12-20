@@ -301,6 +301,27 @@ Last updated 2026-12-18 by the previous agent. Read this before touching `js/bip
      which was enough to drop this policy off its hands and knees: now `sim.kinematics(st)` only. So the policy
      is fragile to a 20 ms sag: robustness (start-state noise, pushes) is owed.
      `render-human.mjs crawl --turn=<deg> --level=<l> [--hands]`.
+   - **Hands and crawl gait (2026-12-19 evening).**
+     - Owner: fingers should bear on the ground; "arched fingers isn't the end of the world; walking on fingertips
+       would be weird"; reward not moving both arms together, ideally alternating in rhythm with the knees.
+     - **Finger tendons re-routed** (`build-human-musculature.py` ROUTE): three points a bone (just past the near
+       end, mid-shaft, over the far head) instead of two far from the joints (a flexor's pull reversed as a knuckle
+       bent); two wrist retinaculum points 1 cm either side of the wrist instead of one at the joint (extensor
+       leverage vanished on a flexed wrist and it ran to its stop); flexor digitorum superficialis routed.
+       `HB_MAX_POINTS` 20. Fingers now under the teacher (`js/human-muscle-teacher.js`): spring = real leverage /
+       0.35 rad, error weight a twelfth of a large joint's. `node scripts/check-human-fingers.mjs`: opens flat from a
+       fist, wrist held within 9 deg; closing reaches only ~35 deg of 69 at the middle joints (grip not there; no
+       lumbricals/interossei in the data). Teacher on 40 poses: wrist 19 -> 2.9 deg, elbow 6 -> 4.0.
+       Finger joints are still not observed by the policy.
+     - **Crawl gait.** The body hobbled: leading hand never changed (right hand 18-20 cm ahead, left knee 11-12 cm
+       ahead on average). Did NOT work: a bonus at the moment the lead changes (never fired); pay for hands moving
+       relative to each other (a shuffle earns it); a charge on the one-sided average lead alone (1 cm in 120
+       updates). Worked: travel pay multiplied by `taking` = 1 - 0.75 x (one-sided average lead / 12 cm).
+       Now (`captures/human_crawl.mp4`, level 0.7): 3.9 m in 10 s, leading hand changes 17 times (1.7/s), mean
+       lead hand 1 cm / knee 3 cm, both hands up 9% of the time; only 6 of 17 change-overs with the opposite knee
+       leading (diagonal coupling weak). Hands: heel of the palm down, fingers arched with tips down.
+       Training: level 1.00 with shoves, 99% pass, 0.36 m/s. `render-human.mjs crawl` prints the gait figures;
+       `--hands` prints wrist/finger angles and heights. Weights `js/models/human-motor-crawl-weights.js`.
    - Next: (1) hand: finger extensors/intrinsics so the hand can open against the flexors; shoulder paths; the 7 wrong
      actions. (2) Teacher on the GPU (inside the physics pass, using its moment arms) with a target-pose control mode.
      (3) Pose library: CMU mocap (crawl, roll, tumble, martial arts, walk) retargeted to the 104 joints -- needs the
