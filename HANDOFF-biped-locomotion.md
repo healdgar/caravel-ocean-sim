@@ -552,3 +552,33 @@ Look at any route: `node scripts/render-human-route.mjs "<muscle>" <joint> <degs
 - Finger, toe and wrist joint centres not yet measured from the bone ends the way knee and elbow now are.
 - Fascia length is uncalibrated; no table of published moment arms is checked automatically yet.
 - Routes are length tables for this one body: another body (size, bone width) needs its own bake (3.5 min).
+
+
+## 2026-12-20 — Routes, second pass: published-leverage pass mark, landmark attachments, free tendons
+
+- `scripts/check-human-leverage-published.mjs`: 19 rows of measured leverage (Wretenberg 1996, Spoor 1992, Buford 1997,
+  Herzog & Read 1993, Maganaris 1999/2000, Murray 1995-2002, Dostal 1986, Visser 1990, Ackland 2008). Pass = right way
+  and within the measured range +-30%. **14 of 19.** None of these numbers builds the body; they only judge it.
+- Attachments at bony landmarks measured on this body (in `build-human-body.py`): knee flexors where anatomy puts them
+  (biceps femoris: head of fibula, 41 mm below the axis; semimembranosus: back of the medial tibial condyle, 42 mm;
+  semitendinosus/gracilis/sartorius: pes anserinus, 61 mm) instead of mesh ends 7-14 cm down the shank; Achilles tendon
+  at the rearmost calcaneus (48 mm behind, 26 below the ankle axis); rectus femoris at the anterior inferior iliac spine.
+- Free tendon rule (solver): a span crossing from one bone to the next that lies 10 mm or more clear of all bone has no
+  bed. Fixed the Achilles (its foot-carried bed dragged it forward as the foot pointed; leverage now rises into
+  plantarflexion as measured). The 10 mm is a typed threshold.
+- Removed: rest-skin limit (pushed the Achilles forward; did nothing for the hamstrings).
+- Tried and REJECTED (each made routes erratic or put them back in bone): binding tendons that lie on bone tightly
+  (twice: everywhere, and only at the attachment bone); all joint-crossing spans free; choosing the near edge of a
+  contact patch for thin tendon ends (half of all ends counted as thin).
+
+**Now:** through bone 32 of 794 lines (3% of force); snapped pairs 0.15% in 58 lines; actions 54 of 60; CPU/GPU
+<= 0.001 rad. Knee extension 272 / 288 / 299 / 198 N.m at 0 / 60 / 90 / 120 deg; knee flexion 83 / 160 / 135; hip
+extension 238 at 0, 533 at 60; plantarflexion 440. Teacher: spine 2.8, shoulder 11.1, elbow 6.7, wrist 1.8, hip 6.0,
+knee 0.3, ankle 0.5 deg (arm worse than on straight lines: 7.7 and 4.0).
+
+**Still failing the published check:** quadriceps 27 mm at 25 deg (40-50); biceps femoris at the knee 53 (21-30);
+triceps 12 (20-26); rectus femoris at the hip 26 (38-48); middle deltoid with the arm down 23 (5-12).
+**Other open faults:** arm routes (58 snapping lines are mostly shoulder and forearm; biceps jumps near 54 deg; elbow
+flexion 25 N.m with the arm straight; shoulder extension 21-37 N.m); sartorius extends the straight knee; wrist and
+ankle tendons 5-8 mm into bone at range ends; finger/toe/wrist joint centres unmeasured; fascia length uncalibrated.
+Legs and trunk are in far better order than the arms.

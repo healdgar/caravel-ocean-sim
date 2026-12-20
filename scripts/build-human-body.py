@@ -349,8 +349,6 @@ def main():
         m = v_bone == b
         sw[m] = fr.to_ww(b, sv[m])
     tri_seg = np.array([np.bincount(v_seg[t]).argmax() for t in sf])
-    # The skin's outer face in the rest posture, for the muscle-route solver (a muscle cannot leave the body).
-    (ROOT / "assets/crew/human-body/skin-rest-male.f32").write_bytes(sw.astype('<f4').tobytes())
     closed = abs(float(np.einsum("ij,ij->i", sv[sf[:, 0]], np.cross(sv[sf[:, 1]], sv[sf[:, 2]])).sum()) / 6)
     # Fill the body under the skin with small cubes. Each cube belongs to the segment of the bone nearest it and is
     # carried into the game's pose with that bone, so the segments tile the whole body with nothing counted twice.
@@ -485,9 +483,81 @@ def main():
             tib = ww[f"tibia_{side}"] - c
             band = tib[(tib @ down_c > 0.03) & (tib @ down_c < 0.07)]
             tub = band[band @ front >= np.percentile(band @ front, 95)].mean(axis=0) + c   # tibial tuberosity: front of the tibia, 3-7 cm below the joint
-            knee_geom[side] = dict(ic=ic, it=it, down_t=down_t, hinge=hinge, c=c, tub=tub, half=half, front=front, pat=pat.mean(axis=0), tall=float(np.percentile(pat @ down_t, 97) - np.percentile(pat @ down_t, 3)) / 2, wide=0.6 * float(np.percentile(pat @ hinge, 97) - np.percentile(pat @ hinge, 3)) / 2)
+            knee_geom[side] = dict(ic=ic, it=it, down_t=down_t, down_c=down_c, hinge=hinge, c=c, tub=tub, half=half, front=front, pat=pat.mean(axis=0), tall=float(np.percentile(pat @ down_t, 97) - np.percentile(pat @ down_t, 3)) / 2, wide=0.6 * float(np.percentile(pat @ hinge, 97) - np.percentile(pat @ hinge, 3)) / 2)
             print(f"  knee_{side}: kneecap {half * 2000:.0f} mm thick; tuberosity {np.linalg.norm(tub - c) * 1000:.0f} mm from the joint centre")
         return knee_geom[side]
+
+    # ---- where the knee's flexors meet the shank ---------------------------------------------------------------------
+    # The meshes of the hamstrings, gracilis and sartorius run on down the shank as flat tendon, and their ends lay
+    # 7-14 cm below the knee's axis, which gave them up to three times the leverage measured on people. Each one's
+    # pull meets the shank at a bony landmark just below the joint, found here on this body's own tibia and fibula:
+    # biceps femoris on the head of the fibula; semimembranosus on the back of the medial tibial condyle;
+    # semitendinosus, gracilis and sartorius on the upper medial face of the tibia (the pes anserinus).
+    KNEE_FLEXOR = {"long head of biceps femoris": "fibula", "short head of biceps femoris": "fibula", "semimembranosus": "condyle",
+                   "semitendinosus": "pes", "gracilis": "pes", "sartorius": "pes"}
+    flexor_at = {}
+
+    def knee_flexor_end(base, side, pts):
+        kind = KNEE_FLEXOR.get(base)
+        if side not in ("l", "r") or not kind:
+            return pts
+        k = knee_of(side)
+        if (side, kind) not in flexor_at:
+            up = -k["down_c"]; front = k["front"]; medial = np.array([-1.0 if k["c"][0] > 0 else 1.0, 0.0, 0.0])
+            tib, fib = ww[f"tibia_{side}"], ww[f"fibula_{side}"]
+            top = float(np.percentile(tib @ up, 99.5))                       # the tibial plateau
+            if kind == "fibula":
+                h = fib @ up; at = fib[h >= np.percentile(h, 97)].mean(axis=0)   # the head of the fibula
+            elif kind == "condyle":
+                band = tib[(tib @ up < top - 0.008) & (tib @ up > top - 0.025)]
+                d = band @ (medial - front); at = band[d >= np.percentile(d, 95)].mean(axis=0)
+            else:
+                band = tib[(tib @ up < top - 0.035) & (tib @ up > top - 0.06)]
+                d = band @ (medial + 0.3 * front); at = band[d >= np.percentile(d, 95)].mean(axis=0)
+            flexor_at[(side, kind)] = at
+            print(f"  knee_{side} {kind}: flexors meet the shank {(k['c'] - at) @ up * 1000:.0f} mm below the axis, {(at - k['c']) @ front * 1000:.0f} mm in front of it")
+        below = (k["ic"], name_to[f"foot_{side}"], name_to[f"ball_{side}"])
+        head = [dict(q) for q in pts if q["seg"] not in below]
+        if not head:
+            return pts
+        bone = f"fibula_{side}" if kind == "fibula" else f"tibia_{side}"
+        return head + [dict(seg=int(k["ic"]), bone=bone, p=[float(x) for x in flexor_at[(side, kind)]], landmark=True)]
+
+    # ---- two more attachments at bony landmarks --------------------------------------------------------------------
+    # The calf muscles' meshes end where their bellies do; the Achilles tendon carries their pull to the back of the
+    # heel bone. Its middle is the rearmost part of the calcaneus (the first estimate, the middle of the tendon mesh's
+    # foot, lay 13 mm below the ankle's axis where the back of the heel is 25 mm below it, and the calf's leverage
+    # then fell as the foot pointed, where on people it rises).
+    # Rectus femoris arises from the anterior inferior iliac spine, the forward point of the hip bone just above the
+    # socket; its mesh's upper end met the bone on the socket's rim, 11 mm in front of the hip's centre.
+    ACHILLES = re.compile(r"^(soleus|lateral head of gastrocnemius|medial head of gastrocnemius|plantaris)$")
+    landmark_at = {}
+
+    def landmark_ends(base, side, pts):
+        if side not in ("l", "r"):
+            return pts
+        if ACHILLES.match(base):
+            key = (side, "heel")
+            if key not in landmark_at:
+                cal = ww[f"calcaneus_{side}"]
+                landmark_at[key] = cal[cal[:, 2] <= np.percentile(cal[:, 2], 4)].mean(axis=0)
+                d = landmark_at[key] - segs[name_to[f"foot_{side}"]]["centre"]
+                print(f"  heel_{side}: Achilles tendon meets the heel bone {-d[2] * 1000:.0f} mm behind and {-d[1] * 1000:.0f} mm below the ankle's axis")
+            foot = (name_to[f"foot_{side}"], name_to[f"ball_{side}"])
+            # The free tendon below the belly runs straight to the heel: the points that marked its course down the
+            # shank are dropped, since the heel rises past them when the foot points.
+            head = [dict(q) for q in pts if q["seg"] not in foot and not q["bone"].startswith("calcaneus")]
+            return head + [dict(seg=int(name_to[f"foot_{side}"]), bone=f"calcaneus_{side}", p=[float(x) for x in landmark_at[key]], landmark=True)] if head else pts
+        if base == "rectus femoris":
+            key = (side, "aiis")
+            if key not in landmark_at:
+                hc = segs[name_to[f"thigh_{side}"]]["centre"]; hip = ww[f"os_coxae_{side}"]
+                band = hip[(hip[:, 1] > hc[1] + 0.02) & (hip[:, 1] < hc[1] + 0.05) & (np.abs(hip[:, 0] - hc[0]) < 0.03)]
+                landmark_at[key] = band[band[:, 2] >= np.percentile(band[:, 2], 97)].mean(axis=0)
+                d = landmark_at[key] - hc
+                print(f"  aiis_{side}: rectus femoris arises {d[2] * 1000:.0f} mm in front of and {d[1] * 1000:.0f} mm above the hip's centre")
+            return [dict(pts[0], p=[float(x) for x in landmark_at[key]], landmark=True)] + [dict(q) for q in pts[1:]]
+        return pts
 
     def knee_wrap(base, side, pts):
         if side not in ("l", "r") or not KNEE_EXT.match(base):
@@ -555,6 +625,8 @@ def main():
                         break
                     p["seg"] = child; moved_down[0] += 1
             pts, wrap = knee_wrap(base, m["side"], pts)
+            pts = knee_flexor_end(base, m["side"], pts)
+            pts = landmark_ends(base, m["side"], pts)
             if len({p["seg"] for p in pts}) < 2:
                 continue  # both ends on one rigid segment: it cannot move anything in this body
             line_recs.append((m["name"], len(out_m)))

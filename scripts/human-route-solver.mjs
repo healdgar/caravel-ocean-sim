@@ -12,9 +12,6 @@
 // of the patellar ligament (which does not stretch) from the tibial tuberosity. Its place is found from those three
 // measured things in every posture, so all four heads pull on one kneecap; the line's length is the string to it plus
 // the ligament.
-// The skin: a muscle cannot leave the body. Where its bed lies, the flesh is so thick from bone to skin in the rest
-// posture (measured on the BodyParts3D skin); the string may stand no further off the bones than that, which is what
-// stops the hamstring tendons bowstringing out of the back of a bent knee.
 // The route's length, as a function of the joints it crosses, is what the physics uses (build-human-routes.mjs).
 import fs from 'node:fs';
 import path from 'node:path';
@@ -22,28 +19,13 @@ import { HB_LS, HB_XS, HB_PS, HB_BS } from '../js/human-body.js';
 import * as sim from '../js/human-body-sim.js';
 
 export const ROUTE_SPACING = 0.01, ROUTE_CLEAR = 0.003, FASCIA = 0.03, SHEATH = 0.006;
-const FAR = 0.07, TENDON = 0.003;
+const FAR = 0.07;
 
 export function createRouteSolver(root, body, json, opts = {}) {
   const L = body.layout, M = body.data, fascia = opts.fascia || FASCIA;
   const occ = JSON.parse(fs.readFileSync(path.join(root, 'assets/crew/human-body/bone-occupancy-male.json'), 'utf8'));
   const raw = fs.readFileSync(path.join(root, 'assets/crew/human-body/bone-occupancy-male.bin')), sdf = new Int16Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength)), PITCH = occ.pitch, UNIT = occ.unit;
   const segOfBody = new Int32Array(L.NB).fill(-1); body.segBody.forEach((b, si) => { segOfBody[b] = si; });
-  // Rest-posture skin (outer face vertices), in a grid of 2 cm cells, for the distance from a point to the skin.
-  const skinRaw = fs.readFileSync(path.join(root, 'assets/crew/human-body/skin-rest-male.f32')), skin = new Float32Array(skinRaw.buffer.slice(skinRaw.byteOffset, skinRaw.byteOffset + skinRaw.byteLength)), CELL = 0.02, cells = new Map();
-  for (let i = 0; i < skin.length; i += 3) { const k = `${Math.floor(skin[i] / CELL)},${Math.floor(skin[i + 1] / CELL)},${Math.floor(skin[i + 2] / CELL)}`; let a = cells.get(k); if (!a) cells.set(k, a = []); a.push(i); }
-  const skinDist = (p) => {
-    let best = 0.1; const cx = Math.floor(p[0] / CELL), cy = Math.floor(p[1] / CELL), cz = Math.floor(p[2] / CELL);
-    for (let r = 0; r <= 5; r++) {
-      if (best < (r - 1) * CELL) break;
-      for (let x = cx - r; x <= cx + r; x++) for (let y = cy - r; y <= cy + r; y++) for (let z = cz - r; z <= cz + r; z++) {
-        if (Math.max(Math.abs(x - cx), Math.abs(y - cy), Math.abs(z - cz)) !== r) continue;
-        const a = cells.get(`${x},${y},${z}`); if (!a) continue;
-        for (const i of a) best = Math.min(best, Math.hypot(skin[i] - p[0], skin[i + 1] - p[1], skin[i + 2] - p[2]));
-      }
-    }
-    return best;
-  };
   const sheathed = (b) => /^(hand|thumb|index|middle|ring|pinky|foot|ball)/.test(json.segments[segOfBody[b]].name);
 
   // Signed distance (m) from a point in body b's rest frame (centre already added) to that body's bone, trilinear.
@@ -113,13 +95,16 @@ export function createRouteSolver(root, body, json, opts = {}) {
         }
         const c = json.segments[segOfBody[bb]].centre;
         let off = FAR; for (const cb of chainSet) off = Math.min(off, local(cb, p[0], p[1], p[2]));
-        // How far off the bones the string may stand here: the thickness of the flesh from bone to skin at its bed.
-        nodes.push({ b: bb, l: [p[0] - c[0], p[1] - c[1], p[2] - c[2]], tie: sheathed(bb) ? SHEATH : fascia, cap: Math.max(off, 0) + Math.max(0, skinDist(p) - TENDON) });
+        // A free tendon: where the string crosses from its last point on one bone to its first on the next and lies
+        // clear of every bone (10 mm or more, as the Achilles tendon does behind the ankle), neither bone carries its
+        // course and nothing holds it. Where it crosses a joint lying on the bones, its bed holds it as elsewhere.
+        const free = a.b !== b.b && k > 0 && k < n && off >= 0.01;
+        nodes.push({ b: bb, l: [p[0] - c[0], p[1] - c[1], p[2] - c[2]], tie: free ? Infinity : sheathed(bb) ? SHEATH : fascia });
       }
     }
     const N = nodes.length;
     const strap = null;
-    return { m, N, chain, nodes, strap, kneecap, body: Int32Array.from(nodes.map((n) => n.b)), l: Float64Array.from(nodes.flatMap((n) => n.l)), r: new Float64Array(N).fill(ROUTE_CLEAR), tie: Float64Array.from(nodes.map((n) => n.tie)), cap: Float64Array.from(nodes.map((n) => n.cap)), isStrap: new Uint8Array(N), sw: new Float64Array(N), near: new Int32Array(N),
+    return { m, N, chain, nodes, strap, kneecap, body: Int32Array.from(nodes.map((n) => n.b)), l: Float64Array.from(nodes.flatMap((n) => n.l)), r: new Float64Array(N).fill(ROUTE_CLEAR), tie: Float64Array.from(nodes.map((n) => n.tie)), isStrap: new Uint8Array(N), sw: new Float64Array(N), near: new Int32Array(N),
       s: new Float64Array(N * 3), x: new Float64Array(N * 3) };
   }
 
@@ -194,11 +179,6 @@ export function createRouteSolver(root, body, json, opts = {}) {
         let d = r[i] - phi(st, chain, px, py, pz), hb = phi.body;
         if (isStrap[i]) {
           for (const sg of [-1, 1]) { const qx = x[i * 3] + sg * sp.sw * sax, qy = x[i * 3 + 1] + sg * sp.sw * say, qz = x[i * 3 + 2] + sg * sp.sw * saz, dd = line.sw[i] * sp.sr - phi(st, chain, qx, qy, qz); if (dd > d && phi.body >= 0) { d = dd; hb = phi.body; px = qx; py = qy; pz = qz; } }
-        }
-        if (hb >= 0 && d < 0) {   // clear of bone: is it out through the skin?
-          const over = -d + r[i] - line.cap[near[i]];
-          if (over > 0 && line.cap[near[i]] < FAR - 0.005) { grad(st, hb, px, py, pz, g3); x[i * 3] -= over * g3[0]; x[i * 3 + 1] -= over * g3[1]; x[i * 3 + 2] -= over * g3[2]; }
-          return;
         }
         if (d <= 0 || hb < 0) return;
         grad(st, hb, px, py, pz, g3);
