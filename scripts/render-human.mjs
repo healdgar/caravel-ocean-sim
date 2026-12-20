@@ -123,6 +123,7 @@ for (let k = 0; k < steps; k++) {
   packHumanObservation(spec, st, cmd, obs);
   if (args.includes('--zero')) act.fill(0); else evaluateHumanPolicy(spec, obs, W, act);   // --zero: no policy, the pose teacher alone
   for (let j = 0; j < spec.ACT; j++) fa[j] = 0.65 * Math.max(-1.15, Math.min(1.15, act[j])) + 0.35 * fa[j];
+  if (args.includes('--pinned') && (k === 5 || k === 50 || k === 150)) { let p = 0, big = 0; for (let j = 0; j < spec.ACT; j++) { if (Math.abs(act[j]) > 0.97) p++; if (Math.abs(act[j]) > 0.8) big++; } console.log(`tick ${k}: ${p} of ${spec.ACT} action outputs pinned at their limit (|a| > 0.97), ${big} above 0.8`); }
   if (args.includes('--hold')) { target.set(q); } else   // --hold: the teacher is simply asked for the start pose (can the muscles hold it?)
   for (let j = 0; j < L.NJ; j++) target[j] = humanJointTarget(spec, j, Math.max(-1, Math.min(1, fa[j])), goal ? Array.from(goal.q, (g, i) => Math.max(-3, Math.min(3, g - st.q[i])) + st.q[i]) : null);
   // One-foot task: the brace of the gym at --level (a hold on the pelvis that is gone at level 0.6).

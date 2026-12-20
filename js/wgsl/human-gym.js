@@ -480,8 +480,10 @@ fn startEpisode(e: i32) {
     // Easiest first, then back toward the crawl. The crouch deepens gradually with the level (to a full squat at
     // level 0.5) rather than switching to deep squats all at once: that switch, at level 0.33, took the policy
     // from 82% to 0% twice, and the squat as posed had its weight 2-5 cm behind the ankles, about to tip backward.
-    // The trunk now leans forward with depth so the weight sits over the feet. Hands and knees join from level 0.67.
-    if (level >= 0.67 && rand() < 0.55) { poseQuadruped(s); pitch = QUAD_PITCH; }
+    // The trunk now leans forward with depth so the weight sits over the feet.
+    // Hands-and-knees starts come in a few at a time (none at level 0.67, just over half at level 1): brought in
+    // as half of all tries at once they took the policy from 75% to 0%, crouch starts included.
+    if (rand() < 0.55 * clamp((level - 0.67) / 0.33, 0.0, 1.0)) { poseQuadruped(s); pitch = QUAD_PITCH; }
     else {
       let depth = 0.15 + rand() * (0.45 + 0.40 * clamp(level / 0.5, 0.0, 1.0));
       poseCrouch(s, depth);
