@@ -500,6 +500,9 @@ export function stepHumanControl(st, excitation, env = null, controlDt = HB_CONT
   return st;
 }
 
+/** World path of muscle line m in the present pose (kinematics must be current): { n, points: xyz per point, owner: index of the line's own point each stands for }. The arrays are reused by the next call. */
+export function humanLinePoints(st, m) { return { n: linePath(st, m), points: ptW, owner: ptIdx }; }
+
 /** Length of muscle line m in the state's current pose (kinematics must be current). */
 export function humanLineLength(st, m) {
   const n = linePath(st, m);

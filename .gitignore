@@ -73,3 +73,8 @@ js/models/.biped-develop-*.json
 assets/mocap/human-pose-library.bin
 assets/mocap/human-pose-library.json
 js/models/.human-motor-*.json
+
+# Bone signed-distance grids for the muscle-path audit (regenerate: scripts/build-human-bone-occupancy.py)
+assets/crew/human-body/bone-occupancy-male.bin
+assets/crew/human-body/bone-occupancy-male.json
+assets/crew/musculature/path-audit.json

@@ -471,3 +471,32 @@ arm/leg opposition; `turnL ... y` = achieved yaw rate for a 0.75 rad/s command; 
   GLB skeleton from the physics payload (must stay in parity).
 - `assets/mocap/human-locomotion-cycles.json` (walk/run/sprint cycles) and `assets/mocap/spatial-human-ref-01.json`
   (user's spatial clip stats).
+
+
+## 2026-12-19 — Muscle-route audit: the lines of action are NOT anatomical (owner's finding, measured)
+
+Owner: "the failure to take leverage into account is why the body was too weak to learn to stand. audit all muscles
+that they and/or their tendons track the actual routes." And: bodies in the game differ in size and mass, so shape and
+mass must come from each body's own bones, never typed constants.
+
+`scripts/build-human-bone-occupancy.py` (signed distance to the BodyParts3D bones per segment, 3 mm) and
+`scripts/audit-human-muscle-paths.mjs` (every line, every joint it spans swept through its range). The test checks
+itself: 298 of 298 known-inside points read inside in a bent posture; 1512 of 1580 line ends lie on bone.
+
+Result on the body as trained so far (knee wrap included):
+- 495 of 790 muscle lines pass 5 mm or deeper inside bone somewhere in a joint's range: 74% of all muscle force.
+- 122 of 153 muscles have such a line; 63 are already inside bone standing in the anatomical posture.
+- Share of sweeps through bone: elbow and forearm 83%, knee 71%, wrist 63%, hip 59%, ankle and toes 59%, fingers 43%,
+  shoulder 35%, spine and neck 33%. Sweeps with no fault of any kind: elbow 1%, hip 15%, fingers 19%, shoulder 27%.
+- Examples: gluteus maximus 16 mm inside the femur and its hip-extension leverage reverses at deep flexion; middle
+  deltoid 15-17 mm inside the humerus, abduction leverage -14..20 mm (real ~20-30 mm throughout); soleus and both
+  gastrocnemius heads inside bone at rest; brachialis elbow leverage -11..11 mm.
+- The "lifts off bone" test found almost nothing; it is weak (rest posture is its own reference) and proves little.
+
+What this means: every strength figure, every teacher result and every trained policy so far sits on wrong leverage.
+`check-human-muscles` (60 actions at one posture) could not see it. No training until the audit passes.
+
+Fix direction (not yet built): routes solved per body from its own bones — a taut path round the bone signed-distance
+field through each joint's range, reproduced at run time by wrap surfaces fitted to those bones (the knee mechanism,
+many per line, CPU and GPU), so a wider or larger skeleton gets its own leverage. Gate: audit at 0 lines inside bone,
+and leverage against published moment-arm measurements.
