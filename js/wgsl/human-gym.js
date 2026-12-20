@@ -475,16 +475,16 @@ fn startEpisode(e: i32) {
     if (rand() < 0.35 * level) { poseQuadruped(s); pitch = QUAD_PITCH; } else { posePlank(s); pitch = 1.15; }
     EP[ep + E_PUSHMAX] = 30.0 + 120.0 * level; EP[ep + E_PUSHNEXT] = 40.0 + floor(rand() * 60.0);
   } else if (task == T_STANDUP) {
-    // Easiest first, then back toward the crawl: a shallow crouch, a deep squat, hands and knees. (Lying prone or
-    // supine come later.)
-    let tiers = min(2, i32(floor(level * 3.0)));
-    var tier = tiers;
-    if (rand() >= 0.55) { tier = i32(floor(rand() * f32(tiers + 1))); }
-    if (tier == 0) { poseCrouch(s, 0.15 + rand() * 0.45); }
-    else if (tier == 1) { poseCrouch(s, 0.6 + rand() * 0.4); pitch = 0.15; }
-    else if (tier == 2) { poseQuadruped(s); pitch = QUAD_PITCH; }
-    else if (tier == 3) { poseProne(s); pitch = 1.48; }
-    else { pitch = select(1.48, -1.48, rand() < 0.7); roll = (rand() - 0.5) * 2.4; }
+    // Easiest first, then back toward the crawl. The crouch deepens gradually with the level (to a full squat at
+    // level 0.5) rather than switching to deep squats all at once: that switch, at level 0.33, took the policy
+    // from 82% to 0% twice, and the squat as posed had its weight 2-5 cm behind the ankles, about to tip backward.
+    // The trunk now leans forward with depth so the weight sits over the feet. Hands and knees join from level 0.67.
+    if (level >= 0.67 && rand() < 0.55) { poseQuadruped(s); pitch = QUAD_PITCH; }
+    else {
+      let depth = 0.15 + rand() * (0.45 + 0.40 * clamp(level / 0.5, 0.0, 1.0));
+      poseCrouch(s, depth);
+      pitch = 0.27 * clamp((depth - 0.35) / 0.30, 0.0, 1.0);
+    }
   } else if (task == T_POSE) {
     // Start in one pose of a human movement; the goal is the pose that movement reaches 0.2 s or 0.4 s later.
     // The time allowed is the movement's own time plus a second to settle on the last goal.
