@@ -49,7 +49,15 @@ const cfg = {
 };
 if (str('--levels', null)) { cfg.levels = new Array(DEV_NUM_TASKS).fill(null); for (const part of str('--levels').split(',')) { const [n, v] = part.split(':'); cfg.levels[DEV_TASK_NAMES.indexOf(n)] = Number(v); } }
 
+// The best state seen is kept beside the running checkpoint (…-best.json and …-best-weights.js): a run can climb and
+// then lose a skill outright (stand-up went 85% -> 0% inside one run and its only checkpoint was the collapsed one).
+// Best = furthest along: each trained task's difficulty level plus its latest pass rate.
+let lastScore = -1, bestScore = -1;
 function saveCheckpoint(ck) {
+  if (lastScore > bestScore) {
+    bestScore = lastScore;
+    fs.writeFileSync(ckptPath.replace(/ckpt\.json$/, 'best.json'), JSON.stringify({ ...ck, score: lastScore }));
+  }
   fs.writeFileSync(ckptPath, JSON.stringify(ck));
   const all = Buffer.from(ck.params, 'base64');
   const actor = all.subarray(0, DEV_WEIGHT_FLOATS * 4).toString('base64');
@@ -91,6 +99,7 @@ try {
   page.on('console', (m) => { if (m.type() === 'error') console.error('[page]', m.text().slice(0, 500)); });
   page.on('pageerror', (e) => console.error('[page error]', String(e).slice(0, 800)));
   await page.exposeFunction('devReport', (r) => {
+    lastScore = Object.values(r.tasks).reduce((t, x) => t + x.level + 0.5 * x.success, 0);
     const t = Object.entries(r.tasks).map(([n, s]) => `${n}[L${s.level.toFixed(2)} n${s.n} ok${(100 * s.success).toFixed(0)}% m${s.metric.toFixed(2)} ret${s.ret.toFixed(1)} len${s.len.toFixed(0)}${s.fell > 0 ? ` fell${(100 * s.fell).toFixed(0)}%` : ''}]`).join(' ');
     console.log(`[upd ${r.upd}/${r.of} ${r.sec.toFixed(0)}s ${Math.round(r.stepsPerSec / 1000)}k steps/s roll ${r.rollMs.toFixed(0)}ms learn ${r.learnMs.toFixed(0)}ms] kl=${r.kl.toFixed(4)} lr=${r.lr.toExponential(1)} std=${r.std.toFixed(2)} adv=${Number(r.advStd).toExponential(1)} | ${t}`);
     for (const e of r.gpuErrors) console.log('GPU ERROR:', e);
