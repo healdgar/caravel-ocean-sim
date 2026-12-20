@@ -97,7 +97,7 @@ function draw(camU) {
 const ff = args.includes('--no-video') ? null : spawn('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', `${Wd}x${Hd}`, '-r', '50', '-i', '-', '-pix_fmt', 'yuv420p', '-r', '25', `${outBase}.mp4`], { stdio: ['pipe', 'inherit', 'inherit'] });
 const liftCentre = (lift) => { if (!lift) return null; const c = Array.from(spec.ref), sd = lift > 0 ? 'l' : 'r'; c[J(`thigh_${sd}.flex`)] = HUMAN_LIFT_POSE.thigh; c[J(`calf_${sd}.flex`)] = HUMAN_LIFT_POSE.calf; return c; };
 let oneN = 0, oneOk = 0;
-const gait = { ticks: 0, bothUp: 0, changes: 0, diagonal: 0, sign: 0, handSum: 0, kneeSum: 0 };
+const gait = { ticks: 0, bothUp: 0, changes: 0, diagonal: 0, sign: 0, handSum: 0, kneeSum: 0, hands: [0, 0, 0, 0], knees: [0, 0, 0, 0], diagStep: 0, sameStep: 0, bout: [null, null], steps: [], prev: null };
 const obs = new Float32Array(spec.OBS), act = new Float32Array(spec.ACT), fa = new Float32Array(spec.ACT), target = new Float64Array(L.NJ);
 const x0 = st.pos[0], z0 = st.pos[2];
 let camU = 0, exc = 0, backF = 0, palmF = 0, n = 0, maxPelv = 0, maxHead = 0;
@@ -127,6 +127,19 @@ for (let k = 0; k < steps; k++) {
     const seg = (nm) => body.segBody[body.json.segments.findIndex((x) => x.name === nm)], P = (nm) => [st.p_w[seg(nm) * 3], st.p_w[seg(nm) * 3 + 2]];
     const hx = st.R_w[1], hz = st.R_w[7], hn = Math.hypot(hx, hz) || 1, lead = (a, b) => ((P(a)[0] - P(b)[0]) * hx + (P(a)[1] - P(b)[1]) * hz) / hn;
     const hand = lead('hand_l', 'hand_r'), knee = lead('calf_l', 'calf_r');
+    // Stepping: a hand is stepping while it travels forward over the ground faster than 0.15 m/s, planted otherwise.
+    const hL = P('hand_l'), hR = P('hand_r'), kL = P('calf_l'), kR = P('calf_r');
+    if (gait.prev) {
+      const v = (a, b) => ((a[0] - b[0]) * hx + (a[1] - b[1]) * hz) / hn / sim.HB_CONTROL_DT;
+      const mv = [v(hL, gait.prev[0]) > 0.15, v(hR, gait.prev[1]) > 0.15, v(kL, gait.prev[2]) > 0.15, v(kR, gait.prev[3]) > 0.15];
+      gait.hands[(mv[0] ? 1 : 0) + (mv[1] ? 2 : 0)]++; gait.knees[(mv[2] ? 1 : 0) + (mv[3] ? 2 : 0)]++;
+      if (mv[0] && mv[3]) gait.diagStep++; if (mv[1] && mv[2]) gait.diagStep++; if (mv[0] && mv[2]) gait.sameStep++; if (mv[1] && mv[3]) gait.sameStep++;
+      for (const [i, pt] of [[0, hL], [1, hR]]) {   // a step: one unbroken bout of stepping; its length over the ground
+        if (mv[i]) { if (!gait.bout[i]) gait.bout[i] = { from: pt.slice(), ticks: 0 }; gait.bout[i].ticks++; }
+        else if (gait.bout[i]) { const b = gait.bout[i]; if (b.ticks >= 3) gait.steps.push([Math.hypot(pt[0] - b.from[0], pt[1] - b.from[1]), b.ticks * sim.HB_CONTROL_DT]); gait.bout[i] = null; }
+      }
+    }
+    gait.prev = [hL.slice(), hR.slice(), kL.slice(), kR.slice()];
     gait.ticks++; if (st.palmForceL < 1 && st.palmForceR < 1) gait.bothUp++; gait.handSum += hand; gait.kneeSum += knee;
     if (Math.abs(hand) > 0.04 && Math.sign(hand) !== gait.sign) { if (gait.sign) { gait.changes++; if (hand * knee < 0) gait.diagonal++; } gait.sign = Math.sign(hand); }
   }
@@ -163,5 +176,10 @@ if (goal) console.log(`pose ${opt('--trial', '140_01')}: last goal started ${err
 else if (taskName === 'onefoot') console.log(`onefoot: ${seconds} s; on the commanded single foot ${(100 * oneOk / Math.max(1, oneN)).toFixed(0)}% of the lift time; pelvis ended at ${st.pos[1].toFixed(2)} m, upright ${st.R_w[4].toFixed(2)}`);
 else console.log(`${taskName}: ${seconds} s, moved ${moved.toFixed(2)} m toward the goal (${(moved / seconds).toFixed(2)} m/s), mean muscle excitation ${(exc / n).toFixed(2)}, mean weight on palms ${(palmF / n / body.weight).toFixed(2)} and on backs of hands ${(backF / n / body.weight).toFixed(2)} x body weight, pelvis up to ${maxPelv.toFixed(2)} m, head up to ${maxHead.toFixed(2)} m, clamps ${st.clampCount}`);
 if (taskName === 'crawl') console.log(`gait: the leading hand changed ${gait.changes} times (${(gait.changes / seconds).toFixed(1)} a second), ${gait.diagonal} of them with the opposite knee leading; both hands off the floor ${(100 * gait.bothUp / gait.ticks).toFixed(0)}% of the time; on average the left hand is ${(100 * gait.handSum / gait.ticks).toFixed(0)} cm ahead of the right and the left knee ${(100 * gait.kneeSum / gait.ticks).toFixed(0)} cm ahead of the right`);
+if (taskName === 'crawl') {
+  const pc = (x) => `${(100 * x / Math.max(1, gait.ticks - 1)).toFixed(0)}%`, med = (a) => (a.length ? a.slice().sort((x, y) => x - y)[a.length >> 1] : 0);
+  console.log(`hands: both planted ${pc(gait.hands[0])} of the time, one stepping alone ${pc(gait.hands[1] + gait.hands[2])} (left ${pc(gait.hands[1])}, right ${pc(gait.hands[2])}), both stepping together ${pc(gait.hands[3])}; ${gait.steps.length} hand steps, typical step ${(100 * med(gait.steps.map((x) => x[0]))).toFixed(0)} cm in ${med(gait.steps.map((x) => x[1])).toFixed(2)} s`);
+  console.log(`knees: both planted ${pc(gait.knees[0])}, one stepping alone ${pc(gait.knees[1] + gait.knees[2])}, both together ${pc(gait.knees[3])}; a hand stepping with the opposite knee ${pc(gait.diagStep)} of the time, with the same-side knee ${pc(gait.sameStep)}`);
+}
 console.log(track.join('\n'));
 if (ff) console.log(`wrote ${outBase}.mp4 and ${outBase}_sheet.png`);

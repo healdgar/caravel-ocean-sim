@@ -26,7 +26,7 @@ export function humanGymLayout(model, spec) {
 export function humanGymWgsl(model, spec) {
   const G = humanGymLayout(model, spec), L = humanBodyGpuLayout(model);
   // Episode record: the fixed fields, then the goal pose (joint angles, up in the goal pelvis's frame).
-  const E = { ...HEP, GOALQ: HEP.STRIDE, GOALUP: HEP.STRIDE + spec.NJ, GOALH: HEP.STRIDE + spec.NJ + 3, H0: HEP.STRIDE + spec.NJ + 4, UP0: HEP.STRIDE + spec.NJ + 5, GOALV: HEP.STRIDE + spec.NJ + 6, STRIDE: HEP.STRIDE + spec.NJ + 9 };
+  const E = { ...HEP, GOALQ: HEP.STRIDE, GOALUP: HEP.STRIDE + spec.NJ, GOALH: HEP.STRIDE + spec.NJ + 3, H0: HEP.STRIDE + spec.NJ + 4, UP0: HEP.STRIDE + spec.NJ + 5, GOALV: HEP.STRIDE + spec.NJ + 6, PREVP: HEP.STRIDE + spec.NJ + 9, STRIDE: HEP.STRIDE + spec.NJ + 17 };   // PREVP: crawl, where hands and knees were a tick ago (x, z each)
   // Pose library record: joint angles, pelvis quaternion, joint rates, pelvis velocity (angular then linear, pelvis frame),
   // pelvis height, poses left in the clip.
   const POSE_STRIDE = 2 * spec.NJ + 13;
@@ -650,14 +650,24 @@ fn criticAt(e: i32) -> f32 {
     // on the heels of the last one. Both hands off the floor together is charged.
     let handLead = dot((ob3(o + O_PW + B_HAND_L * 3) - ob3(o + O_PW + B_HAND_R * 3)).xz, hdir);
     let kneeLead = dot((kneeL - kneeR).xz, hdir);
-    // Graded, so there is something to climb from a hobble with one hand always ahead: pay for the hands passing
-    // each other (how fast the lead between them is changing), and for the knees passing each other the opposite
-    // way at the same time (left hand going forward as the right knee does). A bonus only at the moment the lead
-    // changed over was tried first and never fired: in 8 s the leading hand did not change once.
-    var dH = 0.0; var dK = 0.0;
-    if (EP[ep + E_STEP] > 0.5) { dH = (handLead - EP[ep + E_POSE0]) / 0.02; dK = (kneeLead - EP[ep + E_BEST]) / 0.02; }
-    EP[ep + E_POSE0] = handLead; EP[ep + E_BEST] = kneeLead;
-    let stride = (0.25 * clamp(abs(dH) / 0.5, 0.0, 1.0) + 0.25 * clamp(-dH * dK / 0.15, 0.0, 1.0)) * posture * face;
+    // Stepping, measured over the ground: how fast each hand and each knee is travelling head-first this tick
+    // (0 planted .. 1 stepping). A crawl walks: one hand goes forward with the opposite knee while the other hand
+    // and knee stay planted. Both hands at once, or both knees at once (dragged along as a pair), is charged and
+    // earns less travel. (Scoring the lead between the hands instead was satisfied by a two-handed shuffle: both
+    // hands stepped together 25% of the time and alone 23%, the knees together 64%.)
+    let pHL = ob3(o + O_PW + B_HAND_L * 3).xz; let pHR = ob3(o + O_PW + B_HAND_R * 3).xz;
+    var sHL = 0.0; var sHR = 0.0; var sKL = 0.0; var sKR = 0.0;
+    if (EP[ep + E_STEP] > 0.5) {
+      sHL = clamp((dot(pHL - vec2f(EP[ep + E_PREVP], EP[ep + E_PREVP + 1]), hdir) / 0.02 - 0.08) / 0.15, 0.0, 1.0);
+      sHR = clamp((dot(pHR - vec2f(EP[ep + E_PREVP + 2], EP[ep + E_PREVP + 3]), hdir) / 0.02 - 0.08) / 0.15, 0.0, 1.0);
+      sKL = clamp((dot(kneeL.xz - vec2f(EP[ep + E_PREVP + 4], EP[ep + E_PREVP + 5]), hdir) / 0.02 - 0.08) / 0.15, 0.0, 1.0);
+      sKR = clamp((dot(kneeR.xz - vec2f(EP[ep + E_PREVP + 6], EP[ep + E_PREVP + 7]), hdir) / 0.02 - 0.08) / 0.15, 0.0, 1.0);
+    }
+    EP[ep + E_PREVP] = pHL.x; EP[ep + E_PREVP + 1] = pHL.y; EP[ep + E_PREVP + 2] = pHR.x; EP[ep + E_PREVP + 3] = pHR.y;
+    EP[ep + E_PREVP + 4] = kneeL.x; EP[ep + E_PREVP + 5] = kneeL.z; EP[ep + E_PREVP + 6] = kneeR.x; EP[ep + E_PREVP + 7] = kneeR.z;
+    let together = max(sHL * sHR, sKL * sKR);
+    let pairStep = sHL * sKR * (1.0 - sHR) * (1.0 - sKL) + sHR * sKL * (1.0 - sHL) * (1.0 - sKR);
+    let stride = (0.5 * pairStep - 0.35 * (sHL * sHR + sKL * sKR)) * posture * face;
     // A shuffle (the front hand steps out, the back hand steps up to it and never past) earns that pay too, but it
     // keeps one hand ahead on average. So the lead of the hands, and of the knees, averaged over about a second is
     // charged; taking turns averages to nothing.
@@ -668,7 +678,7 @@ fn criticAt(e: i32) -> f32 {
     let taking = 1.0 - 0.75 * max(min(1.0, abs(EP[ep + E_AIRL]) / 0.12), 0.6 * min(1.0, abs(EP[ep + E_AIRR]) / 0.12));
     let bothUp = select(0.0, 0.3, !palmL && !palmR) * posture;
     r = 0.4 * like * face + 0.5 * posture * face * (0.6 + 0.4 * tuck) + 0.15 * flat * posture * face + 0.30 * heading * posture * face + stride - bothUp - oneSided
-      + 2.0 * clamp(ahead / speed, -0.3, 1.0) * face * posture * heading * heading * (1.0 + 0.10 * palms) * taking
+      + 2.0 * clamp(ahead / speed, -0.3, 1.0) * face * posture * heading * heading * (1.0 + 0.10 * palms) * taking * (1.0 - 0.6 * together)
       - 0.4 * min(1.0, max(0.0, sideways - 0.15) / 0.25) * posture;   // some sideways drift is free while it works out how to move
     // Down on the floor ends the try (travel paid in any face-down posture was earned by diving off the hands and
     // knees and lying there; the time is better spent on the first second, staying up).
