@@ -77,17 +77,21 @@ export function createRouteSolver(root, body, json, opts = {}) {
     for (const bb of [...chainSet]) if (!occ.segments[segOfBody[bb]]) chainSet.delete(bb);
     for (let i = 0; i < np; i++) { const po = L.M_PT + (p0 + i) * HB_PS, b = M[po] | 0, c = json.segments[segOfBody[b]].centre; chainSet.add(b); const p = [M[po + 1] + c[0], M[po + 2] + c[1], M[po + 3] + c[2]], strap = src.points[i].strap;
       // A strap (the kneecap): keeps the clearance from bone, at its middle and at both sides, that it has at rest.
-      let r = ROUTE_CLEAR, sw = 0, sr = 0, sa = [0, 0, 0];
+      let r = ROUTE_CLEAR, sw = 0, sr = 0, sa = [0, 0, 0], wide = false, fromEnd = 0.024;
       if (strap) {
         const at = (q) => Math.min(...[...chainSet].map((bb) => local(bb, q[0], q[1], q[2])));
-        sa = strap.axis; sw = strap.half;
-        r = Math.max(ROUTE_CLEAR, at(p)); sr = Math.max(0.001, Math.min(at([p[0] + sw * sa[0], p[1] + sw * sa[1], p[2] + sw * sa[2]]), at([p[0] - sw * sa[0], p[1] - sw * sa[1], p[2] - sw * sa[2]])));
+        sa = strap.axis; sw = strap.half; wide = !!strap.wide;
+        if (wide) {
+          r = strap.clear || ROUTE_CLEAR; sr = strap.clear || ROUTE_CLEAR; fromEnd = strap.fromEnd ?? 0.024;
+        } else {
+          r = Math.max(ROUTE_CLEAR, at(p)); sr = Math.max(0.001, Math.min(at([p[0] + sw * sa[0], p[1] + sw * sa[1], p[2] + sw * sa[2]]), at([p[0] - sw * sa[0], p[1] - sw * sa[1], p[2] - sw * sa[2]])));
+        }
       }
-      pts.push({ b, p, r, sw, sr, sa, tall: strap ? strap.tall || 0.015 : 0 }); }
+      pts.push({ b, p, r, sw, sr, sa, tall: strap ? strap.tall || 0.015 : 0, wide, fromEnd }); }
     const chain = [...chainSet];
     // A line that ends kneecap, tuberosity: the string runs to the kneecap, whose place is found in each posture.
     let kneecap = null, last = np;
-    if (np >= 3 && pts[np - 2].sw > 0) {
+    if (np >= 3 && pts[np - 2].sw > 0 && !pts[np - 2].wide) {
       const k = pts[np - 2], t = pts[np - 1], thigh = pts[np - 3].b, cT = json.segments[segOfBody[thigh]].centre, cC = json.segments[segOfBody[t.b]].centre;
       kneecap = { thigh, calf: t.b, lig: Math.hypot(k.p[0] - t.p[0], k.p[1] - t.p[1], k.p[2] - t.p[2]), clear: k.r, side: k.sr, half: k.sw, tall: k.tall,
         axis: k.sa, at: [k.p[0] - cT[0], k.p[1] - cT[1], k.p[2] - cT[2]], tub: [t.p[0] - cC[0], t.p[1] - cC[1], t.p[2] - cC[2]] };
@@ -105,16 +109,22 @@ export function createRouteSolver(root, body, json, opts = {}) {
         }
         const c = json.segments[segOfBody[bb]].centre;
         let off = FAR; for (const cb of chainSet) off = Math.min(off, local(cb, p[0], p[1], p[2]));
-        // A free tendon: where the string crosses from its last point on one bone to its first on the next and lies
-        // clear of every bone (10 mm or more, as the Achilles tendon does behind the ankle), neither bone carries its
-        // course and nothing holds it. Where it crosses a joint lying on the bones, its bed holds it as elsewhere.
-        const free = a.b !== b.b && k > 0 && k < n && off >= 0.01;
+        // A free tendon: where the string crosses from one bone-hugging point to the next bone and lies clear of every
+        // bone (10 mm or more, as the Achilles tendon does behind the ankle), neither bone carries its course. When
+        // either endpoint itself sits in soft tissue clear of bone (abdominal wall / hyoid fascia), keep the fascia
+        // bed continuous rather than creating isolated single-node tie spikes amidst free nodes.
+        let offA = FAR, offB = FAR;
+        for (const cb of chainSet) { offA = Math.min(offA, local(cb, a.p[0], a.p[1], a.p[2])); offB = Math.min(offB, local(cb, b.p[0], b.p[1], b.p[2])); }
+        const free = a.b !== b.b && k > 0 && k < n && off >= 0.01 && (i === 0 || offA < 0.04) && (i + 1 === last - 1 || offB < 0.04);
         nodes.push({ b: bb, l: [p[0] - c[0], p[1] - c[1], p[2] - c[2]], tie: free ? Infinity : sheathed(bb) ? SHEATH : fascia });
       }
     }
     const N = nodes.length;
-    const strap = null;
-    return { m, N, chain, nodes, strap, kneecap, cage, body: Int32Array.from(nodes.map((n) => n.b)), l: Float64Array.from(nodes.flatMap((n) => n.l)), r: new Float64Array(N).fill(ROUTE_CLEAR), tie: Float64Array.from(nodes.map((n) => n.tie)), isStrap: new Uint8Array(N), sw: new Float64Array(N), near: new Int32Array(N),
+    const wp = pts.find((q) => q.wide);
+    const strap = wp ? { sb: wp.b, sa: wp.sa, sw: wp.sw, sr: wp.sr, r: wp.r, tall: wp.tall, fromEnd: wp.fromEnd } : null;
+    const tieArr = Float64Array.from(nodes.map((n) => n.tie));
+    const invTie2 = Float64Array.from(tieArr, (v) => (Number.isFinite(v) ? 1 / (v * v) : 0));
+    return { m, N, chain, nodes, strap, kneecap, cage, body: Int32Array.from(nodes.map((n) => n.b)), l: Float64Array.from(nodes.flatMap((n) => n.l)), r: new Float64Array(N).fill(ROUTE_CLEAR), tie: tieArr, invTie2, isStrap: new Uint8Array(N), sw: new Float64Array(N), near: new Int32Array(N),
       s: new Float64Array(N * 3), x: new Float64Array(N * 3) };
   }
 
@@ -123,11 +133,12 @@ export function createRouteSolver(root, body, json, opts = {}) {
    * Where the kneecap lies in the present posture: in the femur's groove plane (through its rest place, across the
    * hinge), on the circle of the patellar ligament's length round the tibial tuberosity, where its clearance from the
    * femur (middle, and both sides half a kneecap's width out) is what it is at rest; of the places that satisfy this,
-   * the one nearest its rest place on the femur.
+   * the one nearest its previous posture's place on the femur (refLocal, falling back to rest).
    */
-  function kneecapAt(st, k) {
+  function kneecapAt(st, k, refLocal) {
     const R = st.R_w, P = st.p_w, qt = k.thigh * 9, qc = k.calf * 9, w = (q, v) => [R[q] * v[0] + R[q + 1] * v[1] + R[q + 2] * v[2], R[q + 3] * v[0] + R[q + 4] * v[1] + R[q + 5] * v[2], R[q + 6] * v[0] + R[q + 7] * v[1] + R[q + 8] * v[2]];
     const ax = w(qt, k.axis), rest = w(qt, k.at).map((v, i) => v + P[k.thigh * 3 + i]), tubW = w(qc, k.tub).map((v, i) => v + P[k.calf * 3 + i]);
+    const ref = refLocal ? w(qt, refLocal).map((v, i) => v + P[k.thigh * 3 + i]) : rest;
     // Circle centre: the tuberosity brought into the groove plane; its radius shrinks by the tuberosity's offset from that plane.
     const off = (tubW[0] - rest[0]) * ax[0] + (tubW[1] - rest[1]) * ax[1] + (tubW[2] - rest[2]) * ax[2], c = tubW.map((v, i) => v - off * ax[i]), rad = Math.sqrt(Math.max(1e-6, k.lig * k.lig - off * off));
     // In-plane basis: u toward the thigh's rest kneecap place from the circle centre, v across it.
@@ -139,8 +150,6 @@ export function createRouteSolver(root, body, json, opts = {}) {
       const g = Math.min(phi(st, chain, p[0], p[1], p[2]) - k.clear, phi(st, chain, p[0] + k.half * ax[0], p[1] + k.half * ax[1], p[2] + k.half * ax[2]) - k.side, phi(st, chain, p[0] - k.half * ax[0], p[1] - k.half * ax[1], p[2] - k.half * ax[2]) - k.side);
       return [g, p];
     };
-    // The front of the thigh, carried by the femur: from the knee's axis to the rest kneecap place.
-    const kc = [P[k.calf * 3], P[k.calf * 3 + 1], P[k.calf * 3 + 2]]; let front = rest.map((x, i) => x - kc[i]); const fa = front[0] * ax[0] + front[1] * ax[1] + front[2] * ax[2]; front = front.map((x, i) => x - fa * ax[i]);
     let best = null, bestF = -Infinity, prev = gap(-Math.PI)[0];
     const STEPS = 180;
     for (let n = 1; n <= STEPS; n++) {
@@ -148,12 +157,12 @@ export function createRouteSolver(root, body, json, opts = {}) {
       if ((prev < 0) !== (g1 < 0)) {
         let lo = a1 - 2 * Math.PI / STEPS, hi = a1, glo = prev;
         for (let it = 0; it < 24; it++) { const mid = 0.5 * (lo + hi), gm = gap(mid)[0]; if ((gm < 0) === (glo < 0)) { lo = mid; glo = gm; } else hi = mid; }
-        const p = gap(0.5 * (lo + hi))[1], f = -Math.hypot(p[0] - rest[0], p[1] - rest[1], p[2] - rest[2]);
+        const p = gap(0.5 * (lo + hi))[1], f = -Math.hypot(p[0] - ref[0], p[1] - ref[1], p[2] - ref[2]);
         if (f > bestF) { bestF = f; best = p; }
       }
       prev = g1;
     }
-    return best || rest;
+    return best || ref;
   }
   /**
    * Solves the string in the state's present posture (kinematics current). `warm` is an earlier solution's offsets
@@ -174,9 +183,11 @@ export function createRouteSolver(root, body, json, opts = {}) {
     // The quadriceps tendon: the last stretch of the string before the kneecap (one and a half kneecap heights) lies in
     // the groove plane with it, since the tendon joins the kneecap's upper edge from above and cannot come at it
     // round the side of a condyle. kq: the plane's normal and a point of it.
-    let kq = null;
+    let kq = null, kpLocal = null;
     if (line.kneecap) {
-      const k = line.kneecap, p = kneecapAt(st, k), q = k.thigh * 9; s[N * 3 - 3] = p[0]; s[N * 3 - 2] = p[1]; s[N * 3 - 1] = p[2];
+      const k = line.kneecap, p = kneecapAt(st, k, warm && warm.kp), q = k.thigh * 9; s[N * 3 - 3] = p[0]; s[N * 3 - 2] = p[1]; s[N * 3 - 1] = p[2];
+      const dx = p[0] - P[k.thigh * 3], dy = p[1] - P[k.thigh * 3 + 1], dz = p[2] - P[k.thigh * 3 + 2];
+      kpLocal = [R[q] * dx + R[q + 3] * dy + R[q + 6] * dz, R[q + 1] * dx + R[q + 4] * dy + R[q + 7] * dz, R[q + 2] * dx + R[q + 5] * dy + R[q + 8] * dz];
       kq = { n: [R[q] * k.axis[0] + R[q + 1] * k.axis[1] + R[q + 2] * k.axis[2], R[q + 3] * k.axis[0] + R[q + 4] * k.axis[1] + R[q + 5] * k.axis[2], R[q + 6] * k.axis[0] + R[q + 7] * k.axis[1] + R[q + 8] * k.axis[2]], p, reach: 3 * k.tall };
     }
     x[0] = s[0]; x[1] = s[1]; x[2] = s[2]; x[N * 3 - 3] = s[N * 3 - 3]; x[N * 3 - 2] = s[N * 3 - 2]; x[N * 3 - 1] = s[N * 3 - 1];
@@ -197,14 +208,17 @@ export function createRouteSolver(root, body, json, opts = {}) {
       }
     };
     // Nearest point of the bed (the polyline s) to string point i, searched round where it was nearest last time.
-    const t3 = [0, 0, 0];
+    // Linearly interpolates invTie2 along the winning segment so fascia stiffness never steps discontinuously when
+    // the closest point crosses a node boundary between free and tethered spans.
+    const t3 = [0, 0, 0], invTie2 = line.invTie2;
+    let bedIt2 = 0;
     const bed = (i) => {
       const px = x[i * 3], py = x[i * 3 + 1], pz = x[i * 3 + 2]; let best = Infinity, bi = near[i];
       for (let e = Math.max(0, near[i] - 3); e <= Math.min(N - 2, near[i] + 3); e++) {
         const a = e * 3, ux = s[a + 3] - s[a], uy = s[a + 4] - s[a + 1], uz = s[a + 5] - s[a + 2], uu = ux * ux + uy * uy + uz * uz || 1e-12;
         const t = Math.max(0, Math.min(1, ((px - s[a]) * ux + (py - s[a + 1]) * uy + (pz - s[a + 2]) * uz) / uu));
         const cx = s[a] + ux * t, cy = s[a + 1] + uy * t, cz = s[a + 2] + uz * t, d = (px - cx) * (px - cx) + (py - cy) * (py - cy) + (pz - cz) * (pz - cz);
-        if (d < best) { best = d; bi = t > 0.5 ? e + 1 : e; t3[0] = cx; t3[1] = cy; t3[2] = cz; }
+        if (d < best) { best = d; bi = t > 0.5 ? e + 1 : e; t3[0] = cx; t3[1] = cy; t3[2] = cz; bedIt2 = (1 - t) * invTie2[e] + t * invTie2[e + 1]; }
       }
       near[i] = Math.min(N - 2, bi);
     };
@@ -220,8 +234,9 @@ export function createRouteSolver(root, body, json, opts = {}) {
       for (let n = 1; n < N - 1; n++) {
         const i = it & 1 ? N - 1 - n : n, a = (i - 1) * 3, c = (i + 1) * 3, e = i * 3;
         const h = 0.5 * (Math.hypot(x[c] - x[e], x[c + 1] - x[e + 1], x[c + 2] - x[e + 2]) + Math.hypot(x[a] - x[e], x[a + 1] - x[e + 1], x[a + 2] - x[e + 2])) || ROUTE_SPACING;
-        const k = (h / tie[near[i]]) * (h / tie[near[i]]), ox = x[e], oy = x[e + 1], oz = x[e + 2];
+        const ox = x[e], oy = x[e + 1], oz = x[e + 2];
         bed(i);
+        const k = h * h * bedIt2;
         // The bed holds the string sideways only: along its own course the string slides freely.
         let ux = x[c] - x[a], uy = x[c + 1] - x[a + 1], uz = x[c + 2] - x[a + 2]; const un = Math.hypot(ux, uy, uz) || 1; ux /= un; uy /= un; uz /= un;
         let gx = t3[0] - ox, gy = t3[1] - oy, gz = t3[2] - oz; const al = gx * ux + gy * uy + gz * uz; gx += ox - al * ux; gy += oy - al * uy; gz += oz - al * uz;
@@ -249,6 +264,7 @@ export function createRouteSolver(root, body, json, opts = {}) {
       const b = line.body[i], q = b * 9, dx = x[i * 3] - s[i * 3], dy = x[i * 3 + 1] - s[i * 3 + 1], dz = x[i * 3 + 2] - s[i * 3 + 2];
       offsets[i * 3] = R[q] * dx + R[q + 3] * dy + R[q + 6] * dz; offsets[i * 3 + 1] = R[q + 1] * dx + R[q + 4] * dy + R[q + 7] * dz; offsets[i * 3 + 2] = R[q + 2] * dx + R[q + 5] * dy + R[q + 8] * dz;
     }
+    if (kpLocal) offsets.kp = kpLocal;
     if (line.kneecap) length += line.kneecap.lig;
     return { length, depth, clash, offsets };
   }
@@ -293,15 +309,39 @@ export function createRouteSolver(root, body, json, opts = {}) {
     }
     return worst;
   }
+  const isDistal = (b, jb) => {
+    let cur = b;
+    while (cur > 0) { if (cur === jb) return true; cur = M[L.M_BODY + cur * HB_BS] | 0; }
+    return cur === jb;
+  };
   /**
-   * The furthest the solved string (line.x) lies from the axis of joint body jb: a muscle's leverage at a joint can
-   * never exceed this, which is how a route that has snapped across a bone is told from a true one.
+   * The furthest the solved string (line.x) lies from the axis of joint body jb WHERE IT CROSSES THAT JOINT: a
+   * muscle's leverage at a joint can never exceed this, which is how a route that has snapped across a bone is told
+   * from a true one. Measuring only the crossing span (and nodes nearest the joint origin) prevents far attachments
+   * on multi-joint muscles (e.g. hip end of a hamstring) from inflating the cap to ~480 mm and hiding snaps.
    */
   function reach(st, line, jb) {
     const bo = L.M_BODY + jb * HB_BS, R = st.R_w, q = jb * 9, ax = M[bo + 4], ay = M[bo + 5], az = M[bo + 6];
     const wx = R[q] * ax + R[q + 1] * ay + R[q + 2] * az, wy = R[q + 3] * ax + R[q + 4] * ay + R[q + 5] * az, wz = R[q + 6] * ax + R[q + 7] * ay + R[q + 8] * az;
-    const ox = st.p_w[jb * 3], oy = st.p_w[jb * 3 + 1], oz = st.p_w[jb * 3 + 2]; let far = 0;
-    for (let i = 0; i < line.N; i++) { const dx = line.x[i * 3] - ox, dy = line.x[i * 3 + 1] - oy, dz = line.x[i * 3 + 2] - oz, al = dx * wx + dy * wy + dz * wz; far = Math.max(far, Math.hypot(dx - al * wx, dy - al * wy, dz - al * wz)); }
+    const ox = st.p_w[jb * 3], oy = st.p_w[jb * 3 + 1], oz = st.p_w[jb * 3 + 2];
+    const perpAt = (i) => { const dx = line.x[i * 3] - ox, dy = line.x[i * 3 + 1] - oy, dz = line.x[i * 3 + 2] - oz, al = dx * wx + dy * wy + dz * wz; return Math.hypot(dx - al * wx, dy - al * wy, dz - al * wz); };
+    let iNear = 0, nearD = Infinity;
+    for (let i = 0; i < line.N; i++) {
+      const d = Math.hypot(line.x[i * 3] - ox, line.x[i * 3 + 1] - oy, line.x[i * 3 + 2] - oz);
+      if (d < nearD) { nearD = d; iNear = i; }
+    }
+    let far = 0.012;
+    const includeSpan = (center, halfWin) => {
+      for (let k = Math.max(0, center - halfWin); k <= Math.min(line.N - 1, center + halfWin); k++) far = Math.max(far, perpAt(k));
+    };
+    includeSpan(iNear, 5);
+    for (let i = 0; i + 1 < line.N; i++) {
+      if (isDistal(line.body[i], jb) !== isDistal(line.body[i + 1], jb)) {
+        const d = Math.hypot(line.x[i * 3] - ox, line.x[i * 3 + 1] - oy, line.x[i * 3 + 2] - oz);
+        if (d <= nearD + 0.10) includeSpan(i, 5);
+      }
+    }
+    if (line.kneecap && isDistal(line.kneecap.calf, jb) && !isDistal(line.kneecap.thigh, jb)) far = Math.max(far, perpAt(line.N - 1));
     return far;
   }
   return { prepare, solve, phi, straight, boneClash, reach };

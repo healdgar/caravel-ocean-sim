@@ -53,7 +53,7 @@ ARCH = {
     "abductor pollicis longus": (7.1, 8), "levator scapulae": (11.0, 0), "rhomboid major": (12.0, 0), "rhomboid minor": (10.0, 0), "serratus anterior": (13.0, 0),
     "pectoralis minor": (11.0, 0), "sternocleidomastoid": (10.8, 0),
     # Placed from landmarks by scripts/build-human-musculature.py (absent from the scan).
-    "latissimus dorsi": (27.0, 0), "rectus abdominis": (30.0, 0), "internal oblique": (10.0, 0), "quadratus lumborum": (7.0, 0), "multifidus": (6.0, 0),
+    "latissimus dorsi": (27.0, 0), "rectus abdominis": (30.0, 0), "internal oblique": (10.0, 0), "quadratus lumborum": (7.0, 0), "multifidus": (6.0, 0), "hyoid strap": (12.0, 0),
 }
 
 
@@ -520,6 +520,24 @@ def main():
         head = [dict(q) for q in pts if q["seg"] not in below]
         if not head:
             return pts
+        if base == "sartorius":
+            # Sartorius passes behind the medial femoral condyle before curving forward to the pes anserinus;
+            # without that bony pulley, the straight chord from mid-thigh crossed in front of the knee axis.
+            ckey = (side, "post_med_condyle")
+            if ckey not in flexor_at:
+                up = -k["down_t"]; front = k["front"]; medial = np.array([-1.0 if k["c"][0] > 0 else 1.0, 0.0, 0.0])
+                fem = ww[f"femur_{side}"]; r = fem - k["c"]
+                med = fem[(r @ medial > 0.005) & (np.abs(r @ up) < 0.015)]
+                d = med @ (-front)
+                pt = med[d >= np.percentile(d, 95)].mean(axis=0)
+                flexor_at[ckey] = pt + 0.006 * (medial - front) / math.sqrt(2.0)
+                e = flexor_at[ckey] - k["c"]
+                print(f"  sartorius_{side}: passes behind medial femoral condyle {-(e @ front) * 1000:.0f} mm behind the knee's axis")
+            up = -k["down_t"]
+            head = [q for q in head if q["seg"] != k["it"] or float((np.asarray(q["p"], dtype=float) - k["c"]) @ up) > 0.14]
+            # Add a proximal adductor-canal guide 6 cm above the condyle so fascia holds sartorius posterior as it approaches the knee.
+            head.append(dict(seg=int(k["it"]), bone=f"femur_{side}", p=[float(x) for x in flexor_at[ckey] + 0.06 * up + 0.008 * k["front"]], landmark=True))
+            head.append(dict(seg=int(k["it"]), bone=f"femur_{side}", p=[float(x) for x in flexor_at[ckey]], landmark=True))
         bone = f"fibula_{side}" if kind == "fibula" else f"tibia_{side}"
         return head + [dict(seg=int(k["ic"]), bone=bone, p=[float(x) for x in flexor_at[(side, kind)]], landmark=True)]
 
@@ -575,11 +593,23 @@ def main():
                 back = np.cross(eax, along); back = back if (tip.mean(axis=0) - ec) @ back > 0 else -back   # behind the elbow
                 far = (tip - ec) @ back
                 landmark_at[key] = tip[far >= np.percentile(far, 90)].mean(axis=0)   # its back edge, where the tendon ends
+                # Width of the flat triceps tendon bridging the medial/lateral humeral columns over the olecranon fossa.
+                hum = ww[f"humerus_{side}"]; dh = hum - ec
+                col = dh[(np.abs(dh @ along) < 0.025)]
+                lat = col @ eax
+                landmark_at[(side, "triceps_strap")] = dict(
+                    axis=[float(x) for x in eax],
+                    half=round(float(0.32 * (lat.max() - lat.min())), 4),
+                    tall=0.032,
+                    clear=0.007,
+                    fromEnd=0.024,
+                    wide=True,
+                )
                 d = landmark_at[key] - ec; d = d - (d @ eax) * eax
-                print(f"  olecranon_{side}: triceps tendon meets the ulna {np.linalg.norm(d) * 1000:.0f} mm from the elbow's axis")
+                print(f"  olecranon_{side}: triceps tendon meets the ulna {np.linalg.norm(d) * 1000:.0f} mm from the elbow's axis (strap half-width {landmark_at[(side, 'triceps_strap')]['half'] * 1000:.0f} mm)")
             fore = (name_to[f"lowerarm_{side}"],)
             head = [dict(q) for q in pts if q["seg"] not in fore]
-            return head + [dict(seg=int(name_to[f"lowerarm_{side}"]), bone=f"ulna_{side}", p=[float(x) for x in landmark_at[key]], landmark=True)] if head else pts
+            return head + [dict(seg=int(name_to[f"lowerarm_{side}"]), bone=f"ulna_{side}", p=[float(x) for x in landmark_at[key]], landmark=True, strap=landmark_at[(side, "triceps_strap")])] if head else pts
         if base in ("long head of biceps brachii", "short head of biceps brachii"):
             # Both heads of biceps end in one tendon on the tuberosity of the radius, the knob on the side of the radius
             # facing the ulna, 3-5 cm below the elbow. The meshes' ends lay 16 mm below the elbow's axis, or (the short
@@ -616,13 +646,51 @@ def main():
             return [dict(q) for q in pts[:-1]] + [dict(pts[-1], bone=f"humerus_{side}", p=[float(x) for x in landmark_at[key]], landmark=True)]
         if base == "rectus femoris":
             key = (side, "aiis")
+            hc = segs[name_to[f"thigh_{side}"]]["centre"]
             if key not in landmark_at:
-                hc = segs[name_to[f"thigh_{side}"]]["centre"]; hip = ww[f"os_coxae_{side}"]
-                band = hip[(hip[:, 1] > hc[1] + 0.02) & (hip[:, 1] < hc[1] + 0.05) & (np.abs(hip[:, 0] - hc[0]) < 0.03)]
-                landmark_at[key] = band[band[:, 2] >= np.percentile(band[:, 2], 97)].mean(axis=0)
+                hip = ww[f"os_coxae_{side}"]
+                band = hip[(hip[:, 1] > hc[1] + 0.02) & (hip[:, 1] < hc[1] + 0.052) & (np.abs(hip[:, 0] - hc[0]) < 0.03)]
+                landmark_at[key] = band[band[:, 2] >= np.percentile(band[:, 2], 97)].mean(axis=0) + np.array([0.0, 0.0, 0.005])
                 d = landmark_at[key] - hc
                 print(f"  aiis_{side}: rectus femoris arises {d[2] * 1000:.0f} mm in front of and {d[1] * 1000:.0f} mm above the hip's centre")
-            return [dict(pts[0], p=[float(x) for x in landmark_at[key]], landmark=True)] + [dict(q) for q in pts[1:]]
+            # Drop pinched proximal thigh points within 7 cm below the hip where the scan mesh tucked into the crease.
+            it = name_to[f"thigh_{side}"]
+            rest = [dict(q) for q in pts[1:] if not (q["seg"] == it and q["p"][1] > hc[1] - 0.07)]
+            return [dict(pts[0], p=[float(x) for x in landmark_at[key]], landmark=True)] + rest
+        if base == "psoas major":
+            # Every hip-crossing fascicle of psoas major passes over the iliopectineal eminence (the anterior pelvic
+            # brim medial to the hip joint). Without this pulley, medial fascicles cut straight through the acetabulum.
+            it, ip = name_to[f"thigh_{side}"], name_to["pelvis"]
+            if any(q["seg"] == it for q in pts) and any(q["seg"] != it for q in pts):
+                key = (side, "iliopectineal")
+                hc = segs[it]["centre"]
+                if key not in landmark_at:
+                    hip = ww[f"os_coxae_{side}"]; sgn = 1.0 if side == "l" else -1.0
+                    dx = (hip[:, 0] - hc[0]) * sgn
+                    brim = hip[(dx > -0.055) & (dx < -0.020) & (hip[:, 1] > hc[1] - 0.025) & (hip[:, 1] < hc[1] + 0.025)]
+                    landmark_at[key] = brim[brim[:, 2] >= np.percentile(brim[:, 2], 95)].mean(axis=0) + np.array([0.0, 0.0, 0.005])
+                    d = landmark_at[key] - hc
+                    print(f"  iliopectineal_{side}: psoas major crosses {d[2] * 1000:.0f} mm in front of and {abs(d[0]) * 1000:.0f} mm medial to the hip's centre")
+                via = dict(seg=int(ip), bone=f"os_coxae_{side}", p=[float(x) for x in landmark_at[key]], landmark=True)
+                thigh_pts = [dict(q) for q in pts if q["seg"] == it]
+                upper_pts = [dict(q) for q in pts if q["seg"] != it and not (q["seg"] == ip and q["p"][1] < hc[1] + 0.045)]
+                return (thigh_pts + [via] + upper_pts) if pts[0]["seg"] == it else (upper_pts + [via] + thigh_pts)
+        if base == "rectus capitis posterior minor":
+            # The scan's two attachment endpoints collapsed onto the same occipital point, inverting this extensor's sign.
+            key_c1, key_oc = (side, "rcpm_c1"), (side, "rcpm_occ")
+            if key_c1 not in landmark_at:
+                sgn = 1.0 if side == "l" else -1.0
+                c1 = ww["atlas_C1"]
+                c1_side = c1[c1[:, 0] * sgn >= -0.005]
+                landmark_at[key_c1] = c1_side[c1_side[:, 2] <= np.percentile(c1_side[:, 2], 5)].mean(axis=0)
+                hc_head = segs[name_to["head"]]["centre"]
+                occ = ww["os_occipitale"]
+                band = occ[(occ[:, 1] > hc_head[1] + 0.005) & (occ[:, 1] < hc_head[1] + 0.025) & (occ[:, 2] < hc_head[2] - 0.025) & (occ[:, 0] * sgn > 0.004) & (occ[:, 0] * sgn < 0.025)]
+                landmark_at[key_oc] = band[band[:, 2] <= np.percentile(band[:, 2], 15)].mean(axis=0)
+            return [
+                dict(seg=int(name_to["neck_02"]), bone="atlas_C1", p=[float(x) for x in landmark_at[key_c1]], landmark=True),
+                dict(seg=int(name_to["head"]), bone="os_occipitale", p=[float(x) for x in landmark_at[key_oc]], landmark=True),
+            ]
         return pts
 
     def knee_wrap(base, side, pts):

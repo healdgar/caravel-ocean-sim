@@ -78,6 +78,7 @@ if (taskName === 'crawl') { const q = Float64Array.from(body.anatomicalPose); fo
 const risePack = taskName === 'rise' ? solveHumanRisePoses(body) : null;
 let riseLead = ep0[4], riseStage = Math.round(ep0[5]);
 if (taskName === 'standup') cmd.pose = { q: Array.from(spec.ref), up: [0, 1, 0], stepsLeft: 0 };
+if (taskName === 'onefoot') { cmd.lift = ep0[4]; cmd.pose = { q: Array.from(spec.ref), up: [0, 1, 0], stepsLeft: ep0[5] }; }
 const obs = new Float32Array(spec.OBS), act = new Float32Array(spec.ACT), fa = new Float32Array(spec.ACT), target = new Float64Array(NJ);
 console.log(`${taskName}: gym body ${gpu.b} (episode of ${gpu.maxSteps} ticks) against the CPU path; weights file and checkpoint must be the same update`);
 const name = (i) => (i >= spec.O_Q && i < spec.O_Q + NJ ? `q ${body.joints[i - spec.O_Q].name}` : i >= spec.O_QD && i < spec.O_QD + NJ ? `qd ${body.joints[i - spec.O_QD].name}` : i >= spec.O_POSE && i < spec.O_POSE + NJ ? `pose ${body.joints[i - spec.O_POSE].name}` : i >= spec.O_F && i < spec.O_F + 6 ? `force ${['footL', 'footR', 'palmL', 'palmR', 'handBack', 'other'][i - spec.O_F]}` : i >= spec.O_KEY && i < spec.O_KEY + 15 ? `key point ${i - spec.O_KEY}` : i >= spec.O_GOAL && i < spec.O_GOAL + 3 ? `goal ${i - spec.O_GOAL}` : i === spec.O_SPEED ? 'speed' : i >= spec.O_TASK && i < spec.O_TASK + 8 ? `task ${i - spec.O_TASK}` : i >= spec.O_POSEUP ? `pose-up/time ${i - spec.O_POSEUP}` : `root ${i}`);

@@ -216,13 +216,24 @@ def main():
             [("vertebra_L1", spin("vertebra_L1")), (f"costa_09_{sd}", wrap), (f"humerus_{sd}", groove)],
             [(f"os_coxae_{sd}", crest_back), (f"costa_10_{sd}", side_of(f"costa_10_{sd}", [sgn * 0.8, 0.0, -0.5])), (f"humerus_{sd}", groove)]])
         r5, r7 = extreme(f"costa_05_{sd}", [0, 0, 1.0]), extreme(f"costa_07_{sd}", [0, 0, 1.0])
-        belly = lambda t, vb: np.array([sgn * 0.04, pubis[1] + t * (r7[1] - pubis[1]), max(pubis[2], r7[2]) + 0.025])
+        # Stay inside the anterior abdominal wall rather than projecting in front of the skin: linear from pubis to
+        # the lower ribs with a slight 8 mm anterior curve gives ~85-110 mm lumbar leverage without bowstringing.
+        # Place the mid-wall points near L3 (spine_01) and T12/L1 (spine_02) so neither sits far below its pivot.
+        belly = lambda t: np.array([sgn * 0.035, pubis[1] + t * (r7[1] - pubis[1]), pubis[2] + t * (r7[2] - pubis[2]) + 0.008 * np.sin(np.pi * t)])
         landmark_muscle(f"{word} rectus abdominis", sd, 400.0, 30.0, [
-            [(f"os_coxae_{sd}", pubis), ("vertebra_L4", belly(0.35, 0)), ("vertebra_L1", belly(0.7, 0)), (f"costa_07_{sd}", r7)],
-            [(f"os_coxae_{sd}", pubis), ("vertebra_L4", belly(0.35, 0)), ("vertebra_L1", belly(0.7, 0)), (f"costa_05_{sd}", r5)]])
+            [(f"os_coxae_{sd}", pubis), ("vertebra_L3", belly(0.45)), ("vertebra_L1", belly(0.75)), (f"costa_07_{sd}", r7)],
+            [(f"os_coxae_{sd}", pubis), ("vertebra_L3", belly(0.45)), ("vertebra_L1", belly(0.75)), (f"costa_05_{sd}", r5)]])
+        sheath = np.array([sgn * 0.055, pubis[1] + 0.65 * (r7[1] - pubis[1]), pubis[2] + 0.65 * (r7[2] - pubis[2])])
         landmark_muscle(f"{word} internal oblique", sd, 500.0, 10.0, [
             [(f"os_coxae_{sd}", crest_front), (f"costa_10_{sd}", extreme(f"costa_10_{sd}", [0, 0, 1.0]))],
-            [(f"os_coxae_{sd}", crest_front), (f"costa_12_{sd}", extreme(f"costa_12_{sd}", [sgn, 0, 0.3]))]])
+            [(f"os_coxae_{sd}", crest_front), ("vertebra_L1", sheath)]])
+        # Anterior hyoid strap (infrahyoid sternohyoid/omohyoid/sternothyroid + suprahyoid digastric/geniohyoid):
+        # absent from the scan, leaving head forward-nod at 11% of real strength. Anchored on the real bones.
+        manub = extreme("manubrium_sterni", [sgn * 0.3, 1.0, 0.6])
+        hyoid = extreme("os_hyoideum", [sgn * 0.6, 0.0, 1.0])
+        chin = extreme("mandibula", [sgn * 0.5, -1.0, 0.4])
+        landmark_muscle(f"{word} hyoid strap", sd, 90.0, 12.0, [
+            [("manubrium_sterni", manub), ("os_hyoideum", hyoid), ("mandibula", chin)]])
         landmark_muscle(f"{word} quadratus lumborum", sd, 300.0, 7.0, [
             [(f"os_coxae_{sd}", crest_back), (f"costa_12_{sd}", extreme(f"costa_12_{sd}", [sgn * 0.3, 0, -1.0]))],
             [(f"os_coxae_{sd}", crest_back), ("vertebra_L2", extreme("vertebra_L2", [sgn, 0, 0]))]])

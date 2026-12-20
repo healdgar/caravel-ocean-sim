@@ -124,7 +124,7 @@ def main():
             continue
         d = sdf(P)
         for i in range(1, len(P) - 1):
-            if d[i] >= CLEAR:
+            if d[i] >= CLEAR or m["points"][i].get("landmark"):
                 continue
             p = P[i]
             along = P[i + 1] - P[i - 1]; along = along / max(np.linalg.norm(along), 1e-9)

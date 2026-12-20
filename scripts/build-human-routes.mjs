@@ -38,30 +38,37 @@ function solveLines(lines, fascia) {
     for (const dofs of groups.values()) {
       const nd = dofs.length, n = dofs.map((d) => Math.max(3, Math.ceil((d.hi - d.lo) / (nd === 1 ? STEP / 2.5 : STEP)) + 1)), total = n.reduce((a, c) => a * c, 1);
       const val = (d, i) => dofs[d].lo + (dofs[d].hi - dofs[d].lo) * i / (n[d] - 1), idx = (c) => c.reduce((a, v, d) => a * n[d] + v, 0);
-      const len = new Float64Array(total).fill(NaN), warm = new Array(total), far = new Float64Array(total * nd), depthOf = new Int32Array(total);
+      const len = new Float64Array(total).fill(NaN), ok = new Uint8Array(total), seen = new Uint8Array(total), warm = new Array(total), far = new Float64Array(total * nd), depthOf = new Int32Array(total);
+      const stride = n.map((_, d) => n.slice(d + 1).reduce((a, w) => a * w, 1));
       const start = dofs.map((d, k) => Math.max(0, Math.min(n[k] - 1, Math.round((anat[d.j] - d.lo) / (d.hi - d.lo) * (n[k] - 1)))));
       const solveAt = (c, w) => { const q = Float64Array.from(anat); c.forEach((v, d) => { q[dofs[d].j] = val(d, v); }); routePose(st, q); const r = rs.solve(st, line, w); rec.solves++; if (r.clash >= 0.005) rec.clashes++; else if (r.depth > rec.depth) { rec.depth = r.depth; rec.depthAt = c.map((v, d) => `${dofs[d].name} ${(val(d, v) * 57.3).toFixed(0)}`).join(', '); } r.ok = r.clash < 0.005; r.far = dofs.map((d) => rs.reach(st, line, d.j + 1)); return r; };
-      const queue = [start]; { const r = solveAt(start, r0.offsets); len[idx(start)] = r.length; warm[idx(start)] = r.offsets; r.far.forEach((v, d) => { far[idx(start) * nd + d] = v; }); }
+      const queue = [start]; { const si = idx(start), r = solveAt(start, r0.offsets); seen[si] = 1; len[si] = r.length; ok[si] = 1; warm[si] = r.offsets; r.far.forEach((v, d) => { far[si * nd + d] = v; }); }
       for (let h = 0; h < queue.length; h++) {
         const c = queue[h], ci = idx(c);
         for (let d = 0; d < nd; d++) for (const sg of [-1, 1]) {
           const e = c.slice(); e[d] += sg; if (e[d] < 0 || e[d] >= n[d]) continue;
-          const ei = idx(e); if (!Number.isNaN(len[ei])) continue;
-          const r = solveAt(e, warm[ci]); len[ei] = r.length; warm[ei] = r.offsets; queue.push(e); depthOf[ei] = depthOf[ci] + 1; r.far.forEach((v, k) => { far[ei * nd + k] = v; });
-          if (r.ok) rec.jump = Math.max(rec.jump, Math.abs(r.length - len[ci]) / ((dofs[d].hi - dofs[d].lo) / (n[d] - 1)));
+          const ei = idx(e); if (seen[ei]) continue;
+          seen[ei] = 1;
+          const r = solveAt(e, warm[ci]);
+          if (r.ok) {
+            len[ei] = r.length; ok[ei] = 1; warm[ei] = r.offsets; queue.push(e); depthOf[ei] = depthOf[ci] + 1; r.far.forEach((v, k) => { far[ei * nd + k] = v; });
+            rec.jump = Math.max(rec.jump, Math.abs(r.length - len[ci]) / ((dofs[d].hi - dofs[d].lo) / (n[d] - 1)));
+          }
         }
         warm[ci] = null;
       }
       // A muscle's leverage at a joint cannot exceed the furthest its route lies from that joint's axis. Where the
-      // lengths of two neighbouring postures differ by more than that allows, the route has snapped from one side
-      // of a bone to the other between them; the one further from the anatomical posture is brought back within it.
+      // lengths of two neighbouring clean postures differ by more than that allows, the route has snapped from one
+      // side of a bone to the other between them; the one further from the anatomical posture is brought back within it.
       for (let pass = 0; pass < 30; pass++) {
         let changed = 0;
         for (let t = 0; t < total; t++) {
+          if (!ok[t]) continue;
           let v = t;
           for (let d = nd - 1; d >= 0; d--) {
             const i = v % n[d]; v = (v - i) / n[d]; if (i + 1 >= n[d]) continue;
-            const u = t + n.slice(d + 1).reduce((a, w) => a * w, 1), cap = 1.2 * Math.max(far[t * nd + d], far[u * nd + d]) * (dofs[d].hi - dofs[d].lo) / (n[d] - 1), gap = len[u] - len[t];
+            const u = t + stride[d]; if (!ok[u]) continue;
+            const cap = 1.2 * Math.max(far[t * nd + d], far[u * nd + d]) * (dofs[d].hi - dofs[d].lo) / (n[d] - 1), gap = len[u] - len[t];
             if (pass === 0) rec.edges++;
             if (Math.abs(gap) <= cap + 1e-9) continue;
             if (pass === 0) rec.held++;
@@ -70,6 +77,36 @@ function solveLines(lines, fascia) {
           }
         }
         if (!changed) break;
+      }
+      // Clashing corner postures (where one bone drove into another's bed >= 5 mm) were set aside above rather than
+      // baked into the spline. Fill them smoothly outward from the clean interior by reach-clamped linear extrapolation
+      // so leverage continues cleanly to the joint stop instead of spiking or reversing sign.
+      const filled = Uint8Array.from(ok);
+      let rem = 0; for (let t = 0; t < total; t++) if (!filled[t]) rem++;
+      while (rem > 0) {
+        const wave = [];
+        for (let t = 0; t < total; t++) {
+          if (filled[t]) continue;
+          let sum = 0, cnt = 0; const fSum = new Float64Array(nd);
+          let v = t; const coord = new Int32Array(nd);
+          for (let d = nd - 1; d >= 0; d--) { coord[d] = v % n[d]; v = (v - coord[d]) / n[d]; }
+          for (let d = 0; d < nd; d++) {
+            const stepRad = (dofs[d].hi - dofs[d].lo) / (n[d] - 1);
+            for (const sg of [-1, 1]) {
+              const i1 = coord[d] + sg; if (i1 < 0 || i1 >= n[d]) continue;
+              const u1 = t + sg * stride[d]; if (!filled[u1]) continue;
+              const cap = 1.2 * far[u1 * nd + d] * stepRad;
+              const i2 = coord[d] + 2 * sg, u2 = t + 2 * sg * stride[d];
+              const pred = (i2 >= 0 && i2 < n[d] && filled[u2]) ? len[u1] + Math.max(-cap, Math.min(cap, len[u1] - len[u2])) : len[u1];
+              sum += pred; cnt++;
+              for (let k = 0; k < nd; k++) fSum[k] += far[u1 * nd + k];
+            }
+          }
+          if (cnt > 0) wave.push([t, sum / cnt, fSum.map((val) => val / cnt)]);
+        }
+        if (!wave.length) break;
+        for (const [t, val, fm] of wave) { len[t] = val; filled[t] = 1; for (let k = 0; k < nd; k++) far[t * nd + k] = fm[k]; }
+        rem -= wave.length;
       }
       // The solved lengths are the spline's control values (it smooths over one lattice step, which also takes out
       // the solver's sub-millimetre noise), shifted so the joint adds nothing in the anatomical posture.

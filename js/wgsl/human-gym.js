@@ -304,6 +304,8 @@ const NTASK: i32 = ${HUMAN_NUM_TASKS}; const OBS_STATE: i32 = ${G.OBS_STATE}; co
 const OB_Q: i32 = ${spec.O_Q}; const OB_QD: i32 = ${spec.O_QD}; const OB_F: i32 = ${spec.O_F}; const OB_KEY: i32 = ${spec.O_KEY}; const OB_GOAL: i32 = ${spec.O_GOAL}; const OB_SPEED: i32 = ${spec.O_SPEED}; const OB_TASK: i32 = ${spec.O_TASK};
 const T_DRAG: i32 = 0; const T_CRAWL: i32 = 1; const T_RISE: i32 = 2; const T_STANDUP: i32 = 3; const T_ONEFOOT: i32 = 4; const T_STAND: i32 = 5; const T_WALK: i32 = 6; const T_POSE: i32 = 7;
 const J_THIGH_L: i32 = ${J('thigh_l.flex')}; const J_THIGH_R: i32 = ${J('thigh_r.flex')}; const J_CALF_L: i32 = ${J('calf_l.flex')}; const J_CALF_R: i32 = ${J('calf_r.flex')};
+const J_ARM_ABD_L: i32 = ${J('upperarm_l.abduct')}; const J_ARM_ABD_R: i32 = ${J('upperarm_r.abduct')}; const J_ELBOW_L: i32 = ${J('lowerarm_l.flex')}; const J_ELBOW_R: i32 = ${J('lowerarm_r.flex')};
+const J_HEAD_ALL = ${iArr(['neck_01.flex', 'neck_01.bend', 'neck_01.twist', 'neck_02.flex', 'neck_02.bend', 'neck_02.twist', 'head.flex', 'head.bend', 'head.twist'].map((n) => J(n)))};
 const LIFT_THIGH: f32 = 0.6; const LIFT_CALF: f32 = 1.0; const QUAD_PITCH: f32 = 1.75;
 const OB_POSE: i32 = ${spec.O_POSE}; const OB_POSEUP: i32 = ${spec.O_POSEUP}; const OB_TIME: i32 = ${spec.O_TIME}; const POSE_STRIDE: i32 = ${POSE_STRIDE}; const PL_QUAT: i32 = ${spec.NJ}; const PL_QD: i32 = ${spec.NJ + 4}; const PL_V0: i32 = ${2 * spec.NJ + 4}; const PL_H: i32 = ${2 * spec.NJ + 10}; const PL_LEFT: i32 = ${2 * spec.NJ + 11}; const PL_ORDER: i32 = ${2 * spec.NJ + 12};
 const TEACH_ON = ${fArr(Float32Array.from(poseOn))};
@@ -620,10 +622,11 @@ fn startEpisode(e: i32) {
     pitch = (rand() - 0.5) * 0.08; roll = (rand() - 0.5) * 0.06;
     EP[ep + E_PUSHMAX] = 20.0 + 160.0 * level; EP[ep + E_PUSHNEXT] = 50.0 + floor(rand() * 60.0);
   } else {
-    poseCrouch(s, rand() * 0.08);
-    goalDist = 30.0; goalSpread = 0.2 + 1.3 * level;
-    EP[ep + E_SPEED] = 0.7 + rand() * (0.5 + 0.9 * level);
-    EP[ep + E_PUSHMAX] = 80.0 * level; EP[ep + E_PUSHNEXT] = 80.0 + floor(rand() * 80.0);
+    poseCrouch(s, rand() * 0.06);
+    pitch = (rand() - 0.5) * 0.04; roll = (rand() - 0.5) * 0.04;
+    goalDist = 30.0; goalSpread = 0.15 + 1.40 * level;
+    EP[ep + E_SPEED] = 0.50 + rand() * (0.35 + 0.75 * level);
+    EP[ep + E_PUSHMAX] = 75.0 * level; EP[ep + E_PUSHNEXT] = 80.0 + floor(rand() * 80.0);
   }
   let yaw = (rand() - 0.5) * 6.28;
   let cy = cos(yaw * 0.5); let sy = sin(yaw * 0.5); let cp = cos(pitch * 0.5); let sp = sin(pitch * 0.5); let cr = cos(roll * 0.5); let sr = sin(roll * 0.5);
@@ -855,9 +858,17 @@ fn criticAt(e: i32) -> f32 {
     var back = 0.0;
     for (var k = 0; k < 8; k++) { back += max(0.0, -O[o + O_Q + J_BACK[k]]); }
     pen += 0.15 * clamp((spd - 0.3) / 0.5, 0.0, 1.0) + 0.30 * clamp((back - 0.17) / 0.5, 0.0, 1.0);
-    if (isUp) { r += 0.5 * exp(-3.0 * spd * spd) * exp(-(otherF + palmF) / (0.05 * WEIGHT)); }
+    if (isUp) {
+      var se = 0.0; var sw = 0.0;
+      for (var j = 0; j < NJ; j++) { let d = Q_STAND[j] - O[o + O_Q + j]; se += TEACH_ON[j] * d * d; sw += TEACH_ON[j]; }
+      r += (0.50 + 0.25 * exp(-4.0 * se / sw)) * exp(-3.0 * spd * spd) * exp(-(otherF + palmF) / (0.05 * WEIGHT));
+    }
     pen += 0.20 * qdN;
-    if (isUp && spd < 0.35) {
+    // Collapse termination after 0.5 s down so rollouts do not waste ticks lying prone on the floor.
+    let collapsed = headH < RISE_HEAD_FALL || thoraxH < RISE_THORAX_FALL;
+    if (collapsed) { EP[ep + E_AIRL] += 1.0; } else { EP[ep + E_AIRL] = 0.0; }
+    fell = EP[ep + E_AIRL] >= 25.0;
+    if (isUp && spd < 0.35 && (otherF + palmF) < 0.05 * WEIGHT) {
       EP[ep + E_STOODSTEPS] += 1.0;
       if (EP[ep + E_STOODSTEPS] == 25.0 && EP[ep + E_STOODAT] < 0.0) { EP[ep + E_STOODAT] = EP[ep + E_STEP]; }
     } else { EP[ep + E_STOODSTEPS] = 0.0; }
@@ -902,19 +913,30 @@ fn criticAt(e: i32) -> f32 {
     let upr = clamp(up, 0.0, 1.0);
     let hd = (pelvisH - STAND_Y) / 0.06;
     let liftedF = select(O[o + O_F + 1], O[o + O_F], lift > 0.0); let stanceF = select(O[o + O_F], O[o + O_F + 1], lift > 0.0);
+    let footLxz = 0.5 * (ob3(o + O_PW + B_FOOT_L * 3).xz + ob3(o + O_PW + B_BALL_L * 3).xz);
+    let footRxz = 0.5 * (ob3(o + O_PW + B_FOOT_R * 3).xz + ob3(o + O_PW + B_BALL_R * 3).xz);
+    let comXZ = ob3(o + O_COM).xz;
+    let bothOff = length(comXZ - 0.5 * (footLxz + footRxz));
     // On one foot: the lifted foot carries nothing and the other carries the body. With both down: both carry.
     var footing = min(1.0, footF / WEIGHT) * feet;
-    r = 0.25 * upr * upr + 0.20 * exp(-hd * hd) + 0.15 * exp(-4.0 * spd * spd) + 0.40 * footing - min(0.3, (otherF + palmF) / WEIGHT);
+    r = 0.25 * upr * upr + 0.20 * exp(-hd * hd) + 0.15 * exp(-4.0 * spd * spd) + 0.25 * footing + 0.15 * exp(-(bothOff * bothOff) / 0.0064) - min(0.3, (otherF + palmF) / WEIGHT);
     if (lift != 0.0) {
       // Paid for the end result, which the body has to reach by itself: standing on the other foot (this foot
-      // unloaded and clear of the ground, the other carrying the body) in the pose it was shown.
+      // unloaded and clear of the ground, COM shifted over the stance foot) in the pose it was shown.
       let footY = O[o + O_PW + select(B_FOOT_R, B_FOOT_L, lift > 0.0) * 3 + 1]; let stanceY = O[o + O_PW + select(B_FOOT_L, B_FOOT_R, lift > 0.0) * 3 + 1];
+      let stanceXZ = select(footLxz, footRxz, lift > 0.0);
+      let comOff = length(comXZ - stanceXZ);
       let jt = select(J_THIGH_R, J_THIGH_L, lift > 0.0); let jc = select(J_CALF_R, J_CALF_L, lift > 0.0);
       let dt_ = O[o + O_Q + jt] - LIFT_THIGH; let dc = O[o + O_Q + jc] - LIFT_CALF;
-      let endState = 0.35 * exp(-liftedF / (0.03 * WEIGHT)) * clamp(stanceF / (0.3 * WEIGHT), 0.0, 1.0) + 0.30 * clamp((footY - stanceY) / 0.12, 0.0, 1.0) + 0.35 * exp(-3.0 * (dt_ * dt_ + dc * dc));
+      let endState = 0.30 * exp(-liftedF / (0.03 * WEIGHT)) * clamp(stanceF / (0.3 * WEIGHT), 0.0, 1.0)
+        + 0.25 * clamp((footY - stanceY) / 0.12, 0.0, 1.0)
+        + 0.20 * exp(-(comOff * comOff) / 0.0064)
+        + 0.25 * exp(-3.0 * (dt_ * dt_ + dc * dc));
       r = 0.15 * upr * upr + 0.10 * exp(-0.25 * hd * hd) + 0.10 * exp(-4.0 * spd * spd) + 0.65 * endState - min(0.3, (otherF + palmF) / WEIGHT);
     }
-    pen += 0.05 * qdN;
+    var back = 0.0;
+    for (var k = 0; k < 8; k++) { back += max(0.0, -O[o + O_Q + J_BACK[k]]); }
+    pen += 0.05 * qdN + 0.25 * clamp((back - 0.17) / 0.5, 0.0, 1.0);
     if (lift != 0.0) { EP[ep + E_METRICN] += 1.0; if (liftedF < 0.02 * WEIGHT && stanceF > 0.2 * WEIGHT) { EP[ep + E_METRIC] += 1.0; } }
     // The schedule: hold a lift for 1 s (3 s at the top level), stand on both for half a second, change feet.
     if (EP[ep + E_STEP] + 1.0 >= EP[ep + E_GOALZ]) {
@@ -931,21 +953,86 @@ fn criticAt(e: i32) -> f32 {
     pen += 0.05 * qdN;
     EP[ep + E_METRIC] += 1.0; EP[ep + E_METRICN] += 1.0;
   } else {
-    fell = pelvisH < 0.55 * STAND_Y || up < 0.5;
+    // Mid-stride heading turn at higher curriculum levels so the walker steers smoothly on the move.
+    if (EP[ep + E_LEVEL] >= 0.5 && EP[ep + E_STEP] == 225.0 && rand() < 0.5) {
+      let ang = select(-1.0, 1.0, rand() < 0.5) * (0.5 + rand() * 0.9);
+      let ca = cos(ang); let sa = sin(ang);
+      let nd = vec2f(gdir.x * ca - gdir.y * sa, gdir.x * sa + gdir.y * ca);
+      EP[ep + E_GOALX] = pos.x + nd.x * 30.0; EP[ep + E_GOALZ] = pos.z + nd.y * 30.0;
+    }
+    fell = pelvisH < 0.60 * STAND_Y || up < 0.55 || headH < 0.60 * STAND_HEAD;
     let upr = clamp(up, 0.0, 1.0);
     let fz = vec2f(O[o + O_R + 2], O[o + O_R + 8]);
-    let fn_ = length(fz);
-    let facing = dot(fz, gdir) / select(1.0, fn_, fn_ > 0.0);
-    let lat = cv.x * gdir.y - cv.z * gdir.x;
-    let hd = (pelvisH - (STAND_Y - 0.02)) / 0.08;
+    let fn_ = max(length(fz), 1e-4);
+    let fdir = fz / fn_;
+    let facing = clamp(dot(fdir, gdir), -1.0, 1.0);
+    let sideways = abs(cv.x * fdir.y - cv.z * fdir.x);
+    let hd = (pelvisH - (STAND_Y - 0.02)) / 0.07;
+    let moveFrac = clamp(toward / max(speed, 0.45), 0.0, 1.0) * clamp(facing, 0.0, 1.0);
+    // Alternating single-support stepping with real swing knee flexion and foot ground clearance (zero penalty on
+    // cautious short steps; 4x more reward on alternating L/R touchdowns than hopping on the same leg).
+    let footLp = ob3(o + O_PW + B_FOOT_L * 3); let footRp = ob3(o + O_PW + B_FOOT_R * 3);
+    let calfL = O[o + O_Q + J_CALF_L]; let calfR = O[o + O_Q + J_CALF_R];
     var stepR = 0.0;
-    if (footL) { if (EP[ep + E_AIRL] > 0.0) { stepR += clamp(EP[ep + E_AIRL] * 0.02 - 0.20, -0.2, 0.30) * 4.0; } EP[ep + E_AIRL] = 0.0; } else { EP[ep + E_AIRL] += 1.0; }
-    if (footR) { if (EP[ep + E_AIRR] > 0.0) { stepR += clamp(EP[ep + E_AIRR] * 0.02 - 0.20, -0.2, 0.30) * 4.0; } EP[ep + E_AIRR] = 0.0; } else { EP[ep + E_AIRR] += 1.0; }
-    let sv = (toward - speed) / 0.35;
-    r = 0.9 * exp(-sv * sv) + 0.25 * clamp(facing, -1.0, 1.0) + 0.25 * upr * upr + 0.15 * exp(-hd * hd)
-      + stepR - 0.4 * min(1.0, lat * lat) - select(0.0, 0.15, !footL && !footR) - min(0.3, (otherF + palmF) / WEIGHT);
-    pen += 0.03 * qdN;
-    EP[ep + E_METRIC] += toward / speed; EP[ep + E_METRICN] += 1.0;
+    if (footL) {
+      if (EP[ep + E_AIRL] >= 4.0) {
+        let airSec = EP[ep + E_AIRL] * 0.02;
+        let alt = select(0.25, 1.0, EP[ep + E_PREVP] <= 0.0);
+        let airR = clamp((airSec - 0.08) / 0.26, 0.0, 1.0) * clamp(1.0 - max(0.0, airSec - 0.55) / 0.30, 0.0, 1.0);
+        let clrR = clamp(EP[ep + E_PREVP + 2] / 0.07, 0.0, 1.0);
+        let knR = clamp((EP[ep + E_PREVP + 4] - 0.20) / 0.65, 0.0, 1.0);
+        stepR += alt * (0.75 * airR + 0.45 * clrR + 0.50 * knR) * moveFrac;
+        EP[ep + E_PREVP] = 1.0;
+      }
+      EP[ep + E_AIRL] = 0.0; EP[ep + E_PREVP + 2] = 0.0; EP[ep + E_PREVP + 4] = 0.0;
+    } else {
+      EP[ep + E_AIRL] += 1.0;
+      EP[ep + E_PREVP + 2] = max(EP[ep + E_PREVP + 2], footLp.y - footRp.y);
+      EP[ep + E_PREVP + 4] = max(EP[ep + E_PREVP + 4], calfL);
+    }
+    if (footR) {
+      if (EP[ep + E_AIRR] >= 4.0) {
+        let airSec = EP[ep + E_AIRR] * 0.02;
+        let alt = select(0.25, 1.0, EP[ep + E_PREVP] >= 0.0);
+        let airR = clamp((airSec - 0.08) / 0.26, 0.0, 1.0) * clamp(1.0 - max(0.0, airSec - 0.55) / 0.30, 0.0, 1.0);
+        let clrR = clamp(EP[ep + E_PREVP + 3] / 0.07, 0.0, 1.0);
+        let knR = clamp((EP[ep + E_PREVP + 5] - 0.20) / 0.65, 0.0, 1.0);
+        stepR += alt * (0.75 * airR + 0.45 * clrR + 0.50 * knR) * moveFrac;
+        EP[ep + E_PREVP] = -1.0;
+      }
+      EP[ep + E_AIRR] = 0.0; EP[ep + E_PREVP + 3] = 0.0; EP[ep + E_PREVP + 5] = 0.0;
+    } else {
+      EP[ep + E_AIRR] += 1.0;
+      EP[ep + E_PREVP + 3] = max(EP[ep + E_PREVP + 3], footRp.y - footLp.y);
+      EP[ep + E_PREVP + 5] = max(EP[ep + E_PREVP + 5], calfR);
+    }
+    // Anti-limp: alternating footsteps keep average foot lead near zero.
+    let footLead = dot((footLp - footRp).xz, fdir);
+    EP[ep + E_PREVP + 1] = 0.98 * EP[ep + E_PREVP + 1] + 0.02 * footLead;
+    let limp = 0.25 * clamp((abs(EP[ep + E_PREVP + 1]) - 0.08) / 0.12, 0.0, 1.0);
+    // Natural opposite arm-leg swing (cancels yaw angular momentum) & relaxed elbows (neither locked nor T-rex).
+    let handLead = dot((ob3(o + O_PW + B_HAND_L * 3) - ob3(o + O_PW + B_HAND_R * 3)).xz, fdir);
+    let armAnti = clamp(-handLead * footLead / 0.020, 0.0, 1.0);
+    let elbL = O[o + O_Q + J_ELBOW_L] - 0.40; let elbR = O[o + O_Q + J_ELBOW_R] - 0.40;
+    let elbowR = 0.5 * (exp(-4.0 * elbL * elbL) + exp(-4.0 * elbR * elbR));
+    let armSplay = max(0.0, O[o + O_Q + J_ARM_ABD_L] + 0.85) + max(0.0, O[o + O_Q + J_ARM_ABD_R] + 0.85);
+    // Stabilized gaze-forward head and upright core (back-arch guard prevents backward lumbar lean).
+    var headSq = 0.0;
+    for (var k = 0; k < 9; k++) { let v = O[o + O_Q + J_HEAD_ALL[k]]; headSq += v * v; }
+    let headStab = exp(-2.5 * headSq);
+    var back = 0.0;
+    for (var k = 0; k < 8; k++) { back += max(0.0, -O[o + O_Q + J_BACK[k]]); }
+    // Straight stance leg during single support (avoids Groucho crouch-walking).
+    let stanceKnee = select(select(0.0, max(0.0, calfR - 0.32), footR && !footL), max(0.0, calfL - 0.32), footL && !footR);
+    let stanceR = 0.10 * exp(-4.0 * stanceKnee * stanceKnee) * select(0.0, 1.0, footL != footR);
+    let sv = (toward - speed) / 0.30;
+    r = 1.0 * exp(-sv * sv) * clamp(facing, 0.0, 1.0)
+      + 0.25 * clamp(facing, -1.0, 1.0) + 0.25 * upr * upr + 0.15 * exp(-hd * hd)
+      + 0.15 * headStab + 0.22 * armAnti * moveFrac + 0.10 * elbowR * moveFrac + stanceR + stepR
+      - limp - 0.35 * min(1.0, max(0.0, sideways - 0.15) / 0.30) - 0.15 * min(1.5, armSplay)
+      - select(0.0, 0.20, !footL && !footR) - min(0.3, (otherF + palmF) / WEIGHT);
+    pen += 0.04 * qdN + 0.35 * clamp((back - 0.17) / 0.5, 0.0, 1.0);
+    EP[ep + E_METRIC] += clamp(toward / speed, -0.5, 1.3) * clamp(facing, 0.0, 1.0); EP[ep + E_METRICN] += 1.0;
   }
   EP[ep + E_STEP] += 1.0;
   // (A smaller fall cost in the pose task, 1.5, with travel weighed 0.6, was tried to stop it standing still beside a
@@ -970,7 +1057,7 @@ fn criticAt(e: i32) -> f32 {
       metric = select(10.0, EP[ep + E_STOODAT] * 0.02, stood);
     } else if (task == T_STANDUP) {
       let stood = EP[ep + E_STOODAT] >= 0.0;
-      success = select(0.0, 1.0, stood && EP[ep + E_STOODSTEPS] >= 25.0);
+      success = select(0.0, 1.0, !fell && stood && EP[ep + E_STOODSTEPS] >= 25.0);
       metric = select(9.0, EP[ep + E_STOODAT] * 0.02, stood);
     } else if (task == T_WALK) { success = select(0.0, 1.0, !fell && mean >= 0.7); }
     else if (task == T_POSE) { metric = EP[ep + E_BEST]; success = select(0.0, 1.0, !fell && metric < 0.20 + 0.3 * EP[ep + E_POSE0]); }   // within 0.20 (joints, tilt, height, travel) plus 30% of the distance it had to go

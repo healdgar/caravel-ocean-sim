@@ -53,6 +53,7 @@ NECK_PCSA = {  # cm2
     "rectus capitis posterior major": 0.93, "rectus capitis posterior minor": 0.50, "obliquus capitis superior": 1.03,
     "longus capitis": 0.92, ("splenius capitis", "splenius cervicis"): 4.26, "semispinalis capitis": 5.40,
     "scalenus anterior": 1.45, "scalenus medius": 2.00, "scalenus posterior": 1.55, "levator scapulae": 2.18,
+    "hyoid strap": 1.50,  # Vasavada et al. 1998: infrahyoid (sternohyoid/omohyoid/sternothyroid) + suprahyoid chain (~90 N/side)
 }
 TRUNK_PCSA = {  # cm2
     "quadratus lumborum": 4.34, "rectus abdominis": 5.67, "multifidus": 10.58, "internal oblique": 13.45, "external oblique": 15.75,
