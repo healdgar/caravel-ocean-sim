@@ -3,8 +3,8 @@
 // by a task one-hot. It sees the body in the pelvis frame (valid in any posture) and outputs a target pose and a
 // stiffness, which the pose teacher realises with muscles. Exactly left/right symmetric by construction.
 
-export const HUMAN_TASK = Object.freeze({ DRAG: 0, CRAWL: 1, RIGID: 2, STANDUP: 3, ONEFOOT: 4, STAND: 5, WALK: 6, POSE: 7 });
-export const HUMAN_TASK_NAMES = Object.freeze(['drag', 'crawl', 'rigid', 'standup', 'onefoot', 'stand', 'walk', 'pose']);
+export const HUMAN_TASK = Object.freeze({ DRAG: 0, CRAWL: 1, RISE: 2, STANDUP: 3, ONEFOOT: 4, STAND: 5, WALK: 6, POSE: 7 });
+export const HUMAN_TASK_NAMES = Object.freeze(['drag', 'crawl', 'rise', 'standup', 'onefoot', 'stand', 'walk', 'pose']);
 export const HUMAN_NUM_TASKS = 8;
 export const HUMAN_H1 = 256, HUMAN_H2 = 256;
 

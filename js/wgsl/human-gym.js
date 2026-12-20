@@ -5,6 +5,7 @@
 // reference. The policy's output is a target pose and a stiffness; the physics pass's pose teacher makes muscles do it.
 import { HUMAN_NUM_TASKS } from '../human-policy.js';
 import { humanBodyGpuLayout } from './human-body-physics.js';
+import { solveHumanRisePoses } from '../human-rise-poses.js';
 
 export const HEP = Object.freeze({
   TASK: 0, LEVEL: 1, STEP: 2, MAXSTEPS: 3, GOALX: 4, GOALZ: 5, SPEED: 6, STARTDIST: 7, HASGOAL: 8,
@@ -43,6 +44,9 @@ export function humanGymWgsl(model, spec) {
   const legMask = model.joints.map((j) => (/^(thigh|calf|foot|ball)_/.test(j.name) ? 1 : 0));
   const quadPose = Float32Array.from(model.anatomicalPose);
   for (const sd of ['l', 'r']) for (const [n, v] of [['thigh', 'flex', 1.31], ['calf', 'flex', 1.67], ['foot', 'dorsiflex', -0.6], ['upperarm', 'abduct', 0], ['upperarm', 'forward', 1.0], ['lowerarm', 'flex', 0.05], ['radius', 'pronate', -0.41], ['hand', 'flex', -1.5]].map(([a, b, c]) => [`${a}_${sd}.${b}`, c])) quadPose[J(n)] = v;
+  const rise = solveHumanRisePoses(model);
+  const riseUpFlat = []; const riseH = []; const risePitchArr = [];
+  for (let s = 1; s <= 4; s++) { riseUpFlat.push(...rise.stages[s].up); riseH.push(rise.stages[s].pelvisH); risePitchArr.push(rise.stages[s].pitch); }
   const teachCap = Array.from({ length: L.NJ }, (_, j) => Math.max(1e-3, Math.min(1e5, model.data[L.M_TEACH + j * 3 + 2])));
 
   const COMMON = /* wgsl */`
@@ -298,7 +302,7 @@ ${lay(/^(O_|S_|C_)/)}
 ${Object.entries(E).map(([k, v]) => `const E_${k}: i32 = ${v};`).join(' ')}
 const NTASK: i32 = ${HUMAN_NUM_TASKS}; const OBS_STATE: i32 = ${G.OBS_STATE}; const NG: i32 = ${L.NG};
 const OB_Q: i32 = ${spec.O_Q}; const OB_QD: i32 = ${spec.O_QD}; const OB_F: i32 = ${spec.O_F}; const OB_KEY: i32 = ${spec.O_KEY}; const OB_GOAL: i32 = ${spec.O_GOAL}; const OB_SPEED: i32 = ${spec.O_SPEED}; const OB_TASK: i32 = ${spec.O_TASK};
-const T_DRAG: i32 = 0; const T_CRAWL: i32 = 1; const T_RIGID: i32 = 2; const T_STANDUP: i32 = 3; const T_ONEFOOT: i32 = 4; const T_STAND: i32 = 5; const T_WALK: i32 = 6; const T_POSE: i32 = 7;
+const T_DRAG: i32 = 0; const T_CRAWL: i32 = 1; const T_RISE: i32 = 2; const T_STANDUP: i32 = 3; const T_ONEFOOT: i32 = 4; const T_STAND: i32 = 5; const T_WALK: i32 = 6; const T_POSE: i32 = 7;
 const J_THIGH_L: i32 = ${J('thigh_l.flex')}; const J_THIGH_R: i32 = ${J('thigh_r.flex')}; const J_CALF_L: i32 = ${J('calf_l.flex')}; const J_CALF_R: i32 = ${J('calf_r.flex')};
 const LIFT_THIGH: f32 = 0.6; const LIFT_CALF: f32 = 1.0; const QUAD_PITCH: f32 = 1.75;
 const OB_POSE: i32 = ${spec.O_POSE}; const OB_POSEUP: i32 = ${spec.O_POSEUP}; const OB_TIME: i32 = ${spec.O_TIME}; const POSE_STRIDE: i32 = ${POSE_STRIDE}; const PL_QUAT: i32 = ${spec.NJ}; const PL_QD: i32 = ${spec.NJ + 4}; const PL_V0: i32 = ${2 * spec.NJ + 4}; const PL_H: i32 = ${2 * spec.NJ + 10}; const PL_LEFT: i32 = ${2 * spec.NJ + 11}; const PL_ORDER: i32 = ${2 * spec.NJ + 12};
@@ -310,8 +314,13 @@ const Q_QUAD = ${fArr(quadPose)};   // hands and knees, palms flat: the end post
 const TEACH_CAP = ${fArr(Float32Array.from(teachCap))};
 const JOINT_SEEN = ${fArr(spec.jointSeen)};   // 0 for the finger and thumb joints (see js/human-policy.js)
 const LEG_JOINT = ${fArr(Float32Array.from(legMask))};
-const EP_STEPS = array<f32, 8>(300.0, 300.0, 300.0, 400.0, 400.0, 400.0, 500.0, 150.0);
+const EP_STEPS = array<f32, 8>(300.0, 300.0, 500.0, 400.0, 400.0, 400.0, 500.0, 150.0);
 const WEIGHT: f32 = ${model.weight}; const THIGH_LEN: f32 = ${thighLen}; const STAND_Y: f32 = ${standY}; const STAND_HEAD: f32 = ${standHead};
+const RISE_BALL_DOWN: f32 = ${rise.thresholds.ballDownMaxY}; const RISE_KNEE_DOWN: f32 = ${rise.thresholds.kneeDownMaxY};
+const RISE_TUCK_PELV: f32 = ${rise.thresholds.tuckPelvisMinY}; const RISE_TUCK_THORAX: f32 = ${rise.thresholds.tuckThoraxMinY};
+const RISE_KNEEL_PELV: f32 = ${rise.thresholds.kneelPelvisMinY}; const RISE_LEAD_KNEE: f32 = ${rise.thresholds.leadKneeUpMinY};
+const RISE_KNEES_UP: f32 = ${rise.thresholds.kneesClearedMinY}; const RISE_SPLIT_PELV: f32 = ${rise.thresholds.splitPelvisMinY};
+const RISE_HEAD_FALL: f32 = ${rise.thresholds.headFallY}; const RISE_THORAX_FALL: f32 = ${rise.thresholds.thoraxFallY}; const RISE_DROP_PELV: f32 = ${rise.thresholds.standDropPelvisY};
 const B_HEAD: i32 = ${segBody('head')}; const B_THORAX: i32 = ${segBody('spine_05')}; const B_BALL_L: i32 = ${segBody('ball_l')}; const B_BALL_R: i32 = ${segBody('ball_r')};
 const J_BACK = ${iArr(['spine_01', 'spine_02', 'spine_03', 'spine_04', 'spine_05', 'neck_01', 'neck_02', 'head'].map((n) => J(n + '.flex')))};   // spine and neck, flexion positive
 const B_TIP_L: i32 = ${segBody('middle_03_l')}; const B_TIP_R: i32 = ${segBody('middle_03_r')}; const B_KNU_L: i32 = ${segBody('middle_01_l')}; const B_KNU_R: i32 = ${segBody('middle_01_r')};
@@ -329,6 +338,33 @@ fn tpCdf(k: i32) -> f32 { return tp.cdf[k / 4][k % 4]; }
 fn tpLevel(k: i32) -> f32 { return tp.levels[k / 4][k % 4]; }
 `;
   const PACK = /* wgsl */`
+// Rising from hands and knees: four per-body waypoint poses solved from this body's bones and skin contacts
+// (1: tucked quadruped, 2: tall kneeling, 3: half-kneeling left lead, 4: split squat left lead; 5 is Q_STAND).
+const Q_RISE1 = ${fArr(rise.stages[1].q)};
+const Q_RISE2 = ${fArr(rise.stages[2].q)};
+const Q_RISE3 = ${fArr(rise.stages[3].q)};
+const Q_RISE4 = ${fArr(rise.stages[4].q)};
+const RISE_UP = ${fArr(riseUpFlat)};
+const RISE_H = ${fArr(riseH)};
+const RISE_PITCH = ${fArr(risePitchArr)};
+fn riseGoalQ(stage: i32, lead: f32, j: i32) -> f32 {
+  if (stage >= 5) { return Q_STAND[j]; }
+  let jj = select(j, ACT_MIDX[j], lead < 0.0);
+  let sg = select(1.0, ACT_MSGN[j], lead < 0.0);
+  if (stage <= 1) { return sg * Q_RISE1[jj]; }
+  if (stage == 2) { return sg * Q_RISE2[jj]; }
+  if (stage == 3) { return sg * Q_RISE3[jj]; }
+  return sg * Q_RISE4[jj];
+}
+fn riseGoalUp(stage: i32, lead: f32) -> vec3f {
+  if (stage >= 5) { return vec3f(0.0, 1.0, 0.0); }
+  let k = clamp(stage - 1, 0, 3) * 3;
+  return vec3f(select(RISE_UP[k], -RISE_UP[k], lead < 0.0), RISE_UP[k + 1], RISE_UP[k + 2]);
+}
+fn riseGoalH(stage: i32) -> f32 {
+  if (stage >= 5) { return STAND_Y; }
+  return RISE_H[clamp(stage - 1, 0, 3)];
+}
 // One-foot task: the end pose for joint j when lift names the foot to be off the ground (+1 left, -1 right, 0 neither).
 fn liftGoal(j: i32, lift: f32) -> f32 {
   if (lift > 0.0) { if (j == J_THIGH_L) { return LIFT_THIGH; } if (j == J_CALF_L) { return LIFT_CALF; } }
@@ -360,6 +396,14 @@ fn packObs(e: i32, x: ptr<function, array<f32, ${G.OBS}>>) {
     if (d > 1e-4) { let sc = min(1.0, d) / d; (*x)[OB_GOAL] = dot(r0, g) * sc; (*x)[OB_GOAL + 1] = dot(r1, g) * sc; (*x)[OB_GOAL + 2] = dot(r2, g) * sc; }
   }
   for (var k = OB_POSE; k < OBS; k++) { (*x)[k] = 0.0; }   // (before the blocks below: after them it blanked what they showed)
+  if (i32(EP[ep + E_TASK]) == T_RISE) {
+    // Shown, not done for it: the current rising waypoint (W1..W5, left- or right-lead) in the pose observation block.
+    let stage = i32(EP[ep + E_GOALZ]);
+    let lead = EP[ep + E_GOALX];
+    for (var j = 0; j < NJ; j++) { (*x)[OB_POSE + j] = JOINT_SEEN[j] * clamp(riseGoalQ(stage, lead, j) - O[o + O_Q + j], -3.0, 3.0); }
+    let gup = riseGoalUp(stage, lead);
+    (*x)[OB_POSEUP] = gup.x; (*x)[OB_POSEUP + 1] = gup.y; (*x)[OB_POSEUP + 2] = gup.z;
+  }
   if (i32(EP[ep + E_TASK]) == T_STANDUP) {
     // Shown the end result: the standing posture and upright.
     for (var j = 0; j < NJ; j++) { (*x)[OB_POSE + j] = JOINT_SEEN[j] * clamp(Q_STAND[j] - O[o + O_Q + j], -3.0, 3.0); }
@@ -473,9 +517,45 @@ fn startEpisode(e: i32) {
     goalDist = 6.0; goalSpread = 0.15 + 1.2 * level; EP[ep + E_SPEED] = 0.2 + 0.3 * level;
     // Shoves from the side as it gets good (it fell off its hands and knees after a single slack tick in a test).
     EP[ep + E_PUSHMAX] = 90.0 * level; EP[ep + E_PUSHNEXT] = 50.0 + floor(rand() * 80.0);
-  } else if (task == T_RIGID) {
-    if (rand() < 0.35 * level) { poseQuadruped(s); pitch = QUAD_PITCH; } else { posePlank(s); pitch = 1.15; }
-    EP[ep + E_PUSHMAX] = 30.0 + 120.0 * level; EP[ep + E_PUSHNEXT] = 40.0 + floor(rand() * 60.0);
+  } else if (task == T_RISE) {
+    // Backwards-chained rising curriculum from hands and knees (W0 -> W1 -> W2 -> W3 -> W4 -> W5 stand):
+    // 0.00..0.25: split squat (W4); 0.25..0.50: ramp half-kneeling (W3); 0.50..0.75: ramp tall kneeling (W2);
+    // 0.75..1.00: ramp tucked quadruped (W1) and full hands-and-knees (W0), keeping a mix of later stages sharp.
+    let lead = select(-1.0, 1.0, rand() < 0.5);
+    let u = rand();
+    var s0: i32 = 4;
+    if (level >= 0.75) {
+      let f = clamp((level - 0.75) / 0.25, 0.0, 1.0);
+      let p0 = 0.60 * f; let p1 = 0.15 * f;
+      if (u < p0) { s0 = 0; }
+      else if (u < p0 + p1) { s0 = 1; }
+      else {
+        let u2 = (u - p0 - p1) / max(1e-4, 1.0 - p0 - p1);
+        s0 = select(select(4, 3, u2 < 0.72), 2, u2 < 0.45);
+      }
+    } else if (level >= 0.50) {
+      let p2 = 0.55 * clamp((level - 0.50) / 0.25, 0.0, 1.0);
+      if (u < p2) { s0 = 2; }
+      else { s0 = select(4, 3, (u - p2) / max(1e-4, 1.0 - p2) < 0.65); }
+    } else if (level >= 0.25) {
+      let p3 = 0.65 * clamp((level - 0.25) / 0.25, 0.0, 1.0);
+      s0 = select(4, 3, u < p3);
+    }
+    EP[ep + E_GOALX] = lead;
+    EP[ep + E_GOALZ] = f32(s0 + 1);
+    EP[ep + E_STARTDIST] = f32(s0);
+    EP[ep + E_METRIC] = -1.0;
+    if (s0 == 0) {
+      poseQuadruped(s); pitch = QUAD_PITCH;
+    } else {
+      for (var j = 0; j < NJ; j++) {
+        let q0 = riseGoalQ(s0, lead, j);
+        let jit = JOINT_SEEN[j] * (rand() - 0.5) * 0.08;
+        S[s + S_Q + j] = clamp(q0 + jit, Q_LO[j], Q_HI[j]);
+      }
+      pitch = RISE_PITCH[s0 - 1] + (rand() - 0.5) * 0.05;
+      roll = (rand() - 0.5) * 0.04;
+    }
   } else if (task == T_STANDUP) {
     // Easiest first, then back toward the crawl. The crouch deepens gradually with the level (to a full squat at
     // level 0.5) rather than switching to deep squats all at once: that switch, at level 0.33, took the policy
@@ -699,20 +779,62 @@ fn criticAt(e: i32) -> f32 {
     fell = EP[ep + E_STOODSTEPS] >= 40.0;
     pen += 0.05 * qdN;
     EP[ep + E_METRIC] += toward * select(0.0, 1.0, pelvisH > 0.28 && thoraxH > 0.28 && kneeLow > 0.5 && headH > thoraxH - 0.10 && heading > 0.7); EP[ep + E_METRICN] += 1.0;   // counted only head first
-  } else if (task == T_RIGID) {
-    let sh = 0.5 * (ob3(o + O_PW + B_SHOULDER_L * 3) + ob3(o + O_PW + B_SHOULDER_R * 3));
-    let ft = 0.5 * (ob3(o + O_PW + B_FOOT_L * 3) + ob3(o + O_PW + B_FOOT_R * 3));
-    let a = pos - sh; let b = ft - pos;
-    let den = length(a) * length(b);
-    let c = dot(a, b) / select(1.0, den, den > 0.0);
-    let straight = clamp((c - 0.75) / 0.23, 0.0, 1.0);
-    let face = clamp((faceDown - 0.3) / 0.4, 0.0, 1.0);
-    let hP = clamp((pelvisH - 0.13) / 0.17, 0.0, 1.0);
-    let clean = exp(-otherF / (0.08 * WEIGHT));
-    let still = exp(-4.0 * (spd * spd + cv.y * cv.y));
-    r = face * (0.55 * straight * hP * clean + 0.20 * hP * clean + 0.15 * palms * feet + 0.20 * still * straight * hP);
-    pen += 0.08 * qdN;
-    EP[ep + E_METRIC] += select(0.0, 1.0, straight > 0.8 && hP > 0.8 && otherF < 0.05 * WEIGHT && faceDown > 0.5); EP[ep + E_METRICN] += 1.0;
+  } else if (task == T_RISE) {
+    let stage = i32(EP[ep + E_GOALZ]);
+    let lead = EP[ep + E_GOALX];
+    let hh = clamp((headH - 0.15) / (STAND_HEAD - 0.15), 0.0, 1.0);
+    let ph = clamp((pelvisH - 0.10) / (STAND_Y * 0.97 - 0.10), 0.0, 1.0);
+    let upr = clamp(up, 0.0, 1.0);
+    // Rising height and foot-carry progress across all stages (matching approved standup).
+    r = 0.25 * hh + 0.25 * ph + 0.15 * feet * ph;
+    // Weight over the feet once the feet carry the body.
+    let support = 0.25 * (ob3(o + O_PW + B_FOOT_L * 3).xz + ob3(o + O_PW + B_FOOT_R * 3).xz + ob3(o + O_PW + B_BALL_L * 3).xz + ob3(o + O_PW + B_BALL_R * 3).xz);
+    let off = length(ob3(o + O_COM).xz - support);
+    r += 0.30 * exp(-(off * off) / 0.0064) * clamp(footF / (0.6 * WEIGHT), 0.0, 1.0);
+    // Potential-based closing distance + small anchor toward current waypoint W1..W4 (never rewards camping).
+    if (stage <= 4) {
+      var se = 0.0; var sw = 0.0;
+      for (var j = 0; j < NJ; j++) { let d = riseGoalQ(stage, lead, j) - O[o + O_Q + j]; se += TEACH_ON[j] * d * d; sw += TEACH_ON[j]; }
+      let rms = sqrt(se / sw);
+      let gup = riseGoalUp(stage, lead);
+      let upDot = O[o + O_R + 3] * gup.x + O[o + O_R + 4] * gup.y + O[o + O_R + 5] * gup.z;
+      let err = rms + 0.5 * (1.0 - clamp(upDot, -1.0, 1.0)) + abs(pelvisH - riseGoalH(stage));
+      r += select(3.0 * (EP[ep + E_METRIC] - err), 0.0, EP[ep + E_METRIC] < 0.0) + 0.15 * exp(-4.0 * err * err);
+      EP[ep + E_METRIC] = err;
+    } else if (ph > 0.9 && upr > 0.9) {
+      // Finished quiet stand: strictly the highest steady payout in the episode.
+      r += 0.60 * exp(-3.0 * spd * spd) * exp(-(otherF + palmF) / (0.05 * WEIGHT));
+    }
+    // State-triggered monotonic stage advancement (one-time +1.5 milestone bonus per cleared stage).
+    let ballLY = O[o + O_PW + B_BALL_L * 3 + 1]; let ballRY = O[o + O_PW + B_BALL_R * 3 + 1];
+    let kneeLY = O[o + O_PW + B_KNEE_L * 3 + 1]; let kneeRY = O[o + O_PW + B_KNEE_R * 3 + 1];
+    let leadFootF = select(O[o + O_F + 1], O[o + O_F], lead >= 0.0);
+    let leadKneeY = select(kneeRY, kneeLY, lead >= 0.0);
+    var advanced = false;
+    if (stage == 1 && ballLY < RISE_BALL_DOWN && ballRY < RISE_BALL_DOWN && kneeLY < RISE_KNEE_DOWN && kneeRY < RISE_KNEE_DOWN && pelvisH > RISE_TUCK_PELV && thoraxH > RISE_TUCK_THORAX) { advanced = true; }
+    else if (stage == 2 && up > 0.85 && pelvisH > RISE_KNEEL_PELV && palmF < 0.05 * WEIGHT) { advanced = true; }
+    else if (stage == 3 && leadFootF > 0.25 * WEIGHT && leadKneeY > RISE_LEAD_KNEE && up > 0.80) { advanced = true; }
+    else if (stage == 4 && kneeLY > RISE_KNEES_UP && kneeRY > RISE_KNEES_UP && footF > 0.70 * WEIGHT && (otherF + palmF) < 0.05 * WEIGHT && pelvisH > RISE_SPLIT_PELV) { advanced = true; }
+    if (advanced) {
+      r += 1.5;
+      EP[ep + E_GOALZ] = f32(stage + 1);
+      EP[ep + E_METRIC] = -1.0;
+    }
+    // Same trunk/lurch/damping charges as approved standup (lurching charged from tall kneeling onward).
+    var back = 0.0;
+    for (var k = 0; k < 8; k++) { back += max(0.0, -O[o + O_Q + J_BACK[k]]); }
+    pen += select(0.0, 0.15 * clamp((spd - 0.3) / 0.5, 0.0, 1.0), stage >= 2)
+      + 0.30 * clamp((back - 0.17) / 0.5, 0.0, 1.0)
+      + 0.20 * qdN;
+    // Collapse termination after 0.5 s down (brief tap and recovery is allowed).
+    let collapsed = headH < RISE_HEAD_FALL || thoraxH < RISE_THORAX_FALL || (stage >= 4 && pelvisH < RISE_DROP_PELV);
+    if (collapsed) { EP[ep + E_AIRL] += 1.0; } else { EP[ep + E_AIRL] = 0.0; }
+    fell = EP[ep + E_AIRL] >= 25.0;
+    let isStand = stage == 5 && ph > 0.9 && upr > 0.9 && spd < 0.35 && (otherF + palmF) < 0.05 * WEIGHT;
+    if (isStand) {
+      EP[ep + E_STOODSTEPS] += 1.0;
+      if (EP[ep + E_STOODSTEPS] == 25.0 && EP[ep + E_STOODAT] < 0.0) { EP[ep + E_STOODAT] = EP[ep + E_STEP]; }
+    } else { EP[ep + E_STOODSTEPS] = 0.0; }
   } else if (task == T_STANDUP) {
     let hh = clamp((headH - 0.15) / (STAND_HEAD - 0.15), 0.0, 1.0);
     let ph = clamp((pelvisH - 0.10) / (STAND_Y * 0.97 - 0.10), 0.0, 1.0);
@@ -842,8 +964,11 @@ fn criticAt(e: i32) -> f32 {
     var success = 0.0; var metric = mean;
     if (task == T_DRAG) { success = select(0.0, 1.0, mean >= 0.12); }
     else if (task == T_CRAWL) { success = select(0.0, 1.0, !fell && mean >= 0.6 * EP[ep + E_SPEED]); }
-    else if (task == T_RIGID) { success = select(0.0, 1.0, mean >= 0.70); }
-    else if (task == T_STANDUP) {
+    else if (task == T_RISE) {
+      let stood = EP[ep + E_STOODAT] >= 0.0;
+      success = select(0.0, 1.0, !fell && stood && EP[ep + E_STOODSTEPS] >= 25.0);
+      metric = select(10.0, EP[ep + E_STOODAT] * 0.02, stood);
+    } else if (task == T_STANDUP) {
       let stood = EP[ep + E_STOODAT] >= 0.0;
       success = select(0.0, 1.0, stood && EP[ep + E_STOODSTEPS] >= 25.0);
       metric = select(9.0, EP[ep + E_STOODAT] * 0.02, stood);
