@@ -1,4 +1,52 @@
-# Handoff: torque-driven human locomotion (biped policy)
+# Handoff: human locomotion on the musculoskeletal body
+
+## START HERE (2026-12-20, branch `musculoskeletal-gym`, HEAD f97e6d2e or later, nothing pushed)
+
+Sections below are a dated log, oldest first; the last four (2026-12-19 onward) describe the present body. This
+section is the state of play.
+
+**Owner's standing rules.** Never push or deploy without being asked. Commits are approved ("commit and keep going").
+Report measured numbers and what frames show; never call something anatomical or working without the checks below.
+Tell the owner the expected motion and every paid/charged reward term before any round with changed rewards or a new
+skill (unchanged rewards on a retrain need no new check-in). Quote noise-free results as the headline. Show the end
+result and pay for it; never make the wanted posture the body's default. Bodies in the game will differ in size and
+mass, so routes, leverage and mass come from each body's own bones, not typed constants.
+
+**The body.** Every muscle line's route is solved round the real bones and read by both solvers as a length lattice.
+Rebuild ONLY with `sh scripts/build-human-all.sh` (about 8 minutes; the body builder alone drops the routes).
+Checks, all should be re-run after any body change:
+- `node scripts/check-human-leverage-published.mjs` (15 of 19 against published measurements)
+- `node scripts/check-human-muscles.mjs` (58 of 60 actions)
+- `node scripts/audit-human-muscle-paths.mjs` (35 of 795 lines 5 mm+ in bone, wrist/ankle range ends)
+- `node scripts/check-human-leverage.mjs` (strength and leverage across each bend)
+- `node scripts/check-human-teacher-poses.mjs` and `check-human-teacher-gpu.mjs` (both: shoulder 5.8, elbow 5, hip 6,
+  knee 0.3 deg), `check-human-body-gpu.mjs` (CPU/GPU <= 0.001 rad), `check-human-gym-parity.mjs`
+- Look at any route: `node scripts/render-human-route.mjs "<muscle>" <joint> <degs> out.svg`
+Open body faults are listed at the end of the 2026-12-20 "third pass" section. Do not change the body while a policy is
+training on it: every body change invalidates the policies.
+
+**Training.** Old policies do not work on the corrected body. Crawl retraining was started 2026-12-20 06:15 with the
+approved crawl rewards (unchanged):
+`node scripts/train-human.mjs --name=crawl --tasks=crawl:1 --levels=crawl:0.3 --max-std=0.18 --kl=0.03 --lr=2e-5 --lr-max=2.5e-4 --updates=600 --report=10 --save=10 --bodies=8192 --horizon=16`
+(log: /private/tmp/claude-501/s/482426294399/scratchpad/human-c21.log; about 80 minutes; at update 7122 it was still at
+level 0.30 with 0% passing, which is expected so early). It checkpoints every 10 updates to
+`js/models/.human-motor-crawl-ckpt.json` (git-ignored) and writes `js/models/human-motor-crawl-weights.js`. If the
+process died with the session, run the same command again: it resumes from the checkpoint (keep `--lr=2e-5` only for a
+first start; a resume carries its own rate). Judge it noise-free:
+`node scripts/render-human.mjs crawl --seconds=10 --seed=5 --level=0.7 --weights=js/models/human-motor-crawl-weights.js`
+(old body result to beat: 5.0 m in 10 s, hands stepping alone 47%, opposite hand and knee together 45%).
+Next: stand-up from crouch and squat, approved rewards unchanged, from `js/models/.human-motor-standup-best.json`
+(`--name=standup --tasks=standup:1 --levels=standup:0.3 --max-std=0.15 --std-to=0.10 --std-over=150 --kl=0.03`, start
+with `--lr=2e-5`). Rising from hands and knees needs a taught route with shown poses: bring poses and rewards to the
+owner first.
+
+**Uncommitted on purpose:** `js/models/human-motor-*-weights.js` (being rewritten by training; the committed ones are
+old-body policies). Old-body backups: scratchpad `ckpt-crawl-oldbody-7102.json`, `human-motor-crawl-weights.oldbody.js`.
+The scratchpad is temporary; nothing the repo needs lives only there except those backups and logs.
+
+---
+
+# Earlier log: torque-driven human locomotion (biped policy)
 
 Last updated 2026-12-18 by the previous agent. Read this before touching `js/biped-*`, `js/crew-physics.js`,
 `js/wgsl/crew-solve.js` or `scripts/train-biped-torque-policy.mjs`.
