@@ -322,6 +322,11 @@ Last updated 2026-12-18 by the previous agent. Read this before touching `js/bip
        leading (diagonal coupling weak). Hands: heel of the palm down, fingers arched with tips down.
        Training: level 1.00 with shoves, 99% pass, 0.36 m/s. `render-human.mjs crawl` prints the gait figures;
        `--hands` prints wrist/finger angles and heights. Weights `js/models/human-motor-crawl-weights.js`.
+     - End of that run (update 6550, saved as `js/models/human-motor-crawl-weights.js`): training 100% pass at
+       0.43 m/s, level 1.00 with shoves; clip 4.8 m in 10 s, leading hand changes 21 times (2.1/s), 14 with the
+       opposite knee leading (was 6 of 17 an hour earlier), mean lead hand 0 cm / knee 2 cm, both hands up 9%.
+       No training is running. Next agreed in outline: standing up from hands and knees as the next specialist,
+       then one-foot balance (redo: its earlier runs were blind to the goal), then the merged large model.
    - Next: (1) hand: finger extensors/intrinsics so the hand can open against the flexors; shoulder paths; the 7 wrong
      actions. (2) Teacher on the GPU (inside the physics pass, using its moment arms) with a target-pose control mode.
      (3) Pose library: CMU mocap (crawl, roll, tumble, martial arts, walk) retargeted to the 104 joints -- needs the
