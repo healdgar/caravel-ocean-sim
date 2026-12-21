@@ -53,6 +53,17 @@ export function createMuscleTeacher(model) {
     kp[j] = Math.min(600, 0.9 * cap[j] / (0.25 * range));
     kd[j] = 0.12 * kp[j];
   }
+  // Forearm pronation and wrist flexion/deviation: 19 extrinsic finger muscles cross these joints on millimetre levers,
+  // so the 2 cm proxy above inflated cap 5-10x and gave wrist deviation kp = 340 N*m/rad (stiffer than a knee), pinning
+  // the wrists rigid at odd angles. Size them from their real moment-arm torque (capPos/capNeg) so wrists stay supple
+  // (~16-28 N*m/rad) and respond naturally to gravity and arm swing while still carrying full palm/weapon loads.
+  for (let j = 0; j < L.NJ; j++) if (/^(radius|hand)_/.test(model.joints[j].name)) {
+    const real = Math.max(2, 0.5 * (capPos[j] + capNeg[j]));
+    const range = Math.max(0.4, M[L.M_JOINT + j * HB_JS + 1] - M[L.M_JOINT + j * HB_JS]);
+    cap[j] = real;
+    kp[j] = Math.min(36, 0.55 * real / (0.25 * range));
+    kd[j] = 0.14 * kp[j];
+  }
   // Finger and thumb joints: their springs are sized by what their muscles can really turn them with (a fraction of
   // a newton metre: long tendons on centimetre levers), not by the forearm muscles' peak force, and their errors
   // weigh a twelfth of a large joint's in the muscle solve (at a third the long finger muscles were fired for the

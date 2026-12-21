@@ -95,7 +95,7 @@ function makeActionPose(model, st, name, { pitch = 0, roll = 0, yaw = 0, q: over
       const lName = k.replace('*', 'l');
       const rName = k.replace('*', 'r');
       const lIdx = J(lName);
-      const mirrorSign = (k === 'upperarm_*.twist' || k === 'thigh_*.twist') ? -1 : (model.jointMirrorSign[lIdx] ?? 1);
+      const mirrorSign = model.jointMirrorSign[lIdx] ?? 1;
       setClamped(lName, v);
       setClamped(rName, v * mirrorSign);
     } else {

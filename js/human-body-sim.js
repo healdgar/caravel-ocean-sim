@@ -642,9 +642,22 @@ export function humanLineLength(st, m) {
 export function calibrateHumanBody(model) {
   const L = model.layout, M = model.data, D = Math.PI / 180;
   const st = createHumanState(model);
-  const set = (q, o) => { for (const k in o) for (const s of k.includes('*') ? ['l', 'r'] : ['']) { const j = model.jointIndex(k.replace('*', s)); if (j != null) q[j] = o[k] * D; } return q; };
-  // Relaxed human standing posture: arms hanging naturally beside the hips, palms turned inward toward the thighs
-  // (thumbs forward), elbows softly unlocked, neutral wrists, and a gentle natural finger curl cascade.
+  const set = (q, o) => {
+    for (const k in o) {
+      if (k.includes('*')) {
+        const jl = model.jointIndex(k.replace('*', 'l')), jr = model.jointIndex(k.replace('*', 'r'));
+        if (jl != null) q[jl] = o[k] * D;
+        if (jr != null) q[jr] = o[k] * D * (jl != null ? (model.jointMirrorSign[jl] ?? 1) : 1);
+      } else {
+        const j = model.jointIndex(k);
+        if (j != null) q[j] = o[k] * D;
+      }
+    }
+    return q;
+  };
+  // Relaxed human standing posture: arms hanging naturally beside the hips, slight internal humeral rotation so
+  // palms turn squarely inward toward the thighs (thumbs forward), elbows softly unlocked, 0-deg straight collinear
+  // neutral wrists, and a gentle natural finger curl cascade.
   const standFingers = {
     'index_01_*.flex': 16, 'index_02_*.flex': 22, 'index_03_*.flex': 12,
     'middle_01_*.flex': 20, 'middle_02_*.flex': 28, 'middle_03_*.flex': 14,
@@ -653,14 +666,19 @@ export function calibrateHumanBody(model) {
     'thumb_01_*.flex': 12, 'thumb_02_*.flex': 15, 'thumb_03_*.flex': 10,
   };
   model.anatomicalPose = set(new Float64Array(L.NJ), {
-    'upperarm_*.abduct': -77, 'upperarm_*.forward': 4, 'lowerarm_*.flex': 14,
-    'radius_*.pronate': -12, 'hand_*.flex': -5, ...standFingers,
+    'upperarm_*.abduct': -82, 'upperarm_*.forward': 2, 'upperarm_*.twist': 12, 'lowerarm_*.flex': 12,
+    'radius_*.pronate': 2, 'hand_*.flex': 3, 'hand_*.deviate': 10, ...standFingers,
   });
   const fingers = {};
   for (const f of ['index', 'middle', 'ring', 'pinky']) Object.assign(fingers, { [`${f}_01_*.flex`]: 30, [`${f}_02_*.flex`]: 35, [`${f}_03_*.flex`]: 15 });
+  // Physiological mid-range neutral posture for passive fibre slack calibration: arms relaxed near the sides (not
+  // splayed T-pose or supinated T-rex arms) so relaxed hanging arms carry ~0 N passive brachialis/deltoid/wrist pull
+  // while keeping full active force-length capacity across flexed reaches, crawling, and combat.
   const q = set(new Float64Array(L.NJ), {
-    'thigh_*.flex': 35, 'calf_*.flex': 45, 'foot_*.dorsiflex': 5, 'upperarm_*.abduct': -50, 'upperarm_*.forward': 25, 'lowerarm_*.flex': 70,
-    'radius_*.pronate': -45, 'hand_*.flex': -10, 'thumb_01_*.flex': 10, 'thumb_02_*.flex': 15, 'thumb_03_*.flex': 15,
+    'thigh_*.flex': 35, 'calf_*.flex': 45, 'foot_*.dorsiflex': 5,
+    'upperarm_*.abduct': -78, 'upperarm_*.forward': 10, 'upperarm_*.twist': 12, 'lowerarm_*.flex': 26,
+    'radius_*.pronate': -4, 'hand_*.flex': 4, 'hand_*.deviate': 6,
+    'thumb_01_*.flex': 10, 'thumb_02_*.flex': 15, 'thumb_03_*.flex': 15,
     'spine_01.flex': 3, 'spine_02.flex': 3, 'spine_03.flex': 2, ...fingers,
   });
   model.neutralPose = q;

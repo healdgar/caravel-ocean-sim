@@ -337,10 +337,12 @@ const OB_Q: i32 = ${spec.O_Q}; const OB_QD: i32 = ${spec.O_QD}; const OB_F: i32 
 const T_DRAG: i32 = 0; const T_CRAWL: i32 = 1; const T_RISE: i32 = 2; const T_STANDUP: i32 = 3; const T_ONEFOOT: i32 = 4; const T_STAND: i32 = 5; const T_WALK: i32 = 6; const T_POSE: i32 = 7;
 const J_THIGH_L: i32 = ${J('thigh_l.flex')}; const J_THIGH_R: i32 = ${J('thigh_r.flex')}; const J_CALF_L: i32 = ${J('calf_l.flex')}; const J_CALF_R: i32 = ${J('calf_r.flex')};
 const J_ARM_ABD_L: i32 = ${J('upperarm_l.abduct')}; const J_ARM_ABD_R: i32 = ${J('upperarm_r.abduct')}; const J_ARM_FWD_L: i32 = ${J('upperarm_l.forward')}; const J_ARM_FWD_R: i32 = ${J('upperarm_r.forward')};
+const J_ARM_TW_L: i32 = ${J('upperarm_l.twist')}; const J_ARM_TW_R: i32 = ${J('upperarm_r.twist')};
 const J_CLAV_PR_L: i32 = ${J('clavicle_l.protract')}; const J_CLAV_PR_R: i32 = ${J('clavicle_r.protract')}; const J_CLAV_EL_L: i32 = ${J('clavicle_l.elevate')}; const J_CLAV_EL_R: i32 = ${J('clavicle_r.elevate')};
 const J_ELBOW_L: i32 = ${J('lowerarm_l.flex')}; const J_ELBOW_R: i32 = ${J('lowerarm_r.flex')};
 const J_PRON_L: i32 = ${J('radius_l.pronate')}; const J_PRON_R: i32 = ${J('radius_r.pronate')};
 const J_WRIST_L: i32 = ${J('hand_l.flex')}; const J_WRIST_R: i32 = ${J('hand_r.flex')};
+const J_WDEV_L: i32 = ${J('hand_l.deviate')}; const J_WDEV_R: i32 = ${J('hand_r.deviate')};
 const J_ANKLE_L: i32 = ${J('foot_l.dorsiflex')}; const J_ANKLE_R: i32 = ${J('foot_r.dorsiflex')};
 const J_HEAD_ALL = ${iArr(['neck_01.flex', 'neck_01.bend', 'neck_01.twist', 'neck_02.flex', 'neck_02.bend', 'neck_02.twist', 'head.flex', 'head.bend', 'head.twist'].map((n) => J(n)))};
 const LIFT_THIGH: f32 = 0.6; const LIFT_CALF: f32 = 1.0; const QUAD_PITCH: f32 = 1.75;
@@ -1269,11 +1271,19 @@ fn criticAt(e: i32) -> f32 {
       for (var j = 0; j < NJ; j++) { let d = O[o + O_Q + j] - Q_STAND[j]; se += TEACH_ON[j] * d * d; sw += TEACH_ON[j]; }
       let hd = (pelvisH - STAND_Y) / 0.06;
       let calm = exp(-4.0 * spd * spd);
+      let twL = O[o + O_Q + J_ARM_TW_L] - Q_STAND[J_ARM_TW_L]; let twR = O[o + O_Q + J_ARM_TW_R] - Q_STAND[J_ARM_TW_R];
+      let prL = O[o + O_Q + J_PRON_L] - Q_STAND[J_PRON_L]; let prR = O[o + O_Q + J_PRON_R] - Q_STAND[J_PRON_R];
       let wrL = O[o + O_Q + J_WRIST_L] - Q_STAND[J_WRIST_L]; let wrR = O[o + O_Q + J_WRIST_R] - Q_STAND[J_WRIST_R];
-      let wristRelax = 0.5 * (exp(-4.0 * wrL * wrL) + exp(-4.0 * wrR * wrR));
-      let armSplayS = max(0.0, O[o + O_Q + J_ARM_ABD_L] + 1.15) + max(0.0, O[o + O_Q + J_ARM_ABD_R] + 1.15);
+      let wdL = O[o + O_Q + J_WDEV_L] - Q_STAND[J_WDEV_L]; let wdR = O[o + O_Q + J_WDEV_R] - Q_STAND[J_WDEV_R];
+      let elbLS = O[o + O_Q + J_ELBOW_L] - Q_STAND[J_ELBOW_L]; let elbRS = O[o + O_Q + J_ELBOW_R] - Q_STAND[J_ELBOW_R];
+      let handRelaxS = 0.10 * 0.5 * (exp(-5.0 * twL * twL) + exp(-5.0 * twR * twR))
+        + 0.12 * 0.5 * (exp(-5.0 * prL * prL) + exp(-5.0 * prR * prR))
+        + 0.10 * 0.5 * (exp(-6.0 * wrL * wrL) + exp(-6.0 * wrR * wrR))
+        + 0.08 * 0.5 * (exp(-6.0 * wdL * wdL) + exp(-6.0 * wdR * wdR))
+        + 0.08 * 0.5 * (exp(-5.0 * elbLS * elbLS) + exp(-5.0 * elbRS * elbRS));
+      let armSplayS = max(0.0, O[o + O_Q + J_ARM_ABD_L] + 1.28) + max(0.0, O[o + O_Q + J_ARM_ABD_R] + 1.28);
       r = 0.28 * upr * upr + 0.20 * exp(-hd * hd) + 0.30 * exp(-3.5 * spd * spd)
-        + calm * (0.28 * exp(-3.5 * se / sw) + 0.16 * exp(-(comOff * comOff) / 0.0081) + 0.10 * feet + 0.06 * wristRelax - 0.18 * min(1.5, armSplayS))
+        + calm * (0.28 * exp(-3.5 * se / sw) + 0.16 * exp(-(comOff * comOff) / 0.0081) + 0.10 * feet + handRelaxS - 0.25 * min(1.5, armSplayS))
         - min(0.3, (otherF + palmF) / WEIGHT);
       pen += 0.06 * qdN + 0.30 * clamp((back - 0.17) / 0.5, 0.0, 1.0) + 0.50 * metab;
       EP[ep + E_METRIC] += 1.0; EP[ep + E_METRICN] += 1.0;
@@ -1361,20 +1371,24 @@ fn criticAt(e: i32) -> f32 {
       + select(0.30 * clamp((abs(EP[ep + E_PREVP + 6]) - 0.05) / 0.12, 0.0, 1.0), 0.0, isCarry);
     // Natural opposite arm-leg swing (walk/run) OR steady two-handed crate cradle (carry):
     let armFwdMean = 0.5 * (O[o + O_Q + J_ARM_FWD_L] + O[o + O_Q + J_ARM_FWD_R]);
-    let armFwdCenter = select(0.08, 0.18, isRun);
-    let armFwdTol = select(0.12, 0.26, isRun);
-    let armFwdPen = select(0.45 * clamp((0.02 - armFwdMean) / 0.25, 0.0, 1.0) + 0.22 * clamp((abs(armFwdMean - armFwdCenter) - armFwdTol) / 0.25, 0.0, 1.0), 0.0, isCarry);
+    let armFwdCenter = select(0.04, 0.18, isRun);
+    let armFwdTol = select(0.10, 0.26, isRun);
+    let armFwdPen = select(0.45 * clamp((-0.04 - armFwdMean) / 0.22, 0.0, 1.0) + 0.22 * clamp((abs(armFwdMean - armFwdCenter) - armFwdTol) / 0.25, 0.0, 1.0), 0.0, isCarry);
     let clavHunch = select(0.30 * min(1.5, abs(O[o + O_Q + J_CLAV_PR_L]) + abs(O[o + O_Q + J_CLAV_PR_R]) + abs(O[o + O_Q + J_CLAV_EL_L]) + abs(O[o + O_Q + J_CLAV_EL_R])), 0.0, isCarry);
     let armAnti = clamp(-handLead * footLead / select(0.040, 0.055, isRun), 0.0, 1.0) * taking;
-    let targetElb = mix(0.35, 1.55, clamp((speed - 1.3) / 1.8, 0.0, 1.0));
+    let targetElb = select(mix(0.24, 0.38, clamp((speed - 0.7) / 0.8, 0.0, 1.0)), mix(0.38, 1.55, clamp((speed - 1.3) / 1.8, 0.0, 1.0)), isRun);
     let elbL = O[o + O_Q + J_ELBOW_L] - targetElb; let elbR = O[o + O_Q + J_ELBOW_R] - targetElb;
-    let elbowR = 0.5 * (exp(-4.0 * elbL * elbL) + exp(-4.0 * elbR * elbR));
+    let elbowR = 0.5 * (exp(-5.0 * elbL * elbL) + exp(-5.0 * elbR * elbR));
+    let twL = O[o + O_Q + J_ARM_TW_L] - Q_STAND[J_ARM_TW_L]; let twR = O[o + O_Q + J_ARM_TW_R] - Q_STAND[J_ARM_TW_R];
     let prL = O[o + O_Q + J_PRON_L] - Q_STAND[J_PRON_L]; let prR = O[o + O_Q + J_PRON_R] - Q_STAND[J_PRON_R];
     let wrL = O[o + O_Q + J_WRIST_L] - Q_STAND[J_WRIST_L]; let wrR = O[o + O_Q + J_WRIST_R] - Q_STAND[J_WRIST_R];
-    let handRelax = 0.08 * 0.5 * (exp(-3.0 * prL * prL) + exp(-3.0 * prR * prR))
-      + 0.06 * 0.5 * (exp(-4.0 * wrL * wrL) + exp(-4.0 * wrR * wrR));
-    let armSplay = max(0.0, O[o + O_Q + J_ARM_ABD_L] + 1.10) + max(0.0, O[o + O_Q + J_ARM_ABD_R] + 1.10);
-    let armTuck = max(0.0, -1.45 - O[o + O_Q + J_ARM_ABD_L]) + max(0.0, -1.45 - O[o + O_Q + J_ARM_ABD_R]);
+    let wdL = O[o + O_Q + J_WDEV_L] - Q_STAND[J_WDEV_L]; let wdR = O[o + O_Q + J_WDEV_R] - Q_STAND[J_WDEV_R];
+    let handRelax = 0.12 * 0.5 * (exp(-5.0 * twL * twL) + exp(-5.0 * twR * twR))
+      + 0.14 * 0.5 * (exp(-5.0 * prL * prL) + exp(-5.0 * prR * prR))
+      + 0.12 * 0.5 * (exp(-6.0 * wrL * wrL) + exp(-6.0 * wrR * wrR))
+      + 0.10 * 0.5 * (exp(-6.0 * wdL * wdL) + exp(-6.0 * wdR * wdR));
+    let armSplay = max(0.0, O[o + O_Q + J_ARM_ABD_L] + 1.26) + max(0.0, O[o + O_Q + J_ARM_ABD_R] + 1.26);
+    let armTuck = max(0.0, -1.52 - O[o + O_Q + J_ARM_ABD_L]) + max(0.0, -1.52 - O[o + O_Q + J_ARM_ABD_R]);
     var carryR = 0.0;
     if (isCarry) {
       var cErr = 0.0; var cW = 0.0; var cArmErr = 0.0; var cArmW = 0.0;
@@ -1401,7 +1415,7 @@ fn criticAt(e: i32) -> f32 {
     let velR = (0.45 * clamp(toward / max(speed, 0.40), -0.3, 1.0) + 0.65 * exp(-sv * sv)) * clamp(facing, 0.0, 1.0) * taking;
     let uprWalk = select(upr, clamp((up + 0.06) / 1.06, 0.0, 1.0), isRun);
     let flightTerm = select(-select(0.0, 0.25, !footL && !footR), select(0.0, 0.22 * clamp((speed - 2.0) / 1.5, 0.0, 1.0), !footL && !footR), isRun);
-    let armBonus = select(select(0.30, 0.50, isRun) * armAnti * moveFrac + select(0.10, 0.36, isRun) * elbowR * moveFrac + handRelax - 0.18 * min(1.5, armSplay) - 0.45 * min(1.5, armTuck), carryR, isCarry);
+    let armBonus = select(select(0.30, 0.50, isRun) * armAnti * moveFrac + select(0.18, 0.36, isRun) * elbowR * moveFrac + handRelax - 0.28 * min(1.5, armSplay) - 0.45 * min(1.5, armTuck), carryR, isCarry);
     r = velR
       + 0.25 * clamp(facing, -1.0, 1.0) + 0.25 * uprWalk * uprWalk + 0.15 * exp(-hd * hd)
       + 0.22 * headStab + armBonus + stanceR + stepR + flightTerm

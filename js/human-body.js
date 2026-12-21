@@ -171,8 +171,12 @@ export function buildHumanBody(json) {
   const swapName = (n) => (/_l(\.|$)/.test(n) ? n.replace(/_l(\.|$)/, '_r$1') : (/_r(\.|$)/.test(n) ? n.replace(/_r(\.|$)/, '_l$1') : n));
   const jIdx = new Map(joints.map((j, i) => [j.name, i]));
   const jointMirror = joints.map((j) => jIdx.get(swapName(j.name)));
-  // A midline joint's side-bend and twist flip sign under mirroring; paired joints were built mirror-signed.
-  const jointMirrorSign = joints.map((j) => (/_(l|r)\./.test(j.name) ? 1 : (/\.(bend|twist)$/.test(j.name) ? -1 : 1)));
+  // Exact 3D reflection across X = 0 maps rotation axis pseudovector (ax, ay, az) -> (+ax, -ay, -az):
+  // mirrorSign = +1 when the mirrored joint's axis aligns with that reflected pseudovector, -1 when opposite.
+  const jointMirrorSign = joints.map((_, j) => {
+    const a = bodies[j + 1].axis, b = bodies[jointMirror[j] + 1].axis;
+    return (a[0] * b[0] - a[1] * b[1] - a[2] * b[2]) >= 0 ? 1 : -1;
+  });
   const gIdx = new Map(groups.map((g, i) => [g.name, i]));
   const groupMirror = groups.map((g) => gIdx.get(g.name.includes('left') ? g.name.replace('left', 'right') : g.name.replace('right', 'left')) ?? gIdx.get(g.name));
   void swap;
