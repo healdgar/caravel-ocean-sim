@@ -895,19 +895,28 @@ fn criticAt(e: i32) -> f32 {
   let spd = length(cv.xz);
   let footF = O[o + O_F] + O[o + O_F + 1]; let palmF = O[o + O_F + 2] + O[o + O_F + 3];
   let backF = O[o + O_F + 4]; let otherF = O[o + O_F + 5];
-  var effort = 0.0; var legN = 0.0; var qdN = 0.0; var rate = 0.0; var limN = 0.0;
+  var effort = 0.0; var legN = 0.0; var qdN = 0.0; var qdBody = 0.0; var rate = 0.0; var limN = 0.0; var nSeen = 0.0;
   for (var j = 0; j < NJ; j++) {
+    let seen = JOINT_SEEN[j];
     let t = clamp(O[o + O_TAU + j] / TEACH_CAP[j], -2.0, 2.0); effort += t * t; legN += LEG_JOINT[j] * t * t;
-    let v = O[o + O_QD + j] / 12.0; qdN += v * v;
+    let qdj = O[o + O_QD + j];
+    let v = qdj / 12.0; qdN += v * v;
+    let vb = clamp(qdj / 2.5, -3.0, 3.0); qdBody += seen * vb * vb; nSeen += seen;
     let half = 0.5 * (Q_HI[j] - Q_LO[j]); let mid = 0.5 * (Q_HI[j] + Q_LO[j]);
     let ex = abs(O[o + O_Q + j] - mid) - 0.96 * half;
     if (ex > 0.0) { limN += ex * ex; }
   }
-  for (var k = 0; k < ACT; k++) { let d = FA[e * 2 * ACT + k] - FA[e * 2 * ACT + ACT + k]; rate += d * d; FA[e * 2 * ACT + ACT + k] = FA[e * 2 * ACT + k]; }
-  effort /= f32(NJ); legN /= 14.0; qdN /= f32(NJ); rate /= f32(ACT);
+  for (var k = 0; k < ACT; k++) {
+    let d = FA[e * 2 * ACT + k] - FA[e * 2 * ACT + ACT + k];
+    let w = select(1.0, JOINT_SEEN[min(k, NJ - 1)], k < NJ);
+    rate += w * d * d;
+    FA[e * 2 * ACT + ACT + k] = FA[e * 2 * ACT + k];
+  }
+  effort /= f32(NJ); legN /= 14.0; qdN /= f32(NJ); qdBody /= max(nSeen, 1.0); rate /= (max(nSeen, 1.0) + 1.0);
   let stiff = clamp(1.0 + 0.75 * FA[e * 2 * ACT + NJ], 0.25, 1.75);
-  // Common costs: muscle effort, jerky commands, joints pressed into their end stops, stiffness, and weight on the backs of the hands.
-  var pen = 0.25 * effort + 0.35 * rate + 2.0 * min(1.0, limN) + 0.03 * stiff + 0.5 * min(1.0, backF / (0.08 * WEIGHT));
+  // Common costs: muscle effort, minimum-jerk command smoothness over real body DOFs (not diluted by 48 unseen
+  // fingers), joints pressed into their end stops, stiffness, and weight on the backs of the hands.
+  var pen = 0.25 * effort + 1.10 * rate + 2.0 * min(1.0, limN) + 0.03 * stiff + 0.5 * min(1.0, backF / (0.08 * WEIGHT));
   var toward = 0.0; var dist = 1.0;
   var gdir = vec2f(0.0, 1.0);
   if (EP[ep + E_HASGOAL] > 0.5) {
@@ -1269,12 +1278,19 @@ fn criticAt(e: i32) -> f32 {
       for (var j = 0; j < NJ; j++) { let d = O[o + O_Q + j] - Q_STAND[j]; se += TEACH_ON[j] * d * d; sw += TEACH_ON[j]; }
       let hd = (pelvisH - STAND_Y) / 0.06;
       let calm = exp(-4.0 * spd * spd);
-      // Pure outcome + energy-efficiency standing reward (zero artificial arm/wrist/elbow pose pinning):
-      // gravity and relaxed passive muscle calibration let the arms, forearms, and wrists hang naturally.
-      r = 0.28 * upr * upr + 0.20 * exp(-hd * hd) + 0.30 * exp(-3.5 * spd * spd)
-        + calm * (0.28 * exp(-3.5 * se / sw) + 0.18 * exp(-(comOff * comOff) / 0.0081) + 0.12 * feet)
+      // Quiet two-foot weight sharing when calm (eliminates 4 Hz left-right foot hopping while staying fully free
+      // to shift weight or step when catching a shove, since calm -> 0 during dynamic recovery).
+      let fLw = O[o + O_F] / WEIGHT - 0.5; let fRw = O[o + O_F + 1] / WEIGHT - 0.5;
+      let footEven = exp(-(fLw * fLw + fRw * fRw) / 0.08);
+      var mechW = 0.0;
+      for (var j = 0; j < NJ; j++) { mechW += abs(O[o + O_TAU + j] * O[o + O_QD + j]); }
+      // Pure outcome + energy-efficiency + minimum-jerk standing reward (zero artificial arm/wrist/elbow pinning):
+      // gravity and relaxed passive muscle calibration let the arms, forearms, and wrists hang naturally and quietly.
+      r = 0.26 * upr * upr + 0.18 * exp(-hd * hd) + 0.28 * exp(-3.5 * spd * spd)
+        + calm * (0.26 * exp(-3.5 * se / sw) + 0.18 * exp(-(comOff * comOff) / 0.0081) + 0.10 * feet + 0.16 * footEven)
         - min(0.3, (otherF + palmF) / WEIGHT);
-      pen += 0.06 * qdN + 0.30 * clamp((back - 0.17) / 0.5, 0.0, 1.0) + 0.55 * metab + 0.25 * fatigue;
+      pen += 0.35 * calm * qdBody + 2.20 * calm * rate + 0.30 * clamp((back - 0.17) / 0.5, 0.0, 1.0)
+        + 0.55 * metab + 0.25 * fatigue + 0.35 * min(2.0, mechW / WEIGHT);
       EP[ep + E_METRIC] += 1.0; EP[ep + E_METRICN] += 1.0;
     }
   } else {
