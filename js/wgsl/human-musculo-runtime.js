@@ -39,7 +39,7 @@ export function humanMusculoRuntimeWgsl(model, spec) {
     throw new Error(`Expected ${MUSC_SEG_COUNT} musculoskeletal segments, got ${model.json.segments.length}`);
   }
   const segBodies = Array.from({ length: MUSC_SEG_COUNT }, (_, si) => model.segBody[si]);
-  const quadPose = Float32Array.from(model.anatomicalPose);
+  const quadPose = new Float32Array(L.NJ);
   for (const sd of ['l', 'r']) {
     for (const [a, b, c] of [['thigh', 'flex', 1.31], ['calf', 'flex', 1.67], ['foot', 'dorsiflex', -0.6], ['upperarm', 'abduct', 0], ['upperarm', 'forward', 1.0], ['lowerarm', 'flex', 0.05], ['radius', 'pronate', -0.41], ['hand', 'flex', -1.5]]) {
       quadPose[J(`${a}_${sd}.${b}`)] = c;
@@ -125,12 +125,17 @@ fn liftGoal(j: i32, lift: f32) -> f32 {
   if (lift < 0.0) { if (j == J_THIGH_R) { return LIFT_THIGH; } if (j == J_CALF_R) { return LIFT_CALF; } }
   return Q_REF[j];
 }
-fn actorFwd(wBase: i32, x: ptr<function, array<f32, ${spec.OBS}>>, m: ptr<function, array<f32, ${spec.ACT}>>) {
-  var h1: array<f32, ${spec.H1}>; var h2: array<f32, ${spec.H2}>;
-  for (var j = 0; j < H1; j++) { var s = W_ALL[wBase + P_B1 + j]; let row = wBase + P_W1 + j * OBS; for (var i = 0; i < OBS; i++) { s += W_ALL[row + i] * (*x)[i]; } h1[j] = tanh(s); }
-  for (var j = 0; j < H2; j++) { var s = W_ALL[wBase + P_B2 + j]; let row = wBase + P_W2 + j * H1; for (var i = 0; i < H1; i++) { s += W_ALL[row + i] * h1[i]; } h2[j] = tanh(s); }
-  for (var k = 0; k < ACT; k++) { var s = W_ALL[wBase + P_B3 + k]; let row = wBase + P_W3 + k * H2; for (var j = 0; j < H2; j++) { s += W_ALL[row + j] * h2[j]; } (*m)[k] = tanh(s); }
-}
+// Workgroup SRAM (~9.3 KB) for 64-lane parallel policy inference (1 workgroup per live actor).
+var<workgroup> wgActCond: u32;
+var<workgroup> wgRaw: array<f32, ${spec.OBS}>;
+var<workgroup> wgX: array<f32, ${spec.OBS}>;
+var<workgroup> wgXM: array<f32, ${spec.OBS}>;
+var<workgroup> wgH1a: array<f32, ${spec.H1}>;
+var<workgroup> wgH1b: array<f32, ${spec.H1}>;
+var<workgroup> wgH2a: array<f32, ${spec.H2}>;
+var<workgroup> wgH2b: array<f32, ${spec.H2}>;
+var<workgroup> wgM1: array<f32, ${spec.ACT}>;
+var<workgroup> wgM2: array<f32, ${spec.ACT}>;
 
 @compute @workgroup_size(64) fn musculoReset(@builtin(global_invocation_id) gid: vec3u) {
   if (gid.x >= mp.count) { return; }
@@ -159,109 +164,150 @@ fn actorFwd(wBase: i32, x: ptr<function, array<f32, ${spec.OBS}>>, m: ptr<functi
   C[c0 + C_MU] = CMD[cm + ${MUSC_CMD.MU}];
 }
 
-@compute @workgroup_size(64) fn musculoAct(@builtin(global_invocation_id) gid: vec3u) {
-  if (gid.x >= mp.count) { return; }
-  let e = i32(gid.x);
+@compute @workgroup_size(64) fn musculoAct(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_index) lid: u32) {
+  if (wid.x >= mp.count) { return; }
+  let e = i32(wid.x);
+  let lane = i32(lid);
   let cm = e * CMD_STRIDE;
   let c0 = e * CT;
-  if (CMD[cm + ${MUSC_CMD.ACTIVE}] < 0.5 || i32(mp.stepIdx) >= i32(CMD[cm + ${MUSC_CMD.TICKS}] + 0.5)) {
-    C[c0 + C_MU] = -1.0;
-    return;
+  if (lane == 0) {
+    let skip = CMD[cm + ${MUSC_CMD.ACTIVE}] < 0.5 || i32(mp.stepIdx) >= i32(CMD[cm + ${MUSC_CMD.TICKS}] + 0.5);
+    if (skip) {
+      C[c0 + C_MU] = -1.0;
+      wgActCond = 0u;
+    } else {
+      let floorD = CMD[cm + ${MUSC_CMD.FLOOR_D}];
+      let sx = CMD[cm + ${MUSC_CMD.SX}];
+      let sz = CMD[cm + ${MUSC_CMD.SZ}];
+      C[c0 + C_GRAV] = CMD[cm + ${MUSC_CMD.GRAV_X}];
+      C[c0 + C_GRAV + 1] = CMD[cm + ${MUSC_CMD.GRAV_Y}];
+      C[c0 + C_GRAV + 2] = CMD[cm + ${MUSC_CMD.GRAV_Z}];
+      C[c0 + C_EXTF] = CMD[cm + ${MUSC_CMD.EXTF_X}];
+      C[c0 + C_EXTF + 1] = CMD[cm + ${MUSC_CMD.EXTF_Y}];
+      C[c0 + C_EXTF + 2] = CMD[cm + ${MUSC_CMD.EXTF_Z}];
+      C[c0 + C_MU] = max(0.05, CMD[cm + ${MUSC_CMD.MU}]);
+      C[c0 + C_SLOPE] = sx;
+      C[c0 + C_SLOPE + 1] = sz;
+      C[c0 + C_FLOOR_Y] = floorD;
+      wgActCond = select(2u, 1u, CMD[cm + ${MUSC_CMD.PASSIVE}] > 0.5);
+    }
   }
-  let floorD = CMD[cm + ${MUSC_CMD.FLOOR_D}];
-  let sx = CMD[cm + ${MUSC_CMD.SX}];
-  let sz = CMD[cm + ${MUSC_CMD.SZ}];
-  C[c0 + C_GRAV] = CMD[cm + ${MUSC_CMD.GRAV_X}];
-  C[c0 + C_GRAV + 1] = CMD[cm + ${MUSC_CMD.GRAV_Y}];
-  C[c0 + C_GRAV + 2] = CMD[cm + ${MUSC_CMD.GRAV_Z}];
-  C[c0 + C_EXTF] = CMD[cm + ${MUSC_CMD.EXTF_X}];
-  C[c0 + C_EXTF + 1] = CMD[cm + ${MUSC_CMD.EXTF_Y}];
-  C[c0 + C_EXTF + 2] = CMD[cm + ${MUSC_CMD.EXTF_Z}];
-  C[c0 + C_MU] = max(0.05, CMD[cm + ${MUSC_CMD.MU}]);
-  C[c0 + C_SLOPE] = sx;
-  C[c0 + C_SLOPE + 1] = sz;
-  C[c0 + C_FLOOR_Y] = floorD;
-
-  if (CMD[cm + ${MUSC_CMD.PASSIVE}] > 0.5) {
-    C[c0 + C_MODE] = 0.0;
-    for (var g = 0; g < NG; g++) { C[c0 + C_EXC + g] = 0.0; }
+  let cond = workgroupUniformLoad(&wgActCond);
+  if (cond == 0u) { return; }
+  if (cond == 1u) {
+    if (lane == 0) { C[c0 + C_MODE] = 0.0; }
+    for (var g = lane; g < NG; g += 64) { C[c0 + C_EXC + g] = 0.0; }
     return;
   }
 
   let o = e * OU;
-  let pos = vec3f(O[o + O_POS], O[o + O_POS + 1], O[o + O_POS + 2]);
-  let groundAt = floorD + sx * pos.x + sz * pos.z;
-  var raw: array<f32, ${spec.OBS}>;
-  raw[0] = clamp((pos.y - groundAt) - 0.5, -1.0, 1.0);
-  raw[1] = O[o + O_R + 3]; raw[2] = O[o + O_R + 4]; raw[3] = O[o + O_R + 5];
-  for (var k = 0; k < 3; k++) {
-    raw[4 + k] = clamp(O[o + O_V0 + 3 + k] / 3.0, -2.5, 2.5);
-    raw[7 + k] = clamp(O[o + O_V0 + k] / 4.0, -2.5, 2.5);
+  let task = i32(CMD[cm + ${MUSC_CMD.TASK}] + 0.5);
+  for (var k = lane; k < OBS; k += 64) { wgRaw[k] = 0.0; }
+  workgroupBarrier();
+
+  if (lane == 0) {
+    let floorD = CMD[cm + ${MUSC_CMD.FLOOR_D}];
+    let sx = CMD[cm + ${MUSC_CMD.SX}];
+    let sz = CMD[cm + ${MUSC_CMD.SZ}];
+    let pos = vec3f(O[o + O_POS], O[o + O_POS + 1], O[o + O_POS + 2]);
+    let groundAt = floorD + sx * pos.x + sz * pos.z;
+    wgRaw[0] = clamp((pos.y - groundAt) - 0.5, -1.0, 1.0);
+    wgRaw[1] = O[o + O_R + 3]; wgRaw[2] = O[o + O_R + 4]; wgRaw[3] = O[o + O_R + 5];
+    for (var k = 0; k < 3; k++) {
+      wgRaw[4 + k] = clamp(O[o + O_V0 + 3 + k] / 3.0, -2.5, 2.5);
+      wgRaw[7 + k] = clamp(O[o + O_V0 + k] / 4.0, -2.5, 2.5);
+    }
+    for (var k = 0; k < 6; k++) { wgRaw[OB_F + k] = clamp(O[o + O_F + k] / WEIGHT, 0.0, 2.5); }
+    let r0 = vec3f(O[o + O_R], O[o + O_R + 3], O[o + O_R + 6]);
+    let r1 = vec3f(O[o + O_R + 1], O[o + O_R + 4], O[o + O_R + 7]);
+    let r2 = vec3f(O[o + O_R + 2], O[o + O_R + 5], O[o + O_R + 8]);
+    let keys = array<i32, 5>(B_FOOT_L, B_FOOT_R, B_HAND_L, B_HAND_R, B_HEAD);
+    for (var k = 0; k < 5; k++) {
+      let kb = o + O_PW + keys[k] * 3;
+      let d = vec3f(O[kb], O[kb + 1], O[kb + 2]) - pos;
+      wgRaw[OB_KEY + k * 3] = clamp(dot(r0, d), -1.5, 1.5);
+      wgRaw[OB_KEY + k * 3 + 1] = clamp(dot(r1, d), -1.5, 1.5);
+      wgRaw[OB_KEY + k * 3 + 2] = clamp(dot(r2, d), -1.5, 1.5);
+    }
+    if (CMD[cm + ${MUSC_CMD.HAS_GOAL}] > 0.5) {
+      let g = vec3f(CMD[cm + ${MUSC_CMD.GOAL_X}] - pos.x, 0.0, CMD[cm + ${MUSC_CMD.GOAL_Z}] - pos.z);
+      let d = length(g);
+      if (d > 1e-4) {
+        let sc = min(1.0, d) / d;
+        wgRaw[OB_GOAL] = dot(r0, g) * sc;
+        wgRaw[OB_GOAL + 1] = dot(r1, g) * sc;
+        wgRaw[OB_GOAL + 2] = dot(r2, g) * sc;
+      }
+    }
+    if (task == T_STANDUP) {
+      wgRaw[OB_POSEUP + 1] = 1.0;
+    } else if (task == T_CRAWL) {
+      wgRaw[OB_POSEUP + 1] = cos(QUAD_PITCH); wgRaw[OB_POSEUP + 2] = -sin(QUAD_PITCH);
+    } else if (task == T_RISE) {
+      let gup = riseGoalUp(i32(CMD[cm + ${MUSC_CMD.GOAL_Z}] + 0.5), CMD[cm + ${MUSC_CMD.GOAL_X}]);
+      wgRaw[OB_POSEUP] = gup.x; wgRaw[OB_POSEUP + 1] = gup.y; wgRaw[OB_POSEUP + 2] = gup.z;
+    } else if (task == T_ONEFOOT) {
+      wgRaw[OB_GOAL] = CMD[cm + ${MUSC_CMD.GOAL_X}];
+      wgRaw[OB_POSEUP + 1] = 1.0;
+      wgRaw[OB_TIME] = 0.5;
+    }
+    wgRaw[OB_SPEED] = clamp(CMD[cm + ${MUSC_CMD.SPEED}], 0.0, 3.0);
+    for (var k = 0; k < NTASK; k++) { wgRaw[OB_TASK + k] = select(0.0, 1.0, k == task); }
   }
-  for (var j = 0; j < NJ; j++) {
-    raw[OB_Q + j] = JOINT_SEEN[j] * clamp(O[o + O_Q + j], -3.0, 3.0);
-    raw[OB_QD + j] = JOINT_SEEN[j] * clamp(O[o + O_QD + j] / 12.0, -2.5, 2.5);
-  }
-  for (var k = 0; k < 6; k++) { raw[OB_F + k] = clamp(O[o + O_F + k] / WEIGHT, 0.0, 2.5); }
-  let r0 = vec3f(O[o + O_R], O[o + O_R + 3], O[o + O_R + 6]);
-  let r1 = vec3f(O[o + O_R + 1], O[o + O_R + 4], O[o + O_R + 7]);
-  let r2 = vec3f(O[o + O_R + 2], O[o + O_R + 5], O[o + O_R + 8]);
-  let keys = array<i32, 5>(B_FOOT_L, B_FOOT_R, B_HAND_L, B_HAND_R, B_HEAD);
-  for (var k = 0; k < 5; k++) {
-    let kb = o + O_PW + keys[k] * 3;
-    let d = vec3f(O[kb], O[kb + 1], O[kb + 2]) - pos;
-    raw[OB_KEY + k * 3] = clamp(dot(r0, d), -1.5, 1.5);
-    raw[OB_KEY + k * 3 + 1] = clamp(dot(r1, d), -1.5, 1.5);
-    raw[OB_KEY + k * 3 + 2] = clamp(dot(r2, d), -1.5, 1.5);
-  }
-  raw[OB_GOAL] = 0.0; raw[OB_GOAL + 1] = 0.0; raw[OB_GOAL + 2] = 0.0;
-  if (CMD[cm + ${MUSC_CMD.HAS_GOAL}] > 0.5) {
-    let g = vec3f(CMD[cm + ${MUSC_CMD.GOAL_X}] - pos.x, 0.0, CMD[cm + ${MUSC_CMD.GOAL_Z}] - pos.z);
-    let d = length(g);
-    if (d > 1e-4) {
-      let sc = min(1.0, d) / d;
-      raw[OB_GOAL] = dot(r0, g) * sc;
-      raw[OB_GOAL + 1] = dot(r1, g) * sc;
-      raw[OB_GOAL + 2] = dot(r2, g) * sc;
+  for (var j = lane; j < NJ; j += 64) {
+    let qj = O[o + O_Q + j];
+    wgRaw[OB_Q + j] = JOINT_SEEN[j] * clamp(qj, -3.0, 3.0);
+    wgRaw[OB_QD + j] = JOINT_SEEN[j] * clamp(O[o + O_QD + j] / 12.0, -2.5, 2.5);
+    if (task == T_STANDUP) {
+      wgRaw[OB_POSE + j] = JOINT_SEEN[j] * clamp(Q_REF[j] - qj, -3.0, 3.0);
+    } else if (task == T_CRAWL) {
+      wgRaw[OB_POSE + j] = JOINT_SEEN[j] * clamp(Q_QUAD[j] - qj, -3.0, 3.0);
+    } else if (task == T_RISE) {
+      wgRaw[OB_POSE + j] = JOINT_SEEN[j] * clamp(riseGoalQ(i32(CMD[cm + ${MUSC_CMD.GOAL_Z}] + 0.5), CMD[cm + ${MUSC_CMD.GOAL_X}], j) - qj, -3.0, 3.0);
+    } else if (task == T_ONEFOOT) {
+      wgRaw[OB_POSE + j] = JOINT_SEEN[j] * clamp(liftGoal(j, CMD[cm + ${MUSC_CMD.GOAL_X}]) - qj, -3.0, 3.0);
     }
   }
-  for (var k = OB_POSE; k < OBS; k++) { raw[k] = 0.0; }
-  let task = i32(CMD[cm + ${MUSC_CMD.TASK}] + 0.5);
-  if (task == T_STANDUP) {
-    for (var j = 0; j < NJ; j++) { raw[OB_POSE + j] = JOINT_SEEN[j] * clamp(Q_REF[j] - O[o + O_Q + j], -3.0, 3.0); }
-    raw[OB_POSEUP + 1] = 1.0;
-  } else if (task == T_CRAWL) {
-    for (var j = 0; j < NJ; j++) { raw[OB_POSE + j] = JOINT_SEEN[j] * clamp(Q_QUAD[j] - O[o + O_Q + j], -3.0, 3.0); }
-    raw[OB_POSEUP + 1] = cos(QUAD_PITCH); raw[OB_POSEUP + 2] = -sin(QUAD_PITCH);
-  } else if (task == T_RISE) {
-    let lead = CMD[cm + ${MUSC_CMD.GOAL_X}];
-    let stage = i32(CMD[cm + ${MUSC_CMD.GOAL_Z}] + 0.5);
-    for (var j = 0; j < NJ; j++) { raw[OB_POSE + j] = JOINT_SEEN[j] * clamp(riseGoalQ(stage, lead, j) - O[o + O_Q + j], -3.0, 3.0); }
-    let gup = riseGoalUp(stage, lead);
-    raw[OB_POSEUP] = gup.x; raw[OB_POSEUP + 1] = gup.y; raw[OB_POSEUP + 2] = gup.z;
-  } else if (task == T_ONEFOOT) {
-    let lift = CMD[cm + ${MUSC_CMD.GOAL_X}];
-    raw[OB_GOAL] = lift;
-    for (var j = 0; j < NJ; j++) { raw[OB_POSE + j] = JOINT_SEEN[j] * clamp(liftGoal(j, lift) - O[o + O_Q + j], -3.0, 3.0); }
-    raw[OB_POSEUP + 1] = 1.0;
-    raw[OB_TIME] = 0.5;
-  }
-  raw[OB_SPEED] = clamp(CMD[cm + ${MUSC_CMD.SPEED}], 0.0, 3.0);
-  for (var k = 0; k < NTASK; k++) { raw[OB_TASK + k] = select(0.0, 1.0, k == task); }
+  workgroupBarrier();
 
   let wBase = i32(CMD[cm + ${MUSC_CMD.POLICY_SLOT}] + 0.5) * i32(mp.weightFloats);
-  var x: array<f32, ${spec.OBS}>; var xM: array<f32, ${spec.OBS}>;
-  for (var i = 0; i < OBS; i++) {
-    let v = (raw[i] - W_ALL[wBase + P_MEAN + i]) * W_ALL[wBase + P_INVSTD + i];
-    x[i] = select(0.0, clamp(v, -5.0, 5.0), abs(v) < 1e30);
+  for (var i = lane; i < OBS; i += 64) {
+    let v = (wgRaw[i] - W_ALL[wBase + P_MEAN + i]) * W_ALL[wBase + P_INVSTD + i];
+    wgX[i] = select(0.0, clamp(v, -5.0, 5.0), abs(v) < 1e30);
   }
-  for (var i = 0; i < OBS; i++) { xM[i] = x[OBS_MIDX[i]] * OBS_MSGN[i]; }
-  var m1: array<f32, ${spec.ACT}>; var m2: array<f32, ${spec.ACT}>;
-  actorFwd(wBase, &x, &m1);
-  actorFwd(wBase, &xM, &m2);
+  workgroupBarrier();
+  for (var i = lane; i < OBS; i += 64) { wgXM[i] = wgX[OBS_MIDX[i]] * OBS_MSGN[i]; }
+  workgroupBarrier();
+
+  // Dual-pass MLP (original + mirrored evaluated simultaneously per weight load = 64x parallel & 2x less BW!).
+  for (var j = lane; j < H1; j += 64) {
+    let b = W_ALL[wBase + P_B1 + j];
+    var sa = b; var sb = b;
+    let row = wBase + P_W1 + j * OBS;
+    for (var i = 0; i < OBS; i++) { let w = W_ALL[row + i]; sa += w * wgX[i]; sb += w * wgXM[i]; }
+    wgH1a[j] = tanh(sa); wgH1b[j] = tanh(sb);
+  }
+  workgroupBarrier();
+  for (var j = lane; j < H2; j += 64) {
+    let b = W_ALL[wBase + P_B2 + j];
+    var sa = b; var sb = b;
+    let row = wBase + P_W2 + j * H1;
+    for (var i = 0; i < H1; i++) { let w = W_ALL[row + i]; sa += w * wgH1a[i]; sb += w * wgH1b[i]; }
+    wgH2a[j] = tanh(sa); wgH2b[j] = tanh(sb);
+  }
+  workgroupBarrier();
+  for (var k = lane; k < ACT; k += 64) {
+    let b = W_ALL[wBase + P_B3 + k];
+    var sa = b; var sb = b;
+    let row = wBase + P_W3 + k * H2;
+    for (var j = 0; j < H2; j++) { let w = W_ALL[row + j]; sa += w * wgH2a[j]; sb += w * wgH2b[j]; }
+    wgM1[k] = tanh(sa); wgM2[k] = tanh(sb);
+  }
+  workgroupBarrier();
+
   let fresh = mp.stepIdx == 0u && CMD[cm + ${MUSC_CMD.RESET_FLAG}] > 0.5;
-  for (var k = 0; k < ACT; k++) {
-    let mean = 0.5 * (m1[k] + ACT_MSGN[k] * m2[ACT_MIDX[k]]);
+  for (var k = lane; k < ACT; k += 64) {
+    let mean = 0.5 * (wgM1[k] + ACT_MSGN[k] * wgM2[ACT_MIDX[k]]);
     let fa = 0.65 * clamp(mean, -1.15, 1.15) + 0.35 * select(FA[e * ACT + k], 0.0, fresh);
     FA[e * ACT + k] = fa;
     if (k < NJ) {
@@ -272,7 +318,7 @@ fn actorFwd(wBase: i32, x: ptr<function, array<f32, ${spec.OBS}>>, m: ptr<functi
       C[c0 + C_STIFF] = clamp(1.0 + 0.75 * fa, 0.25, 1.75);
     }
   }
-  C[c0 + C_MODE] = 1.0;
+  if (lane == 0) { C[c0 + C_MODE] = 1.0; }
 }
 `;
 

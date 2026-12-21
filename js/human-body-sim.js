@@ -590,8 +590,19 @@ export function calibrateHumanBody(model) {
   const L = model.layout, M = model.data, D = Math.PI / 180;
   const st = createHumanState(model);
   const set = (q, o) => { for (const k in o) for (const s of k.includes('*') ? ['l', 'r'] : ['']) { const j = model.jointIndex(k.replace('*', s)); if (j != null) q[j] = o[k] * D; } return q; };
-  // Standing with the arms at the sides, palms forward: the posture tasks call "standing".
-  model.anatomicalPose = set(new Float64Array(L.NJ), { 'upperarm_*.abduct': -80, 'radius_*.pronate': -90 });
+  // Relaxed human standing posture: arms hanging naturally beside the hips, palms turned inward toward the thighs
+  // (thumbs forward), elbows softly unlocked, neutral wrists, and a gentle natural finger curl cascade.
+  const standFingers = {
+    'index_01_*.flex': 16, 'index_02_*.flex': 22, 'index_03_*.flex': 12,
+    'middle_01_*.flex': 20, 'middle_02_*.flex': 28, 'middle_03_*.flex': 14,
+    'ring_01_*.flex': 24, 'ring_02_*.flex': 32, 'ring_03_*.flex': 16,
+    'pinky_01_*.flex': 28, 'pinky_02_*.flex': 36, 'pinky_03_*.flex': 18,
+    'thumb_01_*.flex': 12, 'thumb_02_*.flex': 15, 'thumb_03_*.flex': 10,
+  };
+  model.anatomicalPose = set(new Float64Array(L.NJ), {
+    'upperarm_*.abduct': -77, 'upperarm_*.forward': 4, 'lowerarm_*.flex': 14,
+    'radius_*.pronate': -12, 'hand_*.flex': -5, ...standFingers,
+  });
   const fingers = {};
   for (const f of ['index', 'middle', 'ring', 'pinky']) Object.assign(fingers, { [`${f}_01_*.flex`]: 30, [`${f}_02_*.flex`]: 35, [`${f}_03_*.flex`]: 15 });
   const q = set(new Float64Array(L.NJ), {

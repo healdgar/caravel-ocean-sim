@@ -64,9 +64,9 @@ function riseMeasureContacts(model, st) {
   return info;
 }
 
-function riseSolveOne(model, st, name, initPitch, initQ, vars, residualFn) {
+function riseSolveOne(model, st, name, initPitch, initQ, vars, residualFn, flatHands = false) {
   const J = (n) => model.jointIndex(n);
-  const q = Float64Array.from(model.anatomicalPose);
+  const q = flatHands ? new Float64Array(model.layout.NJ) : Float64Array.from(model.anatomicalPose);
   for (const [k, v] of Object.entries(initQ)) {
     if (k.includes('*')) {
       q[J(k.replace('*', 'l'))] = v;
@@ -144,14 +144,14 @@ export function solveHumanRisePoses(model) {
   const thighLen = riseSegDist(model, 'thigh_l', 'calf_l');
   const standY = model.standPelvisY;
 
-  // W0: hands and knees (same start posture as crawl's poseQuadruped).
+  // W0: hands and knees (same start posture as crawl's poseQuadruped, open flat palms on floor).
   const W0 = riseSolveOne(model, st, 'quad', 1.75, {
     'thigh_*.flex': 1.31, 'calf_*.flex': 1.67, 'foot_*.dorsiflex': -0.6,
     'upperarm_*.abduct': 0, 'upperarm_*.forward': 1.00, 'lowerarm_*.flex': 0.05,
     'radius_*.pronate': -0.41, 'hand_*.flex': -1.5,
-  }, [], () => 0);
+  }, [], () => 0, true);
 
-  // W1: tucked-toes quadruped — shins dropped, toe-balls tucked onto the floor, palms and knees planted.
+  // W1: tucked-toes quadruped — shins dropped, toe-balls tucked onto the floor, flat palms and knees planted.
   const W1 = riseSolveOne(model, st, 'tucked', 1.70, {
     'thigh_*.flex': 1.62, 'calf_*.flex': 1.48, 'foot_*.dorsiflex': 0.35, 'ball_*.extend': 0.90,
     'upperarm_*.abduct': 0, 'upperarm_*.forward': 1.02, 'lowerarm_*.flex': 0.05,
@@ -160,13 +160,13 @@ export function solveHumanRisePoses(model) {
     const midZ = 0.45 * g.palm_l.z + 0.55 * g.knee_l.z;
     return 250 * g.palm_l.y ** 2 + 180 * g.tip_l.y ** 2 + 250 * g.knee_l.y ** 2 + 250 * g.ball_l.y ** 2
       + 15 * (s.comWorld[2] - midZ) ** 2;
-  });
+  }, true);
 
   // W2: tall kneeling — upright on both knees + tucked toes, COM squarely behind knees over the shins.
   const W2 = riseSolveOne(model, st, 'kneel', 0.12, {
     'thigh_*.flex': 0.55, 'calf_*.flex': 1.85, 'foot_*.dorsiflex': 0.35, 'ball_*.extend': 0.90,
     'spine_01.flex': 0.08, 'spine_02.flex': 0.06,
-    'upperarm_*.abduct': -1.20, 'upperarm_*.forward': 0.25, 'lowerarm_*.flex': 0.35, 'radius_*.pronate': -1.10,
+    'upperarm_*.abduct': -1.20, 'upperarm_*.forward': 0.25, 'lowerarm_*.flex': 0.35, 'radius_*.pronate': -0.21,
   }, ['pitch', 'thigh_*.flex', 'calf_*.flex', 'foot_*.dorsiflex', 'ball_*.extend'], (s, g, p) => {
     const targetCom = 0.60 * g.knee_l.z + 0.40 * g.ball_l.z;
     return 260 * g.knee_l.y ** 2 + 220 * g.ball_l.y ** 2 + 80 * (s.comWorld[2] - targetCom) ** 2 + 15 * (p - 0.14) ** 2;
@@ -177,7 +177,7 @@ export function solveHumanRisePoses(model) {
     'thigh_l.flex': 2.00, 'thigh_l.abduct': 0.12, 'calf_l.flex': 1.85, 'foot_l.dorsiflex': 0.15, 'ball_l.extend': 0.0,
     'thigh_r.flex': 0.15, 'calf_r.flex': 1.50, 'foot_r.dorsiflex': 0.35, 'ball_r.extend': 0.85,
     'spine_01.flex': 0.08, 'spine_02.flex': 0.06,
-    'upperarm_*.abduct': -1.15, 'upperarm_*.forward': 0.35, 'lowerarm_*.flex': 0.40, 'radius_*.pronate': -1.10,
+    'upperarm_*.abduct': -1.15, 'upperarm_*.forward': 0.35, 'lowerarm_*.flex': 0.40, 'radius_*.pronate': -0.21,
   }, ['pitch', 'thigh_l.flex', 'calf_l.flex', 'foot_l.dorsiflex', 'thigh_r.flex', 'calf_r.flex', 'foot_r.dorsiflex', 'ball_r.extend'], (s, g, p) => {
     const targetCom = 0.55 * g.knee_r.z + 0.45 * g.heel_l.z;
     return 250 * g.knee_r.y ** 2 + 200 * g.ball_r.y ** 2 + 250 * g.heel_l.y ** 2 + 250 * g.ball_l.y ** 2
@@ -189,7 +189,7 @@ export function solveHumanRisePoses(model) {
     'thigh_l.flex': 1.55, 'thigh_l.abduct': 0.08, 'calf_l.flex': 1.55, 'foot_l.dorsiflex': 0.32, 'ball_l.extend': 0.0,
     'thigh_r.flex': 0.25, 'calf_r.flex': 1.10, 'foot_r.dorsiflex': 0.35, 'ball_r.extend': 0.85,
     'spine_01.flex': 0.12, 'spine_02.flex': 0.08,
-    'upperarm_*.abduct': -1.15, 'upperarm_*.forward': 0.50, 'lowerarm_*.flex': 0.40, 'radius_*.pronate': -1.10,
+    'upperarm_*.abduct': -1.15, 'upperarm_*.forward': 0.50, 'lowerarm_*.flex': 0.40, 'radius_*.pronate': -0.21,
   }, ['pitch', 'thigh_l.flex', 'calf_l.flex', 'foot_l.dorsiflex', 'thigh_r.flex', 'calf_r.flex', 'foot_r.dorsiflex', 'ball_r.extend'], (s, g, p) => {
     const footLZ = 0.5 * (g.heel_l.z + g.ball_l.z);
     const targetCom = 0.65 * footLZ + 0.35 * g.ball_r.z;

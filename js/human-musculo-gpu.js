@@ -9,7 +9,8 @@ import { buildHumanBody } from './human-body.js';
 import { calibrateHumanBody, HB_CONTROL_DT, HB_SUBSTEP_DT } from './human-body-sim.js';
 import { createMuscleTeacher } from './human-muscle-teacher.js';
 import { humanPolicySpec } from './human-policy.js';
-import { humanBodyGpuLayout, humanBodyPhysicsWgsl } from './wgsl/human-body-physics.js';
+import { humanBodyGpuLayout } from './wgsl/human-body-physics.js';
+import { humanBodyLiveModelData, humanBodyPhysicsLiveWgsl } from './wgsl/human-body-physics-live.js';
 import {
   MUSC_CMD_STRIDE,
   MUSC_POSE_STRIDE,
@@ -210,16 +211,16 @@ function createHumanMusculoRuntime(device, shader, crewSolverPromise) {
         pass.dispatchWorkgroups(wg);
         pass.setPipeline(pipes.refresh);
         pass.setBindGroup(0, binds.phys);
-        pass.dispatchWorkgroups(wg);
+        pass.dispatchWorkgroups(count);
       }
 
       for (let s = 0; s < maxTicksThisFrame; s++) {
         pass.setPipeline(pipes.act);
         pass.setBindGroup(0, binds.act[s]);
-        pass.dispatchWorkgroups(wg);
+        pass.dispatchWorkgroups(count);
         pass.setPipeline(pipes.step);
         pass.setBindGroup(0, binds.phys);
-        pass.dispatchWorkgroups(wg);
+        pass.dispatchWorkgroups(count);
       }
 
       pass.setPipeline(pipes.exportPose);
@@ -315,12 +316,13 @@ function createHumanMusculoRuntime(device, shader, crewSolverPromise) {
       pv.setFloat32(12, HB_CONTROL_DT, true);
       pv.setUint32(16, 4, true); // maxIter = 4 (exact match to training gym!)
 
+      const liveModel = humanBodyLiveModelData(model);
       mpStaging = new ArrayBuffer(16);
       mpView = new DataView(mpStaging);
       buf = {
         physParams: device.createBuffer({ label: 'musculo phys params', size: 32, usage: UN | CD }),
         mp: Array.from({ length: maxStepSlots }, (_, s) => device.createBuffer({ label: `musculo mp ${s}`, size: 16, usage: UN | CD })),
-        model: mk('musculo body model', model.data.length, SU | CD),
+        model: mk('musculo body model', liveModel.data.length, SU | CD),
         state: mk('musculo body state', maxActors * layout.ST, SU | CD | CS),
         control: mk('musculo body control', maxActors * layout.CT, SU | CD | CS),
         out: mk('musculo body out', maxActors * layout.OU, SU | CS),
@@ -337,10 +339,10 @@ function createHumanMusculoRuntime(device, shader, crewSolverPromise) {
         ],
       };
       device.queue.writeBuffer(buf.physParams, 0, physParams);
-      device.queue.writeBuffer(buf.model, 0, model.data);
+      device.queue.writeBuffer(buf.model, 0, liveModel.data);
       device.queue.writeBuffer(buf.weights, 0, weights);
 
-      const physCode = humanBodyPhysicsWgsl(model);
+      const physCode = humanBodyPhysicsLiveWgsl(model);
       const rtCode = humanMusculoRuntimeWgsl(model, spec);
       const compileMod = async (code, label) => (shader ? shader(code, label) : device.createShaderModule({ label, code }));
       const [physMod, actMod, expMod] = await Promise.all([

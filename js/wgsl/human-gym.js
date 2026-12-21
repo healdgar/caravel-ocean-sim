@@ -42,7 +42,7 @@ export function humanGymWgsl(model, spec) {
   const thighLen = dist(seg('thigh_l'), seg('calf_l'));
   const standY = model.standPelvisY, standHead = model.standHeadY;
   const legMask = model.joints.map((j) => (/^(thigh|calf|foot|ball)_/.test(j.name) ? 1 : 0));
-  const quadPose = Float32Array.from(model.anatomicalPose);
+  const quadPose = new Float32Array(L.NJ);
   for (const sd of ['l', 'r']) for (const [n, v] of [['thigh', 'flex', 1.31], ['calf', 'flex', 1.67], ['foot', 'dorsiflex', -0.6], ['upperarm', 'abduct', 0], ['upperarm', 'forward', 1.0], ['lowerarm', 'flex', 0.05], ['radius', 'pronate', -0.41], ['hand', 'flex', -1.5]].map(([a, b, c]) => [`${a}_${sd}.${b}`, c])) quadPose[J(n)] = v;
   const rise = solveHumanRisePoses(model);
   const riseUpFlat = []; const riseH = []; const risePitchArr = [];
@@ -318,6 +318,8 @@ const J_THIGH_L: i32 = ${J('thigh_l.flex')}; const J_THIGH_R: i32 = ${J('thigh_r
 const J_ARM_ABD_L: i32 = ${J('upperarm_l.abduct')}; const J_ARM_ABD_R: i32 = ${J('upperarm_r.abduct')}; const J_ARM_FWD_L: i32 = ${J('upperarm_l.forward')}; const J_ARM_FWD_R: i32 = ${J('upperarm_r.forward')};
 const J_CLAV_PR_L: i32 = ${J('clavicle_l.protract')}; const J_CLAV_PR_R: i32 = ${J('clavicle_r.protract')}; const J_CLAV_EL_L: i32 = ${J('clavicle_l.elevate')}; const J_CLAV_EL_R: i32 = ${J('clavicle_r.elevate')};
 const J_ELBOW_L: i32 = ${J('lowerarm_l.flex')}; const J_ELBOW_R: i32 = ${J('lowerarm_r.flex')};
+const J_PRON_L: i32 = ${J('radius_l.pronate')}; const J_PRON_R: i32 = ${J('radius_r.pronate')};
+const J_WRIST_L: i32 = ${J('hand_l.flex')}; const J_WRIST_R: i32 = ${J('hand_r.flex')};
 const J_ANKLE_L: i32 = ${J('foot_l.dorsiflex')}; const J_ANKLE_R: i32 = ${J('foot_r.dorsiflex')};
 const J_HEAD_ALL = ${iArr(['neck_01.flex', 'neck_01.bend', 'neck_01.twist', 'neck_02.flex', 'neck_02.bend', 'neck_02.twist', 'head.flex', 'head.bend', 'head.twist'].map((n) => J(n)))};
 const LIFT_THIGH: f32 = 0.6; const LIFT_CALF: f32 = 1.0; const QUAD_PITCH: f32 = 1.75;
@@ -470,6 +472,7 @@ ${PACK}
 ${RNG}
 fn setLR(s: i32, jl: i32, jr: i32, v: f32) { S[s + S_Q + jl] = v; S[s + S_Q + jr] = v; }
 fn poseProne(s: i32) {
+  for (var j = 0; j < NJ; j++) { S[s + S_Q + j] = 0.0; }
   let a = (rand() - 0.5) * 0.5;
   S[s + S_Q + ${J('upperarm_l.abduct')}] = 1.1 + a; S[s + S_Q + ${J('upperarm_r.abduct')}] = 1.1 - a;
   setLR(s, ${pair('upperarm_*.forward')}, 0.25);
@@ -481,6 +484,7 @@ fn poseProne(s: i32) {
 // Hands and knees with the palms flat: solved for this body so that knees, palms and fingers all rest on the ground
 // (its arms are a little shorter than its hips stand high on the knees, so the shoulders sit just below the hips).
 fn poseQuadruped(s: i32) {
+  for (var j = 0; j < NJ; j++) { S[s + S_Q + j] = 0.0; }
   let d = (rand() - 0.5) * 0.3;
   S[s + S_Q + ${J('thigh_l.flex')}] = 1.31 - d; S[s + S_Q + ${J('thigh_r.flex')}] = 1.31 + d;
   setLR(s, ${pair('calf_*.flex')}, 1.67 + (rand() - 0.5) * 0.12);
@@ -492,6 +496,7 @@ fn poseQuadruped(s: i32) {
   setLR(s, ${pair('hand_*.flex')}, -1.5);
 }
 fn posePlank(s: i32) {
+  for (var j = 0; j < NJ; j++) { S[s + S_Q + j] = 0.0; }
   setLR(s, ${pair('thigh_*.flex')}, 0.02 + (rand() - 0.5) * 0.10);
   setLR(s, ${pair('calf_*.flex')}, 0.04);
   setLR(s, ${pair('foot_*.dorsiflex')}, 0.40);
@@ -985,7 +990,9 @@ fn criticAt(e: i32) -> f32 {
     var metab = 0.0;
     let sAct0 = e * ST + S_ACT;
     for (var g = 0; g < NG; g++) { let a = S[sAct0 + g]; metab += GROUP_VOL[g] * a * a; }
-    r = 0.25 * upr * upr + 0.20 * exp(-hd * hd) + 0.25 * exp(-3.5 * spd * spd) + 0.22 * exp(-3.5 * se / sw) + 0.15 * exp(-(comOff * comOff) / 0.0081) + 0.10 * feet - min(0.3, (otherF + palmF) / WEIGHT);
+    let wrL = O[o + O_Q + J_WRIST_L] - Q_STAND[J_WRIST_L]; let wrR = O[o + O_Q + J_WRIST_R] - Q_STAND[J_WRIST_R];
+    let wristRelax = 0.5 * (exp(-4.0 * wrL * wrL) + exp(-4.0 * wrR * wrR));
+    r = 0.25 * upr * upr + 0.20 * exp(-hd * hd) + 0.25 * exp(-3.5 * spd * spd) + 0.22 * exp(-3.5 * se / sw) + 0.15 * exp(-(comOff * comOff) / 0.0081) + 0.10 * feet + 0.06 * wristRelax - min(0.3, (otherF + palmF) / WEIGHT);
     pen += 0.06 * qdN + 0.30 * clamp((back - 0.17) / 0.5, 0.0, 1.0) + 0.50 * metab;
     EP[ep + E_METRIC] += 1.0; EP[ep + E_METRICN] += 1.0;
   } else {
@@ -1071,6 +1078,10 @@ fn criticAt(e: i32) -> f32 {
     let armAnti = clamp(-handLead * footLead / 0.040, 0.0, 1.0) * taking;
     let elbL = O[o + O_Q + J_ELBOW_L] - 0.35; let elbR = O[o + O_Q + J_ELBOW_R] - 0.35;
     let elbowR = 0.5 * (exp(-4.0 * elbL * elbL) + exp(-4.0 * elbR * elbR));
+    let prL = O[o + O_Q + J_PRON_L] - Q_STAND[J_PRON_L]; let prR = O[o + O_Q + J_PRON_R] - Q_STAND[J_PRON_R];
+    let wrL = O[o + O_Q + J_WRIST_L] - Q_STAND[J_WRIST_L]; let wrR = O[o + O_Q + J_WRIST_R] - Q_STAND[J_WRIST_R];
+    let handRelax = 0.08 * 0.5 * (exp(-3.0 * prL * prL) + exp(-3.0 * prR * prR))
+      + 0.06 * 0.5 * (exp(-4.0 * wrL * wrL) + exp(-4.0 * wrR * wrR));
     let armSplay = max(0.0, O[o + O_Q + J_ARM_ABD_L] + 1.10) + max(0.0, O[o + O_Q + J_ARM_ABD_R] + 1.10);
     let armTuck = max(0.0, -1.45 - O[o + O_Q + J_ARM_ABD_L]) + max(0.0, -1.45 - O[o + O_Q + J_ARM_ABD_R]);
     // Stabilized gaze-forward head, level lateral pelvis (kills side-to-side waddle!), and upright core.
@@ -1090,7 +1101,7 @@ fn criticAt(e: i32) -> f32 {
     let velR = (0.45 * clamp(toward / max(speed, 0.40), -0.3, 1.0) + 0.65 * exp(-sv * sv)) * clamp(facing, 0.0, 1.0) * taking;
     r = velR
       + 0.25 * clamp(facing, -1.0, 1.0) + 0.25 * upr * upr + 0.15 * exp(-hd * hd)
-      + 0.22 * headStab + 0.30 * armAnti * moveFrac + 0.10 * elbowR * moveFrac + stanceR + stepR
+      + 0.22 * headStab + 0.30 * armAnti * moveFrac + 0.10 * elbowR * moveFrac + handRelax + stanceR + stepR
       - limp - armFwdPen - clavHunch - leanBack - rollPen - 0.35 * min(1.0, max(0.0, sideways - 0.15) / 0.30)
       - 0.18 * min(1.5, armSplay) - 0.45 * min(1.5, armTuck)
       - select(0.0, 0.25, !footL && !footR) - min(0.3, (otherF + palmF) / WEIGHT);

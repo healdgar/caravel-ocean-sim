@@ -31,7 +31,7 @@ let pitch = 0;
 let risePack = null, riseStage = 1, riseLead = 1, riseStartIdx = 0;
 const riseCleared = [];
 // Start poses as the gym's (js/wgsl/human-gym.js).
-if (task === 0) { pitch = 1.48; both('upperarm_*.abduct', 1.1); both('upperarm_*.forward', 0.25); both('lowerarm_*.flex', 0.8); both('radius_*.pronate', 0); both('hand_*.flex', -0.4); }
+if (task === 0) { q.fill(0); pitch = 1.48; both('upperarm_*.abduct', 1.1); both('upperarm_*.forward', 0.25); both('lowerarm_*.flex', 0.8); both('radius_*.pronate', 0); both('hand_*.flex', -0.4); }
 else if (taskName === 'rise') {
   // --start=quad (default) | tucked | kneel | half | split; --lead=l (default) | r
   risePack = solveHumanRisePoses(body);
@@ -45,8 +45,8 @@ else if (taskName === 'rise') {
   // --start=crouch | squat | crawl (default): the gym's three starts, easiest first.
   const start = opt('--start', 'crawl'), crouch = (d) => { both('calf_*.flex', 0.10 + d * 1.95); both('thigh_*.flex', 0.05 + d * 1.75); both('foot_*.dorsiflex', Math.min(0.42, 0.05 + d * 0.45)); q[J('spine_01.flex')] = d * 0.12; q[J('spine_02.flex')] = d * 0.12; both('upperarm_*.forward', d * 0.9); };
   if (start === 'crouch') { crouch(0.4); pitch = 0.27 * (0.4 - 0.35) / 0.30; } else if (start === 'squat') { crouch(0.85); pitch = 0.27; }
-  else { pitch = 1.75; both('thigh_*.flex', 1.31); both('calf_*.flex', 1.67); both('foot_*.dorsiflex', -0.6); both('upperarm_*.abduct', 0); both('upperarm_*.forward', 1.00); both('lowerarm_*.flex', 0.05); both('radius_*.pronate', -0.41); both('hand_*.flex', -1.5); }
-} else if (task === 1) { pitch = 1.75; both('thigh_*.flex', 1.31); both('calf_*.flex', 1.67); both('foot_*.dorsiflex', -0.6); both('upperarm_*.abduct', 0); both('upperarm_*.forward', 1.00); both('lowerarm_*.flex', 0.05); both('radius_*.pronate', -0.41); both('hand_*.flex', -1.5); }
+  else { q.fill(0); pitch = 1.75; both('thigh_*.flex', 1.31); both('calf_*.flex', 1.67); both('foot_*.dorsiflex', -0.6); both('upperarm_*.abduct', 0); both('upperarm_*.forward', 1.00); both('lowerarm_*.flex', 0.05); both('radius_*.pronate', -0.41); both('hand_*.flex', -1.5); }
+} else if (task === 1) { q.fill(0); pitch = 1.75; both('thigh_*.flex', 1.31); both('calf_*.flex', 1.67); both('foot_*.dorsiflex', -0.6); both('upperarm_*.abduct', 0); both('upperarm_*.forward', 1.00); both('lowerarm_*.flex', 0.05); both('radius_*.pronate', -0.41); both('hand_*.flex', -1.5); }
 const st = sim.createHumanState(body), ghost = sim.createHumanState(body);
 const TASK_POSE = HUMAN_TASK_NAMES.indexOf('pose');
 let lib = null, poseAt = 0, gap = Number(opt('--gap', 5)), chain = Number(opt('--chain', 0)), goal = null, deadline = 0;
