@@ -691,7 +691,7 @@ fn musclesWg(lane: i32, dt: f32) {
     for (var j = lane; j < NJ; j += 64) {
       let t = M_TEACH + j * 3;
       let cap = M[t + 2];
-      let want = stiff * M[t] * (C[eC + C_EXC + j] - S[eS + S_Q + j]) - M[t + 1] * S[eS + S_QD + j];
+      let want = stiff * M[t] * (C[eC + C_EXC + j] - S[eS + S_Q + j]) - sqrt(max(0.05, stiff)) * M[t + 1] * S[eS + S_QD + j];
       var rv = -want / cap;
       let e0 = i32(M[M_JOFF + j]); let e1 = i32(M[M_JOFF + j + 1]);
       for (var k = e0; k < e1; k++) {

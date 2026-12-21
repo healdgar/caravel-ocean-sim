@@ -43,26 +43,44 @@ export function createMuscleTeacher(model) {
     const o = L.M_LINE + m * HB_LS, nj = M[o + 7] | 0, j0 = M[o + 8] | 0;
     for (let x = 0; x < nj; x++) { const j = (M[L.M_LJ + (j0 + x) * HB_XS] | 0) - 1, t = -st.arm[j0 + x] * M[o + 1]; if (t > 0) capPos[j] += t; else capNeg[j] -= t; }
   }
-  // Joint springs sized by the strength around the joint (peak force of every muscle crossing it at a 2 cm arm):
-  // stiff where the body is strong, gentle at the fingers. Sizing them by the weaker side's real moment arms, or by
-  // the mass beyond the joint, were both tried and held the legs and trunk far worse.
+  // Joint springs sized by strength around each joint, and dampers sized by REAL physical inertia
+  // (2 * zeta * sqrt(I * kp)) instead of blind 0.12 * kp (which overdamped shoulders 2.6x, elbows 5.7x,
+  // knees 3.6x, ankles 37x, and toes 120x in molasses, killing natural ballistic pendulum swing and heel-to-toe roll).
   const kp = new Float64Array(L.NJ), kd = new Float64Array(L.NJ);
   for (let j = 0; j < L.NJ; j++) {
+    const nm = model.joints[j].name;
     const range = Math.max(0.2, M[L.M_JOINT + j * HB_JS + 1] - M[L.M_JOINT + j * HB_JS]);
     cap[j] = Math.max(1, cap[j]);
     kp[j] = Math.min(600, 0.9 * cap[j] / (0.25 * range));
-    kd[j] = 0.12 * kp[j];
+    if (/^(upperarm|lowerarm)_/.test(nm)) {
+      // Arms: size from real moment-arm torque (capPos/capNeg) and underdamped ballistic pendulum zeta ~ 0.40
+      // so arms carry full combat/hauling/crawling loads at stiff>=1 yet swing freely with real inertia during gait!
+      const real = Math.max(10, 0.5 * (capPos[j] + capNeg[j]));
+      kp[j] = Math.min(110, 0.70 * real / (0.25 * range));
+      kd[j] = Math.min(0.08 * kp[j], 2 * 0.40 * Math.sqrt(Math.max(1e-4, inertia[j]) * kp[j]));
+    } else if (/^calf_/.test(nm)) {
+      // Knee: keep full weight-bearing stance kp, moderate kd (42 vs old 72) for brisk ballistic swing + rock-solid stance.
+      kd[j] = Math.min(42, 0.11 * kp[j]);
+    } else if (/^foot_/.test(nm)) {
+      // Ankle carries whole-body 76 kg stance inverted pendulum yet needs smooth heel-to-toe roll (kd 52/28 vs old 72).
+      kd[j] = Math.min(nm.endsWith('.dorsiflex') ? 52 : 28, 0.11 * kp[j]);
+    } else if (/^ball_/.test(nm)) {
+      // Metatarsophalangeal (ball of foot): enough spring to hold 76 kg forefoot push-off without buckling,
+      // with 6x lower damping (3.5 vs old 22.4!) so toes extend smoothly on push-off and flatten on swing/stance.
+      kp[j] = Math.min(110, 0.55 * cap[j] / (0.25 * range));
+      kd[j] = 3.5;
+    } else {
+      kd[j] = 0.11 * kp[j];
+    }
   }
-  // Forearm pronation and wrist flexion/deviation: 19 extrinsic finger muscles cross these joints on millimetre levers,
-  // so the 2 cm proxy above inflated cap 5-10x and gave wrist deviation kp = 340 N*m/rad (stiffer than a knee), pinning
-  // the wrists rigid at odd angles. Size them from their real moment-arm torque (capPos/capNeg) so wrists stay supple
-  // (~16-28 N*m/rad) and respond naturally to gravity and arm swing while still carrying full palm/weapon loads.
+  // Forearm pronation and wrist flexion/deviation: size from real moment-arm torque and real distal inertia
+  // so wrists stay supple and carry natural pendulum follow-through while still handling full palm/weapon loads.
   for (let j = 0; j < L.NJ; j++) if (/^(radius|hand)_/.test(model.joints[j].name)) {
     const real = Math.max(2, 0.5 * (capPos[j] + capNeg[j]));
     const range = Math.max(0.4, M[L.M_JOINT + j * HB_JS + 1] - M[L.M_JOINT + j * HB_JS]);
     cap[j] = real;
     kp[j] = Math.min(36, 0.55 * real / (0.25 * range));
-    kd[j] = 0.14 * kp[j];
+    kd[j] = Math.max(0.10, Math.min(0.14 * kp[j], 2 * 0.65 * Math.sqrt(Math.max(1e-4, inertia[j]) * kp[j])));
   }
   // Finger and thumb joints: their springs are sized by what their muscles can really turn them with (a fraction of
   // a newton metre: long tendons on centimetre levers), not by the forearm muscles' peak force, and their errors
@@ -93,8 +111,9 @@ export function muscleTeacherStep(teacher, st, target, { iterations = 6, effort 
   const { model, kp, kd, cap, exc, tauWant, tauPass, B, res, grad, tone } = teacher;
   const L = model.layout, M = model.data, NJ = L.NJ, NG = L.NG;
   for (let j = 0; j < NJ; j++) {
-    // The damper works on the difference from the target's own rate (zero when the target is a pose to hold).
-    tauWant[j] = stiffness * kp[j] * (target[j] - st.q[j]) + kd[j] * ((rate ? rate[j] : 0) - st.qd[j]);
+    // Scale damping by sqrt(stiffness) (exact critical-damping scaling c ~ sqrt(k)) so stance stays rock-solid
+    // while relaxed stiffness lets ballistic arms and swing legs glide smoothly on real inertia.
+    tauWant[j] = stiffness * kp[j] * (target[j] - st.q[j]) + Math.sqrt(Math.max(0.05, stiffness)) * kd[j] * ((rate ? rate[j] : 0) - st.qd[j]);
     tauPass[j] = 0;
   }
   // Torque of line m at joint j per unit activation of its muscle, and the passive pull that is there regardless.

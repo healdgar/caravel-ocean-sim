@@ -45,6 +45,7 @@ export function humanGymWgsl(model, spec) {
   const segs = model.json.segments, seg = (n) => segs.find((s) => s.name === n);
   const dist = (a, b) => Math.hypot(a.centre[0] - b.centre[0], a.centre[1] - b.centre[1], a.centre[2] - b.centre[2]);
   const thighLen = dist(seg('thigh_l'), seg('calf_l'));
+  const flatBallDy = seg('ball_l').centre[1] - seg('foot_l').centre[1];
   const standY = model.standPelvisY, standHead = model.standHeadY;
   const legMask = model.joints.map((j) => (/^(thigh|calf|foot|ball)_/.test(j.name) ? 1 : 0));
   const upperMask = model.joints.map((j, idx) => (poseOn[idx] && /^(spine|neck|head|clavicle|upperarm|lowerarm|radius|hand)_/.test(j.name) ? 1 : 0));
@@ -360,7 +361,7 @@ const ACT_BRACE_DECK: i32 = ${ACT_IDX_WORK + 0}; const ACT_BRACE_RAIL: i32 = ${A
 const ACT_CARRY: i32 = ${ACT_IDX_WORK + 3}; const ACT_HAUL_A: i32 = ${ACT_IDX_WORK + 4}; const ACT_HAUL_B: i32 = ${ACT_IDX_WORK + 5};
 const ACT_TILLER_P: i32 = ${ACT_IDX_WORK + 6}; const ACT_TILLER_S: i32 = ${ACT_IDX_WORK + 7};
 const EP_STEPS = array<f32, 8>(300.0, 300.0, 500.0, 400.0, 400.0, 400.0, 500.0, 150.0);
-const WEIGHT: f32 = ${model.weight}; const THIGH_LEN: f32 = ${thighLen}; const STAND_Y: f32 = ${standY}; const STAND_HEAD: f32 = ${standHead};
+const WEIGHT: f32 = ${model.weight}; const THIGH_LEN: f32 = ${thighLen}; const STAND_Y: f32 = ${standY}; const STAND_HEAD: f32 = ${standHead}; const FLAT_BALL_DY: f32 = ${flatBallDy};
 const RISE_BALL_DOWN: f32 = ${rise.thresholds.ballDownMaxY}; const RISE_KNEE_DOWN: f32 = ${rise.thresholds.kneeDownMaxY};
 const RISE_TUCK_PELV: f32 = ${rise.thresholds.tuckPelvisMinY}; const RISE_TUCK_THORAX: f32 = ${rise.thresholds.tuckThoraxMinY};
 const RISE_KNEEL_PELV: f32 = ${rise.thresholds.kneelPelvisMinY}; const RISE_LEAD_KNEE: f32 = ${rise.thresholds.leadKneeUpMinY};
@@ -1298,6 +1299,7 @@ fn criticAt(e: i32) -> f32 {
     // for rapid 0.16 s pattering (zero dead zone), and passLen requires each swinging foot to land AHEAD of the stance
     // foot rather than shuffling up behind it.
     let footLp = ob3(o + O_PW + B_FOOT_L * 3); let footRp = ob3(o + O_PW + B_FOOT_R * 3);
+    let ballLp = ob3(o + O_PW + B_BALL_L * 3); let ballRp = ob3(o + O_PW + B_BALL_R * 3);
     let handLp = ob3(o + O_PW + B_HAND_L * 3); let handRp = ob3(o + O_PW + B_HAND_R * 3);
     let calfL = O[o + O_Q + J_CALF_L]; let calfR = O[o + O_Q + J_CALF_R];
     let ankL = O[o + O_Q + J_ANKLE_L]; let ankR = O[o + O_Q + J_ANKLE_R];
@@ -1311,10 +1313,11 @@ fn criticAt(e: i32) -> f32 {
     let isRun = tp.taskMode == MODE_RUN;
     let isCarry = tp.taskMode == MODE_CARRY;
     let runF = select(0.0, clamp((speed - 1.5) / 3.0, 0.0, 1.0), isRun);
-    let airTarget = mix(0.38, 0.24, runF);
-    let passTarget = mix(0.42, 0.72, runF);
-    let heelW = select(0.70, 0.70 * (1.0 - clamp((speed - 1.8) / 1.2, 0.0, 1.0)), isRun);
-    let knTarget = mix(0.60, 1.05, runF);
+    let airTarget = mix(0.42, 0.24, runF);
+    let walkPass = clamp(0.44 + 0.20 * speed, 0.52, 0.76);
+    let passTarget = mix(walkPass, 0.78, runF);
+    let heelW = select(1.10, 1.10 * (1.0 - clamp((speed - 1.8) / 1.2, 0.0, 1.0)), isRun);
+    let knTarget = mix(0.65, 1.05, runF);
     let taking = 1.0 - 0.75 * max(clamp(abs(EP[ep + E_PREVP + 1]) / 0.10, 0.0, 1.0), select(0.85 * clamp(abs(EP[ep + E_PREVP + 6]) / 0.12, 0.0, 1.0), 0.0, isCarry));
     var stepR = 0.0;
     if (footL) {
@@ -1322,9 +1325,12 @@ fn criticAt(e: i32) -> f32 {
         let airSec = EP[ep + E_AIRL] * 0.02;
         let alt = select(0.15, 1.0, EP[ep + E_PREVP] <= 0.0);
         let aNorm = clamp(airSec / airTarget, 0.0, 1.15);
-        let airScale = aNorm * aNorm * clamp(1.0 - max(0.0, airSec - 0.55) / 0.25, 0.0, 1.0);
+        let airScale = aNorm * aNorm * clamp(1.0 - max(0.0, airSec - 0.60) / 0.25, 0.0, 1.0);
         let passLen = clamp(footLead / passTarget, 0.0, 1.0);
-        let heelR = clamp((ankL + 0.20) / 0.24, 0.0, 1.0);
+        // True world heel-first touchdown (ball higher than flat relative to heel) with nearly straight knee:
+        let heelPitch = clamp((ballLp.y - footLp.y - FLAT_BALL_DY - 0.010) / 0.038, 0.0, 1.0);
+        let sk = max(0.0, calfL - 0.08);
+        let heelR = heelPitch * (0.35 + 0.65 * exp(-14.0 * sk * sk));
         let clrR = clamp(EP[ep + E_PREVP + 2] / 0.07, 0.0, 1.0);
         let knR = clamp((EP[ep + E_PREVP + 4] - 0.25) / knTarget, 0.0, 1.0);
         stepR += alt * airScale * passLen * (2.60 + heelW * heelR + 0.50 * clrR + 0.65 * knR) * moveFrac * taking;
@@ -1341,9 +1347,11 @@ fn criticAt(e: i32) -> f32 {
         let airSec = EP[ep + E_AIRR] * 0.02;
         let alt = select(0.15, 1.0, EP[ep + E_PREVP] >= 0.0);
         let aNorm = clamp(airSec / airTarget, 0.0, 1.15);
-        let airScale = aNorm * aNorm * clamp(1.0 - max(0.0, airSec - 0.55) / 0.25, 0.0, 1.0);
+        let airScale = aNorm * aNorm * clamp(1.0 - max(0.0, airSec - 0.60) / 0.25, 0.0, 1.0);
         let passLen = clamp(-footLead / passTarget, 0.0, 1.0);
-        let heelR = clamp((ankR + 0.20) / 0.24, 0.0, 1.0);
+        let heelPitch = clamp((ballRp.y - footRp.y - FLAT_BALL_DY - 0.010) / 0.038, 0.0, 1.0);
+        let sk = max(0.0, calfR - 0.08);
+        let heelR = heelPitch * (0.35 + 0.65 * exp(-14.0 * sk * sk));
         let clrR = clamp(EP[ep + E_PREVP + 3] / 0.07, 0.0, 1.0);
         let knR = clamp((EP[ep + E_PREVP + 5] - 0.25) / knTarget, 0.0, 1.0);
         stepR += alt * airScale * passLen * (2.60 + heelW * heelR + 0.50 * clrR + 0.65 * knR) * moveFrac * taking;
@@ -1355,6 +1363,13 @@ fn criticAt(e: i32) -> f32 {
       EP[ep + E_PREVP + 3] = max(EP[ep + E_PREVP + 3], footRp.y - footLp.y);
       EP[ep + E_PREVP + 5] = max(EP[ep + E_PREVP + 5], calfR);
     }
+    // Natural heel-to-toe roll at trailing push-off: as the trailing foot passes behind the pelvis, rolling up onto
+    // the ball of the foot lifts the heel relative to the forefoot (ballY - footY drops below FLAT_BALL_DY).
+    let trailL = clamp((-dot((footLp - pos).xz, fdir) - 0.14) / 0.16, 0.0, 1.0) * select(0.0, 1.0, footL);
+    let trailR = clamp((-dot((footRp - pos).xz, fdir) - 0.14) / 0.16, 0.0, 1.0) * select(0.0, 1.0, footR);
+    let toePushL = clamp((FLAT_BALL_DY - (ballLp.y - footLp.y) - 0.012) / 0.045, 0.0, 1.0);
+    let toePushR = clamp((FLAT_BALL_DY - (ballRp.y - footRp.y) - 0.012) / 0.045, 0.0, 1.0);
+    let toeRollR = (1.0 - runF) * 0.18 * (trailL * toePushL + trailR * toePushR) * moveFrac * taking;
     let limp = 0.35 * clamp((abs(EP[ep + E_PREVP + 1]) - 0.04) / 0.10, 0.0, 1.0)
       + select(0.30 * clamp((abs(EP[ep + E_PREVP + 6]) - 0.05) / 0.12, 0.0, 1.0), 0.0, isCarry);
     // True physical torso-centered per-arm counter-momentum (walk/run) OR steady two-handed crate cradle (carry).
@@ -1398,7 +1413,7 @@ fn criticAt(e: i32) -> f32 {
     let armBonus = select(select(0.45, 0.50, isRun) * armAnti * moveFrac + elbowRunR * moveFrac, carryR, isCarry);
     r = velR
       + 0.25 * clamp(facing, -1.0, 1.0) + 0.25 * uprWalk * uprWalk + 0.15 * exp(-hd * hd)
-      + 0.22 * headStab + armBonus + stanceR + stepR + flightTerm
+      + 0.22 * headStab + armBonus + stanceR + stepR + toeRollR + flightTerm
       - limp - leanBack - rollPen - 0.35 * min(1.0, max(0.0, sideways - select(0.15, 0.24, isRun)) / 0.30)
       - min(0.3, (otherF + palmF) / WEIGHT);
     var metab = 0.0;

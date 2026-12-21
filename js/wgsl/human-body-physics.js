@@ -445,7 +445,7 @@ fn poseTeacher() {
   let stiff = C[eC + C_STIFF];
   for (var j = 0; j < NJ; j++) {
     let t = M_TEACH + j * 3;
-    let want = stiff * M[t] * (C[eC + C_EXC + j] - S[eS + S_Q + j]) - M[t + 1] * S[eS + S_QD + j];
+    let want = stiff * M[t] * (C[eC + C_EXC + j] - S[eS + S_Q + j]) - sqrt(max(0.05, stiff)) * M[t + 1] * S[eS + S_QD + j];
     X[jr(JR_RES, j)] = -want / M[t + 2]; X[jr(JR_TPAS, j)] = 0.0;
   }
   for (var m = 0; m < NM; m++) {
