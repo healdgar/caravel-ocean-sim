@@ -156,7 +156,7 @@ const track = [];
 for (let k = 0; k < steps; k++) {
   const tSec = k * 0.02;
   const cmd = { task: HUMAN_TASK.STAND, goalX: null, goalZ: null, speed: 0, pose: null };
-  const env = { maxIter: 4 };
+  const env = { maxIter: 4, mu: 0.85 };
   let activeW = W;
   let extraDraw = null;
 
@@ -277,7 +277,7 @@ for (let k = 0; k < steps; k++) {
     const off = Math.hypot(st.comWorld[0] - supX, st.comWorld[2] - supZ);
     if (chainPhase === 'rise') {
       riseStage = advanceHumanRiseStage(body, risePack, st, riseStage, riseLead);
-      if (riseStage >= 4 && footF > 0.65 * body.weight && (st.otherForce + palmF) < 0.08 * body.weight && st.R_w[4] > 0.72 && st.pos[1] > 0.42 && off < 0.18) crouchHold++;
+      if (riseStage >= 3 && footF > 0.65 * body.weight && (st.otherForce + palmF) < 0.08 * body.weight && st.R_w[4] > 0.72 && st.pos[1] > 0.42 && off < 0.22) crouchHold++;
       else crouchHold = 0;
       if (crouchHold >= 10) { chainPhase = 'standup'; track.push(`>>> HANDOFF rise -> standup at ${tSec.toFixed(2)}s (pelvis ${st.pos[1].toFixed(2)}m, up ${st.R_w[4].toFixed(2)})`); }
     } else if (chainPhase === 'standup') {

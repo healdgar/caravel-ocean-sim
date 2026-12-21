@@ -437,6 +437,15 @@ fn riseGoalQ(stage: i32, lead: f32, j: i32) -> f32 {
   if (stage == 3) { return sg * Q_RISE3[jj]; }
   return sg * Q_RISE4[jj];
 }
+fn riseStartQ(s: i32, lead: f32, j: i32) -> f32 {
+  if (s <= 0) { return Q_QUAD[j]; }
+  return riseGoalQ(s, lead, j);
+}
+fn riseStartPitch(s: i32) -> f32 {
+  if (s <= 0) { return QUAD_PITCH; }
+  if (s >= 5) { return 0.0; }
+  return RISE_PITCH[s - 1];
+}
 fn riseGoalUp(stage: i32, lead: f32) -> vec3f {
   if (stage >= 5) { return vec3f(0.0, 1.0, 0.0); }
   let k = clamp(stage - 1, 0, 3) * 3;
@@ -612,14 +621,25 @@ fn startEpisode(e: i32) {
     EP[ep + E_PUSHMAX] = 90.0 * level; EP[ep + E_PUSHNEXT] = 50.0 + floor(rand() * 80.0);
   } else if (task == T_RISE) {
     if (tp.taskMode == MODE_RISE_CROUCH) {
-      EP[ep + E_MAXSTEPS] = 220.0;
+      // Continuous reverse curriculum (L0: crouch/stand -> L0.33: frog -> L0.66: bear/downward-dog -> L1.0: pure quad -> stand!):
+      EP[ep + E_MAXSTEPS] = 300.0;
       let lead = select(-1.0, 1.0, rand() < 0.5);
-      let s0 = select(2, 0, rand() < 0.70 + 0.20 * level);
-      EP[ep + E_GOALX] = lead; EP[ep + E_GOALZ] = f32(s0 + 1); EP[ep + E_STARTDIST] = f32(s0); EP[ep + E_METRIC] = -1.0;
-      if (s0 == 0) { poseQuadruped(s); pitch = QUAD_PITCH; }
-      else {
-        for (var j = 0; j < NJ; j++) { S[s + S_Q + j] = clamp(riseGoalQ(s0, lead, j) + JOINT_SEEN[j] * (rand() - 0.5) * 0.08, Q_LO[j], Q_HI[j]); }
-        pitch = RISE_PITCH[s0 - 1] + (rand() - 0.5) * 0.05; roll = (rand() - 0.5) * 0.04;
+      let sLo = max(0.0, 3.6 - 3.9 * level);
+      let forceQuad = level > 0.72 && rand() < 0.40 * clamp((level - 0.72) / 0.28, 0.0, 1.0);
+      let sFloat = select(sLo + rand() * max(0.15, 4.4 - sLo), 0.0, forceQuad);
+      let sA = clamp(i32(floor(sFloat)), 0, 4);
+      let sB = min(5, sA + 1);
+      let bt = clamp(sFloat - f32(sA), 0.0, 1.0);
+      EP[ep + E_GOALX] = lead; EP[ep + E_GOALZ] = f32(clamp(sA + 1, 1, 5)); EP[ep + E_STARTDIST] = f32(sA); EP[ep + E_METRIC] = -1.0;
+      if (sFloat < 0.02) {
+        poseQuadruped(s); pitch = QUAD_PITCH;
+      } else {
+        for (var j = 0; j < NJ; j++) {
+          let qm = mix(riseStartQ(sA, lead, j), riseStartQ(sB, lead, j), bt);
+          S[s + S_Q + j] = clamp(qm + JOINT_SEEN[j] * (rand() - 0.5) * 0.06, Q_LO[j], Q_HI[j]);
+        }
+        pitch = mix(riseStartPitch(sA), riseStartPitch(sB), bt) + (rand() - 0.5) * 0.05;
+        roll = (rand() - 0.5) * 0.04;
       }
     } else {
       // Full-chain simultaneous mix (level 0: 40% quad, 20% bear, 20% lunge, 20% crouch -> level 1: 85% quad, 5% each):
@@ -1043,16 +1063,15 @@ fn criticAt(e: i32) -> f32 {
     if (collapsed) { EP[ep + E_AIRL] += 1.0; } else { EP[ep + E_AIRL] = 0.0; }
     fell = EP[ep + E_AIRL] >= 25.0;
     if (tp.taskMode == MODE_RISE_CROUCH) {
-      let isCrouchOk = stage >= 4 && footF > 0.65 * WEIGHT && (otherF + palmF) < 0.08 * WEIGHT && up > 0.72 && pelvisH > 0.42 && off < 0.18;
-      if (isCrouchOk) {
-        r += 2.20 * exp(-2.0 * spd * spd);
+      // Full-body reverse-curriculum rise-to-stand: reward reaching and holding quiet Q_STAND cleanly from any depth!
+      let isStandRC = ph > 0.88 && upr > 0.90 && spd < 0.40 && (otherF + palmF) < 0.06 * WEIGHT;
+      if (isStandRC) {
+        var seS = 0.0; var swS = 0.0;
+        for (var j = 0; j < NJ; j++) { let d = Q_STAND[j] - O[o + O_Q + j]; seS += TEACH_ON[j] * d * d; swS += TEACH_ON[j]; }
+        r += (2.40 + 0.60 * exp(-4.0 * seS / max(swS, 1.0))) * exp(-2.5 * spd * spd);
         EP[ep + E_STOODSTEPS] += 1.0;
-        if (EP[ep + E_STOODSTEPS] >= 15.0 && EP[ep + E_STOODAT] < 0.0) {
-          EP[ep + E_STOODAT] = EP[ep + E_STEP];
-          r += 18.0;
-          EP[ep + E_STEP] = EP[ep + E_MAXSTEPS]; // end immediately in clean SUCCESS ready for standup handoff!
-        }
-      } else { EP[ep + E_STOODSTEPS] = 0.0; }
+        if (EP[ep + E_STOODSTEPS] >= 20.0 && EP[ep + E_STOODAT] < 0.0) { EP[ep + E_STOODAT] = EP[ep + E_STEP]; r += 8.0; }
+      } else { EP[ep + E_STOODSTEPS] = max(0.0, EP[ep + E_STOODSTEPS] - 0.5); }
     } else {
       let isStand = stage == 5 && ph > 0.9 && upr > 0.9 && spd < 0.35 && (otherF + palmF) < 0.05 * WEIGHT;
       if (isStand) {
@@ -1351,7 +1370,7 @@ fn criticAt(e: i32) -> f32 {
     let headStab = exp(-2.5 * headSq);
     var back = 0.0;
     for (var k = 0; k < 8; k++) { back += max(0.0, -O[o + O_Q + J_BACK[k]]); }
-    let leanBack = 0.35 * clamp((O[o + O_R + 5] - 0.03) / 0.18, 0.0, 1.0);
+    let leanBack = 0.35 * clamp((O[o + O_R + 5] - select(0.03, 0.10, isCarry)) / 0.18, 0.0, 1.0);
     let rollPen = 0.45 * clamp((abs(O[o + O_R + 3]) - 0.04) / 0.16, 0.0, 1.0);
     let stanceKnee = select(select(0.0, max(0.0, calfR - 0.22), footR && !footL), max(0.0, calfL - 0.22), footL && !footR);
     let stanceAnk = select(select(0.0, max(0.0, -ankR - 0.22), footR && !footL), max(0.0, -ankL - 0.22), footL && !footR);

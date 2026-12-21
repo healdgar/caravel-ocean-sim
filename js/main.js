@@ -3084,6 +3084,7 @@ async function main() {
           extPush=captainTorquePush;
         }
         const curEmotes=playerEmotes?.sample?.(performance.now()*0.001);
+        const capAct=captainTorqueCtrl._liveAction;
         stepMusculoController(captainTorqueCtrl,{
           cmdSpeed,
           desiredHeading,
@@ -3094,6 +3095,7 @@ async function main() {
           sampleObstacle:ashoreTorqueSamplers.sampleObstacle,
           externalForcePelvis:extPush,
           activeEmote:curEmotes?.[0]??null,
+          ...(capAct||{}),
         },dt);
       }
       ashore.jumpQueued=false;
@@ -5931,6 +5933,7 @@ async function main() {
       get deckPhysics(){return {vx:playerDeckPhys.vx,vz:playerDeckPhys.vz,speed:playerDeckPhys.speed,camRollRad:playerDeckPhys.camRollRad,eyeOffsetHull:[...playerDeckPhys.eyeOffsetHull],comX:playerDeckPhys.comX,comZ:playerDeckPhys.comZ,comDropY:playerDeckPhys.comDropY,trunkRoll:playerDeckPhys.trunkRoll,trunkPitch:playerDeckPhys.trunkPitch,pelvisShiftY:playerDeckPhys.act[1],neckRoll:playerDeckPhys.act[16],gEffHull:playerDeckPhys.lastInertial?[...playerDeckPhys.lastInertial.gEffHull]:null};},
       get torque(){const c=ashore.on?captainTorqueCtrl:playerDeckPhys.torqueCtrl;const s=c.state;return {mode:ashore.on?'ashore':'deck',musculo:Boolean(c.isMusculo&&c.ready),skill:c.activeSkill??'biped',skills:Object.keys(musculoRuntime?.skills??{}),passive:Boolean(c.passive),fallen:Boolean(s.fallen),pelvisX:s.pos[0],pelvisY:s.pos[1],pelvisZ:s.pos[2],groundY:c.lastGroundY,clearance:s.pos[1]-c.lastGroundY,headHeight:s.headHeight,speed:Math.hypot(s.comVelWorld[0],s.comVelWorld[2]),vx:s.comVelWorld[0],vy:s.comVelWorld[1],vz:s.comVelWorld[2],yaw:bipedPelvisHeading(s),upY:s.R_w[4],footContactL:s.footContactL,footContactR:s.footContactR,footForceL:s.footForceL,footForceR:s.footForceR,nonFootForce:s.nonFootContactForce,slopeRoll:c.lastSlopeRoll,slopePitch:c.lastSlopePitch,stage:c.rightingState?.stage??-1,cmdSpeed:c.cmdSpeed,energyUsedJ:s.energyUsedJ};},
       setMusculoMode:(mode='auto')=>setGlobalMusculoMode(mode),
+      setAction:(opts=null)=>{captainTorqueCtrl._liveAction=opts&&typeof opts==='object'?{...opts}:null;return captainTorqueCtrl._liveAction;},
       setTorquePassive:(on)=>{const p=Boolean(on);captainTorqueCtrl.passive=p;if(playerDeckPhys.torqueCtrl)playerDeckPhys.torqueCtrl.passive=p;return p;},
       setHandPreset:(left=null,right=null)=>{captainTorqueCtrl.handPresetL=left;captainTorqueCtrl.handPresetR=right;if(playerDeckPhys.torqueCtrl){playerDeckPhys.torqueCtrl.handPresetL=left;playerDeckPhys.torqueCtrl.handPresetR=right;}return [left,right];},
       setPayload:(opts={})=>{if(captainTorqueCtrl?.state){captainTorqueCtrl.state.payloadMassL=Math.max(0,Math.min(45,Number(opts.leftKg)||0));captainTorqueCtrl.state.payloadMassR=Math.max(0,Math.min(45,Number(opts.rightKg)||0));captainTorqueCtrl.state.payloadMassThorax=Math.max(0,Math.min(60,Number(opts.thoraxKg)||0));}return opts;},
@@ -11127,7 +11130,9 @@ async function main() {
       const battleGrit=Math.min(1,Math.max(0,castleDuel.active?0.85:(gunEffects?.activeFlashCount?.()??0)>0?0.65:0));
       const moodBias=Math.max(-0.5,Math.min(0.4,(P.windSpeed<10&&!(weather?.intensity>0.4)?0.12:-0.15)-(battleGrit*0.35)));
       const activeEmotes=playerEmotes?playerEmotes.sample(speechNowSec):null;
-      setCrewFaceState(device,{cam:[cam.x,cam.y,cam.z],time:speechNowSec,moodBias,windSquint,battleGrit,speaker0:spk,speaker1:listenerSpk,emotes:activeEmotes});
+      const musculoEmoteOn=Boolean(ashore.on&&captainTorqueCtrl?.ready&&captainTorqueCtrl.activeSkill==='emote');
+      const faceEmotes=musculoEmoteOn&&activeEmotes?activeEmotes.slice(1):activeEmotes;
+      setCrewFaceState(device,{cam:[cam.x,cam.y,cam.z],time:speechNowSec,moodBias,windSquint,battleGrit,speaker0:spk,speaker1:listenerSpk,emotes:faceEmotes});
     }
     townsfolk?.follow(terrain?.ports,cam,tWoFrame);tendFolk(now);tendCaravans(now);tendArmies(now);tendHerds(now);
     boardArmies?.update(dt,cam,tWoFrame);
