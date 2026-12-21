@@ -108,6 +108,9 @@ export function createMusculoController({ sex = 'male', x = 0, z = 0, yaw = 0, g
     brakeTimer: 0,
     riseStage: 1,
     riseLead: 1,
+    swordPrev: 0,
+    swordCur: 0,
+    swordBlend: 1,
     modeOverride: null,
     handPresetL: null,
     handPresetR: null,
@@ -237,18 +240,20 @@ export function stepMusculoController(ctrl, input = {}, rawDt = 1 / 60) {
     }
   }
 
-  const rawSpeed = muscClamp(Number(input.cmdSpeed) || 0, 0, 6.0);
-  // Smooth physical acceleration ramp when stepping from walk -> run (1.5 m/s^2) so Shift never injects an
-  // unphysical instantaneous +2 m/s step impulse; drops immediately to 0 when stopping so Stand R3 brakes crisply!
-  if (rawSpeed < 0.16) {
-    ctrl.smoothSpeed = 0;
-  } else if (rawSpeed > ctrl.smoothSpeed) {
-    const startFloor = Math.max(ctrl.smoothSpeed, Math.min(rawSpeed, 1.45));
-    ctrl.smoothSpeed = Math.min(rawSpeed, startFloor + 1.4 * dt);
-  } else {
-    ctrl.smoothSpeed = Math.max(rawSpeed, ctrl.smoothSpeed - 2.4 * dt);
-  }
   const desiredHeading = Number.isFinite(input.desiredHeading) ? input.desiredHeading : heading;
+  const headingErr = Math.abs(Math.atan2(Math.sin(desiredHeading - heading), Math.cos(desiredHeading - heading)));
+  const rawSpeed = muscClamp(Number(input.cmdSpeed) || 0, 0, 6.0);
+  // Real humans pivot before sprinting: cap speed to brisk walk while turning >45 deg from standstill/walk,
+  // and ramp smoothly (1.4 m/s^2) once aligned so Shift+180° spin pivots cleanly on Walk R6 then launches into Run R2!
+  const alignedSpeed = (ctrl.activeSkill !== 'run' && headingErr > 0.75) ? Math.min(rawSpeed, 1.45) : rawSpeed;
+  if (alignedSpeed < 0.16) {
+    ctrl.smoothSpeed = 0;
+  } else if (alignedSpeed > ctrl.smoothSpeed) {
+    const startFloor = Math.max(ctrl.smoothSpeed, Math.min(alignedSpeed, 1.45));
+    ctrl.smoothSpeed = Math.min(alignedSpeed, startFloor + 1.4 * dt);
+  } else {
+    ctrl.smoothSpeed = Math.max(alignedSpeed, ctrl.smoothSpeed - 2.4 * dt);
+  }
   const curSpd = Math.hypot(st.comVelWorld[0], st.comVelWorld[2]);
   ctrl.cmdSpeed = rawSpeed;
   ctrl.effCmdSpeed = curSpd;
@@ -320,11 +325,12 @@ export function stepMusculoController(ctrl, input = {}, rawDt = 1 / 60) {
     goalZ = pz + Math.cos(desiredHeading) * dist;
   } else if (skill === 'run') {
     task = HUMAN_TASK.WALK;
-    // Accelerating/cruising uses smoothSpeed [1.65..2.80]; stepping down to walk uses 0.85; stopping uses proven 0.40 brake!
+    // Accelerating/cruising uses smoothSpeed [1.65..2.80]; stepping down to walk uses 0.85; stopping uses proven 0.40 brake along velocity!
     speedCmd = rawSpeed < 0.16 ? 0.40 : (rawSpeed < 1.65 ? 0.85 : muscClamp(ctrl.smoothSpeed, 1.65, 2.80));
     hasGoal = 1;
-    goalX = px + Math.sin(desiredHeading) * 30.0;
-    goalZ = pz + Math.cos(desiredHeading) * 30.0;
+    const brakeYaw = (rawSpeed < 0.16 && curSpd > 0.35) ? Math.atan2(st.comVelWorld[0], st.comVelWorld[2]) : desiredHeading;
+    goalX = px + Math.sin(brakeYaw) * 30.0;
+    goalZ = pz + Math.cos(brakeYaw) * 30.0;
   } else if (skill === 'carry') {
     task = HUMAN_TASK.WALK;
     speedCmd = muscClamp(rawSpeed || 0.85, 0.45, 1.25);
@@ -381,7 +387,10 @@ export function stepMusculoController(ctrl, input = {}, rawDt = 1 / 60) {
   } else if (skill === 'sword') {
     task = HUMAN_TASK.STAND;
     const sp = muscClamp(input.swordPose | 0, 0, 5);
-    poseA = ACT_SWORD0 + sp; poseB = poseA; poseT = 1; timeVal = 1;
+    if (ctrl.activeSkill !== 'sword') { ctrl.swordPrev = sp; ctrl.swordCur = sp; ctrl.swordBlend = 1; }
+    else if (sp !== ctrl.swordCur) { ctrl.swordPrev = ctrl.swordCur; ctrl.swordCur = sp; ctrl.swordBlend = 0; }
+    else { ctrl.swordBlend = Math.min(1, ctrl.swordBlend + dt * 4.0); }
+    poseA = ACT_SWORD0 + ctrl.swordPrev; poseB = ACT_SWORD0 + ctrl.swordCur; poseT = ctrl.swordBlend; timeVal = ctrl.swordBlend;
     if (!handForceR) handForceR = [0, -10.0, 0];
     if (!handForceL) handForceL = [0, -8.0, 0];
   }
