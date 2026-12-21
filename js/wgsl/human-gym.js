@@ -1249,6 +1249,9 @@ fn criticAt(e: i32) -> f32 {
         } else {
           extra = 0.35 * exp(-(comOff * comOff) / 0.0144);
         }
+      } else if (tp.taskMode == MODE_HAUL || tp.taskMode == MODE_TILLER || tp.taskMode == MODE_SWORD) {
+        // Planted sea-legs grounding: resist being dragged forward by a rope, pushed sideways by a tiller, or shoved off-line by a sword clash!
+        extra = 0.65 * exp(-3.5 * dot(pos.xz, pos.xz)) + 0.35 * exp(-3.0 * spd * spd);
       }
       let keepStill = exp(-2.5 * spd * spd);
       let poseGate = 0.25 + 0.75 * poseArm;
