@@ -10,7 +10,8 @@ import { CREW_FACE_SPEAKER_MATE_ID } from './crew-continuum-draw.js';
 import { crewAdvanceWalk } from './crew-motion.js';
 import { gltfTRS } from './gltf.js';
 import { CAPTAIN_DEFAULT_EPOCH_MS, PLAYER_CAPTAIN_FACE_IDENTITY, applyCaptainProfileToActor, birthDateForAge } from './captain-profile.js';
-import { createBipedTorqueController, resetBipedTorqueController, stepBipedTorqueController, createAshoreTorqueSamplers } from './biped-torque-controller.js';
+import { createAshoreTorqueSamplers } from './biped-torque-controller.js';
+import { createMusculoController, resetMusculoController, stepMusculoController } from './human-musculo-controller.js';
 import { bipedPelvisHeading } from './biped-torque-policy.js';
 
 // A seaman's coat and breeches, in linear colour.
@@ -33,7 +34,7 @@ export function createMateFigure(person = null, shipCaptain = null) {
       birthDateMs: Number.isFinite(person.birthDateMs) ? person.birthDateMs : birthDateForAge(person.age ?? 30, person.hiredAtDateMs ?? CAPTAIN_DEFAULT_EPOCH_MS),
       time: 0, walkTime: 0, walk: 0, brace: 0, work: 0, yaw: 0, visible: false, shirt: [...MATE_COAT], trousers: [...MATE_BREECHES], dress: 0, stuck: 0, placed: false });
     garrisonEnlist(figure, { ...person, of: 'mate' });
-    figure.torqueCtrl = createBipedTorqueController({ sex: figure.sex === 'female' ? 'female' : 'male' });
+    figure.torqueCtrl = createMusculoController({ sex: figure.sex === 'female' ? 'female' : 'male' });
   }
   const captainFigure = createDeckhand();
   const capSex = (shipCaptain?.sex === 'm' || shipCaptain?.sex === 'male') ? 'male' : 'female';
@@ -62,7 +63,7 @@ export function createMateFigure(person = null, shipCaptain = null) {
     garrisonEnlist(captainFigure, { id: 1, name, sex: captainFigure.sex === 'male' ? 'm' : 'f' });
     Object.assign(captainFigure, { name, role, stationKind, faceIdentity, birthDateMs, compMask });
   }
-  captainFigure.torqueCtrl = createBipedTorqueController({ sex: captainFigure.sex === 'female' ? 'female' : 'male' });
+  captainFigure.torqueCtrl = createMusculoController({ sex: captainFigure.sex === 'female' ? 'female' : 'male' });
   const port = { instances: [{ prefabId: 'first-mate' }], center: { x: 0, z: 0 } };
   const garrison = { port, origin: [0, 0, 0], soldiers: figure ? [figure, captainFigure] : [captainFigure], byBuilding: new Map(), units: [], time: 0, dateMs: null, watch: null };
   port.garrison = garrison;
@@ -152,11 +153,11 @@ export function stepMateFigure(mate, dt, { ashore, captain, ground, open, firstP
     }
   }
   if (!s) return moved;
-  if (!s.torqueCtrl) s.torqueCtrl = createBipedTorqueController({ sex: s.sex === 'female' ? 'female' : 'male' });
+  if (!s.torqueCtrl) s.torqueCtrl = createMusculoController({ sex: s.sex === 'female' ? 'female' : 'male' });
   const resetMateTorque = () => {
     const gy = ground ? ground(s.x, s.z) : 0;
     const faceYaw = Math.atan2(captain.x - s.x, captain.z - s.z);
-    resetBipedTorqueController(s.torqueCtrl, { x: s.x, z: s.z, yaw: Number.isFinite(faceYaw) ? faceYaw : 0, groundY: Number.isFinite(gy) ? gy : 0 });
+    resetMusculoController(s.torqueCtrl, { x: s.x, z: s.z, yaw: Number.isFinite(faceYaw) ? faceYaw : 0, groundY: Number.isFinite(gy) ? gy : 0 });
   };
   const place = () => {
     // Beside the captain: behind first, then to either hand, then anywhere about them that is open.
@@ -182,7 +183,7 @@ export function stepMateFigure(mate, dt, { ashore, captain, ground, open, firstP
   const prevMx = s.torqueCtrl.state.pos[0], prevMz = s.torqueCtrl.state.pos[2];
   const desiredSpd = !s.going ? 0 : (away > 4.8 ? 3.5 : 1.75);
   const desiredHeading = away > 0.1 ? Math.atan2(dx, dz) : s.yaw;
-  stepBipedTorqueController(s.torqueCtrl, {
+  stepMusculoController(s.torqueCtrl, {
     cmdSpeed: desiredSpd,
     desiredHeading,
     sampleSurface: s._torqueSamplers.sampleSurface,

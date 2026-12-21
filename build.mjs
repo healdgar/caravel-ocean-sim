@@ -34,6 +34,7 @@ import { ANIMAL_CONTINUUM_ASSETS, LIVESTOCK_TEXTURE_ASSETS, LIVESTOCK_DETAIL_ASS
 import { CONTINUUM_BAKE_ASSETS } from './js/continuum-bake-client.js';
 import { BAKED_BOARDS, BAKED_WORLDS } from './js/board-model.js';
 import { bundleContinuumBakeWorker } from './scripts/continuum-bake-worker-bundle.mjs';
+import { packHumanMotorPolicies } from './scripts/pack-human-policies.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const wgslModules = ['js/wgsl/common.js', 'js/wgsl/celestial.js', 'js/wgsl/snow-surface.js', 'js/wgsl/rain-surface.js', 'js/wgsl/hull.js', 'js/wgsl/lateen.js', 'js/wgsl/victory.js', 'js/wgsl/vessel.js', 'js/wgsl/vessel-pose.js', 'js/wgsl/shadows.js', 'js/wgsl/liquid-chunks.js', 'js/wgsl/interaction.js', 'js/wgsl/surface-waves.js', 'js/wgsl/surface-coupling.js', 'js/wgsl/fleet-wakes.js', 'js/wgsl/cloud-model.js', 'js/wgsl/clouds.js', 'js/wgsl/sky.js', 'js/wgsl/deck.js', 'js/wgsl/spindrift.js', 'js/wgsl/wetness.js', 'js/wgsl/sim.js', 'js/wgsl/water-optics.js', 'js/wgsl/ssr.js', 'js/wgsl/underwater.js', 'js/wgsl/ocean.js', 'js/wgsl/ocean-lighting.js', 'js/wgsl/post.js', 'js/wgsl/screen-lighting.js', 'js/wgsl/local-lights.js', 'js/wgsl/temporal-aa.js', 'js/wgsl/optical-dof.js', 'js/wgsl/neural-post.js', 'js/wgsl/neural-pbr.js', 'js/wgsl/caravel.js', 'js/wgsl/crew.js', 'js/wgsl/terrain.js', 'js/wgsl/weather.js', 'js/wgsl/anchor.js', 'js/wgsl/dolphins.js', 'js/wgsl/marine-life.js', 'js/wgsl/gunnery.js', 'js/wgsl/gunnery-probe.js', 'js/wgsl/hull-contact.js', 'js/wgsl/rowing-water.js', 'js/wgsl/crew-solve.js'];
@@ -45,7 +46,8 @@ order.splice(order.indexOf('js/terrain.js'),0,'js/coastal-field.js');
 order.splice(order.indexOf('js/terrain.js'),0,'js/sea-colour.js');
 order.splice(order.indexOf('js/gltf.js'),0,'js/crew-pose-cadence.js');
 order.splice(order.indexOf('js/crew-work.js'),0,'js/crew-navigation.js','js/crew-motion.js','js/models/crew-deck-masks.js','js/crew-deck.js','js/crew-traffic.js');
-order.splice(order.indexOf('js/wgsl/crew-solve.js'),0,'js/world-physics-core.js','js/biped-torque-sim.js','js/hand-torque-sim.js','js/biped-torque-policy.js','js/models/human-biped-torque-weights.js','js/biped-getup-policy.js','js/models/human-biped-getup-weights.js','js/biped-torque-controller.js','js/human-motor-policy.js','js/human-command-policy.js','js/models/human-motor-weights.js','js/models/human-recovery-weights.js','js/models/human-command-weights.js');
+order.splice(order.indexOf('js/wgsl/crew-solve.js'),0,'js/world-physics-core.js','js/biped-torque-sim.js','js/hand-torque-sim.js','js/biped-torque-policy.js','js/models/human-biped-torque-weights.js','js/biped-getup-policy.js','js/models/human-biped-getup-weights.js','js/biped-torque-controller.js','js/human-body.js','js/human-body-sim.js','js/human-muscle-teacher.js','js/human-policy.js','js/human-rise-poses.js','js/wgsl/human-body-physics.js','js/wgsl/human-musculo-runtime.js','js/human-musculo-gpu.js','js/human-musculo-controller.js','js/human-motor-policy.js','js/human-command-policy.js','js/models/human-motor-weights.js','js/models/human-recovery-weights.js','js/models/human-command-weights.js');
+wgslModules.push('js/wgsl/human-body-physics.js','js/wgsl/human-musculo-runtime.js');
 order.splice(order.indexOf('js/crew-pose.js'),0,'js/crew-physics.js');
 order.splice(order.indexOf('js/crew.js'),0,'js/crew-clip-pose.js');
 order.splice(order.indexOf('js/crew.js'),0,'js/crew-solve.js');
@@ -205,7 +207,11 @@ const runtimeAssetTypes = new Map([
   ['assets/ports/1550/land-materials-pbr.png','image/png'],
   ['assets/neural-pbr/neural-pbr-latents.bin.gz','application/octet-stream'],
   ['assets/neural-pbr/neural-light-weights.bin','application/octet-stream'],
+  ['assets/crew/human-body/body-male.json','application/json'],
+  ['assets/crew/human-body/motor-policies.json','application/json'],
+  ['assets/crew/human-body/motor-policies.bin','application/octet-stream'],
 ]);
+await packHumanMotorPolicies(root);
 // The optional exporter declares this pack only after real source baking. Never
 // manufacture a near tile to satisfy a build or fetch absent optional assets.
 if(fs.existsSync(path.join(root,'assets/world/saba/wells-bay/manifest.json'))){
@@ -307,6 +313,8 @@ for(const files of [...Object.values(CREW_CONTINUUM_ASSETS),...Object.values(CRE
 for(const files of Object.values(CREW_CONTINUUM_MOBILE_ASSETS))for(const file of Object.values(files))externalDownloadGeometry.add(file);
 // So do the founded worlds and baked boards of the Old World cities.
 for(const file of [...Object.values(BAKED_WORLDS),...Object.values(BAKED_BOARDS)])externalDownloadGeometry.add(file);
+// Musculoskeletal body model & packed motor policies load on demand without bloating standalone HTML downloads.
+for(const file of ['assets/crew/human-body/body-male.json','assets/crew/human-body/motor-policies.json','assets/crew/human-body/motor-policies.bin'])externalDownloadGeometry.add(file);
 function runtimeAssetURL(file,mime,inlineAssets){
   if(!runtimeAssetBytes.has(file))runtimeAssetBytes.set(file,fs.readFileSync(path.join(root,file)));
   const bytes=runtimeAssetBytes.get(file);

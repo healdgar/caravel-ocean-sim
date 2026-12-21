@@ -410,7 +410,8 @@ fn skelSpineAt(poseAt:u32,frac:f32,zone:u32,female:bool,piv:vec3f)->SkinnedJoint
   let skelBio=HumanBiometricsGPU(
     bodyPoses[pTail],bodyPoses[pTail+1u],bodyPoses[pTail+2u],bodyPoses[pTail+3u],
     bodyPoses[pTail+4u],bodyPoses[pTail+5u],bodyPoses[pTail+6u],bodyPoses[pTail+7u],
-    vec4f(0.0),vec4f(0.0),vec4f(0.0,1.6480,0.0720,0.0379)
+    vec4f(0.0),vec4f(0.0),vec4f(0.0,1.6480,0.0720,0.0379),
+    vec4f(0.0),vec4f(0.0),vec4f(0.0),vec4f(0.0)
   );
 
   // Solve ALL 202 individual articulated macroscopic bones in parallel across 64 lanes!

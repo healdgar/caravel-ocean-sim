@@ -5,6 +5,7 @@
 set -e
 cd "$(dirname "$0")/.."
 python3 scripts/build-human-body.py | grep -E "muscle lines|rror" || true
+python3 scripts/build-human-volumes.py | tail -2
 python3 scripts/build-human-bone-occupancy.py | tail -1
 python3 scripts/build-human-rest-routes.py | head -2
 node scripts/build-human-pose-library.mjs | tail -1

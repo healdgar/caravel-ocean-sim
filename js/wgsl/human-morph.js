@@ -209,6 +209,10 @@ struct HumanBiometricsGPU {
   auA:vec4f,     // frontalis, corrugator, orbicularisOculi, levatorLabii
   auB:vec4f,     // zygomaticusMajor, orbicularisOrisPuck, depressorAnguli, masseterMentalis
   faceRef:vec4f, // measured body rest-space (faceX, eyeY, eyeZ, ipdHalf); w<=0 falls back to sailor/villager ref
+  m0:vec4f,      // live MRI muscle activation L upper: deltoid, biceps/brachialis, triceps, brachioradialis/forearm
+  m1:vec4f,      // live MRI muscle activation R upper: deltoid, biceps/brachialis, triceps, brachioradialis/forearm
+  m2:vec4f,      // live MRI muscle activation trunk/neck: pectoralis, rectus/obliques, traps/lats, signed SCM yaw
+  m3:vec4f,      // live MRI muscle activation lower: quadL, quadR, calf/tibialisL, calf/tibialisR
 };
 
 // Fallback identity-derived biometrics when a legacy batch did not populate continuumPoses' phenotype tail.
@@ -229,6 +233,10 @@ fn humanBiometricsFallback(spareZ:u32,spareW:u32)->HumanBiometricsGPU {
   bio.auA=vec4f(0.0);
   bio.auB=vec4f(0.0);
   bio.faceRef=select(vec4f(-0.0074,1.6477,0.1204,0.0379),vec4f(-0.0037,1.5867,0.0528,0.0330),female);
+  bio.m0=vec4f(0.0);
+  bio.m1=vec4f(0.0);
+  bio.m2=vec4f(0.0);
+  bio.m3=vec4f(0.0);
   return bio;
 }
 
@@ -537,6 +545,160 @@ fn humanSoftTissueMorphPoint(qBone:vec3f,p:vec3f,spareZ:u32,spareW:u32,bio:Human
     let softArm=((muscle*0.052+adip*0.028)*cF-0.020*cCurve+0.012*midLean-0.043*elderCurve)*(1.0-handT);
     q.y+=(p.y-armY)*softArm*armSide-0.002*elderCurve*(1.0-foreT)*armSide;
     q.z+=(p.z-armZ)*softArm*armSide;
+  }
+
+  // --- Stage 2C: Live MRI-Calibrated Sculpted Anatomical Muscle-to-Skin Geometry Deformation ---
+  // Coordinates & belly extents measured directly from our 308 BodyParts3D MRI skeletal muscle meshes in Waterworld
+  // rest space. Contracting muscles bulge radially outward while intermuscular fascia grooves stay pinned, and
+  // humanBiometricsMorphPosNrm's exact Jacobian cofactor automatically updates surface normals for crisp sunlight relief!
+  let mEnergy=dot(abs(bio.m0),vec4f(1.0))+dot(abs(bio.m1),vec4f(1.0))+dot(abs(bio.m2),vec4f(1.0))+dot(abs(bio.m3),vec4f(1.0));
+  if(mEnergy>0.004){
+    let defScale=clamp((0.64+0.42*muscle)*(1.0-0.55*max(0.0,adip))*clamp(bio.p7.w,0.55,1.18)*(1.0-0.78*cCurve)*(1.0-0.34*elderCurve),0.14,1.45);
+    let ax=abs(p.x);
+    let sgnX=select(-1.0,1.0,p.x>=0.0);
+    let isLeft=p.x>=0.0;
+    let mArm=select(bio.m1,bio.m0,isLeft);
+    let shX=select(0.192,0.158,female);
+    let armY=select(1.412,1.372,female);
+    let armZ=select(-0.085,-0.072,female);
+
+    // 1. Upper-limb sculpted muscles: Deltoid tri-head cap, Biceps peak + bicipital groove, Triceps horseshoe, Forearm brachioradialis
+    let armZone=humanMorphS5(shX-0.055,shX-0.005,ax)*humanMorphS5(armY-0.14,armY-0.06,p.y)*(1.0-humanMorphS5(0.60,0.68,ax));
+    if(armZone>0.001){
+      let ay=p.y-armY;
+      let az=p.z-armZ;
+      // Deltoid cap (MRI c=[0.167, 1.425, -0.084], wraps lateral/anterior/posterior acromion + deltopectoral groove)
+      let dDelt=vec3f((ax-(shX+0.018))/0.062,(ay-0.012)/0.046,az/0.052);
+      let wDelt=exp(-dot(dDelt,dDelt))*armZone;
+      let dpGroove=exp(-pow((ax-(shX-0.012))/0.016,2.0)-pow((az-0.048)/0.030,2.0)-pow((ay+0.025)/0.055,2.0))*armZone;
+      let dOut=normalize(vec3f(sgnX*0.28,ay+0.018,az)+vec3f(0.0,1e-4,0.0));
+      q+=dOut*(mArm.x*0.0062*defScale*wDelt-mArm.x*0.0018*defScale*dpGroove);
+
+      // Biceps brachii + brachialis peak (MRI c=[0.327, 1.417, -0.083], anterior-superior +Z/+Y, shifts slightly proximal as it shortens)
+      let bicPeakX=shX+mix(0.135,0.118,clamp(mArm.y,0.0,1.0));
+      let dBic=vec3f((ax-bicPeakX)/0.078,(ay-0.016)/0.032,(az-0.024)/0.028);
+      let wBic=exp(-dot(dBic,dBic))*armZone;
+      // Lateral/medial bicipital sulcus pinning between biceps and triceps
+      let bicSulcus=exp(-pow((ax-(shX+0.132))/0.085,2.0)-pow((az+0.003)/0.012,2.0)-pow(ay/0.034,2.0))*armZone;
+      q+=vec3f(0.0,0.52,0.85)*(mArm.y*0.0068*defScale*wBic);
+      q.z-=mArm.y*0.0014*defScale*bicSulcus;
+
+      // Triceps brachii horseshoe (MRI c=[0.328, 1.415, -0.117], twin superior/inferior posterior lobes framing distal tendon flat)
+      let dTriUp=vec3f((ax-(shX+0.118))/0.068,(ay-0.022)/0.026,(az+0.034)/0.028);
+      let dTriLo=vec3f((ax-(shX+0.112))/0.068,(ay+0.024)/0.026,(az+0.034)/0.028);
+      let wTri=(exp(-dot(dTriUp,dTriUp))+exp(-dot(dTriLo,dTriLo)))*0.72*armZone;
+      q+=vec3f(0.0,-0.32,-0.95)*(mArm.z*0.0056*defScale*wTri);
+
+      // Forearm brachioradialis & flexor/extensor belly (MRI c=[0.521, 1.409, -0.076], proximal-mid ridge tapering cleanly before wrist)
+      let dFore=vec3f((ax-(shX+0.295))/0.082,ay/0.034,(az-0.012)/0.034);
+      let wFore=exp(-dot(dFore,dFore))*armZone;
+      let fDir=normalize(vec3f(0.0,ay,az)+vec3f(0.0,0.0,1e-4));
+      q+=fDir*(mArm.w*0.0046*defScale*wFore);
+    }
+
+    // 2. Trunk & Neck sculpted muscles: Pectoralis major, Rectus abdominis 6-pack + obliques, Trapezius + Latissimus, SCM neck cords
+    let trunkZone=humanMorphS5(pelvisY-0.14,pelvisY-0.02,p.y)*(1.0-humanMorphS5(neckY+0.09,neckY+0.15,p.y))*(1.0-humanMorphS5(shX+0.02,shX+0.09,ax));
+    if(trunkZone>0.001){
+      // Pectoralis major fan (MRI c=[0.100, 1.346, +0.032]) with sternal midline cleft pinning!
+      let pecY=shY-0.085;
+      let sternalCleft=humanMorphS5(0.008,0.026,ax);
+      let dPec=vec3f((ax-0.092)/0.068,(p.y-pecY)/0.064,(relZ-0.115)/0.065);
+      let wPec=exp(-dot(dPec,dPec))*humanMorphS5(0.02,0.09,relZ)*trunkZone;
+      q.z+=bio.m2.x*0.0060*defScale*wPec*sternalCleft;
+      q.z-=bio.m2.x*0.0018*defScale*wPec*(1.0-sternalCleft);
+
+      // Rectus abdominis (paired paramedian columns + linea alba cleft + 3 tendinous intersections) & External obliques
+      let abBand=humanMorphS5(pelvisY-0.02,pelvisY+0.04,p.y)*(1.0-humanMorphS5(shY-0.18,shY-0.11,p.y))*humanMorphS5(0.03,0.10,relZ)*trunkZone;
+      if(abBand>0.001){
+        let lineaAlba=humanMorphS5(0.006,0.022,ax);
+        let rectCol=exp(-pow((ax-0.038)/0.026,2.0));
+        // 3 anatomical horizontal tendinous intersections across the rectus belly (~0.068 m spacing)
+        let abPhase=(p.y-(pelvisY+0.03))*(3.14159265/0.068);
+        let segWave=0.45+0.55*pow(abs(sin(abPhase)),0.75);
+        let oblCol=exp(-pow((ax-0.118)/0.036,2.0))*exp(-pow((p.y-(pelvisY+0.12))/0.095,2.0));
+        q.z+=bio.m2.y*0.0044*defScale*abBand*(rectCol*lineaAlba*segWave-0.32*(1.0-lineaAlba)*exp(-pow(ax/0.016,2.0)));
+        q.x+=sgnX*(bio.m2.y*0.0038*defScale*abBand*oblCol);
+        q.z+=bio.m2.y*0.0024*defScale*abBand*oblCol;
+      }
+
+      // Upper Trapezius diamond + Latissimus dorsi posterolateral V-taper (pinned at vertebral spinous furrow!)
+      let spineFurrow=humanMorphS5(0.010,0.030,ax);
+      let backMask=1.0-humanMorphS5(-0.04,0.04,relZ);
+      let dTrap=vec3f((ax-0.068)/0.055,(p.y-(shY+0.025))/0.068,(relZ+0.055)/0.075);
+      let wTrap=exp(-dot(dTrap,dTrap))*trunkZone;
+      q.y+=bio.m2.z*0.0048*defScale*wTrap*spineFurrow;
+      q.z-=bio.m2.z*0.0038*defScale*wTrap*backMask*spineFurrow;
+      let dLat=vec3f((ax-0.128)/0.052,(p.y-(shY-0.16))/0.105,(relZ+0.070)/0.070);
+      let wLat=exp(-dot(dLat,dLat))*backMask*trunkZone;
+      q.x+=sgnX*(bio.m2.z*0.0062*defScale*wLat);
+      q.z-=bio.m2.z*0.0042*defScale*wLat*spineFurrow;
+      // Subtle spinous midline tuck on back contraction
+      let wSpineGroove=exp(-pow(ax/0.016,2.0))*backMask*humanMorphS5(pelvisY+0.06,shY-0.06,p.y)*trunkZone;
+      q.z+=bio.m2.z*0.0018*defScale*wSpineGroove;
+
+      // Bilateral Sternocleidomastoid (SCM) diagonal V-cords (head turn right -> left SCM pops, turn left -> right SCM pops!)
+      let neckT=clamp((p.y-(shY-0.015))/max((neckY+0.095)-(shY-0.015),0.08),0.0,1.0);
+      let neckZone=humanMorphS5(shY-0.03,shY+0.005,p.y)*(1.0-humanMorphS5(neckY+0.075,neckY+0.115,p.y));
+      if(neckZone>0.001){
+        let scmX=mix(0.015,0.056,neckT);
+        let scmZ=mix(spineZ+0.105,spineZ+0.018,neckT);
+        let dScm=length(vec2f((ax-scmX)/0.014,(p.z-scmZ)/0.016));
+        let wScm=exp(-dScm*dScm)*neckZone*sin(neckT*3.14159265);
+        // Contralateral activation: positive m2.w (turning right) pops left SCM (isLeft); negative pops right SCM!
+        let scmAct=clamp(select(max(0.0,-bio.m2.w),max(0.0,bio.m2.w),isLeft)+0.22*bio.m2.y,0.0,1.0);
+        q.x+=sgnX*(scmAct*0.0026*defScale*wScm);
+        q.z+=scmAct*0.0032*defScale*wScm;
+      }
+    }
+
+    // 3. Lower-limb sculpted muscles: Gluteus maximus, 3-headed Quadriceps (RF/VL/VMO), Hamstrings, Twin-head Gastrocnemius, Tibialis anterior
+    let legZone=humanMorphS5(0.07,0.14,p.y)*(1.0-humanMorphS5(pelvisY+0.02,pelvisY+0.10,p.y))*footLock;
+    if(legZone>0.001){
+      let mQuad=select(bio.m3.y,bio.m3.x,isLeft);
+      let mCalf=select(bio.m3.w,bio.m3.z,isLeft);
+      let thighX=select(0.135,0.122,female);
+      let calfX=select(0.150,0.134,female);
+
+      // Gluteus maximus dome (MRI c=[0.100, 0.910, -0.038]) pinned along intergluteal cleft!
+      let glCleft=humanMorphS5(0.008,0.028,ax);
+      let dGlut=vec3f((ax-0.095)/0.068,(p.y-(pelvisY-0.055))/0.076,(relZ+0.075)/0.065);
+      let wGlut=exp(-dot(dGlut,dGlut))*(1.0-humanMorphS5(-0.02,0.05,relZ))*legZone;
+      let glAct=0.55*mQuad+0.45*mCalf;
+      q.z-=glAct*0.0062*defScale*wGlut*glCleft;
+      q.x+=sgnX*(glAct*0.0028*defScale*wGlut*glCleft);
+
+      // 3-headed Quadriceps (MRI: rectus femoris [0.145, 0.728, +0.039], vastus lateralis [0.169, 0.666, +0.022], vastus medialis [0.127, 0.651, +0.037])
+      let dRf=vec3f((ax-thighX)/0.036,(p.y-0.715)/0.135,(p.z-0.055)/0.048);
+      let dVl=vec3f((ax-(thighX+0.046))/0.034,(p.y-0.675)/0.125,(p.z-0.012)/0.046);
+      let dVm=vec3f((ax-(thighX-0.036))/0.028,(p.y-0.605)/0.072,(p.z-0.042)/0.040);
+      let wRf=exp(-dot(dRf,dRf))*legZone;
+      let wVl=exp(-dot(dVl,dVl))*legZone;
+      let wVm=exp(-dot(dVm,dVm))*legZone;
+      // Iliotibial band lateral groove separating vastus lateralis from biceps femoris
+      let itGroove=exp(-pow((ax-(thighX+0.056))/0.018,2.0)-pow((p.y-0.68)/0.14,2.0)-pow((p.z+0.018)/0.018,2.0))*legZone;
+      q.z+=mQuad*0.0062*defScale*(wRf+0.78*wVm+0.35*wVl);
+      q.x+=sgnX*(mQuad*0.0056*defScale*wVl-mQuad*0.0024*defScale*wVm-mQuad*0.0018*defScale*itGroove);
+
+      // Hamstrings (biceps femoris / semitendinosus, MRI c=[0.132, 0.640, -0.021])
+      let dHam=vec3f((ax-thighX)/0.046,(p.y-0.660)/0.130,(p.z+0.058)/0.046);
+      let wHam=exp(-dot(dHam,dHam))*legZone;
+      q.z-=(0.50*mQuad+0.50*mCalf)*0.0052*defScale*wHam;
+
+      // Twin-headed Gastrocnemius diamond (MRI: medial head lower [0.131, 0.415, -0.047], lateral head higher [0.166, 0.438, -0.055]) + central cleft!
+      let dGm=vec3f((ax-(calfX-0.024))/0.024,(p.y-0.375)/0.068,(p.z+0.068)/0.042);
+      let dGl=vec3f((ax-(calfX+0.024))/0.024,(p.y-0.402)/0.068,(p.z+0.072)/0.042);
+      let wGm=exp(-dot(dGm,dGm))*legZone;
+      let wGl=exp(-dot(dGl,dGl))*legZone;
+      let gCleft=exp(-pow((ax-calfX)/0.012,2.0)-pow((p.y-0.370)/0.062,2.0)-pow((p.z+0.074)/0.032,2.0))*legZone;
+      q.z-=mCalf*0.0062*defScale*(wGm+wGl)-mCalf*0.0018*defScale*gCleft;
+      q.x+=sgnX*(mCalf*0.0032*defScale*(wGl-wGm));
+
+      // Tibialis anterior shin ridge (MRI c=[0.187, 0.203, -0.028], lateral to tibial crest)
+      let dTib=vec3f((ax-(calfX+0.024))/0.022,(p.y-0.310)/0.105,(p.z-0.016)/0.032);
+      let wTib=exp(-dot(dTib,dTib))*legZone;
+      q.z+=mCalf*0.0036*defScale*wTib;
+      q.x+=sgnX*(mCalf*0.0024*defScale*wTib);
+    }
   }
 
   // --- Stage 2B: Craniofacial Soft Tissue, Cartilage (Nose Tip/Alae, Ear Pinna), Lips, Aging & Live FACS ---

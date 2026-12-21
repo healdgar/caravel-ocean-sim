@@ -7,12 +7,12 @@
 // tension comes from a Hill model (activation, force-length, force-velocity, passive stretch) and acts on every joint
 // it spans through the moment arm its path really has there. Joints resist with discs, ligament end stops and
 // viscosity. There are no joint motors.
-import { HB_BS, HB_JS, HB_CS, HB_LS, HB_PS, HB_XS, HB_GS, HB_MAX_POINTS, humanRouteSpline } from './human-body.js';
+import { HB_BS, HB_JS, HB_CS, HB_LS, HB_PS, HB_XS, HB_GS, HB_CAPS, HB_PAIRS, HB_MAX_POINTS, humanRouteSpline } from './human-body.js';
 
 export const HB_SUBSTEP_DT = 0.005;
 export const HB_CONTROL_DT = 0.020;
 export const HB_ACCAP = 96;
-const G = 9.80665;
+const HBS_GRAV = 9.80665;
 // Hill muscle constants (Millard et al. 2013 / Thelen 2003 shapes).
 export const HB_TAU_ACT = 0.015, HB_TAU_DEACT = 0.050, HB_VMAX = 10.0, HB_FL_WIDTH = 0.45, HB_ACT_MIN = 0.01;
 
@@ -174,7 +174,7 @@ function addContactImpedance(IA, io, lx, ly, lz, nbx, nby, nbz, mn, mt) {
 export function stepHumanSubstep(st, excitation, env = null) {
   const model = st.model, L = model.layout, M = model.data, NB = L.NB, NJ = L.NJ;
   const dt = env?.dt ?? HB_SUBSTEP_DT;
-  const grav = env?.gravity, gx = grav ? grav[0] : 0, gy = grav ? grav[1] : -G, gz = grav ? grav[2] : 0;
+  const grav = env?.gravity, gx = grav ? grav[0] : 0, gy = grav ? grav[1] : -HBS_GRAV, gz = grav ? grav[2] : 0;
   const R = st.R_w, P = st.p_w, V = st.v, A = st.a, E = st.R_ip, CB = st.cb, F = st.fext, IA = st.IA, IAb = st.IAb, pA = st.pA, pAb = st.pAb, U = st.U, Dd = st.D, uu = st.u;
   kinematics(st);
 
@@ -195,17 +195,92 @@ export function stepHumanSubstep(st, excitation, env = null) {
   if (env?.externalForcePelvis) { const ef = env.externalForcePelvis; rotWT(R, 0, ef[0], ef[1], ef[2], t3, 0); F[3] += t3[0]; F[4] += t3[1]; F[5] += t3[2]; }
   for (let k = 0; k < NB * 6; k++) pAb[k] -= F[k];
 
+  // Volumetric flesh+muscle capsule-vs-capsule self-collision (exact Newton's 3rd law at shared world midpoint,
+  // scaled by reduced segment mass mEff so every pair from hands to thighs has uniform soft-tissue compliance and
+  // unconditional 200 Hz stability with zero free-fall drag or momentum drift).
+  for (let pi = 0; pi < L.NPAIR; pi++) {
+    const po = L.M_PAIR + pi * HB_PAIRS;
+    const oA = L.M_CAP + (M[po] | 0) * HB_CAPS, oB = L.M_CAP + (M[po + 1] | 0) * HB_CAPS;
+    const bA = M[oA] | 0, bB = M[oB] | 0, rA = M[oA + 7], rB = M[oB + 7];
+    rotW(R, bA, M[oA + 1], M[oA + 2], M[oA + 3], t3, 0);
+    const a0x = P[bA * 3] + t3[0], a0y = P[bA * 3 + 1] + t3[1], a0z = P[bA * 3 + 2] + t3[2];
+    rotW(R, bA, M[oA + 4], M[oA + 5], M[oA + 6], t3, 0);
+    const a1x = P[bA * 3] + t3[0], a1y = P[bA * 3 + 1] + t3[1], a1z = P[bA * 3 + 2] + t3[2];
+    rotW(R, bB, M[oB + 1], M[oB + 2], M[oB + 3], t3, 0);
+    const b0x = P[bB * 3] + t3[0], b0y = P[bB * 3 + 1] + t3[1], b0z = P[bB * 3 + 2] + t3[2];
+    rotW(R, bB, M[oB + 4], M[oB + 5], M[oB + 6], t3, 0);
+    const b1x = P[bB * 3] + t3[0], b1y = P[bB * 3 + 1] + t3[1], b1z = P[bB * 3 + 2] + t3[2];
+    const ux = a1x - a0x, uy = a1y - a0y, uz = a1z - a0z;
+    const vx = b1x - b0x, vy = b1y - b0y, vz = b1z - b0z;
+    const wx = a0x - b0x, wy = a0y - b0y, wz = a0z - b0z;
+    const ca = ux * ux + uy * uy + uz * uz, cb = ux * vx + uy * vy + uz * vz, cc = vx * vx + vy * vy + vz * vz;
+    const cd = ux * wx + uy * wy + uz * wz, ce = vx * wx + vy * wy + vz * wz, cD = ca * cc - cb * cb;
+    let s = 0, t = 0;
+    if (cD < 1e-12) {
+      s = 0; t = cc > 1e-12 ? Math.max(0, Math.min(1, ce / cc)) : 0;
+    } else {
+      s = Math.max(0, Math.min(1, (cb * ce - cc * cd) / cD));
+      t = cc > 1e-12 ? (cb * s + ce) / cc : 0;
+      if (t < 0) { t = 0; s = ca > 1e-12 ? Math.max(0, Math.min(1, -cd / ca)) : 0; }
+      else if (t > 1) { t = 1; s = ca > 1e-12 ? Math.max(0, Math.min(1, (cb - cd) / ca)) : 0; }
+    }
+    const pAx = a0x + s * ux, pAy = a0y + s * uy, pAz = a0z + s * uz;
+    const pBx = b0x + t * vx, pBy = b0y + t * vy, pBz = b0z + t * vz;
+    const dx = pAx - pBx, dy = pAy - pBy, dz = pAz - pBz;
+    const dist = Math.hypot(dx, dy, dz);
+    const pen = (rA + rB) - dist;
+    if (pen <= 0) continue;
+    let snx, sny, snz;
+    if (dist > 1e-6) { const id = 1 / dist; snx = dx * id; sny = dy * id; snz = dz * id; }
+    else {
+      const mx = 0.5 * (a0x + a1x - b0x - b1x), my = 0.5 * (a0y + a1y - b0y - b1y), mz = 0.5 * (a0z + a1z - b0z - b1z), ml = Math.hypot(mx, my, mz);
+      if (ml > 1e-6) { snx = mx / ml; sny = my / ml; snz = mz / ml; } else { snx = 1; sny = 0; snz = 0; }
+    }
+    const pmx = 0.5 * ((pAx - rA * snx) + (pBx + rB * snx));
+    const pmy = 0.5 * ((pAy - rA * sny) + (pBy + rB * sny));
+    const pmz = 0.5 * ((pAz - rA * snz) + (pBz + rB * snz));
+    rotWT(R, bA, pmx - P[bA * 3], pmy - P[bA * 3 + 1], pmz - P[bA * 3 + 2], t3, 0);
+    const lAx = t3[0], lAy = t3[1], lAz = t3[2];
+    rotWT(R, bB, pmx - P[bB * 3], pmy - P[bB * 3 + 1], pmz - P[bB * 3 + 2], t3b, 0);
+    const lBx = t3b[0], lBy = t3b[1], lBz = t3b[2];
+    const voA = bA * 6, voB = bB * 6;
+    rotW(R, bA, V[voA + 3] + (V[voA + 1] * lAz - V[voA + 2] * lAy), V[voA + 4] + (V[voA + 2] * lAx - V[voA] * lAz), V[voA + 5] + (V[voA] * lAy - V[voA + 1] * lAx), t3, 0);
+    rotW(R, bB, V[voB + 3] + (V[voB + 1] * lBz - V[voB + 2] * lBy), V[voB + 4] + (V[voB + 2] * lBx - V[voB] * lBz), V[voB + 5] + (V[voB] * lBy - V[voB + 1] * lBx), t3b, 0);
+    const rvx = t3[0] - t3b[0], rvy = t3[1] - t3b[1], rvz = t3[2] - t3b[2];
+    const vn = rvx * snx + rvy * sny + rvz * snz;
+    const mA = Math.max(0.25, M[L.M_BODY + bA * HB_BS + 7]), mB = Math.max(0.25, M[L.M_BODY + bB * HB_BS + 7]);
+    const mEff = (mA * mB) / (mA + mB);
+    const penC = Math.min(pen, 0.05), penDeep = Math.max(0, penC - 0.008);
+    const kSoft = 5200 * mEff;
+    const fEl = kSoft * (penC + 45 * penDeep * penDeep);
+    const cSoft = 128 * mEff * Math.min(1, penC / 0.004);
+    const fn = fEl - cSoft * vn;
+    if (fn <= 0) continue;
+    const vtx = rvx - vn * snx, vty = rvy - vn * sny, vtz = rvz - vn * snz;
+    const vtMag = Math.hypot(vtx, vty, vtz);
+    const cTang = 38 * mEff * Math.min(1, penC / 0.004);
+    const ftMag = Math.min(cTang * vtMag, 0.25 * fn);
+    const fts = vtMag > 1e-5 ? -ftMag / vtMag : 0;
+    const fwx = fn * snx + fts * vtx, fwy = fn * sny + fts * vty, fwz = fn * snz + fts * vtz;
+    rotWT(R, bA, fwx, fwy, fwz, t3, 0);
+    pAb[voA] -= lAy * t3[2] - lAz * t3[1]; pAb[voA + 1] -= lAz * t3[0] - lAx * t3[2]; pAb[voA + 2] -= lAx * t3[1] - lAy * t3[0];
+    pAb[voA + 3] -= t3[0]; pAb[voA + 4] -= t3[1]; pAb[voA + 5] -= t3[2];
+    rotWT(R, bB, -fwx, -fwy, -fwz, t3b, 0);
+    pAb[voB] -= lBy * t3b[2] - lBz * t3b[1]; pAb[voB + 1] -= lBz * t3b[0] - lBx * t3b[2]; pAb[voB + 2] -= lBx * t3b[1] - lBy * t3b[0];
+    pAb[voB + 3] -= t3b[0]; pAb[voB + 4] -= t3b[1]; pAb[voB + 5] -= t3b[2];
+  }
+
   // Skin contacts with the ground: candidates in stick mode; the active set below releases and slides them.
   const ac = st.ac;
   ac.n = 0;
-  const sx = env?.slope ? env.slope[0] : 0, sz = env?.slope ? env.slope[1] : 0, gl = Math.hypot(sx, 1, sz);
+  const sx = env?.slope ? env.slope[0] : 0, sz = env?.slope ? env.slope[1] : 0, fy = env?.floorY ?? 0, gl = Math.hypot(sx, 1, sz);
   const nx = -sx / gl, ny = 1 / gl, nz = -sz / gl, gmu = env?.mu ?? 0.85;
   for (let ci = 0; ci < L.NC; ci++) {
     const o = L.M_CT + ci * HB_CS, bi = M[o] | 0;
     rotW(R, bi, M[o + 1], M[o + 2], M[o + 3], t3, 0);
     const wx = P[bi * 3] + t3[0], wy = P[bi * 3 + 1] + t3[1], wz = P[bi * 3 + 2] + t3[2];
     const radius = M[o + 4];
-    const pen = radius + ny * ((sx * wx + sz * wz) - wy);
+    const pen = radius + ny * ((fy + sx * wx + sz * wz) - wy);
     if (pen <= 0 || ac.n >= HB_ACCAP) { if (pen <= 0) st.cStuck[ci] = 0; continue; }
     rotWT(R, bi, nx, ny, nz, t3b, 0);
     const nbx = t3b[0], nby = t3b[1], nbz = t3b[2];

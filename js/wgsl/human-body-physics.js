@@ -2,7 +2,7 @@
 // The musculoskeletal human body solver (js/human-body-sim.js) as one compute program, one invocation a body, for the
 // training gym and for crowds. Table-driven: every count and offset comes from the body's layout (js/human-body.js),
 // so the shader is generated for the body it is given. Same steps in the same order as the CPU solver, in 32-bit floats.
-import { HB_BS, HB_JS, HB_CS, HB_LS, HB_PS, HB_XS, HB_GS, HB_MAX_POINTS } from '../human-body.js';
+import { HB_BS, HB_JS, HB_CS, HB_LS, HB_PS, HB_XS, HB_GS, HB_CAPS, HB_PAIRS, HB_MAX_POINTS } from '../human-body.js';
 import { HB_ACCAP, HB_TAU_ACT, HB_TAU_DEACT, HB_VMAX, HB_FL_WIDTH, HB_ACT_MIN, HB_SUBSTEP_DT } from '../human-body-sim.js';
 
 export const HB_MAX_LINE_JOINTS = 24;
@@ -15,8 +15,8 @@ export function humanBodyGpuLayout(model) {
   const S_TEXC = S_CDEF + NC * 3;
   const ST = S_TEXC + NG;
   // Control: C_EXC holds excitations (one a muscle), or, when C_MODE is 1, target joint angles for the pose teacher
-  // (the first NJ entries) with C_STIFF scaling its joint springs.
-  const C_EXC = 0, C_GRAV = NG, C_EXTF = NG + 3, C_MU = NG + 6, C_SLOPE = NG + 7, C_MODE = NG + 9, C_STIFF = NG + 10, CT = NG + 12;
+  // (the first NJ entries) with C_STIFF scaling its joint springs. C_FLOOR_Y is the ground-plane intercept (0 in gym).
+  const C_EXC = 0, C_GRAV = NG, C_EXTF = NG + 3, C_MU = NG + 6, C_SLOPE = NG + 7, C_MODE = NG + 9, C_STIFF = NG + 10, C_FLOOR_Y = NG + 11, CT = NG + 12;
   const O_POS = 0, O_R = 3, O_V0 = 12, O_Q = 18, O_QD = O_Q + NJ, O_TAU = O_QD + NJ, O_F = O_TAU + NJ, O_FLAGS = O_F + 7, O_COM = O_FLAGS + 4, O_COMV = O_COM + 3, O_CLAMP = O_COMV + 3, O_PW = O_CLAMP + 1;
   const OU = O_PW + NB * 3;
   const XAS = NB * 36 * 2;
@@ -25,7 +25,7 @@ export function humanBodyGpuLayout(model) {
   // Muscle geometry of the current pose: moment arms (one a line-joint), six values a line, the teacher's matrix.
   const B_ARM = B_AC + NACF * HB_ACCAP, B_LN = B_ARM + model.layout.NX, B_TB = B_LN + 6 * model.layout.NM;
   const XBS = B_TB + model.layout.NX;
-  return { ...model.layout, S_POS, S_QUAT, S_V0, S_TIME, S_FRESH, S_Q, S_QD, S_ACT, S_CSTK, S_CDEF, S_TEXC, ST, C_EXC, C_GRAV, C_EXTF, C_MU, C_SLOPE, C_MODE, C_STIFF, CT,
+  return { ...model.layout, S_POS, S_QUAT, S_V0, S_TIME, S_FRESH, S_Q, S_QD, S_ACT, S_CSTK, S_CDEF, S_TEXC, ST, C_EXC, C_GRAV, C_EXTF, C_MU, C_SLOPE, C_MODE, C_STIFF, C_FLOOR_Y, CT,
     O_POS, O_R, O_V0, O_Q, O_QD, O_TAU, O_F, O_FLAGS, O_COM, O_COMV, O_CLAMP, O_PW, OU, XAS, B_RW, B_PW, B_V, B_A, B_RIP, B_CB, B_FEXT, B_PA, B_PAB, B_U, B_D, B_UU, B_J, B_AC, NACF, B_ARM, B_LN, B_TB, XBS };
 }
 
@@ -37,6 +37,7 @@ export function humanBodyPhysicsWgsl(model) {
   return /* wgsl */`
 ${consts}
 const BS: i32 = ${HB_BS}; const JS: i32 = ${HB_JS}; const CS: i32 = ${HB_CS}; const LS: i32 = ${HB_LS}; const PS: i32 = ${HB_PS}; const XS: i32 = ${HB_XS};
+const CAPS: i32 = ${HB_CAPS}; const PAIRS: i32 = ${HB_PAIRS};
 const ACCAP: i32 = ${HB_ACCAP}; const MAXP: i32 = ${HB_MAX_POINTS}; const GS: i32 = ${HB_GS};
 const JR_PASSR: i32 = 0; const JR_PASSI: i32 = 1; const JR_ROMR: i32 = 2; const JR_ROMI: i32 = 3; const JR_ROMS: i32 = 4; const JR_QDD: i32 = 5; const JR_TAU: i32 = 6; const JR_RES: i32 = 7; const JR_TPAS: i32 = 8;
 const AF_BODY: i32 = 0; const AF_CT: i32 = 1; const AF_MODE: i32 = 2; const AF_SLIM: i32 = 3; const AF_SDEN: i32 = 4;
@@ -177,9 +178,73 @@ fn addContactImpedance(io: i32, l: vec3f, nb: vec3f, mn: f32, mt: f32) {
   XA[io + 21] += M00; XA[io + 22] += M01; XA[io + 23] += M02; XA[io + 27] += M01; XA[io + 28] += M11; XA[io + 29] += M12; XA[io + 33] += M02; XA[io + 34] += M12; XA[io + 35] += M22;
 }
 
+// Volumetric flesh+muscle capsule-vs-capsule self-collision (exact parity with js/human-body-sim.js).
+fn selfCollisions() {
+  for (var pi = 0; pi < NPAIR; pi++) {
+    let po = M_PAIR + pi * PAIRS;
+    let oA = M_CAP + i32(M[po]) * CAPS;
+    let oB = M_CAP + i32(M[po + 1]) * CAPS;
+    let bA = i32(M[oA]); let bB = i32(M[oB]);
+    let rA = M[oA + 7]; let rB = M[oB + 7];
+    let pAw = ld3(eB + B_PW + bA * 3); let pBw = ld3(eB + B_PW + bB * 3);
+    let a0 = pAw + rotW(bA, mld3(oA + 1)); let a1 = pAw + rotW(bA, mld3(oA + 4));
+    let b0 = pBw + rotW(bB, mld3(oB + 1)); let b1 = pBw + rotW(bB, mld3(oB + 4));
+    let u = a1 - a0; let v = b1 - b0; let w = a0 - b0;
+    let ca = dot(u, u); let cb = dot(u, v); let cc = dot(v, v);
+    let cd = dot(u, w); let ce = dot(v, w); let cD = ca * cc - cb * cb;
+    var s = 0.0; var t = 0.0;
+    if (cD < 1e-12) {
+      s = 0.0; t = select(0.0, clamp(ce / cc, 0.0, 1.0), cc > 1e-12);
+    } else {
+      s = clamp((cb * ce - cc * cd) / cD, 0.0, 1.0);
+      t = select(0.0, (cb * s + ce) / cc, cc > 1e-12);
+      if (t < 0.0) { t = 0.0; s = select(0.0, clamp(-cd / ca, 0.0, 1.0), ca > 1e-12); }
+      else if (t > 1.0) { t = 1.0; s = select(0.0, clamp((cb - cd) / ca, 0.0, 1.0), ca > 1e-12); }
+    }
+    let pA = a0 + s * u; let pB = b0 + t * v;
+    let diff = pA - pB; let dist = length(diff);
+    let pen = (rA + rB) - dist;
+    if (pen <= 0.0) { continue; }
+    var sn: vec3f;
+    if (dist > 1e-6) { sn = diff / dist; }
+    else {
+      let mid = 0.5 * ((a0 + a1) - (b0 + b1)); let ml = length(mid);
+      sn = select(vec3f(1.0, 0.0, 0.0), mid / ml, ml > 1e-6);
+    }
+    let pMid = 0.5 * ((pA - rA * sn) + (pB + rB * sn));
+    let lA = rotWT(bA, pMid - pAw); let lB = rotWT(bB, pMid - pBw);
+    let voA = eB + B_V + bA * 6; let voB = eB + B_V + bB * 6;
+    let vA = rotW(bA, ld3(voA + 3) + cross(ld3(voA), lA));
+    let vB = rotW(bB, ld3(voB + 3) + cross(ld3(voB), lB));
+    let rv = vA - vB;
+    let vn = dot(rv, sn);
+    let mA = max(0.25, M[bodyOff(bA) + 7]); let mB = max(0.25, M[bodyOff(bB) + 7]);
+    let mEff = (mA * mB) / (mA + mB);
+    let penC = min(pen, 0.05); let penDeep = max(0.0, penC - 0.008);
+    let kSoft = 5200.0 * mEff;
+    let fEl = kSoft * (penC + 45.0 * penDeep * penDeep);
+    let cSoft = 128.0 * mEff * min(1.0, penC / 0.004);
+    let fnSelf = fEl - cSoft * vn;
+    if (fnSelf <= 0.0) { continue; }
+    let vt = rv - vn * sn; let vtMag = length(vt);
+    let cTang = 38.0 * mEff * min(1.0, penC / 0.004);
+    let ftMag = min(cTang * vtMag, 0.25 * fnSelf);
+    let fts = select(0.0, -ftMag / vtMag, vtMag > 1e-5);
+    let fw = fnSelf * sn + fts * vt;
+    let fAb = rotWT(bA, fw); let tAb = cross(lA, fAb);
+    let poA = eB + B_PAB + bA * 6;
+    X[poA] -= tAb.x; X[poA + 1] -= tAb.y; X[poA + 2] -= tAb.z;
+    X[poA + 3] -= fAb.x; X[poA + 4] -= fAb.y; X[poA + 5] -= fAb.z;
+    let fBb = rotWT(bB, -fw); let tBb = cross(lB, fBb);
+    let poB = eB + B_PAB + bB * 6;
+    X[poB] -= tBb.x; X[poB + 1] -= tBb.y; X[poB + 2] -= tBb.z;
+    X[poB + 3] -= fBb.x; X[poB + 4] -= fBb.y; X[poB + 5] -= fBb.z;
+  }
+}
+
 fn collectContacts(dt: f32) {
   nAc = 0;
-  let sx = C[eC + C_SLOPE]; let sz = C[eC + C_SLOPE + 1];
+  let sx = C[eC + C_SLOPE]; let sz = C[eC + C_SLOPE + 1]; let fy = C[eC + C_FLOOR_Y];
   let n = normalize(vec3f(-sx, 1.0, -sz));
   let gmu = C[eC + C_MU];
   for (var ci = 0; ci < NC; ci++) {
@@ -187,7 +252,7 @@ fn collectContacts(dt: f32) {
     let bi = i32(M[ct]);
     let wp = ld3(eB + B_PW + bi * 3) + rotW(bi, mld3(ct + 1));
     let radius = M[ct + 4];
-    let pen = radius + n.y * ((sx * wp.x + sz * wp.z) - wp.y);
+    let pen = radius + n.y * ((fy + sx * wp.x + sz * wp.z) - wp.y);
     if (pen <= 0.0) { S[eS + S_CSTK + ci] = 0.0; continue; }
     if (nAc >= ACCAP) { continue; }
     let nb = rotWT(bi, n);
@@ -676,6 +741,7 @@ fn substep(dt: f32, firstSub: bool) {
   }
   let ef = vec3f(C[eC + C_EXTF], C[eC + C_EXTF + 1], C[eC + C_EXTF + 2]);
   if (dot(ef, ef) > 0.0) { let fb = rotWT(0, ef); X[eB + B_PAB + 3] -= fb.x; X[eB + B_PAB + 4] -= fb.y; X[eB + B_PAB + 5] -= fb.z; }
+  selfCollisions();
   collectContacts(dt);
   jointTissue(dt);
   muscles(dt, firstSub);
@@ -701,6 +767,7 @@ fn writeOut(f: array<f32, 7>, flags: vec4f) {
   if (gid.x >= params.count) { return; }
   let e = i32(gid.x);
   eS = e * ST; eC = e * CT; eO = e * OU; eA = e * XAS; eB = e * XBS;
+  if (C[eC + C_MU] < 0.0) { return; }
   let nSub = i32(params.nSub);
   var f: array<f32, 7>;
   var flags = vec4f(0.0);
@@ -721,12 +788,12 @@ fn writeOut(f: array<f32, 7>, flags: vec4f) {
   eS = e * ST; eC = e * CT; eO = e * OU; eA = e * XAS; eB = e * XBS;
   if (S[eS + S_FRESH] < 0.5) { return; }
   kinematics();
-  let sx = C[eC + C_SLOPE]; let sz = C[eC + C_SLOPE + 1];
+  let sx = C[eC + C_SLOPE]; let sz = C[eC + C_SLOPE + 1]; let fy = C[eC + C_FLOOR_Y];
   var low = 1e9;
   for (var ci = 0; ci < NC; ci++) {
     let ct = M_CT + ci * CS; let bi = i32(M[ct]);
     let wp = ld3(eB + B_PW + bi * 3) + rotW(bi, mld3(ct + 1));
-    low = min(low, wp.y - M[ct + 4] - (sx * wp.x + sz * wp.z));
+    low = min(low, wp.y - M[ct + 4] - (fy + sx * wp.x + sz * wp.z));
   }
   S[eS + S_POS + 1] += 0.0005 - low;
   S[eS + S_FRESH] = 0.0;

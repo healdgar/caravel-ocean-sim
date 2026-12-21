@@ -255,6 +255,8 @@ async function makeCrewSolver(device, shader) {
   combinedMotorWeights.set(HUMAN_MOTOR_WEIGHTS, 0);
   combinedMotorWeights.set(HUMAN_COMMAND_WEIGHTS, GPU_CMD_WEIGHT_OFFSET);
   const motorWeightBuffer = filled('human 206-bone motor + command policy weights', combinedMotorWeights);
+  // Default 1-actor zeroed musculoskeletal poses buffer (@binding(7)) until js/human-musculo-gpu.js swaps in the live GPU buffer.
+  let musculoPosesBuffer = filled('crew musculo poses placeholder', new Float32Array(66 * 4));
   // Every rig in one table, and every rig's clip keys in another. Each rig's keys start on a whole pose, so a key
   // is still a run of turns, one a joint.
   const layRigs = () => {
@@ -301,9 +303,15 @@ async function makeCrewSolver(device, shader) {
       if (memory) { const encoder = device.createCommandEncoder(); encoder.copyBufferToBuffer(memory, 0, next, 0, roomMemory * CREW_SOLVE_MEMORY * 16); device.queue.submit([encoder.finish()]); retire(memory); }
       memory = next; roomMemory = room; group = null;
     }
-    group ??= device.createBindGroup({ label: 'crew pose solve', layout: pipeline.getBindGroupLayout(0), entries: [rigBuffer, clipBuffer, orderBuffer, stepBuffer, memory, solved, motorWeightBuffer].map((buffer, binding) => ({ binding, resource: { buffer } })) });
+    group ??= device.createBindGroup({ label: 'crew pose solve', layout: pipeline.getBindGroupLayout(0), entries: [rigBuffer, clipBuffer, orderBuffer, stepBuffer, memory, solved, motorWeightBuffer, musculoPosesBuffer].map((buffer, binding) => ({ binding, resource: { buffer } })) });
   };
   return {
+    // Bind live GPU musculoskeletal pose buffer from js/human-musculo-gpu.js into @binding(7).
+    setMusculoPosesBuffer(buffer) {
+      if (!buffer || buffer === musculoPosesBuffer) return;
+      musculoPosesBuffer = buffer;
+      group = null;
+    },
     // A batch joins with the rig it is built on, and is told which that is and where its sailors are remembered.
     join(batch, rig) {
       let id = rigs.indexOf(rig);
@@ -348,7 +356,8 @@ async function makeCrewSolver(device, shader) {
       for (let i = at; i < first + whole; i++) orders[i * CREW_ORDER_WORDS + 5] = 0;
       device.queue.writeBuffer(orderBuffer, first * CREW_ORDER_WORDS * 4, orders, first * CREW_ORDER_WORDS, whole * CREW_ORDER_WORDS);
       if (entries) device.queue.writeBuffer(stepBuffer, firstEntry * CREW_STEP_WORDS * 4, steps, firstEntry * CREW_STEP_WORDS, entries * CREW_STEP_WORDS);
-      const bound = first ? device.createBindGroup({ label: 'crew pose solve, later in a pass', layout: pipeline.getBindGroupLayout(0), entries: [rigBuffer, clipBuffer, { buffer: orderBuffer, offset: first * CREW_ORDER_WORDS * 4 }, stepBuffer, memory, { buffer: solved, offset: first * CREW_SOLVE_JOINTS * 64 }, motorWeightBuffer].map((resource, binding) => ({ binding, resource: resource.buffer ? resource : { buffer: resource } })) }) : group;
+      if (!group) lay();
+      const bound = first ? device.createBindGroup({ label: 'crew pose solve, later in a pass', layout: pipeline.getBindGroupLayout(0), entries: [rigBuffer, clipBuffer, { buffer: orderBuffer, offset: first * CREW_ORDER_WORDS * 4 }, stepBuffer, memory, { buffer: solved, offset: first * CREW_SOLVE_JOINTS * 64 }, motorWeightBuffer, musculoPosesBuffer].map((resource, binding) => ({ binding, resource: resource.buffer ? resource : { buffer: resource } })) }) : group;
       pass.setPipeline(pipeline); pass.setBindGroup(0, bound); pass.dispatchWorkgroups(whole / 8);
       usedPeople = Math.ceil((first + whole) / 16) * 16; usedEntries = entry;
       pass.setPipeline(placing);

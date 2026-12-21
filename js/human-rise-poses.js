@@ -4,25 +4,25 @@
 // directly from each body's own bones, joint limits and skin contact spheres — zero hardcoded body dimensions.
 // Shared by the GPU gym (js/wgsl/human-gym.js), CPU renderer (scripts/render-human.mjs) and parity checker.
 import { HB_CS } from './human-body.js';
-import * as sim from './human-body-sim.js';
+import { createHumanState, resetHumanState, kinematics } from './human-body-sim.js';
 
 export const RISE_STAGE_NAMES = Object.freeze(['quad', 'tucked', 'kneel', 'half', 'split', 'stand']);
 
-const CACHE = new WeakMap();
+const riseCache = new WeakMap();
 
-function segBody(model, name) {
+function riseSegBody(model, name) {
   const idx = model.json.segments.findIndex((s) => s.name === name);
   if (idx < 0) throw new Error(`human-rise-poses: missing segment ${name}`);
   return model.segBody[idx];
 }
 
-function segDist(model, aName, bName) {
+function riseSegDist(model, aName, bName) {
   const a = model.json.segments.find((s) => s.name === aName);
   const b = model.json.segments.find((s) => s.name === bName);
   return Math.hypot(a.centre[0] - b.centre[0], a.centre[1] - b.centre[1], a.centre[2] - b.centre[2]);
 }
 
-function measureContacts(model, st) {
+function riseMeasureContacts(model, st) {
   const L = model.layout, M = model.data;
   const worldPt = (b, lx, ly, lz) => {
     const R = st.R_w, r = b * 9;
@@ -34,7 +34,7 @@ function measureContacts(model, st) {
   };
   const info = {};
   for (const sd of ['l', 'r']) {
-    const bKnee = segBody(model, `calf_${sd}`);
+    const bKnee = riseSegBody(model, `calf_${sd}`);
     const kPos = [st.p_w[bKnee * 3], st.p_w[bKnee * 3 + 1], st.p_w[bKnee * 3 + 2]];
     let knee = { x: kPos[0], y: 9, z: kPos[2] };
     let palm = { x: 0, y: 9, z: 0 }, tip = { x: 0, y: 9, z: 0 };
@@ -64,7 +64,7 @@ function measureContacts(model, st) {
   return info;
 }
 
-function solveOne(model, st, name, initPitch, initQ, vars, residualFn) {
+function riseSolveOne(model, st, name, initPitch, initQ, vars, residualFn) {
   const J = (n) => model.jointIndex(n);
   const q = Float64Array.from(model.anatomicalPose);
   for (const [k, v] of Object.entries(initQ)) {
@@ -77,9 +77,9 @@ function solveOne(model, st, name, initPitch, initQ, vars, residualFn) {
   }
   let pitch = initPitch;
   const evalFn = (p, qq) => {
-    sim.resetHumanState(st, { q: qq, pitch: p });
-    sim.kinematics(st);
-    return residualFn(st, measureContacts(model, st), p, qq);
+    resetHumanState(st, { q: qq, pitch: p });
+    kinematics(st);
+    return residualFn(st, riseMeasureContacts(model, st), p, qq);
   };
   let best = evalFn(pitch, q);
   if (vars.length > 0) {
@@ -109,18 +109,18 @@ function solveOne(model, st, name, initPitch, initQ, vars, residualFn) {
       }
     }
   }
-  sim.resetHumanState(st, { q, pitch });
-  sim.kinematics(st);
-  const g = measureContacts(model, st);
+  resetHumanState(st, { q, pitch });
+  kinematics(st);
+  const g = riseMeasureContacts(model, st);
   return {
     name,
     pitch,
     q: Float32Array.from(q),
     up: [st.R_w[3], st.R_w[4], st.R_w[5]],
     pelvisH: st.pos[1],
-    headH: st.p_w[segBody(model, 'head') * 3 + 1],
-    ballY: [st.p_w[segBody(model, 'ball_l') * 3 + 1], st.p_w[segBody(model, 'ball_r') * 3 + 1]],
-    kneeY: [st.p_w[segBody(model, 'calf_l') * 3 + 1], st.p_w[segBody(model, 'calf_r') * 3 + 1]],
+    headH: st.p_w[riseSegBody(model, 'head') * 3 + 1],
+    ballY: [st.p_w[riseSegBody(model, 'ball_l') * 3 + 1], st.p_w[riseSegBody(model, 'ball_r') * 3 + 1]],
+    kneeY: [st.p_w[riseSegBody(model, 'calf_l') * 3 + 1], st.p_w[riseSegBody(model, 'calf_r') * 3 + 1]],
     contacts: g,
   };
 }
@@ -138,21 +138,21 @@ export function mirrorHumanPoseQ(model, q) {
  * directly from this body's bones and contact spheres. Cached per model.
  */
 export function solveHumanRisePoses(model) {
-  const cached = CACHE.get(model);
+  const cached = riseCache.get(model);
   if (cached) return cached;
-  const st = sim.createHumanState(model);
-  const thighLen = segDist(model, 'thigh_l', 'calf_l');
+  const st = createHumanState(model);
+  const thighLen = riseSegDist(model, 'thigh_l', 'calf_l');
   const standY = model.standPelvisY;
 
   // W0: hands and knees (same start posture as crawl's poseQuadruped).
-  const W0 = solveOne(model, st, 'quad', 1.75, {
+  const W0 = riseSolveOne(model, st, 'quad', 1.75, {
     'thigh_*.flex': 1.31, 'calf_*.flex': 1.67, 'foot_*.dorsiflex': -0.6,
     'upperarm_*.abduct': 0, 'upperarm_*.forward': 1.00, 'lowerarm_*.flex': 0.05,
     'radius_*.pronate': -0.41, 'hand_*.flex': -1.5,
   }, [], () => 0);
 
   // W1: tucked-toes quadruped — shins dropped, toe-balls tucked onto the floor, palms and knees planted.
-  const W1 = solveOne(model, st, 'tucked', 1.70, {
+  const W1 = riseSolveOne(model, st, 'tucked', 1.70, {
     'thigh_*.flex': 1.62, 'calf_*.flex': 1.48, 'foot_*.dorsiflex': 0.35, 'ball_*.extend': 0.90,
     'upperarm_*.abduct': 0, 'upperarm_*.forward': 1.02, 'lowerarm_*.flex': 0.05,
     'radius_*.pronate': -0.41, 'hand_*.flex': -1.50,
@@ -163,7 +163,7 @@ export function solveHumanRisePoses(model) {
   });
 
   // W2: tall kneeling — upright on both knees + tucked toes, COM squarely behind knees over the shins.
-  const W2 = solveOne(model, st, 'kneel', 0.12, {
+  const W2 = riseSolveOne(model, st, 'kneel', 0.12, {
     'thigh_*.flex': 0.55, 'calf_*.flex': 1.85, 'foot_*.dorsiflex': 0.35, 'ball_*.extend': 0.90,
     'spine_01.flex': 0.08, 'spine_02.flex': 0.06,
     'upperarm_*.abduct': -1.20, 'upperarm_*.forward': 0.25, 'lowerarm_*.flex': 0.35, 'radius_*.pronate': -1.10,
@@ -173,7 +173,7 @@ export function solveHumanRisePoses(model) {
   });
 
   // W3: half-kneeling / knight's stance (left lead) — lead foot flat ahead, trailing knee + toes down, upright torso.
-  const W3 = solveOne(model, st, 'half', 0.18, {
+  const W3 = riseSolveOne(model, st, 'half', 0.18, {
     'thigh_l.flex': 2.00, 'thigh_l.abduct': 0.12, 'calf_l.flex': 1.85, 'foot_l.dorsiflex': 0.15, 'ball_l.extend': 0.0,
     'thigh_r.flex': 0.15, 'calf_r.flex': 1.50, 'foot_r.dorsiflex': 0.35, 'ball_r.extend': 0.85,
     'spine_01.flex': 0.08, 'spine_02.flex': 0.06,
@@ -185,7 +185,7 @@ export function solveHumanRisePoses(model) {
   });
 
   // W4: split squat / rising lunge (left lead) — both feet on floor, trailing knee lifted ~0.48 * thighLen, driving up.
-  const W4 = solveOne(model, st, 'split', 0.28, {
+  const W4 = riseSolveOne(model, st, 'split', 0.28, {
     'thigh_l.flex': 1.55, 'thigh_l.abduct': 0.08, 'calf_l.flex': 1.55, 'foot_l.dorsiflex': 0.32, 'ball_l.extend': 0.0,
     'thigh_r.flex': 0.25, 'calf_r.flex': 1.10, 'foot_r.dorsiflex': 0.35, 'ball_r.extend': 0.85,
     'spine_01.flex': 0.12, 'spine_02.flex': 0.08,
@@ -199,7 +199,7 @@ export function solveHumanRisePoses(model) {
   });
 
   // W5: plain standing (anatomical pose).
-  const W5 = solveOne(model, st, 'stand', 0.0, {}, [], () => 0);
+  const W5 = riseSolveOne(model, st, 'stand', 0.0, {}, [], () => 0);
 
   // Per-body stage-advance thresholds derived from segment origins measured in W1..W5 (identical on CPU and GPU):
   // - ballDownMaxY: ball origin height in W1 plus 5 cm tolerance (covers flat toes & tucked forefoot)
@@ -231,7 +231,7 @@ export function solveHumanRisePoses(model) {
     up: [-p.up[0], p.up[1], p.up[2]],
   }));
   const pack = { stages, stagesR, thresholds, thighLen, standY };
-  CACHE.set(model, pack);
+  riseCache.set(model, pack);
   return pack;
 }
 
@@ -247,9 +247,9 @@ export function humanRiseWaypoint(pack, stage, lead) {
  */
 export function advanceHumanRiseStage(model, pack, st, stage, lead) {
   const th = pack.thresholds, W = model.weight;
-  const bBL = segBody(model, 'ball_l'), bBR = segBody(model, 'ball_r');
-  const bKL = segBody(model, 'calf_l'), bKR = segBody(model, 'calf_r');
-  const bTh = segBody(model, 'spine_05');
+  const bBL = riseSegBody(model, 'ball_l'), bBR = riseSegBody(model, 'ball_r');
+  const bKL = riseSegBody(model, 'calf_l'), bKR = riseSegBody(model, 'calf_r');
+  const bTh = riseSegBody(model, 'spine_05');
   const ballLY = st.p_w[bBL * 3 + 1], ballRY = st.p_w[bBR * 3 + 1];
   const kneeLY = st.p_w[bKL * 3 + 1], kneeRY = st.p_w[bKR * 3 + 1];
   const thoraxH = st.p_w[bTh * 3 + 1];

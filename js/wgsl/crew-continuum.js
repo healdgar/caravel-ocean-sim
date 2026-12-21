@@ -32,7 +32,11 @@ export const CREW_FACE_UNIFORM_FLOATS = 96;
 // A person's pose data in its scene's pose buffer: the SKINNED kind's head, every joint's rows and posed sphere,
 // the 16-vec4f evaluated diploid genomic phenotype & live FACS musculature tail, plus 1 vec4f per-body measured
 // rest-space facial eye anchor (faceX, eyeY, eyeZ, ipdHalf) — zero extra render storage buffers.
-export const CREW_CONTINUUM_POSE_VEC4S = skinnedPoseVec4s(CREW_JOINT_COUNT) + HUMAN_PHENOTYPE_VEC4S + 1;
+// Each person's pose data is the 93 skinning joints (373 vec4f), followed by the 16-vec4f evaluated diploid genomic
+// phenotype & live FACS musculature tail, 1 vec4f per-body measured rest-space eye anchor, and 4 vec4f live MRI-calibrated
+// postcranial anatomical muscle activations (16 channels driving dynamic skin bulging & Jacobian normal relief).
+export const CREW_MUSCLE_VEC4S = 4;
+export const CREW_CONTINUUM_POSE_VEC4S = skinnedPoseVec4s(CREW_JOINT_COUNT) + HUMAN_PHENOTYPE_VEC4S + 1 + CREW_MUSCLE_VEC4S;
 // How far a severed person's points may stray from their joints' bounds: a forearm, shin or head drawn in to its stump
 // is carried by the stump's joint and the one it hung from at once.
 const CREW_CONTINUUM_SEVERED_SLACK = 0.6;
@@ -443,6 +447,8 @@ var<workgroup> crewStandRestM:array<vec4f,${N}>;
 var<workgroup> crewStandPcorr:array<vec4f,${N}>;
 // Live 206-bone shared biomechanics: [0]=(breath, amp, gaitPhase, exert), [1]=(clavElevL, clavElevR, toeL, toeR).
 var<workgroup> crewStandBio:array<vec4f,2>;
+// Live MRI-calibrated 16-channel superficial anatomical muscle contractions: [0]=L arm, [1]=R arm, [2]=trunk/neck, [3]=legs.
+var<workgroup> crewStandMusc:array<vec4f,4>;
 // Active multiplayer GPU emote slot & geriatric posture state + pelvis/leg pivots (available both afloat & ashore).
 var<workgroup> crewStandEmoteU:vec4u;     // (emoteId 0..10, flags, activeFlag, 0)
 var<workgroup> crewStandEmoteF:vec4f;     // (intensity, phase, elapsed, femaleFlair)
@@ -882,6 +888,7 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
     crewStandStage=vec4f(28.0,0.0,0.0,1.0);
     crewStandMorphU=vec2u(0u,0u);
     for(var pk=0u;pk<16u;pk++){crewStandPheno[pk]=vec4f(0.0);}
+    for(var mk=0u;mk<4u;mk++){crewStandMusc[mk]=vec4f(0.0);}
     if(!gone){
       let liftC=${ground ? 'continuumGroundLift(place.xz)' : '0.0'};
       let orders0=crewStandOrders[min(person,arrayLength(&crewStandOrders)-1u)];
@@ -1175,6 +1182,52 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
       let strideLR0=dot(fPosL-fPosR,thFwd0);
       crewStandBio[0]=vec4f(clamp(bioB.x+crewStandGest[3].y*0.65,-1.15,1.45),bioB.y,bioB.z,bioB.w);
       crewStandBio[1]=vec4f(elevL0*0.16+bioB.x*bioB.y*0.022,elevR0*0.16+bioB.x*bioB.y*0.022,clamp(-strideLR0*1.4,0.0,0.34),clamp(strideLR0*1.4,0.0,0.34));
+      // Compute live MRI-calibrated 16-channel anatomical muscle activations directly from posed joint angles & stride load!
+      let mLL=crewStandJoints[slot*${N}u+${CREW_SLOT.lowerarm_l}u];
+      let mLR=crewStandJoints[slot*${N}u+${CREW_SLOT.lowerarm_r}u];
+      let mTL=crewStandJoints[slot*${N}u+${CREW_SLOT.thigh_l}u];
+      let mTR=crewStandJoints[slot*${N}u+${CREW_SLOT.thigh_r}u];
+      let mCL=crewStandJoints[slot*${N}u+${CREW_SLOT.calf_l}u];
+      let mCR=crewStandJoints[slot*${N}u+${CREW_SLOT.calf_r}u];
+      let foreDirL=normalize(mLL[0].xyz+vec3f(1e-5,0.0,0.0));
+      let foreDirR=normalize(-mLR[0].xyz+vec3f(-1e-5,0.0,0.0));
+      let elbFlexL=clamp((1.0-dot(armDirL,foreDirL))*0.85,0.0,1.0);
+      let elbFlexR=clamp((1.0-dot(armDirR,foreDirR))*0.85,0.0,1.0);
+      let armFwdL=clamp(dot(armDirL,thFwd0),0.0,1.0);
+      let armFwdR=clamp(dot(armDirR,thFwd0),0.0,1.0);
+      let thDirL=normalize(-mTL[1].xyz+vec3f(0.0,-1e-5,0.0));
+      let thDirR=normalize(-mTR[1].xyz+vec3f(0.0,-1e-5,0.0));
+      let cfDirL=normalize(-mCL[1].xyz+vec3f(0.0,-1e-5,0.0));
+      let cfDirR=normalize(-mCR[1].xyz+vec3f(0.0,-1e-5,0.0));
+      let kneeFlexL=clamp((1.0-dot(thDirL,cfDirL))*1.25,0.0,1.0);
+      let kneeFlexR=clamp((1.0-dot(thDirR,cfDirR))*1.25,0.0,1.0);
+      let exert0=clamp(bioB.w+strideLen0*0.65+crewStandGest[3].y*0.35,0.0,1.0);
+      let toeL0=clamp(-strideLR0*2.6,0.0,1.0);
+      let toeR0=clamp(strideLR0*2.6,0.0,1.0);
+      crewStandMusc[0]=vec4f(
+        clamp(0.22+0.72*elevL0+0.25*armFwdL+0.18*exert0,0.0,1.0),
+        clamp(0.20+0.78*elbFlexL+0.16*exert0,0.0,1.0),
+        clamp(0.20+0.55*(1.0-elbFlexL)*(0.40+0.60*elevL0)+0.28*exert0,0.0,1.0),
+        clamp(0.22+0.58*elbFlexL+0.28*exert0,0.0,1.0)
+      );
+      crewStandMusc[1]=vec4f(
+        clamp(0.22+0.72*elevR0+0.25*armFwdR+0.18*exert0,0.0,1.0),
+        clamp(0.20+0.78*elbFlexR+0.16*exert0,0.0,1.0),
+        clamp(0.20+0.55*(1.0-elbFlexR)*(0.40+0.60*elevR0)+0.28*exert0,0.0,1.0),
+        clamp(0.22+0.58*elbFlexR+0.28*exert0,0.0,1.0)
+      );
+      crewStandMusc[2]=vec4f(
+        clamp(0.22+0.48*max(armFwdL,armFwdR)+0.28*exert0+max(0.0,bioB.x)*0.12,0.0,1.0),
+        clamp(0.24+0.42*exert0+0.28*strideLen0+abs(bioB.x)*0.12,0.0,1.0),
+        clamp(0.22+0.48*max(elevL0,elevR0)+0.28*exert0,0.0,1.0),
+        clamp(-lookYaw*1.45,-1.0,1.0)
+      );
+      crewStandMusc[3]=vec4f(
+        clamp(0.24+0.58*kneeFlexL*(0.45+0.55*plantL)+0.35*strideLen0+0.22*plantL,0.0,1.0),
+        clamp(0.24+0.58*kneeFlexR*(0.45+0.55*plantR)+0.35*strideLen0+0.22*plantR,0.0,1.0),
+        clamp(0.24+0.56*toeL0+0.30*plantL+0.28*strideLen0,0.0,1.0),
+        clamp(0.24+0.56*toeR0+0.30*plantR+0.28*strideLen0,0.0,1.0)
+      );
     }
   }
   workgroupBarrier();
@@ -1187,7 +1240,8 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
     let bioStand=HumanBiometricsGPU(
       crewStandPheno[0],crewStandPheno[1],crewStandPheno[2],crewStandPheno[3],
       crewStandPheno[4],crewStandPheno[5],crewStandPheno[6],crewStandPheno[7],
-      vec4f(0.0),vec4f(0.0),faceRef0
+      vec4f(0.0),vec4f(0.0),faceRef0,
+      vec4f(0.0),vec4f(0.0),vec4f(0.0),vec4f(0.0)
     );
     for(var j=lane;j<${N}u;j+=64u){
       let rRaw=select(
@@ -1269,6 +1323,8 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
       skinnedPoses[at+1u+${N}u*4u+lane]=crewStandPheno[lane];
     }else if(lane==HUMAN_PHENOTYPE_VEC4S){
       skinnedPoses[at+1u+${N}u*4u+HUMAN_PHENOTYPE_VEC4S]=faceRef0;
+    }else if(lane<HUMAN_PHENOTYPE_VEC4S+1u+${CREW_MUSCLE_VEC4S}u){
+      skinnedPoses[at+1u+${N}u*4u+lane]=crewStandMusc[lane-(HUMAN_PHENOTYPE_VEC4S+1u)];
     }
     let over=1.0/scale;
     let leftW=crewStandAxes[0].xyz;let fwdW=crewStandAxes[1].xyz;let pNeck=crewStandAxes[2].xyz;
@@ -2921,7 +2977,7 @@ fn crewGarmentHash(v:u32)->f32 {
   let baseSlack=min(crewGarmentRig[0].y,min(crewBodyRig[0].y,0.22));
   let slack=baseSlack+0.04+select(0.0,${CREW_CONTINUUM_SEVERED_SLACK.toFixed(2)},(body.tag.x&CONTINUUM_DAMAGED)!=0u);
   if(!gone){
-    if(lane<${HUMAN_PHENOTYPE_VEC4S + 1}u){
+    if(lane<${HUMAN_PHENOTYPE_VEC4S + 1 + CREW_MUSCLE_VEC4S}u){
       skinnedPoses[mine+1u+${N}u*4u+lane]=crewBodyPoses[at+1u+${N}u*4u+lane];
     }
     for(var j=lane;j<${N}u;j+=64u){

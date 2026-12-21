@@ -4,12 +4,41 @@
 // gaze, fingers, the ease from his last action into this one, and his wounds. JavaScript sends the list and the
 // numbers the simulation owns; no joint is touched there. js/crew-pose.js and js/crew-physics.js hold the same
 // steps in JavaScript, which is what the tests hold this against.
-import { CREW_JOINT_COUNT, CREW_SLOT } from '../crew-skeleton.js';
+import { CREW_JOINT_COUNT, CREW_JOINT_NAMES, CREW_SLOT } from '../crew-skeleton.js';
 import { MOTOR_OBS_DIM, MOTOR_ACT_DIM, humanMotorPolicyWGSL } from '../human-motor-policy.js';
 import { CMD_OBS_DIM, CMD_ACT_DIM, humanCommandPolicyWGSL } from '../human-command-policy.js';
 
 // What one entry of a sailor's list asks for. An entry is eight numbers; a stance takes several entries.
-export const CREW_SOLVE_OP = Object.freeze({ blend: 1, neutral: 2, turn: 3, shift: 4, move: 5, limb: 6, limbHead: 7, gunBody: 8, seated: 9, rowFeet: 10, ragdoll: 11, grip: 12, seaLegs: 13, gaze: 14, fingers: 15, inertia: 16, injury: 17, climbBody: 18, landMotion: 19, motorPolicy: 20, commandPolicy: 21, torquePose: 22 });
+export const CREW_SOLVE_OP = Object.freeze({ blend: 1, neutral: 2, turn: 3, shift: 4, move: 5, limb: 6, limbHead: 7, gunBody: 8, seated: 9, rowFeet: 10, ragdoll: 11, grip: 12, seaLegs: 13, gaze: 14, fingers: 15, inertia: 16, injury: 17, climbBody: 18, landMotion: 19, motorPolicy: 20, commandPolicy: 21, torquePose: 22, musculoPose: 23 });
+// Exact 1:1 mapping from 93-joint CREW_JOINT_NAMES to the 65 musculoskeletal body segments (body-male.json):
+//   >= 0 : direct segment world quaternion index (0..64)
+//   -1   : keep rest relative to parent (root, FACIAL_*, upperarm/thigh/calf twist helpers)
+//   -2/-3: left radioulnar pronation twist slerp(lowerarm_l [11], radius_l [12], 0.85 / 0.45)
+//   -4/-5: right radioulnar pronation twist slerp(lowerarm_r [35], radius_r [36], 0.85 / 0.45)
+const MUSC_SEG_NAMES = Object.freeze([
+  'pelvis', 'spine_01', 'spine_02', 'spine_03', 'spine_04', 'spine_05', 'neck_01', 'neck_02', 'head',
+  'clavicle_l', 'upperarm_l', 'lowerarm_l', 'radius_l', 'hand_l',
+  'index_metacarpal_l', 'index_01_l', 'index_02_l', 'index_03_l',
+  'middle_metacarpal_l', 'middle_01_l', 'middle_02_l', 'middle_03_l',
+  'pinky_metacarpal_l', 'pinky_01_l', 'pinky_02_l', 'pinky_03_l',
+  'ring_metacarpal_l', 'ring_01_l', 'ring_02_l', 'ring_03_l',
+  'thumb_01_l', 'thumb_02_l', 'thumb_03_l',
+  'clavicle_r', 'upperarm_r', 'lowerarm_r', 'radius_r', 'hand_r',
+  'index_metacarpal_r', 'index_01_r', 'index_02_r', 'index_03_r',
+  'middle_metacarpal_r', 'middle_01_r', 'middle_02_r', 'middle_03_r',
+  'pinky_metacarpal_r', 'pinky_01_r', 'pinky_02_r', 'pinky_03_r',
+  'ring_metacarpal_r', 'ring_01_r', 'ring_02_r', 'ring_03_r',
+  'thumb_01_r', 'thumb_02_r', 'thumb_03_r',
+  'thigh_l', 'calf_l', 'foot_l', 'ball_l',
+  'thigh_r', 'calf_r', 'foot_r', 'ball_r',
+]);
+const CREW_TO_MUSC_SEG = Object.freeze(CREW_JOINT_NAMES.map((name) => {
+  if (name === 'lowerarm_twist_01_l') return -2;
+  if (name === 'lowerarm_twist_02_l') return -3;
+  if (name === 'lowerarm_twist_01_r') return -4;
+  if (name === 'lowerarm_twist_02_r') return -5;
+  return MUSC_SEG_NAMES.indexOf(name);
+}));
 // The bones a pose step names, in the order the rig table lists their joints.
 export const CREW_SOLVE_BONES = Object.freeze(['root', 'pelvis', 'spine_01', 'spine_02', 'spine_03', 'neck_01', 'head', 'clavicle_l', 'upperarm_l', 'lowerarm_l', 'hand_l', 'clavicle_r', 'upperarm_r', 'lowerarm_r', 'hand_r', 'thigh_l', 'calf_l', 'foot_l', 'ball_l', 'thigh_r', 'calf_r', 'foot_r', 'ball_r']);
 // A limb is its upper bone's place in that list: an arm at 8 and 12, a leg at 15 and 19.
@@ -53,6 +82,10 @@ struct Op { a: vec4f, b: vec4f }
 @group(0) @binding(5) var<storage, read_write> poses: array<mat4x4f>;
 // Trained 206-bone real-environment neural motor policy weights (5,994 Float32s, 7th storage buffer <= 8 limit).
 @group(0) @binding(6) var<storage, read> motorWeights: array<f32>;
+// Live GPU 65-segment musculoskeletal poses (66 vec4f per actor: pelvisPos+standY, then 65 segment world quats; 8th storage buffer <= 8 TBDR limit).
+@group(0) @binding(7) var<storage, read> musculoPoses: array<vec4f>;
+const MUSC_JOINT_MAP = array<i32, ${CREW_JOINT_COUNT}>(${CREW_TO_MUSC_SEG.join(', ')});
+const MUSC_POSE_STRIDE: u32 = 66u;
 
 const ROOT = 0u; const PELVIS = 1u; const SPINE1 = 2u; const SPINE2 = 3u; const SPINE3 = 4u; const NECK = 5u; const HEAD = 6u;
 const CLAVICLE_L = 7u; const UPPERARM_L = 8u; const LOWERARM_L = 9u; const HAND_L = 10u;
@@ -799,6 +832,65 @@ fn torquePose(k: u32) {
   fkFrom(bone(HAND_L));
   fkFrom(bone(HAND_R));
 }
+// Direct GPU->GPU 65-segment, 104-DOF, 803-muscle anatomical pose application!
+// Maps every segment world quaternion from js/wgsl/human-musculo-runtime.js directly onto the 93-joint
+// crew skeleton in one O(93) parent-first pass (preserving all 13 FACIAL_* joints for live speech/gaze).
+fn musculoPose(k: u32) {
+  let a = ops[k].a; let b = ops[k].b;
+  let slot = u32(a.y + 0.5);
+  let pBase = slot * MUSC_POSE_STRIDE;
+  if (pBase + MUSC_POSE_STRIDE > arrayLength(&musculoPoses)) { return; }
+  let hdr = musculoPoses[pBase];
+  let standY = hdr.w;
+  if (standY < 0.2) { return; }
+
+  for (var j = 0u; j < ${CREW_JOINT_COUNT}u; j++) { rest(j); }
+  for (var j = 0u; j < ${CREW_JOINT_COUNT}u; j++) { place(j); }
+  var restQ: array<vec4f, ${CREW_JOINT_COUNT}>;
+  for (var j = 0u; j < ${CREW_JOINT_COUNT}u; j++) { restQ[j] = mquat(world(j)); }
+
+  let pelvis = bone(PELVIS);
+  let glbPelvisY = at(pelvis).y;
+  let hRatio = glbPelvisY / standY;
+  let originX = a.z; let originY = a.w; let originZ = b.x;
+  let actorYaw = b.y; let invSx = b.z; let invSy = b.w;
+  let c = cos(actorYaw); let s = sin(actorYaw);
+  let dx = hdr.x - originX; let dy = hdr.y - originY; let dz = hdr.z - originZ;
+  let pPelvisL = vec3f((c * dx - s * dz) * invSx, dy * hRatio * invSy, (s * dx + c * dz) * invSx);
+  let hy = -actorYaw * 0.5;
+  let qInvY = vec4f(0.0, sin(hy), 0.0, cos(hy));
+
+  for (var j = 1u; j < ${CREW_JOINT_COUNT}u; j++) {
+    if (j == pelvis) {
+      let delta = pPelvisL - at(j);
+      let pm = parentMatrix(j);
+      for (var col = 0u; col < 3u; col++) {
+        let ax = pm[col].xyz;
+        T[j][col] += dot(ax, delta) / max(1e-12, dot(ax, ax));
+      }
+    }
+    let seg = MUSC_JOINT_MAP[j];
+    if (seg != -1) {
+      var qW: vec4f;
+      if (seg >= 0) {
+        qW = musculoPoses[pBase + 1u + u32(seg)];
+      } else if (seg == -2) {
+        qW = slerp(musculoPoses[pBase + 12u], musculoPoses[pBase + 13u], 0.85);
+      } else if (seg == -3) {
+        qW = slerp(musculoPoses[pBase + 12u], musculoPoses[pBase + 13u], 0.45);
+      } else if (seg == -4) {
+        qW = slerp(musculoPoses[pBase + 36u], musculoPoses[pBase + 37u], 0.85);
+      } else {
+        qW = slerp(musculoPoses[pBase + 36u], musculoPoses[pBase + 37u], 0.45);
+      }
+      let qActor = qmul(qInvY, qW);
+      let qDes = qmul(qActor, restQ[j]);
+      let qPar = mquat(parentMatrix(j));
+      R[j] = qmul(vec4f(-qPar.xyz, qPar.w), qDes);
+    }
+    place(j);
+  }
+}
 // Weight over the feet as the deck moves, the spine leaning against it and breathing, and held hands put back on
 // what they hold. js/crew-physics.js, applySeaLegsAndBreathing.
 fn seaLegs(k: u32) {
@@ -1215,6 +1307,7 @@ fn inertia(sailor: u32, flags: u32, weight: f32) {
       case ${CREW_SOLVE_OP.climbBody}u { climbBody(k); k += 2u; }
       case ${CREW_SOLVE_OP.ragdoll}u { ragdoll(k); k += 6u; }
       case ${CREW_SOLVE_OP.torquePose}u { torquePose(k); k += 13u; }
+      case ${CREW_SOLVE_OP.musculoPose}u { musculoPose(k); k += 1u; }
       // What a hand holds: a place it was sent to, or wherever its reach left it.
       case ${CREW_SOLVE_OP.grip}u { let side = u32(a.y); gripped[side] = 1u; grip[side] = select(vec3f(a.w, b.x, b.y), at(bone(HAND_L + 4u * side)), a.z > 0.5); k += 1u; }
       case ${CREW_SOLVE_OP.seaLegs}u { seaLegs(k); k += 2u; }

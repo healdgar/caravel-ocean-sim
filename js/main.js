@@ -161,7 +161,10 @@ import { buildNpcLiveTools, classifyNpcVoiceAuthority, createGeminiLiveControlle
 import { createLiveChatDock } from './live-chat-dock.js';
 import { createAshoreLocomotion, resetAshoreLocomotion, stepAshoreLocomotion } from './ashore-locomotion.js';
 import { createPlayerDeckPhysics, resetPlayerDeckPhysics, stepPlayerDeckPhysics, createAshoreFirstPersonState, stepAshoreFirstPersonCamera } from './player-first-person-physics.js';
-import { createBipedTorqueController, resetBipedTorqueController, stepBipedTorqueController, createAshoreTorqueSamplers } from './biped-torque-controller.js';
+import { createAshoreTorqueSamplers } from './biped-torque-controller.js';
+import { createCrewSolver } from './crew-solve.js';
+import { getHumanMusculoRuntime } from './human-musculo-gpu.js';
+import { createMusculoController, resetMusculoController, stepMusculoController, setGlobalMusculoRuntime, setGlobalMusculoMode } from './human-musculo-controller.js';
 import { bipedPelvisHeading } from './biped-torque-policy.js';
 import { createMateFigure, mateDoing, stepMateFigure, firstMateBonuses, formatFirstMateBonuses, syncMateFigureAppearance } from './first-mate.js';
 import { portFolkCulture } from './indigenous-dress.js';
@@ -941,6 +944,9 @@ async function main() {
   window.oceanArmies=null;
   const props=createProps({device,frameUBO,transView,skyView,sampClamp,envCubeView,sunVisBuf,shadows:landShadows,playerShadows:shadows,shader,format:HDR,samples:MSAA,waterOptics,isMobile});
   window.oceanProps=props;
+  // Batched WebGPU 65-segment, 104-DOF, 803-muscle live musculoskeletal runtime (streams body-male.json + packed skills in background).
+  const musculoRuntime=getHumanMusculoRuntime(device,shader,createCrewSolver(device,shader));
+  setGlobalMusculoRuntime(musculoRuntime);
   // Launch shore garrison, shore party (mate + captain), townsfolk, and standing armies concurrently in the background so they don't
   // stall Frame 0 serially while their 34 MiB soldier/villager atlases stream in.
   const launchShoreFolk=()=>sharedCrew?Promise.all([
@@ -1774,7 +1780,7 @@ async function main() {
   const playerDeckPhys=createPlayerDeckPhysics();
   const playerDeckEyeWorld=[0,0,0];
   const ashoreFP=createAshoreFirstPersonState();
-  const captainTorqueCtrl=createBipedTorqueController({sex:'male'});
+  const captainTorqueCtrl=createMusculoController({sex:'male'});
   const captainTorquePush=[0,0,0];
   let captainTorquePushTimer=0;
   let ashoreTorqueSamplers=null;
@@ -2975,7 +2981,7 @@ async function main() {
           captainCustomizer?.close?.();
         } else if (!simPaused) {
           if (!ashoreTorqueSamplers) ashoreTorqueSamplers = createAshoreTorqueSamplers(ashoreGround, ashoreOpen);
-          stepBipedTorqueController(captainTorqueCtrl, {
+          stepMusculoController(captainTorqueCtrl, {
             cmdSpeed: 0,
             desiredHeading: bipedPelvisHeading(captainTorqueCtrl.state),
             sampleSurface: ashoreTorqueSamplers.sampleSurface,
@@ -3077,7 +3083,7 @@ async function main() {
           captainTorquePushTimer=Math.max(0,captainTorquePushTimer-dt);
           extPush=captainTorquePush;
         }
-        stepBipedTorqueController(captainTorqueCtrl,{
+        stepMusculoController(captainTorqueCtrl,{
           cmdSpeed,
           desiredHeading,
           gazeHeading:moveMag>0.05?desiredHeading:(!ashore.thirdPerson?Math.atan2(sy,-cy):curHeading),
@@ -5893,7 +5899,7 @@ async function main() {
       const capInitYaw=Math.atan2(Math.sin(cam.yaw),-Math.cos(cam.yaw));
       resetAshoreLocomotion(ashore.loco,landing.x,landY,landing.z,capInitYaw);
       captainTorqueCtrl.passive=false;
-      resetBipedTorqueController(captainTorqueCtrl,{x:landing.x,z:landing.z,yaw:capInitYaw,groundY:landY});
+      resetMusculoController(captainTorqueCtrl,{x:landing.x,z:landing.z,yaw:capInitYaw,groundY:landY});
       ashore.landMotion=null;
       ashore.on=true;
       placeAshoreCamera(0,true);
@@ -5921,12 +5927,13 @@ async function main() {
       get eye(){return {x:cam.x,y:cam.y,z:cam.z,yaw:cam.yaw,pitch:cam.pitch,roll:cam.roll||0};},
       get locomotion(){const l=ashore.loco,lm=ashore.landMotion;return {speed:l.speed,vy:l.vy,grounded:l.grounded,runBlend:l.runBlend,walkWeight:l.walkWeight,airborne:lm?.airborne??0,landSquash:l.landSquash,leanForward:l.leanForward,bankRoll:l.bankRoll,slopePitch:l.slopePitch,slopeRoll:l.slopeRoll};},
       get deckPhysics(){return {vx:playerDeckPhys.vx,vz:playerDeckPhys.vz,speed:playerDeckPhys.speed,camRollRad:playerDeckPhys.camRollRad,eyeOffsetHull:[...playerDeckPhys.eyeOffsetHull],comX:playerDeckPhys.comX,comZ:playerDeckPhys.comZ,comDropY:playerDeckPhys.comDropY,trunkRoll:playerDeckPhys.trunkRoll,trunkPitch:playerDeckPhys.trunkPitch,pelvisShiftY:playerDeckPhys.act[1],neckRoll:playerDeckPhys.act[16],gEffHull:playerDeckPhys.lastInertial?[...playerDeckPhys.lastInertial.gEffHull]:null};},
-      get torque(){const c=ashore.on?captainTorqueCtrl:playerDeckPhys.torqueCtrl;const s=c.state;return {mode:ashore.on?'ashore':'deck',passive:Boolean(c.passive),fallen:Boolean(s.fallen),pelvisX:s.pos[0],pelvisY:s.pos[1],pelvisZ:s.pos[2],groundY:c.lastGroundY,clearance:s.pos[1]-c.lastGroundY,headHeight:s.headHeight,speed:Math.hypot(s.comVelWorld[0],s.comVelWorld[2]),vx:s.comVelWorld[0],vy:s.comVelWorld[1],vz:s.comVelWorld[2],yaw:bipedPelvisHeading(s),upY:s.R_w[4],footContactL:s.footContactL,footContactR:s.footContactR,footForceL:s.footForceL,footForceR:s.footForceR,nonFootForce:s.nonFootContactForce,slopeRoll:c.lastSlopeRoll,slopePitch:c.lastSlopePitch,stage:c.rightingState?.stage??-1,cmdSpeed:c.cmdSpeed,energyUsedJ:s.energyUsedJ};},
+      get torque(){const c=ashore.on?captainTorqueCtrl:playerDeckPhys.torqueCtrl;const s=c.state;return {mode:ashore.on?'ashore':'deck',musculo:Boolean(c.isMusculo&&c.ready),skill:c.activeSkill??'biped',skills:Object.keys(musculoRuntime?.skills??{}),passive:Boolean(c.passive),fallen:Boolean(s.fallen),pelvisX:s.pos[0],pelvisY:s.pos[1],pelvisZ:s.pos[2],groundY:c.lastGroundY,clearance:s.pos[1]-c.lastGroundY,headHeight:s.headHeight,speed:Math.hypot(s.comVelWorld[0],s.comVelWorld[2]),vx:s.comVelWorld[0],vy:s.comVelWorld[1],vz:s.comVelWorld[2],yaw:bipedPelvisHeading(s),upY:s.R_w[4],footContactL:s.footContactL,footContactR:s.footContactR,footForceL:s.footForceL,footForceR:s.footForceR,nonFootForce:s.nonFootContactForce,slopeRoll:c.lastSlopeRoll,slopePitch:c.lastSlopePitch,stage:c.rightingState?.stage??-1,cmdSpeed:c.cmdSpeed,energyUsedJ:s.energyUsedJ};},
+      setMusculoMode:(mode='auto')=>setGlobalMusculoMode(mode),
       setTorquePassive:(on)=>{const p=Boolean(on);captainTorqueCtrl.passive=p;if(playerDeckPhys.torqueCtrl)playerDeckPhys.torqueCtrl.passive=p;return p;},
       setHandPreset:(left=null,right=null)=>{captainTorqueCtrl.handPresetL=left;captainTorqueCtrl.handPresetR=right;if(playerDeckPhys.torqueCtrl){playerDeckPhys.torqueCtrl.handPresetL=left;playerDeckPhys.torqueCtrl.handPresetR=right;}return [left,right];},
       setPayload:(opts={})=>{if(captainTorqueCtrl?.state){captainTorqueCtrl.state.payloadMassL=Math.max(0,Math.min(45,Number(opts.leftKg)||0));captainTorqueCtrl.state.payloadMassR=Math.max(0,Math.min(45,Number(opts.rightKg)||0));captainTorqueCtrl.state.payloadMassThorax=Math.max(0,Math.min(60,Number(opts.thoraxKg)||0));}return opts;},
       pushCaptain:(fx=0,fy=0,fz=0,durationS=0.22)=>{if(ashore.on){captainTorquePush[0]=fx;captainTorquePush[1]=fy;captainTorquePush[2]=fz;captainTorquePushTimer=Math.max(0.02,durationS);}else if(playerDeckPhys._torqueBlastForce){playerDeckPhys._torqueBlastForce[0]=fx;playerDeckPhys._torqueBlastForce[1]=fy;playerDeckPhys._torqueBlastForce[2]=fz;playerDeckPhys._torqueBlastTimer=Math.max(0.02,durationS);}return true;},
-      resetTorque:()=>{captainTorqueCtrl.passive=false;if(ashore.on){const gy=ashoreGround(ashore.x,ashore.z);resetBipedTorqueController(captainTorqueCtrl,{x:ashore.x,z:ashore.z,yaw:bipedPelvisHeading(captainTorqueCtrl.state),groundY:Number.isFinite(gy)?gy:0});}else{resetPlayerDeckPhysics(playerDeckPhys);}return true;},
+      resetTorque:()=>{captainTorqueCtrl.passive=false;if(ashore.on){const gy=ashoreGround(ashore.x,ashore.z);resetMusculoController(captainTorqueCtrl,{x:ashore.x,z:ashore.z,yaw:bipedPelvisHeading(captainTorqueCtrl.state),groundY:Number.isFinite(gy)?gy:0});}else{resetPlayerDeckPhysics(playerDeckPhys);}return true;},
       open:(x,z,footY=NaN)=>ashoreOpen(x,z,footY),
       ground:(x,z,footY=NaN)=>ashoreGround(x,z,footY),
       jump:()=>{if(ashore.on)ashore.jumpQueued=true;},
@@ -7558,6 +7565,7 @@ async function main() {
     for(const v of vessels)if(!v.bakedWreck&&!v.dormantEncounter)v.pose?.encode(cp,v.boat.showProw);
     // Each vessel's cut: what of her the scene, her shadow and the water's captures draw this frame.
     for(const v of vessels)v.continuum.encode(cp,v.boat.showProw);
+    musculoRuntime?.encode(cp);
     for(const v of vessels)if(!v.bakedWreck&&!v.dormantEncounter&&vesselHasVisibleCrew(v))v.crew?.encodePose(cp);
     fortSoldiers?.encodePose(cp);mateSoldiers?.encodePose(cp);boardArmies?.encodePose(cp);
     boardLife?.tick(gameDateMs());caravanClock(gameDateMs());
@@ -11856,8 +11864,10 @@ async function main() {
       photoSnapBuf = device.createBuffer({ size: photoSnapBpr * H, usage: GU.MAP_READ | GU.COPY_DST });
       enc.copyTextureToBuffer({ texture: swapTex }, { buffer: photoSnapBuf, bytesPerRow: photoSnapBpr }, [W, H]);
     }
+    musculoRuntime?.encodeTelemetryCopy(enc);
     submitList[0] = enc.finish();
     device.queue.submit(submitList);
+    musculoRuntime?.flushTelemetryReadback();
     if (photoSnapBuf && photoSnapReq) {
       const req = photoSnapReq, buf = photoSnapBuf, bpr = photoSnapBpr, sw = photoSnapW, sh = photoSnapH;
       buf.mapAsync(GPUMapMode.READ).then(async () => {

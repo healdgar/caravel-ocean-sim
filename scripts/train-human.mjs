@@ -25,10 +25,11 @@ const num = (f, d) => { const h = args.find((a) => a.startsWith(f + '=')); retur
 const str = (f, d) => { const h = args.find((a) => a.startsWith(f + '=')); return h ? h.split('=')[1] : d; };
 const STAGE = num('--stage', 1);
 // --name=<skill>: a specialist of its own (checkpoint .human-motor-<skill>-ckpt.json, weights human-motor-<skill>-weights.js).
+// Default 'musculo' prevents clobbering js/models/human-motor-weights.js (used by js/crew-solve.js).
 // --from=<checkpoint file>: start a new specialist from another's checkpoint (its difficulty levels are not carried).
-const NAME = str('--name', '');
-const ckptPath = path.join(ROOT, `js/models/.human-motor-${NAME ? NAME + '-' : ''}ckpt.json`);
-const weightsPath = path.join(ROOT, `js/models/human-motor-${NAME ? NAME + '-' : ''}weights.js`);
+const NAME = str('--name', 'musculo');
+const ckptPath = path.join(ROOT, `js/models/.human-motor-${NAME}-ckpt.json`);
+const weightsPath = path.join(ROOT, `js/models/human-motor-${NAME}-weights.js`);
 
 // Stage N: 65% the new task, the rest spread over the tasks already learned. --tasks=drag:1,crawl:2 overrides.
 const taskWeights = new Array(DEV_NUM_TASKS).fill(0);

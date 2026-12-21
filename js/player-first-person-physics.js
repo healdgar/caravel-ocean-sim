@@ -37,6 +37,7 @@ import {
   getBipedHeadEyeWorld,
   createDeckTorqueSamplers,
 } from './biped-torque-controller.js';
+import { getMusculoHeadEyeWorld } from './human-musculo-controller.js';
 import { bipedPelvisHeading, bipedSpinalCpgQ } from './biped-torque-policy.js';
 import { BIPED_BODY, BIPED_J } from './biped-torque-sim.js';
 
@@ -533,7 +534,9 @@ export function stepAshoreFirstPersonCamera(fp, loco, captainPhys, camYaw, rawDt
   // eye position and subtle vestibulo-ocular horizon roll directly from the real physical skull!
   if (captainTorqueCtrl?.state) {
     fp._eyeScratch ??= { x: 0, y: 0, z: 0, upX: 0, upY: 1, upZ: 0, fwdX: 0, fwdY: 0, fwdZ: 1 };
-    const eyeW = getBipedHeadEyeWorld(captainTorqueCtrl, fp._eyeScratch);
+    const eyeW = captainTorqueCtrl.isMusculo
+      ? getMusculoHeadEyeWorld(captainTorqueCtrl, fp._eyeScratch)
+      : getBipedHeadEyeWorld(captainTorqueCtrl, fp._eyeScratch);
     const st = captainTorqueCtrl.state;
     const gy = captainTorqueCtrl.lastGroundY ?? (loco?.y ?? 0);
     const fell = st.fallen || captainTorqueCtrl.passive;

@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "obs": 359,
+  "h1": 256,
+  "h2": 256,
+  "act": 105,
+  "weightFloats": 185655,
+  "count": 5,
+  "skills": {
+    "walk": 0,
+    "standup": 1,
+    "onefoot": 2,
+    "crawl": 3,
+    "rise": 4
+  }
+}

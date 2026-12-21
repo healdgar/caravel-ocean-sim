@@ -7,7 +7,7 @@
 //   contacts  skin points with the depth of tissue over bone beneath them
 //   lines     muscle lines of action: points fixed to bodies, strength, fibre and tendon length
 //   groups    one excitation per muscle (all its lines)
-const G = 9.80665;
+const HB_GRAV = 9.80665;
 
 export const HB_BS = 48;   // body: parent, offset[3], axis[3], mass, com[3], segment, I6[36]
 export const HB_JS = 8;    // joint: min, max, stop stiffness, armature, disc stiffness, damping, segment, pad
@@ -16,6 +16,8 @@ export const HB_LS = 14;   // line: group, fmax, fibre, tendon, cos(pennation), 
 export const HB_GS = 8;    // route joint: number of angles, which of the line's joints each is (3), lattice size along each (3), where its table starts in the data
 export const HB_PS = 4;    // point: body, local[3]
 export const HB_XS = 2;    // line joint: body whose joint the line spans, bitmask of the line's points beyond that joint
+export const HB_CAPS = 8;  // volumetric flesh+muscle self-collision capsule: body, a[3], b[3], radius
+export const HB_PAIRS = 2; // non-adjacent capsule pair: capA, capB
 export const HB_MAX_POINTS = 20;
 
 /**
@@ -119,13 +121,21 @@ export function buildHumanBody(json) {
     if (!m.ligament) { groups[g].lines++; groups[g].fmax += m.fmax; }
   }
   const NC = contacts.length, NM = lines.length, NG = groups.length, NP = points.length, NX = lineJoints.length;
+  const capsules = (json.capsules ?? []).map((c) => ({
+    name: c.name, seg: c.seg, body: segBody[c.seg], a: c.a, b: c.b, radius: c.radius,
+  }));
+  const selfPairs = (json.selfPairs ?? []).filter(([i, j]) => i >= 0 && j >= 0 && i < capsules.length && j < capsules.length);
+  const NCAP = capsules.length, NPAIR = selfPairs.length;
   const L = {
-    NB, NJ, NC, NM, NG, NP, NX,
+    NB, NJ, NC, NM, NG, NP, NX, NCAP, NPAIR,
     M_HEAD: 0, M_BODY: 16, M_JOINT: 16 + NB * HB_BS,
   };
   L.M_CT = L.M_JOINT + NJ * HB_JS; L.M_LINE = L.M_CT + NC * HB_CS; L.M_PT = L.M_LINE + NM * HB_LS; L.M_LJ = L.M_PT + NP * HB_PS;
   // First line of each muscle group (NG + 1 entries), then the pose teacher's joint spring, damper and strength (3 per joint).
-  L.M_GRP = L.M_LJ + NX * HB_XS; L.M_TEACH = L.M_GRP + NG + 1; L.M_RJ = L.M_TEACH + NJ * 3; L.NR = routeJoints.length; L.M_RT = L.M_RJ + Math.max(1, L.NR) * HB_GS; L.MS = L.M_RT + Math.max(1, routeCells);
+  L.M_GRP = L.M_LJ + NX * HB_XS; L.M_TEACH = L.M_GRP + NG + 1; L.M_RJ = L.M_TEACH + NJ * 3; L.NR = routeJoints.length; L.M_RT = L.M_RJ + Math.max(1, L.NR) * HB_GS;
+  L.M_CAP = L.M_RT + Math.max(1, routeCells);
+  L.M_PAIR = L.M_CAP + Math.max(1, NCAP) * HB_CAPS;
+  L.MS = L.M_PAIR + Math.max(1, NPAIR) * HB_PAIRS;
   const M = new Float32Array(L.MS);
   M[0] = json.totalMass;
   bodies.forEach((b, i) => {
@@ -153,6 +163,8 @@ export function buildHumanBody(json) {
   routeJoints.forEach((r, i) => { const o = L.M_RJ + i * HB_GS; M[o] = r.x.length; for (let k = 0; k < 3; k++) { M[o + 1 + k] = r.x[k] ?? 0; M[o + 4 + k] = r.n[k] ?? 1; } M[o + 7] = L.M_RT + r.cell; M.set(r.table, L.M_RT + r.cell); });
   points.forEach((p, i) => { const o = L.M_PT + i * HB_PS; M[o] = p.body; M.set(p.l, o + 1); });
   lineJoints.forEach((x, i) => { const o = L.M_LJ + i * HB_XS; M[o] = x.body; M[o + 1] = x.mask; });
+  capsules.forEach((c, i) => { const o = L.M_CAP + i * HB_CAPS; M[o] = c.body; M.set(c.a, o + 1); M.set(c.b, o + 4); M[o + 7] = c.radius; });
+  selfPairs.forEach((p, i) => { const o = L.M_PAIR + i * HB_PAIRS; M[o] = p[0]; M[o + 1] = p[1]; });
   { let g = -1; lines.forEach((l, i) => { if (!l.ligament && l.group !== g) { if (l.group !== g + 1) throw new Error('muscle lines are not grouped in order'); g = l.group; M[L.M_GRP + g] = i; } }); M[L.M_GRP + NG] = lines.findIndex((l) => l.ligament) < 0 ? NM : lines.findIndex((l) => l.ligament); }
   // Left/right mirror maps for an exactly symmetric policy.
   const swap = (n) => n.replace(/_l(\.|$)/, '_R$1').replace(/_r(\.|$)/, '_l$1').replace(/_R(\.|$)/, '_l$1'.replace('_l', '_r'));
@@ -165,8 +177,8 @@ export function buildHumanBody(json) {
   const groupMirror = groups.map((g) => gIdx.get(g.name.includes('left') ? g.name.replace('left', 'right') : g.name.replace('right', 'left')) ?? gIdx.get(g.name));
   void swap;
   return {
-    json, layout: L, data: M, bodies, joints, contacts, lines, groups, segBody, points, lineJoints,
-    jointMirror, jointMirrorSign, groupMirror, totalMass: json.totalMass, weight: json.totalMass * G,
+    json, layout: L, data: M, bodies, joints, contacts, lines, groups, segBody, points, lineJoints, capsules, selfPairs,
+    jointMirror, jointMirrorSign, groupMirror, totalMass: json.totalMass, weight: json.totalMass * HB_GRAV,
     jointIndex: (name) => jIdx.get(name), groupIndex: (name) => gIdx.get(name),
     standHeight: segs[0].centre[1],
   };

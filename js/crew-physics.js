@@ -979,7 +979,22 @@ export function applyArticulatedRagdollPose(a, s, boat) {
  * Resets ALL 93 skeleton joints to neutral bind rest first so ZERO baked walk/run clip survives.
  */
 export function applyBipedTorquePose(a, s, ctrl) {
-  if (!a || !s || !ctrl?.state) return false;
+  if (!a || !s || !ctrl) return false;
+  if (ctrl.isMusculo) {
+    if (ctrl.ready) {
+      if (a.record) {
+        const pos = s.position ?? [0, 0, 0];
+        const groundOriginY = Number.isFinite(ctrl.lastGroundY) ? ctrl.lastGroundY : (pos[1] - 0.028);
+        const sc = s.scale ?? [1, 1, 1];
+        a.put(CREW_SOLVE_OP.musculoPose, ctrl.slot, pos[0], groundOriginY, pos[2], s.yaw ?? 0, 1 / (sc[0] || 1), 1 / (sc[1] || 1));
+        return true;
+      }
+      // CPU wound-raycast fallback while GPU musculoskeletal body is active.
+      return false;
+    }
+    ctrl = ctrl.fallback;
+  }
+  if (!ctrl?.state) return false;
   const m = getCrewMixerMasks(a);
   if (m.pelvis < 0) return false;
 

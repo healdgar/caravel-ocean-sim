@@ -253,10 +253,18 @@ fn continuumSkinnedPose(record:ContinuumRecord,data:u32,part:u32,vertex:u32,p:Co
     let hairRef=select(vec4f(-0.0074,1.6477,0.1204,0.0379),vec4f(-0.0037,1.5867,0.0528,0.0330),femaleV);
     let rawRef=continuumPoses[phenoBase+16u];
     let faceRef=select(select(hairRef,rawRef,rawRef.w>0.01),hairRef,isHairV&&!isLashBrow);
+    let hasMusc=(record.spare.w&HUMAN_MORPH_SKELETON_BIT)==0u&&!isHairV;
+    var m0=vec4f(0.0);var m1=vec4f(0.0);var m2=vec4f(0.0);var m3=vec4f(0.0);
+    if(hasMusc){
+      m0=continuumPoses[phenoBase+17u];
+      m1=continuumPoses[phenoBase+18u];
+      m2=continuumPoses[phenoBase+19u];
+      m3=continuumPoses[phenoBase+20u];
+    }
     let bio=HumanBiometricsGPU(
       continuumPoses[phenoBase],continuumPoses[phenoBase+1u],continuumPoses[phenoBase+2u],continuumPoses[phenoBase+3u],
       continuumPoses[phenoBase+4u],continuumPoses[phenoBase+5u],continuumPoses[phenoBase+6u],continuumPoses[phenoBase+7u],
-      continuumPoses[phenoBase+14u],continuumPoses[phenoBase+15u],faceRef
+      continuumPoses[phenoBase+14u],continuumPoses[phenoBase+15u],faceRef,m0,m1,m2,m3
     );
     morphed=humanBiometricsMorphPosNrm(fittedPos,p.normal,record.spare.z,record.spare.w,bio);
   }else{
