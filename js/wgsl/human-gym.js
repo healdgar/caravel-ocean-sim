@@ -47,7 +47,8 @@ export function humanGymWgsl(model, spec) {
   const thighLen = dist(seg('thigh_l'), seg('calf_l'));
   const standY = model.standPelvisY, standHead = model.standHeadY;
   const legMask = model.joints.map((j) => (/^(thigh|calf|foot|ball)_/.test(j.name) ? 1 : 0));
-  const upperMask = model.joints.map((j, idx) => (poseOn[idx] && /^(spine|neck|head|clavicle|upperarm|lowerarm|radius)_/.test(j.name) ? 1 : 0));
+  const upperMask = model.joints.map((j, idx) => (poseOn[idx] && /^(spine|neck|head|clavicle|upperarm|lowerarm|radius|hand)_/.test(j.name) ? 1 : 0));
+  const armMask = model.joints.map((j, idx) => (poseOn[idx] && /^(clavicle|upperarm|lowerarm|radius|hand)_/.test(j.name) ? 1 : 0));
   const actionPack = buildHumanActionPoses(model);
   const allActionPoses = [...actionPack.emotes, ...actionPack.work, ...actionPack.sword];
   const actQFlat = new Float32Array(allActionPoses.length * L.NJ);
@@ -124,6 +125,7 @@ const Q_LO = ${fArr(spec.lo)};
 const Q_HI = ${fArr(spec.hi)};
 const Q_REF = ${fArr(spec.ref)};
 const P_JSEEN = ${fArr(spec.jointSeen)};
+const P_UPPER = ${fArr(Float32Array.from(upperMask))};
 @group(0) @binding(0) var<uniform> gp: GP;
 @group(0) @binding(1) var<storage, read> P: array<f32>;
 @group(0) @binding(2) var<storage, read> OBSRAW: array<f32>;
@@ -157,6 +159,8 @@ fn randn(e: u32, k: u32) -> f32 {
   actorFwd(&xM, &h1, &h2, &m2);
   let fresh = OBSRAW[e * RAW + OBS] > 0.5;
   let poseTask = OBSRAW[e * RAW + ${spec.O_TASK + 7}] > 0.5;
+  let actionPoseTask = (OBSRAW[e * RAW + ${spec.O_TASK + 5}] > 0.5 || OBSRAW[e * RAW + ${spec.O_TASK + 6}] > 0.5)
+    && (abs(OBSRAW[e * RAW + ${spec.O_POSEUP}]) + abs(OBSRAW[e * RAW + ${spec.O_POSEUP + 1}]) + abs(OBSRAW[e * RAW + ${spec.O_POSEUP + 2}]) > 0.1);
   var lp = 0.0;
   for (var k = 0; k < ACT; k++) {
     let mean = 0.5 * (m1[k] + ACT_MSGN[k] * m2[ACT_MIDX[k]]);
@@ -169,9 +173,9 @@ fn randn(e: u32, k: u32) -> f32 {
     FA[e * 2 * ACT + k] = fa;
     if (k < NJ) {
       let f = clamp(fa, -1.0, 1.0);
-      // Action 0 is the standing posture, or in the pose task the goal pose itself (the policy corrects around it).
+      // Action 0 is the standing posture, or the target pose in pose/action tasks (legs stay Q_REF on stand/walk actions so Stand R3 / Walk R6 balance transfers immediately!).
       var centre = Q_REF[k];
-      if (poseTask) { centre = clamp(OBSRAW[e * RAW + ${spec.O_Q} + k] + OBSRAW[e * RAW + ${spec.O_POSE} + k], Q_LO[k], Q_HI[k]); }
+      if (poseTask || (actionPoseTask && P_UPPER[k] > 0.5)) { centre = clamp(OBSRAW[e * RAW + ${spec.O_Q} + k] + OBSRAW[e * RAW + ${spec.O_POSE} + k], Q_LO[k], Q_HI[k]); }
       C[e * CT + C_EXC + k] = centre + select(f * (centre - Q_LO[k]), f * (Q_HI[k] - centre), f >= 0.0);
     } else {
       C[e * CT + C_STIFF] = clamp(1.0 + 0.75 * fa, 0.25, 1.75);
@@ -351,6 +355,7 @@ const GROUP_VOL = ${fArr(groupVol)};
 const JOINT_SEEN = ${fArr(spec.jointSeen)};   // 0 for the finger and thumb joints (see js/human-policy.js)
 const LEG_JOINT = ${fArr(Float32Array.from(legMask))};
 const UPPER_JOINT = ${fArr(Float32Array.from(upperMask))};
+const ARM_JOINT = ${fArr(Float32Array.from(armMask))};
 const MODE_DEFAULT: u32 = 0u; const MODE_RUN: u32 = 1u; const MODE_BRACE: u32 = 2u; const MODE_EMOTE: u32 = 3u;
 const MODE_CARRY: u32 = 4u; const MODE_HAUL: u32 = 5u; const MODE_TILLER: u32 = 6u; const MODE_SWORD: u32 = 7u; const MODE_RISE_CROUCH: u32 = 8u;
 const ACT_WORK0: i32 = ${ACT_IDX_WORK}; const ACT_SWORD0: i32 = ${ACT_IDX_SWORD};
@@ -514,7 +519,7 @@ fn packObs(e: i32, x: ptr<function, array<f32, ${G.OBS}>>) {
     (*x)[OB_POSEUP + 1] = 1.0;
     (*x)[OB_TIME] = clamp((EP[ep + E_GOALZ] - EP[ep + E_STEP]) / 100.0, 0.0, 3.0);
   }
-  if (i32(EP[ep + E_TASK]) == T_STAND && (tp.taskMode == MODE_BRACE || tp.taskMode == MODE_EMOTE || tp.taskMode == MODE_HAUL || tp.taskMode == MODE_TILLER || tp.taskMode == MODE_SWORD)) {
+  if ((i32(EP[ep + E_TASK]) == T_STAND && (tp.taskMode == MODE_BRACE || tp.taskMode == MODE_EMOTE || tp.taskMode == MODE_HAUL || tp.taskMode == MODE_TILLER || tp.taskMode == MODE_SWORD)) || (i32(EP[ep + E_TASK]) == T_WALK && tp.taskMode == MODE_CARRY)) {
     let tgt = actionTarget(ep);
     for (var j = 0; j < NJ; j++) { (*x)[OB_POSE + j] = JOINT_SEEN[j] * clamp(actQAt(tgt, j) - O[o + O_Q + j], -3.0, 3.0); }
     let gup = actUpAt(tgt);
@@ -1212,16 +1217,19 @@ fn criticAt(e: i32) -> f32 {
         }
       }
       let tgt = actionTarget(ep);
-      var seAll = 0.0; var swAll = 0.0; var seUp = 0.0; var swUp = 0.0;
+      var seAll = 0.0; var swAll = 0.0; var seUp = 0.0; var swUp = 0.0; var seArm = 0.0; var swArm = 0.0;
       for (var j = 0; j < NJ; j++) {
         let d = actQAt(tgt, j) - O[o + O_Q + j];
-        seAll += TEACH_ON[j] * d * d; swAll += TEACH_ON[j];
-        seUp += UPPER_JOINT[j] * d * d; swUp += UPPER_JOINT[j];
+        let d2 = d * d;
+        seAll += TEACH_ON[j] * d2; swAll += TEACH_ON[j];
+        seUp += UPPER_JOINT[j] * d2; swUp += UPPER_JOINT[j];
+        seArm += ARM_JOINT[j] * d2; swArm += ARM_JOINT[j];
       }
       let gup = actUpAt(tgt);
       let upDot = clamp(O[o + O_R + 3] * gup.x + O[o + O_R + 4] * gup.y + O[o + O_R + 5] * gup.z, 0.0, 1.0);
-      let poseAll = exp(-4.0 * seAll / max(swAll, 1.0));
-      let poseUp = exp(-4.5 * seUp / max(swUp, 1.0));
+      let poseAll = exp(-8.0 * seAll / max(swAll, 1.0));
+      let poseUp = exp(-10.0 * seUp / max(swUp, 1.0));
+      let poseArm = exp(-10.0 * seArm / max(swArm, 1.0));
       var extra = 0.0;
       if (tp.taskMode == MODE_BRACE) {
         let sub = i32(EP[ep + E_SPEED] + 0.5);
@@ -1232,21 +1240,22 @@ fn criticAt(e: i32) -> f32 {
           let rnx = EP[ep + E_PREVP]; let rnz = EP[ep + E_PREVP + 1];
           let dL = abs((hL.x - rx) * rnx + (hL.z - rz) * rnz) + abs(hL.y - (ry + 0.04));
           let dR = abs((hR.x - rx) * rnx + (hR.z - rz) * rnz) + abs(hR.y - (ry + 0.04));
-          extra = 0.45 * 0.5 * (exp(-14.0 * dL * dL) + exp(-14.0 * dR * dR));
+          extra = 0.85 * 0.5 * (exp(-12.0 * dL * dL) + exp(-12.0 * dR * dR));
         } else if (sub == 2) {
-          // Reward wrapping left hand snugly around vertical mast/shroud cylinder!
+          // Reward wrapping left hand snugly around vertical mast/shroud cylinder at chest height!
           let rx = EP[ep + E_GOALX]; let rz = EP[ep + E_GOALZ]; let rm = EP[ep + E_PREVP + 2];
           let rL = abs(length(vec2f(hL.x - rx, hL.z - rz)) - (rm + 0.05));
-          extra = 0.50 * exp(-25.0 * rL * rL) * select(0.3, 1.0, hL.y > 0.90);
+          extra = 0.95 * exp(-18.0 * rL * rL) * select(0.2, 1.0, hL.y > 0.95);
         } else {
-          extra = 0.25 * exp(-(comOff * comOff) / 0.0144);
+          extra = 0.35 * exp(-(comOff * comOff) / 0.0144);
         }
       }
       let keepStill = exp(-2.5 * spd * spd);
-      r = 0.30 * upDot * upDot + 0.22 * keepStill + 0.18 * feet + 0.14 * exp(-(comOff * comOff) / 0.0144)
-        + 0.42 * poseUp + 0.34 * poseAll + extra - min(0.3, (otherF + palmF) / WEIGHT);
-      pen += 0.05 * qdN + 0.22 * clamp((back - 0.35) / 0.5, 0.0, 1.0) + 0.32 * metab;
-      EP[ep + E_METRIC] += 0.5 * (poseUp + poseAll); EP[ep + E_METRICN] += 1.0;
+      let poseGate = 0.25 + 0.75 * poseArm;
+      r = poseGate * (0.30 * upDot * upDot + 0.22 * keepStill + 0.18 * feet + 0.14 * exp(-(comOff * comOff) / 0.0144))
+        + 1.50 * poseArm + 0.85 * poseUp + 0.55 * poseAll + extra - min(0.3, (otherF + palmF) / WEIGHT);
+      pen += 0.04 * qdN + 0.18 * clamp((back - 0.38) / 0.5, 0.0, 1.0) + 0.06 * metab;
+      EP[ep + E_METRIC] += 0.55 * poseArm + 0.45 * poseUp; EP[ep + E_METRICN] += 1.0;
     } else {
       fell = pelvisH < 0.55 * STAND_Y || up < 0.5;
       var se = 0.0; var sw = 0.0;
@@ -1361,9 +1370,14 @@ fn criticAt(e: i32) -> f32 {
     let armTuck = max(0.0, -1.45 - O[o + O_Q + J_ARM_ABD_L]) + max(0.0, -1.45 - O[o + O_Q + J_ARM_ABD_R]);
     var carryR = 0.0;
     if (isCarry) {
-      var cErr = 0.0; var cW = 0.0;
-      for (var j = 0; j < NJ; j++) { let d = ACT_Q[ACT_CARRY * NJ + j] - O[o + O_Q + j]; cErr += UPPER_JOINT[j] * d * d; cW += UPPER_JOINT[j]; }
-      carryR = 0.72 * exp(-4.5 * cErr / max(cW, 1.0));
+      var cErr = 0.0; var cW = 0.0; var cArmErr = 0.0; var cArmW = 0.0;
+      for (var j = 0; j < NJ; j++) {
+        let d = ACT_Q[ACT_CARRY * NJ + j] - O[o + O_Q + j];
+        let d2 = d * d;
+        cErr += UPPER_JOINT[j] * d2; cW += UPPER_JOINT[j];
+        cArmErr += ARM_JOINT[j] * d2; cArmW += ARM_JOINT[j];
+      }
+      carryR = 1.25 * exp(-10.0 * cArmErr / max(cArmW, 1.0)) + 0.55 * exp(-8.0 * cErr / max(cW, 1.0));
     }
     var headSq = 0.0;
     for (var k = 0; k < 9; k++) { let v = O[o + O_Q + J_HEAD_ALL[k]]; headSq += v * v; }
@@ -1427,7 +1441,7 @@ fn criticAt(e: i32) -> f32 {
     else if (task == T_ONEFOOT) { success = select(0.0, 1.0, !fell && mean >= 0.6); }   // on the right single foot 60% of the lift time
     else {
       let actionMode = tp.taskMode == MODE_BRACE || tp.taskMode == MODE_EMOTE || tp.taskMode == MODE_HAUL || tp.taskMode == MODE_TILLER || tp.taskMode == MODE_SWORD;
-      success = select(select(1.0, 0.0, fell), select(0.0, 1.0, !fell && mean >= 0.55), actionMode);
+      success = select(select(1.0, 0.0, fell), select(0.0, 1.0, !fell && mean >= 0.45), actionMode);
       metric = select(EP[ep + E_STEP] * 0.02, mean, actionMode);
     }
     let so = e * E_STAT_STRIDE + task * E_STAT_FIELDS;

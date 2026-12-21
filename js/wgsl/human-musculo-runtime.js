@@ -59,6 +59,7 @@ export function humanMusculoRuntimeWgsl(model, spec) {
   const actQFlat = new Float32Array(allActPoses.length * L.NJ);
   const actUpFlat = new Float32Array(allActPoses.length * 3);
   allActPoses.forEach((p, pi) => { actQFlat.set(p.q, pi * L.NJ); actUpFlat.set(p.up, pi * 3); });
+  const upperMask = Float32Array.from(model.joints, (j, idx) => (model.data[L.M_TEACH + idx * 3] > 0 && !/^(ball|hand)_/.test(j.name) && /^(spine|neck|head|clavicle|upperarm|lowerarm|radius|hand)_/.test(j.name) ? 1 : 0));
 
   const HEADER = /* wgsl */`
 struct MP { count: u32, stepIdx: u32, weightFloats: u32, pad0: u32 };
@@ -111,6 +112,7 @@ const Q_RISE4 = ${muscFArr(rise.stages[4].q)};
 const RISE_UP = ${muscFArr(riseUpFlat)};
 const ACT_Q = ${muscFArr(actQFlat)};
 const ACT_UP = ${muscFArr(actUpFlat)};
+const UPPER_JOINT = ${muscFArr(upperMask)};
 `;
 
   const resetAndAct = /* wgsl */`
@@ -349,13 +351,20 @@ var<workgroup> wgM2: array<f32, ${spec.ACT}>;
   workgroupBarrier();
 
   let fresh = mp.stepIdx == 0u && CMD[cm + ${MUSC_CMD.RESET_FLAG}] > 0.5;
+  let actionPoseTask = (task == 5 || task == 6) && CMD[cm + ${MUSC_CMD.POSE_A}] >= 0.0;
+  let paIdx = i32(max(0.0, CMD[cm + ${MUSC_CMD.POSE_A}] + 0.5));
+  let pbIdx = i32(max(0.0, CMD[cm + ${MUSC_CMD.POSE_B}] + 0.5));
+  let ptMix = clamp(CMD[cm + ${MUSC_CMD.POSE_T}], 0.0, 1.0);
   for (var k = lane; k < ACT; k += 64) {
     let mean = 0.5 * (wgM1[k] + ACT_MSGN[k] * wgM2[ACT_MIDX[k]]);
     let fa = 0.65 * clamp(mean, -1.15, 1.15) + 0.35 * select(FA[e * ACT + k], 0.0, fresh);
     FA[e * ACT + k] = fa;
     if (k < NJ) {
       let f = clamp(fa, -1.0, 1.0);
-      let centre = Q_REF[k];
+      var centre = Q_REF[k];
+      if (actionPoseTask && UPPER_JOINT[k] > 0.5) {
+        centre = clamp(mix(ACT_Q[paIdx * NJ + k], ACT_Q[pbIdx * NJ + k], ptMix), Q_LO[k], Q_HI[k]);
+      }
       C[c0 + C_EXC + k] = centre + select(f * (centre - Q_LO[k]), f * (Q_HI[k] - centre), f >= 0.0);
     } else {
       C[c0 + C_STIFF] = clamp(1.0 + 0.75 * fa, 0.25, 1.75);

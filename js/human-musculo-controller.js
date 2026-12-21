@@ -331,6 +331,7 @@ export function stepMusculoController(ctrl, input = {}, rawDt = 1 / 60) {
     hasGoal = 1;
     goalX = px + Math.sin(desiredHeading) * 30.0;
     goalZ = pz + Math.cos(desiredHeading) * 30.0;
+    poseA = ACT_WORK0 + 3; poseB = poseA; poseT = 0;
     const halfN = -0.5 * muscClamp(input.carryMassKg || 16, 4, 22) * WORLD_GRAVITY_MPS2;
     if (!handForceL) handForceL = [0, halfN, 0];
     if (!handForceR) handForceR = [0, halfN, 0];

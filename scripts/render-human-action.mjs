@@ -23,6 +23,7 @@ const outBase = path.resolve(ROOT, opt('--out', `captures/human_action_${mode}`)
 const body = sim.calibrateHumanBody(buildHumanBody(JSON.parse(fs.readFileSync(path.join(ROOT, 'assets/crew/human-body/body-male.json'), 'utf8'))));
 const teacher = createMuscleTeacher(body), spec = humanPolicySpec(body), L = body.layout, M = body.data;
 const actionPack = buildHumanActionPoses(body);
+const upperMask = Float32Array.from(body.joints, (j, idx) => (M[L.M_TEACH + idx * 3] > 0 && !/^(ball|hand)_/.test(j.name) && /^(spine|neck|head|clavicle|upperarm|lowerarm|radius|hand)_/.test(j.name) ? 1 : 0));
 const loadW = async (p) => (await import(`${pathToFileURL(path.resolve(ROOT, p)).href}?t=${Date.now()}`)).HUMAN_MOTOR_WEIGHTS;
 const W = mode === 'rise_chain' ? null : await loadW(opt('--weights', `js/models/human-motor-${mode}-weights.js`));
 const W_RISE = mode === 'rise_chain' ? await loadW(opt('--rise-weights', 'js/models/human-motor-rise-weights.js')) : null;
@@ -205,6 +206,8 @@ for (let k = 0; k < steps; k++) {
     cmd.task = HUMAN_TASK.WALK;
     cmd.speed = speedCmd;
     cmd.goalX = x0; cmd.goalZ = z0 + 30;
+    setBlendPose(actionPack.poses.carry_crate, actionPack.poses.carry_crate, 0);
+    cmd.pose = { q: blendQ, up: blendUp, stepsLeft: 0 };
     env.handForceL = [0, -0.5 * loadN, 0];
     env.handForceR = [0, -0.5 * loadN, 0];
     extraDraw = (view, proj, lo, hi) => {
@@ -303,7 +306,8 @@ for (let k = 0; k < steps; k++) {
   packHumanObservation(spec, st, cmd, obs);
   evaluateHumanPolicy(spec, obs, activeW, act);
   for (let j = 0; j < spec.ACT; j++) fa[j] = 0.65 * Math.max(-1.15, Math.min(1.15, act[j])) + 0.35 * fa[j];
-  for (let j = 0; j < L.NJ; j++) target[j] = humanJointTarget(spec, j, Math.max(-1, Math.min(1, fa[j])));
+  const useActionGoal = mode !== 'rise_chain' && Boolean(cmd.pose);
+  for (let j = 0; j < L.NJ; j++) target[j] = humanJointTarget(spec, j, Math.max(-1, Math.min(1, fa[j])), (useActionGoal && upperMask[j] > 0.5) ? cmd.pose.q : null);
   stepHumanControlTeacher(teacher, st, target, { stiffness: humanStiffness(fa[spec.ACT_STIFF]) }, env);
 
   const spd = Math.hypot(st.comVelWorld[0], st.comVelWorld[2]);
@@ -312,8 +316,8 @@ for (let k = 0; k < steps; k++) {
   if (mode !== 'rise_chain' && fellAt < 0 && (st.pos[1] < 0.52 * body.standPelvisY || st.R_w[4] < 0.48)) fellAt = tSec;
   if (cmd.pose && mode !== 'rise_chain') {
     let se = 0, sw = 0;
-    for (let j = 0; j < L.NJ; j++) if (/^(spine|neck|head|clavicle|upperarm|lowerarm|radius)_/.test(body.joints[j].name)) { const d = cmd.pose.q[j] - st.q[j]; se += d * d; sw++; }
-    poseScoreSum += Math.exp(-4.5 * se / Math.max(1, sw)); poseScoreN++;
+    for (let j = 0; j < L.NJ; j++) if (/^(clavicle|upperarm|lowerarm|radius|hand)_/.test(body.joints[j].name)) { const d = cmd.pose.q[j] - st.q[j]; se += d * d; sw++; }
+    poseScoreSum += Math.exp(-10.0 * se / Math.max(1, sw)); poseScoreN++;
   }
   camZ += (st.pos[2] - camZ) * 0.08;
   if (k % 50 === 0) {
