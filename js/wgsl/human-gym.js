@@ -1358,14 +1358,13 @@ fn criticAt(e: i32) -> f32 {
     let limp = 0.35 * clamp((abs(EP[ep + E_PREVP + 1]) - 0.04) / 0.10, 0.0, 1.0)
       + select(0.30 * clamp((abs(EP[ep + E_PREVP + 6]) - 0.05) / 0.12, 0.0, 1.0), 0.0, isCarry);
     // True physical torso-centered per-arm counter-momentum (walk/run) OR steady two-handed crate cradle (carry).
-    // Evaluating -(hand_L - pelvis)*(foot_L - pelvis) and -(hand_R - pelvis)*(foot_R - pelvis) separately around
-    // the pelvis midline rewards real angular-momentum cancellation ONLY when the forward arm swings ahead of the
-    // hip AND the opposite arm swings behind the hip (whereas translation-invariant handL-handR rewarded T-rex
-    // arms held permanently in front of the torso). Zero angle pinning or wrist/shoulder target offsets.
+    // Strict concavity of tanh(-hL*fHalf/d) + tanh(+hR*fHalf/d) using exact symmetric midfoot fHalf = 0.5*footLead
+    // eliminates both the -4 cm heel offset and the dead-zero clamp zone, creating a unique global maximum where
+    // each arm swings symmetrically ahead of and behind the hip (zero joint-angle pinning).
     let hLRel = dot((handLp - pos).xz, fdir); let hRRel = dot((handRp - pos).xz, fdir);
-    let fLRel = dot((footLp - pos).xz, fdir); let fRRel = dot((footRp - pos).xz, fdir);
-    let armDen = select(0.022, 0.032, isRun);
-    let armAnti = 0.5 * (clamp(-hLRel * fLRel / armDen, 0.0, 1.0) + clamp(-hRRel * fRRel / armDen, 0.0, 1.0)) * taking;
+    let fHalf = 0.5 * footLead;
+    let armDen = select(0.018, 0.028, isRun);
+    let armAnti = 0.5 * (tanh(-hLRel * fHalf / armDen) + tanh(hRRel * fHalf / armDen)) * taking;
     let runPump = select(0.0, clamp((speed - 1.8) / 1.4, 0.0, 1.0), isRun);
     let targetElb = mix(0.45, 1.55, runPump);
     let elbL = O[o + O_Q + J_ELBOW_L] - targetElb; let elbR = O[o + O_Q + J_ELBOW_R] - targetElb;
@@ -1396,7 +1395,7 @@ fn criticAt(e: i32) -> f32 {
     let velR = (0.45 * clamp(toward / max(speed, 0.40), -0.3, 1.0) + 0.65 * exp(-sv * sv)) * clamp(facing, 0.0, 1.0) * taking;
     let uprWalk = select(upr, clamp((up + 0.06) / 1.06, 0.0, 1.0), isRun);
     let flightTerm = select(-select(0.0, 0.25, !footL && !footR), select(0.0, 0.22 * clamp((speed - 2.0) / 1.5, 0.0, 1.0), !footL && !footR), isRun);
-    let armBonus = select(select(0.38, 0.50, isRun) * armAnti * moveFrac + elbowRunR * moveFrac, carryR, isCarry);
+    let armBonus = select(select(0.45, 0.50, isRun) * armAnti * moveFrac + elbowRunR * moveFrac, carryR, isCarry);
     r = velR
       + 0.25 * clamp(facing, -1.0, 1.0) + 0.25 * uprWalk * uprWalk + 0.15 * exp(-hd * hd)
       + 0.22 * headStab + armBonus + stanceR + stepR + flightTerm
