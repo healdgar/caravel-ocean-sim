@@ -1417,11 +1417,13 @@ fn criticAt(e: i32) -> f32 {
     let headStab = exp(-2.5 * headSq);
     var back = 0.0;
     for (var k = 0; k < 8; k++) { back += max(0.0, -O[o + O_Q + J_BACK[k]]); }
-    let leanBack = 0.35 * clamp((O[o + O_R + 5] - select(0.03, 0.10, isCarry)) / 0.18, 0.0, 1.0);
-    // Keep casual walking upright (~2-6 deg natural forward lean, not a 19 deg forward hunch) so the hips glide
-    // over the stance leg in long strides and hanging arms swing symmetrically ahead of and behind the hips.
-    let maxFwdTilt = mix(0.11, 0.30, runF);
-    let leanFwd = 0.65 * clamp((-O[o + O_R + 5] - maxFwdTilt) / 0.16, 0.0, 1.0);
+    let backEx = max(0.0, O[o + O_R + 5] - select(0.03, 0.10, isCarry));
+    let leanBack = 0.50 * backEx / (0.18 + backEx) + 0.60 * backEx;
+    // Strictly monotonic forward-pitch penalty (zero flat clamp plateau!) so casual walking stands tall (~2-6 deg
+    // natural pitch) instead of getting stuck in a 19 deg hunch; sprinting still leans athletically (~12-17 deg).
+    let maxFwdTilt = mix(0.10, 0.30, runF);
+    let fwdEx = max(0.0, -O[o + O_R + 5] - maxFwdTilt);
+    let leanFwd = 1.40 * fwdEx / (0.20 + fwdEx) + 1.20 * fwdEx;
     let rollPen = 0.45 * clamp((abs(O[o + O_R + 3]) - 0.04) / 0.16, 0.0, 1.0);
     let stanceKnee = select(select(0.0, max(0.0, calfR - 0.22), footR && !footL), max(0.0, calfL - 0.22), footL && !footR);
     let stanceAnk = select(select(0.0, max(0.0, -ankR - 0.22), footR && !footL), max(0.0, -ankL - 0.22), footL && !footR);
