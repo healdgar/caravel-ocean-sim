@@ -666,17 +666,17 @@ export function calibrateHumanBody(model) {
     'thumb_01_*.flex': 12, 'thumb_02_*.flex': 15, 'thumb_03_*.flex': 10,
   };
   model.anatomicalPose = set(new Float64Array(L.NJ), {
-    'upperarm_*.abduct': -82, 'upperarm_*.forward': 2, 'upperarm_*.twist': 10, 'lowerarm_*.flex': 12,
+    'upperarm_*.abduct': -82, 'upperarm_*.forward': 0, 'upperarm_*.twist': 10, 'lowerarm_*.flex': 12,
     'radius_*.pronate': 0, 'hand_*.flex': 0, 'hand_*.deviate': 0, ...standFingers,
   });
   const fingers = {};
   for (const f of ['index', 'middle', 'ring', 'pinky']) Object.assign(fingers, { [`${f}_01_*.flex`]: 30, [`${f}_02_*.flex`]: 35, [`${f}_03_*.flex`]: 15 });
-  // Physiological mid-range neutral posture for passive fibre slack calibration: arms relaxed near the sides with
-  // neutral forearm and wrists (0 deg) so relaxed hanging arms carry ~0 N passive pull while preserving full active
-  // force-length capacity across flexed reaches, crawling, and combat.
+  // Physiological mid-range neutral posture for passive fibre slack calibration: arms hanging symmetrically at 0 deg
+  // forward/back with neutral forearm and wrists (0 deg) so forward and backward arm swings carry symmetric passive
+  // tension while preserving full active force-length capacity across flexed reaches, crawling, and combat.
   const q = set(new Float64Array(L.NJ), {
     'thigh_*.flex': 35, 'calf_*.flex': 45, 'foot_*.dorsiflex': 5,
-    'upperarm_*.abduct': -78, 'upperarm_*.forward': 10, 'upperarm_*.twist': 8, 'lowerarm_*.flex': 26,
+    'upperarm_*.abduct': -78, 'upperarm_*.forward': 0, 'upperarm_*.twist': 8, 'lowerarm_*.flex': 26,
     'radius_*.pronate': 0, 'hand_*.flex': 0, 'hand_*.deviate': 0,
     'thumb_01_*.flex': 10, 'thumb_02_*.flex': 15, 'thumb_03_*.flex': 15,
     'spine_01.flex': 3, 'spine_02.flex': 3, 'spine_03.flex': 2, ...fingers,

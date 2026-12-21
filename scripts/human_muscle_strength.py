@@ -33,7 +33,9 @@ LEG = {
     "vastus intermedius": 1697, "vastus lateralis": 5149, "vastus medialis": 2748,
 }
 ARM = {
-    "clavicular part of deltoid": 1218.9, "acromial part of deltoid": 1103.5, "spinal part of deltoid": 201.6,
+    # Partition total Holzbaur/Saul deltoid force (2524 N) across BodyParts3D's three anatomical heads by mesh volume
+    # (Saul's anterior/middle/posterior split put 88% in DELT1+DELT2 and only 8% in DELT3, starving shoulder extension).
+    ("clavicular part of deltoid", "acromial part of deltoid", "spinal part of deltoid"): 1218.9 + 1103.5 + 201.6,
     "supraspinatus": 499.2, "infraspinatus muscle": 1075.8, "subscapularis": 1306.9, "teres minor": 269.5, "teres major": 144.0,
     "clavicular part of pectoralis major": 444.3, "sternocostal part of pectoralis major": 658.3, "abdominal part of pectoralis major": 498.1,
     "latissimus dorsi": 290.5 + 317.5 + 189.0, "coracobrachialis": 208.2,
@@ -48,7 +50,9 @@ ARM = {
     "extensor pollicis longus": 88.3, "extensor pollicis brevis": 46.0, "flexor pollicis longus": 201.0, "abductor pollicis longus": 116.7,
 }
 NECK_PCSA = {  # cm2
-    "sternocleidomastoid": 3.72, "descending part of trapezius": 1.96, "transverse part of trapezius": 10.77, "ascending part of trapezius": 3.89,
+    # Partition total Kamibayashi trapezius PCSA (16.62 cm2) across descending/transverse/ascending by BodyParts3D volume
+    # (Kamibayashi's neck-only dissection assigned just 1.96 cm2 to descending trapezius, forcing ~98% resting clench).
+    "sternocleidomastoid": 3.72, ("descending part of trapezius", "transverse part of trapezius", "ascending part of trapezius"): 1.96 + 10.77 + 3.89,
     ("rhomboid major", "rhomboid minor"): 5.84,
     "rectus capitis posterior major": 0.93, "rectus capitis posterior minor": 0.50, "obliquus capitis superior": 1.03,
     "longus capitis": 0.92, ("splenius capitis", "splenius cervicis"): 4.26, "semispinalis capitis": 5.40,

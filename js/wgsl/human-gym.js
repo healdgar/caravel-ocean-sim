@@ -1361,7 +1361,7 @@ fn criticAt(e: i32) -> f32 {
     // Zero artificial wrist, forearm, humerus-twist, clavicle, shoulder-abduction, or casual-walk elbow pinning:
     // gravity, true neutral forearm/wrist biomechanics, and metabolic energy minimization let relaxed arms hang
     // and swing naturally as pendulums during casual walking (only high-speed running adds a sprint arm-pump cue).
-    let armAnti = clamp(-handLead * footLead / select(0.040, 0.055, isRun), 0.0, 1.0) * taking;
+    let armAnti = clamp(-handLead * footLead / select(0.065, 0.055, isRun), 0.0, 1.0) * taking;
     let runPump = select(0.0, clamp((speed - 1.8) / 1.4, 0.0, 1.0), isRun);
     let targetElb = mix(0.45, 1.55, runPump);
     let elbL = O[o + O_Q + J_ELBOW_L] - targetElb; let elbR = O[o + O_Q + J_ELBOW_R] - targetElb;

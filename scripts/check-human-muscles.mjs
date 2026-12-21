@@ -22,6 +22,7 @@ const EXPECT = [
   ['long head of triceps brachii', 'lowerarm_l.flex', -1], ['lateral head of triceps brachii', 'lowerarm_l.flex', -1], ['medial head of triceps brachii', 'lowerarm_l.flex', -1],
   ['acromial part of deltoid', 'upperarm_l.abduct', 1], ['supraspinatus', 'upperarm_l.abduct', 1], ['sternocostal part of pectoralis major', 'upperarm_l.abduct', -1], ['teres major', 'upperarm_l.abduct', -1],
   ['clavicular part of deltoid', 'upperarm_l.forward', 1], ['spinal part of deltoid', 'upperarm_l.forward', -1], ['clavicular part of pectoralis major', 'upperarm_l.forward', 1],
+  ['teres major', 'upperarm_l.forward', -1], ['long head of triceps brachii', 'upperarm_l.forward', -1],
   ['flexor carpi radialis', 'hand_l.flex', 1], ['extensor carpi radialis longus', 'hand_l.flex', -1], ['extensor carpi ulnaris', 'hand_l.flex', -1],
   ['flexor digitorum profundus', 'hand_l.flex', 1], ['extensor digitorum', 'hand_l.flex', -1],
   ['extensor carpi ulnaris', 'hand_l.deviate', 1], ['extensor carpi radialis longus', 'hand_l.deviate', -1],

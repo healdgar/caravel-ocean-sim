@@ -616,6 +616,21 @@ def main():
                 print(f"  olecranon_{side}: triceps tendon meets the ulna {np.linalg.norm(d) * 1000:.0f} mm from the elbow's axis (strap half-width {landmark_at[(side, 'triceps_strap')]['half'] * 1000:.0f} mm)")
             fore = (name_to[f"lowerarm_{side}"],)
             head = [dict(q) for q in pts if q["seg"] not in fore]
+            if base == "long head of triceps brachii" and head:
+                # Origin at the posterior infraglenoid tubercle of the scapula (just below and behind the glenoid),
+                # dropping pinched proximal humerus points (< 7 cm from shoulder) so the tendon pulls cleanly behind
+                # the glenohumeral joint across both neutral and behind-the-hip arm swing (-35..+45 deg).
+                ig_key = (side, "infraglenoid")
+                iu, icl = name_to[f"upperarm_{side}"], name_to[f"clavicle_{side}"]
+                hc = segs[iu]["centre"]; along = seg_axis[iu]; sgn = 1.0 if side == "l" else -1.0
+                if ig_key not in landmark_at:
+                    sc = ww[f"scapula_{side}"]
+                    band = sc[(sc[:, 1] > hc[1] - 0.038) & (sc[:, 1] < hc[1] - 0.012) & (sc[:, 0] * sgn > hc[0] * sgn - 0.060)]
+                    landmark_at[ig_key] = band[band[:, 2] <= np.percentile(band[:, 2], 12)].mean(axis=0)
+                    e = landmark_at[ig_key] - hc
+                    print(f"  infraglenoid_{side}: triceps long head arises {-e[1]*1000:.0f} mm below and {-e[2]*1000:.0f} mm behind shoulder")
+                arm_pts = [q for q in head if q["seg"] == iu and float((np.asarray(q["p"], dtype=float) - hc) @ along) >= 0.07]
+                head = [dict(seg=int(icl), bone=f"scapula_{side}", p=[float(x) for x in landmark_at[ig_key]], landmark=True)] + arm_pts
             return head + [dict(seg=int(name_to[f"lowerarm_{side}"]), bone=f"ulna_{side}", p=[float(x) for x in landmark_at[key]], landmark=True, strap=landmark_at[(side, "triceps_strap")])] if head else pts
         if base in ("long head of biceps brachii", "short head of biceps brachii"):
             # Both heads of biceps end in one tendon on the tuberosity of the radius, the knob on the side of the radius
@@ -635,22 +650,75 @@ def main():
             fore = (ie, ir, name_to[f"hand_{side}"])
             head = [dict(q) for q in pts if q["seg"] not in fore]
             return head + [dict(seg=int(ir), bone=f"radius_{side}", p=[float(x) for x in landmark_at[key]], landmark=True)] if head else pts
-        if base == "latissimus dorsi":
-            # Latissimus dorsi winds round under the arm to the floor of the groove on the front of the humerus, a
-            # fifth to a quarter of the way down it. Carried from the scan's arms-down posture to this body's rest
-            # posture, the end of its mesh had landed under the head of the humerus, 23 mm from the joint's centre,
-            # and it could hardly move the arm at all.
-            key = (side, "groove")
-            if key not in landmark_at:
-                iu = name_to[f"upperarm_{side}"]; hc = segs[iu]["centre"]; along = seg_axis[iu]
+        if base in ("latissimus dorsi", "teres major"):
+            # Latissimus dorsi and teres major pass over the inferior angle and posterior-lateral axillary border of the
+            # scapula (~3.5-4 cm behind the glenohumeral joint) before winding up to the floor/medial lip of the
+            # bicipital groove (~20-26% down the humerus). Without that posterior axillary fold via-point, straight
+            # chords from lower ribs/anterior scapula crossed in front of the shoulder and flipped into flexors as soon
+            # as the arm swung behind the hip!
+            iu, icl = name_to[f"upperarm_{side}"], name_to[f"clavicle_{side}"]
+            hc = segs[iu]["centre"]; along = seg_axis[iu]; sgn = 1.0 if side == "l" else -1.0
+            key_g, key_ia, key_ax = (side, "groove"), (side, "scap_inf"), (side, "scap_ax")
+            if key_g not in landmark_at:
                 hum = ww[f"humerus_{side}"]; h = (hum - hc) @ along; length = float(h.max() - h.min())
                 band = hum[(h > 0.20 * length) & (h < 0.26 * length)]
                 d = band @ (Z - Y)                                           # front of the bone, toward its under side
-                landmark_at[key] = band[d >= np.percentile(d, 95)].mean(axis=0)
-                print(f"  groove_{side}: latissimus dorsi meets the humerus {(landmark_at[key] - hc) @ along * 1000:.0f} mm down it from the joint")
-            if pts[-1]["seg"] != name_to[f"upperarm_{side}"]:
+                landmark_at[key_g] = band[d >= np.percentile(d, 95)].mean(axis=0)
+                sc = ww[f"scapula_{side}"]
+                landmark_at[key_ia] = sc[sc[:, 1] <= np.percentile(sc[:, 1], 4)].mean(axis=0)
+                ax_band = sc[(sc[:, 1] > hc[1] - 0.105) & (sc[:, 1] < hc[1] - 0.055) & (sc[:, 0] * sgn > hc[0] * sgn - 0.11)]
+                landmark_at[key_ax] = ax_band[ax_band[:, 2] <= np.percentile(ax_band[:, 2], 10)].mean(axis=0)
+                e_ax = landmark_at[key_ax] - hc
+                print(f"  groove_{side}: lat/teres insert {(landmark_at[key_g] - hc) @ along * 1000:.0f} mm down humerus; posterior axillary fold {-e_ax[2]*1000:.0f} mm behind shoulder")
+            if pts[-1]["seg"] != iu:
                 return pts
-            return [dict(q) for q in pts[:-1]] + [dict(pts[-1], bone=f"humerus_{side}", p=[float(x) for x in landmark_at[key]], landmark=True)]
+            via_ia = dict(seg=int(icl), bone=f"scapula_{side}", p=[float(x) for x in landmark_at[key_ia]], landmark=True)
+            via_ax = dict(seg=int(icl), bone=f"scapula_{side}", p=[float(x) for x in landmark_at[key_ax]], landmark=True)
+            ins = dict(pts[-1], bone=f"humerus_{side}", p=[float(x) for x in landmark_at[key_g]], landmark=True)
+            if base == "teres major":
+                return [via_ia, via_ax, ins]
+            return [dict(pts[0]), via_ia, via_ax, ins]
+        if base == "spinal part of deltoid":
+            # Posterior deltoid arises along the posterior spine of the scapula (~3.5 cm behind the shoulder, at/above
+            # joint height) and runs to the deltoid tuberosity on the lateral-posterior humerus. Scan centroids had
+            # dropped 6.4 cm below the shoulder into the axilla, losing backward-swing leverage.
+            iu, icl = name_to[f"upperarm_{side}"], name_to[f"clavicle_{side}"]
+            hc, cc = segs[iu]["centre"], segs[icl]["centre"]; along = seg_axis[iu]; sgn = 1.0 if side == "l" else -1.0
+            k1, k2 = (side, "sc_spine"), (side, "sc_post_acr")
+            if k1 not in landmark_at:
+                sc = ww[f"scapula_{side}"]
+                b1 = sc[(sc[:, 1] > hc[1] - 0.030) & (sc[:, 1] < hc[1] + 0.035) & (sc[:, 0] * sgn > cc[0] * sgn + 0.025)]
+                landmark_at[k1] = b1[b1[:, 2] <= np.percentile(b1[:, 2], 8)].mean(axis=0)
+                b2 = sc[(sc[:, 1] > hc[1] - 0.025) & (sc[:, 1] < hc[1] + 0.025) & (sc[:, 0] * sgn > hc[0] * sgn - 0.060)]
+                landmark_at[k2] = b2[b2[:, 2] <= np.percentile(b2[:, 2], 10)].mean(axis=0)
+                e1 = landmark_at[k1] - hc
+                print(f"  post_deltoid_{side}: arises on scapular spine {-e1[2]*1000:.0f} mm behind shoulder")
+            arm_pts = [dict(q) for q in pts if q["seg"] == iu and float((np.asarray(q["p"], dtype=float) - hc) @ along) >= 0.05]
+            if not arm_pts:
+                arm_pts = [dict(pts[-1])]
+            return [
+                dict(seg=int(icl), bone=f"scapula_{side}", p=[float(x) for x in landmark_at[k1]], landmark=True),
+                dict(seg=int(icl), bone=f"scapula_{side}", p=[float(x) for x in landmark_at[k2]], landmark=True),
+            ] + arm_pts
+        if base == "descending part of trapezius":
+            # Upper trapezius inserts along the lateral third of the clavicle (~8 cm lateral to the sternoclavicular
+            # joint), not 3.4 cm medial where the thin scan mesh terminated.
+            icl = name_to[f"clavicle_{side}"]; sgn = 1.0 if side == "l" else -1.0
+            key_c = (side, "lat_clav")
+            if key_c not in landmark_at:
+                clv = ww[f"clavicula_{side}"]
+                x_s = clv[:, 0] * sgn
+                band = clv[(x_s >= np.percentile(x_s, 72)) & (x_s <= np.percentile(x_s, 92))]
+                landmark_at[key_c] = band[band[:, 1] >= np.percentile(band[:, 1], 70)].mean(axis=0)
+                d = landmark_at[key_c] - segs[icl]["centre"]
+                print(f"  upper_trap_{side}: inserts {abs(d[0])*1000:.0f} mm lateral to clavicle joint")
+            if pts and pts[0]["seg"] == icl:
+                isp5 = name_to["spine_05"]
+                upper = [dict(q) for q in pts[1:] if q["seg"] != isp5]
+                if upper:
+                    return [dict(pts[0], bone=f"clavicula_{side}", p=[float(x) for x in landmark_at[key_c]], landmark=True)] + upper
+                return [dict(pts[0], bone=f"clavicula_{side}", p=[float(x) for x in landmark_at[key_c]], landmark=True)] + [dict(q) for q in pts[1:]]
+            return pts
         if base == "rectus femoris":
             key = (side, "aiis")
             hc = segs[name_to[f"thigh_{side}"]]["centre"]
