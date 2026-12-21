@@ -1196,8 +1196,10 @@ fn criticAt(e: i32) -> f32 {
     var back = 0.0;
     for (var k = 0; k < 8; k++) { back += max(0.0, -O[o + O_Q + J_BACK[k]]); }
     var metab = 0.0;
+    var fatigue = 0.0;
     let sAct0 = e * ST + S_ACT;
-    for (var g = 0; g < NG; g++) { let a = S[sAct0 + g]; metab += GROUP_VOL[g] * a * a; }
+    for (var g = 0; g < NG; g++) { let a = S[sAct0 + g]; let a2 = a * a; metab += GROUP_VOL[g] * a2; fatigue += a2; }
+    fatigue /= f32(NG);
     if (tp.taskMode == MODE_BRACE || tp.taskMode == MODE_EMOTE || tp.taskMode == MODE_HAUL || tp.taskMode == MODE_TILLER || tp.taskMode == MODE_SWORD) {
       // Dynamic schedule updates for tiller & sword combat actions:
       if (tp.taskMode == MODE_TILLER && (i32(EP[ep + E_STEP]) % 90) == 89) {
@@ -1271,7 +1273,7 @@ fn criticAt(e: i32) -> f32 {
       r = 0.28 * upr * upr + 0.20 * exp(-hd * hd) + 0.30 * exp(-3.5 * spd * spd)
         + calm * (0.28 * exp(-3.5 * se / sw) + 0.18 * exp(-(comOff * comOff) / 0.0081) + 0.12 * feet)
         - min(0.3, (otherF + palmF) / WEIGHT);
-      pen += 0.06 * qdN + 0.30 * clamp((back - 0.17) / 0.5, 0.0, 1.0) + 0.55 * metab;
+      pen += 0.06 * qdN + 0.30 * clamp((back - 0.17) / 0.5, 0.0, 1.0) + 0.55 * metab + 0.25 * fatigue;
       EP[ep + E_METRIC] += 1.0; EP[ep + E_METRICN] += 1.0;
     }
   } else {
@@ -1397,13 +1399,16 @@ fn criticAt(e: i32) -> f32 {
       - limp - leanBack - rollPen - 0.35 * min(1.0, max(0.0, sideways - select(0.15, 0.24, isRun)) / 0.30)
       - min(0.3, (otherF + palmF) / WEIGHT);
     var metab = 0.0;
+    var fatigue = 0.0;
     let sAct0 = e * ST + S_ACT;
-    for (var g = 0; g < NG; g++) { let a = S[sAct0 + g]; metab += GROUP_VOL[g] * a * a; }
+    for (var g = 0; g < NG; g++) { let a = S[sAct0 + g]; let a2 = a * a; metab += GROUP_VOL[g] * a2; fatigue += a2; }
+    fatigue /= f32(NG);
     var mechW = 0.0;
     for (var j = 0; j < NJ; j++) { mechW += abs(O[o + O_TAU + j] * O[o + O_QD + j]); }
     let metabW = select(1.20, 0.45, isRun);
+    let fatW = select(0.50, 0.18, isRun);
     let mechWW = select(0.35, 0.12, isRun);
-    pen += 0.04 * qdN + 0.35 * clamp((back - 0.17) / 0.5, 0.0, 1.0) + metabW * metab + mechWW * min(select(2.5, 4.0, isRun), mechW / WEIGHT);
+    pen += 0.04 * qdN + 0.35 * clamp((back - 0.17) / 0.5, 0.0, 1.0) + metabW * metab + fatW * fatigue + mechWW * min(select(2.5, 4.0, isRun), mechW / WEIGHT);
     EP[ep + E_METRIC] += clamp(toward / speed, -0.5, 1.3) * clamp(facing, 0.0, 1.0); EP[ep + E_METRICN] += 1.0;
   }
   EP[ep + E_STEP] += 1.0;
