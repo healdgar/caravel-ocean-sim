@@ -1331,7 +1331,7 @@ fn criticAt(e: i32) -> f32 {
     let isCarry = tp.taskMode == MODE_CARRY;
     let runF = select(0.0, clamp((speed - 1.5) / 3.0, 0.0, 1.0), isRun);
     let airTarget = mix(0.42, 0.24, runF);
-    let walkPass = clamp(0.44 + 0.20 * speed, 0.52, 0.76);
+    let walkPass = clamp(0.48 + 0.22 * speed, 0.56, 0.80);
     let passTarget = mix(walkPass, 0.78, runF);
     let heelW = select(1.10, 1.10 * (1.0 - clamp((speed - 1.8) / 1.2, 0.0, 1.0)), isRun);
     let knTarget = mix(0.65, 1.05, runF);
@@ -1342,7 +1342,7 @@ fn criticAt(e: i32) -> f32 {
         let airSec = EP[ep + E_AIRL] * 0.02;
         let alt = select(0.15, 1.0, EP[ep + E_PREVP] <= 0.0);
         let aNorm = clamp(airSec / airTarget, 0.0, 1.15);
-        let airScale = aNorm * aNorm * clamp(1.0 - max(0.0, airSec - 0.60) / 0.25, 0.0, 1.0);
+        let airScale = mix(aNorm * aNorm * aNorm, aNorm * aNorm, runF) * clamp(1.0 - max(0.0, airSec - 0.62) / 0.25, 0.0, 1.0);
         let passLen = clamp(footLead / passTarget, 0.0, 1.0);
         // True world heel-first touchdown (ball higher than flat relative to heel) with nearly straight knee:
         let heelPitch = clamp((ballLp.y - footLp.y - FLAT_BALL_DY - 0.010) / 0.038, 0.0, 1.0);
@@ -1364,7 +1364,7 @@ fn criticAt(e: i32) -> f32 {
         let airSec = EP[ep + E_AIRR] * 0.02;
         let alt = select(0.15, 1.0, EP[ep + E_PREVP] >= 0.0);
         let aNorm = clamp(airSec / airTarget, 0.0, 1.15);
-        let airScale = aNorm * aNorm * clamp(1.0 - max(0.0, airSec - 0.60) / 0.25, 0.0, 1.0);
+        let airScale = mix(aNorm * aNorm * aNorm, aNorm * aNorm, runF) * clamp(1.0 - max(0.0, airSec - 0.62) / 0.25, 0.0, 1.0);
         let passLen = clamp(-footLead / passTarget, 0.0, 1.0);
         let heelPitch = clamp((ballRp.y - footRp.y - FLAT_BALL_DY - 0.010) / 0.038, 0.0, 1.0);
         let sk = max(0.0, calfR - 0.08);
@@ -1418,6 +1418,10 @@ fn criticAt(e: i32) -> f32 {
     var back = 0.0;
     for (var k = 0; k < 8; k++) { back += max(0.0, -O[o + O_Q + J_BACK[k]]); }
     let leanBack = 0.35 * clamp((O[o + O_R + 5] - select(0.03, 0.10, isCarry)) / 0.18, 0.0, 1.0);
+    // Keep casual walking upright (~2-6 deg natural forward lean, not a 19 deg forward hunch) so the hips glide
+    // over the stance leg in long strides and hanging arms swing symmetrically ahead of and behind the hips.
+    let maxFwdTilt = mix(0.11, 0.30, runF);
+    let leanFwd = 0.65 * clamp((-O[o + O_R + 5] - maxFwdTilt) / 0.16, 0.0, 1.0);
     let rollPen = 0.45 * clamp((abs(O[o + O_R + 3]) - 0.04) / 0.16, 0.0, 1.0);
     let stanceKnee = select(select(0.0, max(0.0, calfR - 0.22), footR && !footL), max(0.0, calfL - 0.22), footL && !footR);
     let stanceAnk = select(select(0.0, max(0.0, -ankR - 0.22), footR && !footL), max(0.0, -ankL - 0.22), footL && !footR);
@@ -1429,9 +1433,9 @@ fn criticAt(e: i32) -> f32 {
     let flightTerm = select(-select(0.0, 0.25, !footL && !footR), select(0.0, 0.22 * clamp((speed - 2.0) / 1.5, 0.0, 1.0), !footL && !footR), isRun);
     let armBonus = select(select(0.45, 0.50, isRun) * armAnti * moveFrac + elbowRunR * moveFrac, carryR, isCarry);
     r = velR
-      + 0.25 * clamp(facing, -1.0, 1.0) + 0.25 * uprWalk * uprWalk + 0.15 * exp(-hd * hd)
+      + 0.25 * clamp(facing, -1.0, 1.0) + 0.34 * uprWalk * uprWalk + 0.15 * exp(-hd * hd)
       + 0.22 * headStab + armBonus + stanceR + stepR + toeRollR + flightTerm
-      - limp - leanBack - rollPen - 0.35 * min(1.0, max(0.0, sideways - select(0.15, 0.24, isRun)) / 0.30)
+      - limp - leanBack - leanFwd - rollPen - 0.35 * min(1.0, max(0.0, sideways - select(0.15, 0.24, isRun)) / 0.30)
       - min(0.3, (otherF + palmF) / WEIGHT);
     var metab = 0.0;
     var fatigue = 0.0;
@@ -1441,7 +1445,7 @@ fn criticAt(e: i32) -> f32 {
     var mechW = 0.0;
     for (var j = 0; j < NJ; j++) { mechW += abs(O[o + O_TAU + j] * O[o + O_QD + j]); }
     let metabW = select(1.20, 0.45, isRun);
-    let fatW = select(0.85, 0.22, isRun);
+    let fatW = select(0.35, 0.18, isRun);
     let mechWW = select(0.35, 0.12, isRun);
     pen += 0.04 * qdN + 0.35 * clamp((back - 0.17) / 0.5, 0.0, 1.0) + metabW * metab + fatW * fatigue + mechWW * min(select(2.5, 4.0, isRun), mechW / WEIGHT);
     EP[ep + E_METRIC] += clamp(toward / speed, -0.5, 1.3) * clamp(facing, 0.0, 1.0); EP[ep + E_METRICN] += 1.0;
