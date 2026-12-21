@@ -1357,11 +1357,15 @@ fn criticAt(e: i32) -> f32 {
     }
     let limp = 0.35 * clamp((abs(EP[ep + E_PREVP + 1]) - 0.04) / 0.10, 0.0, 1.0)
       + select(0.30 * clamp((abs(EP[ep + E_PREVP + 6]) - 0.05) / 0.12, 0.0, 1.0), 0.0, isCarry);
-    // Natural opposite arm-leg counter-momentum (walk/run) OR steady two-handed crate cradle (carry).
-    // Zero artificial wrist, forearm, humerus-twist, clavicle, shoulder-abduction, or casual-walk elbow pinning:
-    // gravity, true neutral forearm/wrist biomechanics, and metabolic energy minimization let relaxed arms hang
-    // and swing naturally as pendulums during casual walking (only high-speed running adds a sprint arm-pump cue).
-    let armAnti = clamp(-handLead * footLead / select(0.065, 0.055, isRun), 0.0, 1.0) * taking;
+    // True physical torso-centered per-arm counter-momentum (walk/run) OR steady two-handed crate cradle (carry).
+    // Evaluating -(hand_L - pelvis)*(foot_L - pelvis) and -(hand_R - pelvis)*(foot_R - pelvis) separately around
+    // the pelvis midline rewards real angular-momentum cancellation ONLY when the forward arm swings ahead of the
+    // hip AND the opposite arm swings behind the hip (whereas translation-invariant handL-handR rewarded T-rex
+    // arms held permanently in front of the torso). Zero angle pinning or wrist/shoulder target offsets.
+    let hLRel = dot((handLp - pos).xz, fdir); let hRRel = dot((handRp - pos).xz, fdir);
+    let fLRel = dot((footLp - pos).xz, fdir); let fRRel = dot((footRp - pos).xz, fdir);
+    let armDen = select(0.022, 0.032, isRun);
+    let armAnti = 0.5 * (clamp(-hLRel * fLRel / armDen, 0.0, 1.0) + clamp(-hRRel * fRRel / armDen, 0.0, 1.0)) * taking;
     let runPump = select(0.0, clamp((speed - 1.8) / 1.4, 0.0, 1.0), isRun);
     let targetElb = mix(0.45, 1.55, runPump);
     let elbL = O[o + O_Q + J_ELBOW_L] - targetElb; let elbR = O[o + O_Q + J_ELBOW_R] - targetElb;
@@ -1392,7 +1396,7 @@ fn criticAt(e: i32) -> f32 {
     let velR = (0.45 * clamp(toward / max(speed, 0.40), -0.3, 1.0) + 0.65 * exp(-sv * sv)) * clamp(facing, 0.0, 1.0) * taking;
     let uprWalk = select(upr, clamp((up + 0.06) / 1.06, 0.0, 1.0), isRun);
     let flightTerm = select(-select(0.0, 0.25, !footL && !footR), select(0.0, 0.22 * clamp((speed - 2.0) / 1.5, 0.0, 1.0), !footL && !footR), isRun);
-    let armBonus = select(select(0.28, 0.50, isRun) * armAnti * moveFrac + elbowRunR * moveFrac, carryR, isCarry);
+    let armBonus = select(select(0.38, 0.50, isRun) * armAnti * moveFrac + elbowRunR * moveFrac, carryR, isCarry);
     r = velR
       + 0.25 * clamp(facing, -1.0, 1.0) + 0.25 * uprWalk * uprWalk + 0.15 * exp(-hd * hd)
       + 0.22 * headStab + armBonus + stanceR + stepR + flightTerm
@@ -1406,7 +1410,7 @@ fn criticAt(e: i32) -> f32 {
     var mechW = 0.0;
     for (var j = 0; j < NJ; j++) { mechW += abs(O[o + O_TAU + j] * O[o + O_QD + j]); }
     let metabW = select(1.20, 0.45, isRun);
-    let fatW = select(0.50, 0.18, isRun);
+    let fatW = select(0.85, 0.22, isRun);
     let mechWW = select(0.35, 0.12, isRun);
     pen += 0.04 * qdN + 0.35 * clamp((back - 0.17) / 0.5, 0.0, 1.0) + metabW * metab + fatW * fatigue + mechWW * min(select(2.5, 4.0, isRun), mechW / WEIGHT);
     EP[ep + E_METRIC] += clamp(toward / speed, -0.5, 1.3) * clamp(facing, 0.0, 1.0); EP[ep + E_METRICN] += 1.0;
