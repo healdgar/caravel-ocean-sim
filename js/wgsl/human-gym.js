@@ -642,14 +642,15 @@ fn startEpisode(e: i32) {
     pitch = (rand() - 0.5) * 0.10; roll = (rand() - 0.5) * 0.08;
     // Half of higher-level episodes begin with walking momentum (0.35..1.40 m/s) + stride offset so the standing
     // policy learns crisp 1-2 step walk-to-stop braking in addition to quiet balance and shove recovery!
-    if (level > 0.15 && rand() < 0.50 * clamp((level - 0.10) / 0.40, 0.0, 1.0)) {
-      let vFwd = (0.35 + 1.05 * rand()) * level;
+    if (level > 0.10 && rand() < 0.50 * clamp((level - 0.05) / 0.45, 0.0, 1.0)) {
+      let vFwd = (0.25 + 1.05 * rand()) * level;
       let vLat = (rand() - 0.5) * 0.40 * level;
       S[s + S_V0 + 5] = vFwd; S[s + S_V0 + 3] = vLat;
       let sd = select(-1.0, 1.0, rand() < 0.5);
       S[s + S_Q + J_THIGH_L] += sd * 0.22 * level; S[s + S_Q + J_THIGH_R] -= sd * 0.22 * level;
-      S[s + S_Q + J_CALF_L] += max(0.0, sd) * 0.28 * level; S[s + S_Q + J_CALF_R] += max(0.0, -sd) * 0.28 * level;
-      pitch += 0.06 * level;
+      S[s + S_Q + J_CALF_L] += max(0.0, sd) * 0.25 * level; S[s + S_Q + J_CALF_R] += max(0.0, -sd) * 0.25 * level;
+      S[s + S_Q + J_ARM_FWD_L] -= sd * 0.18 * level; S[s + S_Q + J_ARM_FWD_R] += sd * 0.18 * level;
+      pitch += 0.05 * level;
     }
     EP[ep + E_PUSHMAX] = 20.0 + 160.0 * level; EP[ep + E_PUSHNEXT] = 50.0 + floor(rand() * 60.0);
   } else {
@@ -990,9 +991,13 @@ fn criticAt(e: i32) -> f32 {
     var metab = 0.0;
     let sAct0 = e * ST + S_ACT;
     for (var g = 0; g < NG; g++) { let a = S[sAct0 + g]; metab += GROUP_VOL[g] * a * a; }
+    let calm = exp(-4.0 * spd * spd);
     let wrL = O[o + O_Q + J_WRIST_L] - Q_STAND[J_WRIST_L]; let wrR = O[o + O_Q + J_WRIST_R] - Q_STAND[J_WRIST_R];
     let wristRelax = 0.5 * (exp(-4.0 * wrL * wrL) + exp(-4.0 * wrR * wrR));
-    r = 0.25 * upr * upr + 0.20 * exp(-hd * hd) + 0.25 * exp(-3.5 * spd * spd) + 0.22 * exp(-3.5 * se / sw) + 0.15 * exp(-(comOff * comOff) / 0.0081) + 0.10 * feet + 0.06 * wristRelax - min(0.3, (otherF + palmF) / WEIGHT);
+    let armSplayS = max(0.0, O[o + O_Q + J_ARM_ABD_L] + 1.15) + max(0.0, O[o + O_Q + J_ARM_ABD_R] + 1.15);
+    r = 0.28 * upr * upr + 0.20 * exp(-hd * hd) + 0.30 * exp(-3.5 * spd * spd)
+      + calm * (0.28 * exp(-3.5 * se / sw) + 0.16 * exp(-(comOff * comOff) / 0.0081) + 0.10 * feet + 0.06 * wristRelax - 0.18 * min(1.5, armSplayS))
+      - min(0.3, (otherF + palmF) / WEIGHT);
     pen += 0.06 * qdN + 0.30 * clamp((back - 0.17) / 0.5, 0.0, 1.0) + 0.50 * metab;
     EP[ep + E_METRIC] += 1.0; EP[ep + E_METRICN] += 1.0;
   } else {
