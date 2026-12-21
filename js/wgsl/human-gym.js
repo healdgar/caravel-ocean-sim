@@ -627,7 +627,7 @@ fn startEpisode(e: i32) {
   } else if (task == T_RISE) {
     if (tp.taskMode == MODE_RISE_CROUCH) {
       // Continuous reverse curriculum (L0: crouch/stand -> L0.33: frog -> L0.66: bear/downward-dog -> L1.0: pure quad -> stand!):
-      EP[ep + E_MAXSTEPS] = 300.0;
+      EP[ep + E_MAXSTEPS] = 350.0;
       let lead = select(-1.0, 1.0, rand() < 0.5);
       let sLo = max(0.0, 3.6 - 3.9 * level);
       let forceQuad = level > 0.72 && rand() < 0.40 * clamp((level - 0.72) / 0.28, 0.0, 1.0);
@@ -1252,6 +1252,9 @@ fn criticAt(e: i32) -> f32 {
       } else if (tp.taskMode == MODE_HAUL || tp.taskMode == MODE_TILLER || tp.taskMode == MODE_SWORD) {
         // Planted sea-legs grounding: resist being dragged forward by a rope, pushed sideways by a tiller, or shoved off-line by a sword clash!
         extra = 0.65 * exp(-3.5 * dot(pos.xz, pos.xz)) + 0.35 * exp(-3.0 * spd * spd);
+      } else if (tp.taskMode == MODE_EMOTE) {
+        // Keep emotes planted cleanly in place without wandering across the deck/quay!
+        extra = 0.55 * exp(-4.0 * dot(pos.xz, pos.xz)) + 0.25 * exp(-3.5 * spd * spd);
       }
       let keepStill = exp(-2.5 * spd * spd);
       let poseGate = 0.25 + 0.75 * poseArm;

@@ -294,24 +294,24 @@ export function buildHumanActionPoses(model) {
         'spine_01.flex': -0.04, 'spine_02.flex': -0.03,
       },
     },
-    // Rope Hauling (2-phase cycle): staggered braced stance leaning back against forward-upward halyard tension
+    // Rope Hauling (2-phase cycle): staggered braced stance leaning back decisively against forward-upward halyard tension
     haul_reach: {
-      pitch: -0.06,
+      pitch: -0.14,
       gripL: 0.9, gripR: 0.9,
       q: {
-        'thigh_l.flex': 0.52, 'thigh_l.abduct': 0.14, 'calf_l.flex': 0.55, 'foot_l.dorsiflex': 0.22,
-        'thigh_r.flex': -0.18, 'thigh_r.abduct': 0.16, 'calf_r.flex': 0.28, 'foot_r.dorsiflex': 0.24,
+        'thigh_l.flex': 0.62, 'thigh_l.abduct': 0.16, 'calf_l.flex': 0.58, 'foot_l.dorsiflex': 0.24,
+        'thigh_r.flex': -0.26, 'thigh_r.abduct': 0.18, 'calf_r.flex': 0.34, 'foot_r.dorsiflex': 0.26,
         'spine_02.twist': -0.08, 'spine_03.twist': -0.12,
         'clavicle_l.protract': 0.28, 'upperarm_l.abduct': -0.25, 'upperarm_l.forward': 1.32, 'lowerarm_l.flex': 0.42, 'radius_l.pronate': -0.65,
         'clavicle_r.protract': 0.10, 'upperarm_r.abduct': -0.78, 'upperarm_r.forward': 0.65, 'lowerarm_r.flex': 1.55, 'radius_r.pronate': -0.55,
       },
     },
     haul_pull: {
-      pitch: -0.14,
+      pitch: -0.22,
       gripL: 0.9, gripR: 0.9,
       q: {
-        'thigh_l.flex': 0.48, 'thigh_l.abduct': 0.14, 'calf_l.flex': 0.62, 'foot_l.dorsiflex': 0.26,
-        'thigh_r.flex': -0.22, 'thigh_r.abduct': 0.16, 'calf_r.flex': 0.42, 'foot_r.dorsiflex': 0.28,
+        'thigh_l.flex': 0.58, 'thigh_l.abduct': 0.16, 'calf_l.flex': 0.66, 'foot_l.dorsiflex': 0.28,
+        'thigh_r.flex': -0.30, 'thigh_r.abduct': 0.18, 'calf_r.flex': 0.48, 'foot_r.dorsiflex': 0.30,
         'spine_02.twist': 0.08, 'spine_03.twist': 0.12,
         'clavicle_r.protract': 0.24, 'upperarm_r.abduct': -0.30, 'upperarm_r.forward': 1.20, 'lowerarm_r.flex': 0.55, 'radius_r.pronate': -0.65,
         'clavicle_l.protract': -0.05, 'upperarm_l.abduct': -0.92, 'upperarm_l.forward': 0.25, 'lowerarm_l.flex': 1.68, 'radius_l.pronate': -0.55,

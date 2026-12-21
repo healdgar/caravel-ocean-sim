@@ -279,10 +279,8 @@ export function stepMusculoController(ctrl, input = {}, rawDt = 1 / 60) {
   if (override && rt.hasSkill(override)) {
     skill = override;
   } else if (st.fallen && !passive) {
-    // Seamless physical recovery: low on knees/belly -> rise (quad -> crouch), already in crouch on feet -> standup!
-    const inCrouch = st.kneesCleared && palmsFree && footWeightN > 380 && tel[19] > 0.68 && hRel > 0.38;
-    if (inCrouch && rt.hasSkill('standup')) skill = 'standup';
-    else skill = rt.hasSkill('rise') ? 'rise' : (rt.hasSkill('standup') ? 'standup' : 'walk');
+    // Rise R2 handles crouch/frog/low recovery all the way to full quiet standing before Stand R3 takes over!
+    skill = rt.hasSkill('rise') ? 'rise' : (rt.hasSkill('standup') ? 'standup' : 'walk');
   } else if (input.carryMassKg > 0 && rt.hasSkill('carry')) {
     skill = 'carry';
   } else if (input.braceMode && rt.hasSkill('brace')) {
