@@ -917,7 +917,7 @@ fn criticAt(e: i32) -> f32 {
   let stiff = clamp(1.0 + 0.75 * FA[e * 2 * ACT + NJ], 0.25, 1.75);
   // Common costs: muscle effort, minimum-jerk command smoothness over real body DOFs (not diluted by 48 unseen
   // fingers), joints pressed into their end stops, stiffness, and weight on the backs of the hands.
-  var pen = 0.25 * effort + 1.10 * rate + 2.0 * min(1.0, limN) + 0.03 * stiff + 0.5 * min(1.0, backF / (0.08 * WEIGHT));
+  var pen = 0.25 * effort + 1.10 * rate + 2.0 * min(1.0, limN) + 0.01 * stiff + 0.5 * min(1.0, backF / (0.08 * WEIGHT));
   var toward = 0.0; var dist = 1.0;
   var gdir = vec2f(0.0, 1.0);
   if (EP[ep + E_HASGOAL] > 0.5) {
@@ -1309,7 +1309,7 @@ fn criticAt(e: i32) -> f32 {
     let fdir = fz / fn_;
     let facing = clamp(dot(fdir, gdir), -1.0, 1.0);
     let sideways = abs(cv.x * fdir.y - cv.z * fdir.x);
-    let hd = (pelvisH - (STAND_Y - 0.02)) / 0.07;
+    let hd = (pelvisH - (STAND_Y - 0.01)) / 0.05;
     let moveFrac = clamp(toward / max(speed, 0.45), 0.0, 1.0) * clamp(facing, 0.0, 1.0);
     // Alternating long-stride single-support stepping with heel-strike, swing knee flexion, and foot clearance.
     // Smooth quadratic swing scaling (airScale^2) pays >2x more per second for real 0.36-0.46 s human strides than
@@ -1346,11 +1346,11 @@ fn criticAt(e: i32) -> f32 {
         let passLen = clamp(footLead / passTarget, 0.0, 1.0);
         // True world heel-first touchdown (ball higher than flat relative to heel) with nearly straight knee:
         let heelPitch = clamp((ballLp.y - footLp.y - FLAT_BALL_DY - 0.010) / 0.038, 0.0, 1.0);
-        let sk = max(0.0, calfL - 0.08);
-        let heelR = heelPitch * (0.35 + 0.65 * exp(-14.0 * sk * sk));
+        let sk = max(0.0, calfL - 0.06);
+        let heelR = heelPitch * exp(-18.0 * sk * sk);
         let clrR = clamp(EP[ep + E_PREVP + 2] / 0.07, 0.0, 1.0);
         let knR = clamp((EP[ep + E_PREVP + 4] - 0.25) / knTarget, 0.0, 1.0);
-        stepR += alt * airScale * passLen * (2.60 + heelW * heelR + 0.50 * clrR + 0.65 * knR) * moveFrac * taking;
+        stepR += alt * airScale * passLen * (3.40 + heelW * heelR + 0.50 * clrR + 0.65 * knR) * moveFrac * taking;
         EP[ep + E_PREVP] = 1.0;
       }
       EP[ep + E_AIRL] = 0.0; EP[ep + E_PREVP + 2] = 0.0; EP[ep + E_PREVP + 4] = 0.0;
@@ -1367,11 +1367,11 @@ fn criticAt(e: i32) -> f32 {
         let airScale = mix(aNorm * aNorm * aNorm, aNorm * aNorm, runF) * clamp(1.0 - max(0.0, airSec - 0.62) / 0.25, 0.0, 1.0);
         let passLen = clamp(-footLead / passTarget, 0.0, 1.0);
         let heelPitch = clamp((ballRp.y - footRp.y - FLAT_BALL_DY - 0.010) / 0.038, 0.0, 1.0);
-        let sk = max(0.0, calfR - 0.08);
-        let heelR = heelPitch * (0.35 + 0.65 * exp(-14.0 * sk * sk));
+        let sk = max(0.0, calfR - 0.06);
+        let heelR = heelPitch * exp(-18.0 * sk * sk);
         let clrR = clamp(EP[ep + E_PREVP + 3] / 0.07, 0.0, 1.0);
         let knR = clamp((EP[ep + E_PREVP + 5] - 0.25) / knTarget, 0.0, 1.0);
-        stepR += alt * airScale * passLen * (2.60 + heelW * heelR + 0.50 * clrR + 0.65 * knR) * moveFrac * taking;
+        stepR += alt * airScale * passLen * (3.40 + heelW * heelR + 0.50 * clrR + 0.65 * knR) * moveFrac * taking;
         EP[ep + E_PREVP] = -1.0;
       }
       EP[ep + E_AIRR] = 0.0; EP[ep + E_PREVP + 3] = 0.0; EP[ep + E_PREVP + 5] = 0.0;
@@ -1425,9 +1425,9 @@ fn criticAt(e: i32) -> f32 {
     let fwdEx = max(0.0, -O[o + O_R + 5] - maxFwdTilt);
     let leanFwd = 1.40 * fwdEx / (0.20 + fwdEx) + 1.20 * fwdEx;
     let rollPen = 0.45 * clamp((abs(O[o + O_R + 3]) - 0.04) / 0.16, 0.0, 1.0);
-    let stanceKnee = select(select(0.0, max(0.0, calfR - 0.22), footR && !footL), max(0.0, calfL - 0.22), footL && !footR);
+    let stanceKnee = select(select(0.0, max(0.0, calfR - 0.14), footR && !footL), max(0.0, calfL - 0.14), footL && !footR);
     let stanceAnk = select(select(0.0, max(0.0, -ankR - 0.22), footR && !footL), max(0.0, -ankL - 0.22), footL && !footR);
-    let stanceR = (0.18 * exp(-5.0 * stanceKnee * stanceKnee) + 0.12 * (1.0 - runF) * exp(-5.0 * stanceAnk * stanceAnk)) * select(0.0, 1.0, footL != footR);
+    let stanceR = (0.26 * exp(-6.0 * stanceKnee * stanceKnee) + 0.12 * (1.0 - runF) * exp(-5.0 * stanceAnk * stanceAnk)) * select(0.0, 1.0, footL != footR);
     let svDen = select(0.45, max(0.45, 0.18 * speed), isRun);
     let sv = (toward - speed) / svDen;
     let velR = (0.45 * clamp(toward / max(speed, 0.40), -0.3, 1.0) + 0.65 * exp(-sv * sv)) * clamp(facing, 0.0, 1.0) * taking;
@@ -1435,7 +1435,7 @@ fn criticAt(e: i32) -> f32 {
     let flightTerm = select(-select(0.0, 0.25, !footL && !footR), select(0.0, 0.22 * clamp((speed - 2.0) / 1.5, 0.0, 1.0), !footL && !footR), isRun);
     let armBonus = select(select(0.45, 0.50, isRun) * armAnti * moveFrac + elbowRunR * moveFrac, carryR, isCarry);
     r = velR
-      + 0.25 * clamp(facing, -1.0, 1.0) + 0.34 * uprWalk * uprWalk + 0.15 * exp(-hd * hd)
+      + 0.25 * clamp(facing, -1.0, 1.0) + 0.34 * uprWalk * uprWalk + 0.22 * exp(-hd * hd)
       + 0.22 * headStab + armBonus + stanceR + stepR + toeRollR + flightTerm
       - limp - leanBack - leanFwd - rollPen - 0.35 * min(1.0, max(0.0, sideways - select(0.15, 0.24, isRun)) / 0.30)
       - min(0.3, (otherF + palmF) / WEIGHT);
@@ -1447,7 +1447,7 @@ fn criticAt(e: i32) -> f32 {
     var mechW = 0.0;
     for (var j = 0; j < NJ; j++) { mechW += abs(O[o + O_TAU + j] * O[o + O_QD + j]); }
     let metabW = select(1.20, 0.45, isRun);
-    let fatW = select(0.35, 0.18, isRun);
+    let fatW = select(0.08, 0.12, isRun);
     let mechWW = select(0.35, 0.12, isRun);
     pen += 0.04 * qdN + 0.35 * clamp((back - 0.17) / 0.5, 0.0, 1.0) + metabW * metab + fatW * fatigue + mechWW * min(select(2.5, 4.0, isRun), mechW / WEIGHT);
     EP[ep + E_METRIC] += clamp(toward / speed, -0.5, 1.3) * clamp(facing, 0.0, 1.0); EP[ep + E_METRICN] += 1.0;
