@@ -92,13 +92,17 @@ export function createMuscleTeacher(model) {
       kp[j] = Math.min(580, 0.90 * Math.max(40, real) / (0.25 * Math.max(0.30, range)));
       kd[j] = 2 * 0.65 * Math.sqrt(Ieff * kp[j]);
     } else if (/^thigh_/.test(nm)) {
-      // Hips: full weight-bearing flex/abduct + unlocked real-inertia axial twist (zeta=0.65 vs old 6.44).
-      kp[j] = nm.endsWith('.twist') ? Math.min(360, 0.90 * real / (0.25 * range)) : Math.min(600, 1.15 * real / (0.25 * range));
-      kd[j] = 2 * 0.65 * Math.sqrt(Ieff * kp[j]);
+      // Hips: ballistic leg pendulum (zeta=0.35 on flex/abduct, matching arms' ballistic zeta=0.40) so the 12 kg
+      // leg swings forward naturally from -20 deg toe-off to +16 deg heel-strike in 0.40 s by Earth gravity &
+      // angular momentum (Mochon & McMahon 1980) instead of overdamping the swing into choppy 3.0 Hz marching,
+      // while still producing full 240-480 N.m stance/squat/sprint torques at stiff >= 1.
+      kp[j] = nm.endsWith('.twist') ? Math.min(240, 0.70 * real / (0.25 * range)) : Math.min(340, 0.65 * real / (0.25 * range));
+      kd[j] = 2 * (nm.endsWith('.twist') ? 0.45 : 0.35) * Math.sqrt(Ieff * kp[j]);
     } else if (/^calf_/.test(nm)) {
-      // Knees: full stance support + crisp ballistic swing knee extension (zeta=0.65 vs old 2.4).
-      kp[j] = Math.min(560, 1.00 * real / (0.25 * range));
-      kd[j] = 2 * 0.65 * Math.sqrt(Ieff * kp[j]);
+      // Knees: ballistic double-pendulum lower leg (zeta=0.35) so the shank whips cleanly into a straight-knee
+      // heel strike purely by conservation of momentum while retaining full stance & push-off strength at stiff >= 1.
+      kp[j] = Math.min(280, 0.55 * real / (0.25 * range));
+      kd[j] = 2 * 0.35 * Math.sqrt(Ieff * kp[j]);
     } else if (/^foot_/.test(nm)) {
       // Ankles: strong plantarflexion spring for 76 kg stance & push-off, with 7x lower damping (10/6 vs old 72)
       // — the minimum needed to prevent 15 ms muscle-activation chatter on the light airborne foot while allowing

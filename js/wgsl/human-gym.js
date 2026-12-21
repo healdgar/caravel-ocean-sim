@@ -1331,10 +1331,10 @@ fn criticAt(e: i32) -> f32 {
     let isCarry = tp.taskMode == MODE_CARRY;
     let runF = select(0.0, clamp((speed - 1.5) / 3.0, 0.0, 1.0), isRun);
     let airTarget = mix(0.42, 0.24, runF);
-    let walkPass = clamp(0.48 + 0.22 * speed, 0.56, 0.80);
+    let walkPass = clamp(0.50 + 0.22 * speed, 0.58, 0.80);
     let passTarget = mix(walkPass, 0.78, runF);
-    let heelW = select(1.10, 1.10 * (1.0 - clamp((speed - 1.8) / 1.2, 0.0, 1.0)), isRun);
-    let knTarget = mix(0.65, 1.05, runF);
+    let heelW = select(1.25, 1.25 * (1.0 - clamp((speed - 1.8) / 1.2, 0.0, 1.0)), isRun);
+    let knTarget = mix(0.35, 1.05, runF);
     let taking = 1.0 - 0.75 * max(clamp(abs(EP[ep + E_PREVP + 1]) / 0.10, 0.0, 1.0), select(0.85 * clamp(abs(EP[ep + E_PREVP + 6]) / 0.12, 0.0, 1.0), 0.0, isCarry));
     var stepR = 0.0;
     if (footL) {
@@ -1348,9 +1348,11 @@ fn criticAt(e: i32) -> f32 {
         let heelPitch = clamp((ballLp.y - footLp.y - FLAT_BALL_DY - 0.010) / 0.038, 0.0, 1.0);
         let sk = max(0.0, calfL - 0.06);
         let heelR = heelPitch * exp(-18.0 * sk * sk);
-        let clrR = clamp(EP[ep + E_PREVP + 2] / 0.07, 0.0, 1.0);
-        let knR = clamp((EP[ep + E_PREVP + 4] - 0.25) / knTarget, 0.0, 1.0);
-        stepR += alt * airScale * passLen * (3.40 + heelW * heelR + 0.50 * clrR + 0.65 * knR) * moveFrac * taking;
+        // Grazing low foot clearance (3-8 cm) in casual pendulum walking — penalize >11 cm high-knee marching!
+        let clr = EP[ep + E_PREVP + 2];
+        let clrR = clamp(clr / 0.045, 0.0, 1.0) * mix(clamp(1.0 - max(0.0, clr - 0.09) / 0.09, 0.0, 1.0), 1.0, runF);
+        let knR = clamp((EP[ep + E_PREVP + 4] - 0.22) / knTarget, 0.0, 1.0) * mix(clamp(1.0 - max(0.0, EP[ep + E_PREVP + 4] - 0.85) / 0.45, 0.0, 1.0), 1.0, runF);
+        stepR += alt * airScale * passLen * (3.60 + heelW * heelR + 0.45 * clrR + 0.45 * knR) * moveFrac * taking;
         EP[ep + E_PREVP] = 1.0;
       }
       EP[ep + E_AIRL] = 0.0; EP[ep + E_PREVP + 2] = 0.0; EP[ep + E_PREVP + 4] = 0.0;
@@ -1369,9 +1371,10 @@ fn criticAt(e: i32) -> f32 {
         let heelPitch = clamp((ballRp.y - footRp.y - FLAT_BALL_DY - 0.010) / 0.038, 0.0, 1.0);
         let sk = max(0.0, calfR - 0.06);
         let heelR = heelPitch * exp(-18.0 * sk * sk);
-        let clrR = clamp(EP[ep + E_PREVP + 3] / 0.07, 0.0, 1.0);
-        let knR = clamp((EP[ep + E_PREVP + 5] - 0.25) / knTarget, 0.0, 1.0);
-        stepR += alt * airScale * passLen * (3.40 + heelW * heelR + 0.50 * clrR + 0.65 * knR) * moveFrac * taking;
+        let clr = EP[ep + E_PREVP + 3];
+        let clrR = clamp(clr / 0.045, 0.0, 1.0) * mix(clamp(1.0 - max(0.0, clr - 0.09) / 0.09, 0.0, 1.0), 1.0, runF);
+        let knR = clamp((EP[ep + E_PREVP + 5] - 0.22) / knTarget, 0.0, 1.0) * mix(clamp(1.0 - max(0.0, EP[ep + E_PREVP + 5] - 0.85) / 0.45, 0.0, 1.0), 1.0, runF);
+        stepR += alt * airScale * passLen * (3.60 + heelW * heelR + 0.45 * clrR + 0.45 * knR) * moveFrac * taking;
         EP[ep + E_PREVP] = -1.0;
       }
       EP[ep + E_AIRR] = 0.0; EP[ep + E_PREVP + 3] = 0.0; EP[ep + E_PREVP + 5] = 0.0;
@@ -1380,13 +1383,19 @@ fn criticAt(e: i32) -> f32 {
       EP[ep + E_PREVP + 3] = max(EP[ep + E_PREVP + 3], footRp.y - footLp.y);
       EP[ep + E_PREVP + 5] = max(EP[ep + E_PREVP + 5], calfR);
     }
-    // Natural heel-to-toe roll at trailing push-off: as the trailing foot passes behind the pelvis, rolling up onto
-    // the ball of the foot lifts the heel relative to the forefoot (ballY - footY drops below FLAT_BALL_DY).
-    let trailL = clamp((-dot((footLp - pos).xz, fdir) - 0.14) / 0.16, 0.0, 1.0) * select(0.0, 1.0, footL);
-    let trailR = clamp((-dot((footRp - pos).xz, fdir) - 0.14) / 0.16, 0.0, 1.0) * select(0.0, 1.0, footR);
-    let toePushL = clamp((FLAT_BALL_DY - (ballLp.y - footLp.y) - 0.012) / 0.045, 0.0, 1.0);
-    let toePushR = clamp((FLAT_BALL_DY - (ballRp.y - footRp.y) - 0.012) / 0.045, 0.0, 1.0);
-    let toeRollR = (1.0 - runF) * 0.18 * (trailL * toePushL + trailR * toePushR) * moveFrac * taking;
+    // Natural heel-to-ball rocker & trailing hip extension: as the stance leg trails behind the pelvis, the hip
+    // extends past vertical and the foot rocks smoothly up onto the flexed ball of the foot (lifting the heel
+    // relative to the forefoot) before swinging forward like a pendulum.
+    let trailL = clamp((-dot((footLp - pos).xz, fdir) - 0.10) / 0.22, 0.0, 1.0) * select(0.0, 1.0, footL);
+    let trailR = clamp((-dot((footRp - pos).xz, fdir) - 0.10) / 0.22, 0.0, 1.0) * select(0.0, 1.0, footR);
+    let toePushL = clamp((FLAT_BALL_DY - (ballLp.y - footLp.y) - 0.010) / 0.045, 0.0, 1.0);
+    let toePushR = clamp((FLAT_BALL_DY - (ballRp.y - footRp.y) - 0.010) / 0.045, 0.0, 1.0);
+    let hipExtL = clamp((-O[o + O_Q + J_THIGH_L] - 0.04) / 0.22, 0.0, 1.0);
+    let hipExtR = clamp((-O[o + O_Q + J_THIGH_R] - 0.04) / 0.22, 0.0, 1.0);
+    let toeRollR = (1.0 - runF) * (0.34 * (trailL * toePushL + trailR * toePushR) + 0.22 * (trailL * hipExtL + trailR * hipExtR)) * moveFrac * taking;
+    // Soft inverted-pendulum heel plant (<= 1.24 W in casual walk) — penalize heavy heel stomping (> 1.24 W)!
+    let peakFootW = max(O[o + O_F], O[o + O_F + 1]) / WEIGHT;
+    let stompPen = (1.0 - runF) * 0.45 * clamp((peakFootW - 1.24) / 0.45, 0.0, 1.0);
     let limp = 0.35 * clamp((abs(EP[ep + E_PREVP + 1]) - 0.04) / 0.10, 0.0, 1.0)
       + select(0.30 * clamp((abs(EP[ep + E_PREVP + 6]) - 0.05) / 0.12, 0.0, 1.0), 0.0, isCarry);
     // True physical torso-centered per-arm counter-momentum (walk/run) OR steady two-handed crate cradle (carry).
@@ -1437,7 +1446,7 @@ fn criticAt(e: i32) -> f32 {
     r = velR
       + 0.25 * clamp(facing, -1.0, 1.0) + 0.34 * uprWalk * uprWalk + 0.22 * exp(-hd * hd)
       + 0.22 * headStab + armBonus + stanceR + stepR + toeRollR + flightTerm
-      - limp - leanBack - leanFwd - rollPen - 0.35 * min(1.0, max(0.0, sideways - select(0.15, 0.24, isRun)) / 0.30)
+      - limp - leanBack - leanFwd - stompPen - rollPen - 0.35 * min(1.0, max(0.0, sideways - select(0.15, 0.24, isRun)) / 0.30)
       - min(0.3, (otherF + palmF) / WEIGHT);
     var metab = 0.0;
     var fatigue = 0.0;
