@@ -9,7 +9,10 @@ import { buildHumanBody } from '../js/human-body.js';
 import { calibrateHumanBody } from '../js/human-body-sim.js';
 import { humanPolicySpec } from '../js/human-policy.js';
 
-export const HUMAN_MOTOR_POLICY_SKILLS = Object.freeze(['walk', 'stand', 'standup', 'onefoot', 'crawl', 'rise']);
+export const HUMAN_MOTOR_POLICY_SKILLS = Object.freeze([
+  'walk', 'stand', 'run', 'standup', 'onefoot', 'crawl', 'rise',
+  'brace', 'emote', 'carry', 'haul', 'tiller', 'sword',
+]);
 
 export async function packHumanMotorPolicies(root) {
   const bodyPath = path.join(root, 'assets/crew/human-body/body-male.json');

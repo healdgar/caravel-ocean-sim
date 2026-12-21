@@ -5,12 +5,13 @@
   "h2": 256,
   "act": 105,
   "weightFloats": 185655,
-  "count": 5,
+  "count": 6,
   "skills": {
     "walk": 0,
-    "standup": 1,
-    "onefoot": 2,
-    "crawl": 3,
-    "rise": 4
+    "stand": 1,
+    "run": 2,
+    "standup": 3,
+    "onefoot": 4,
+    "crawl": 5
   }
 }

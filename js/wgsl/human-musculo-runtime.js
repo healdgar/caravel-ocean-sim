@@ -11,8 +11,9 @@
 import { HUMAN_NUM_TASKS } from '../human-policy.js';
 import { humanBodyGpuLayout } from './human-body-physics.js';
 import { solveHumanRisePoses } from '../human-rise-poses.js';
+import { buildHumanActionPoses } from '../human-action-poses.js';
 
-export const MUSC_CMD_STRIDE = 32;
+export const MUSC_CMD_STRIDE = 48;
 export const MUSC_SEG_COUNT = 65;
 export const MUSC_POSE_STRIDE = 1 + MUSC_SEG_COUNT; // 66 vec4f per actor: [pelvisPos.xyz, standY], then 65 segment world quats
 export const MUSC_TEL_STRIDE = 24;
@@ -26,6 +27,11 @@ export const MUSC_CMD = Object.freeze({
   PASSIVE: 18, RESET_FLAG: 19,
   RESET_X: 20, RESET_Y: 21, RESET_Z: 22, RESET_YAW: 23,
   RESET_MODE: 24,
+  HANDFL_X: 25, HANDFL_Y: 26, HANDFL_Z: 27,
+  HANDFR_X: 28, HANDFR_Y: 29, HANDFR_Z: 30,
+  RAIL_MODE: 31, RAIL_X: 32, RAIL_Y: 33, RAIL_Z: 34, RAIL_NX: 35, RAIL_NZ: 36,
+  POSE_A: 37, POSE_B: 38, POSE_T: 39,
+  GOAL_RAW_X: 40, TIME_VAL: 41,
 });
 
 const muscIArr = (a) => `array<i32, ${a.length}>(${Array.from(a).join(', ')})`;
@@ -48,6 +54,11 @@ export function humanMusculoRuntimeWgsl(model, spec) {
   const rise = solveHumanRisePoses(model);
   const riseUpFlat = [];
   for (let s = 1; s <= 4; s++) riseUpFlat.push(...rise.stages[s].up);
+  const actionPack = buildHumanActionPoses(model);
+  const allActPoses = [...actionPack.emotes, ...actionPack.work, ...actionPack.sword];
+  const actQFlat = new Float32Array(allActPoses.length * L.NJ);
+  const actUpFlat = new Float32Array(allActPoses.length * 3);
+  allActPoses.forEach((p, pi) => { actQFlat.set(p.q, pi * L.NJ); actUpFlat.set(p.up, pi * 3); });
 
   const HEADER = /* wgsl */`
 struct MP { count: u32, stepIdx: u32, weightFloats: u32, pad0: u32 };
@@ -62,6 +73,7 @@ const S_POS: i32 = ${L.S_POS}; const S_QUAT: i32 = ${L.S_QUAT}; const S_V0: i32 
 const S_Q: i32 = ${L.S_Q}; const S_QD: i32 = ${L.S_QD}; const S_ACT: i32 = ${L.S_ACT}; const S_TEXC: i32 = ${L.S_TEXC};
 const C_EXC: i32 = ${L.C_EXC}; const C_GRAV: i32 = ${L.C_GRAV}; const C_EXTF: i32 = ${L.C_EXTF}; const C_MU: i32 = ${L.C_MU};
 const C_SLOPE: i32 = ${L.C_SLOPE}; const C_MODE: i32 = ${L.C_MODE}; const C_STIFF: i32 = ${L.C_STIFF}; const C_FLOOR_Y: i32 = ${L.C_FLOOR_Y};
+const C_HANDFL: i32 = ${L.C_HANDFL}; const C_HANDFR: i32 = ${L.C_HANDFR}; const C_RAIL: i32 = ${L.C_RAIL};
 const O_POS: i32 = ${L.O_POS}; const O_R: i32 = ${L.O_R}; const O_V0: i32 = ${L.O_V0}; const O_Q: i32 = ${L.O_Q}; const O_QD: i32 = ${L.O_QD};
 const O_F: i32 = ${L.O_F}; const O_FLAGS: i32 = ${L.O_FLAGS}; const O_COM: i32 = ${L.O_COM}; const O_COMV: i32 = ${L.O_COMV}; const O_PW: i32 = ${L.O_PW};
 const B_RW: i32 = ${L.B_RW}; const B_PW: i32 = ${L.B_PW};
@@ -77,6 +89,9 @@ const WEIGHT: f32 = ${model.weight}; const STAND_Y: f32 = ${model.standPelvisY};
 const B_FOOT_L: i32 = ${segBodyIdx('foot_l')}; const B_FOOT_R: i32 = ${segBodyIdx('foot_r')};
 const B_HAND_L: i32 = ${segBodyIdx('hand_l')}; const B_HAND_R: i32 = ${segBodyIdx('hand_r')};
 const B_HEAD: i32 = ${segBodyIdx('head')};
+const B_KNEE_L: i32 = ${segBodyIdx('calf_l')}; const B_KNEE_R: i32 = ${segBodyIdx('calf_r')};
+const B_BALL_L: i32 = ${segBodyIdx('ball_l')}; const B_BALL_R: i32 = ${segBodyIdx('ball_r')};
+const RISE_KNEES_UP: f32 = ${rise.thresholds.kneesClearedMinY}; const RISE_BALL_DOWN: f32 = ${rise.thresholds.ballDownMaxY};
 const J_THIGH_L: i32 = ${J('thigh_l.flex')}; const J_THIGH_R: i32 = ${J('thigh_r.flex')};
 const J_CALF_L: i32 = ${J('calf_l.flex')}; const J_CALF_R: i32 = ${J('calf_r.flex')};
 const LIFT_THIGH: f32 = 0.6; const LIFT_CALF: f32 = 1.0;
@@ -94,6 +109,8 @@ const Q_RISE2 = ${muscFArr(rise.stages[2].q)};
 const Q_RISE3 = ${muscFArr(rise.stages[3].q)};
 const Q_RISE4 = ${muscFArr(rise.stages[4].q)};
 const RISE_UP = ${muscFArr(riseUpFlat)};
+const ACT_Q = ${muscFArr(actQFlat)};
+const ACT_UP = ${muscFArr(actUpFlat)};
 `;
 
   const resetAndAct = /* wgsl */`
@@ -189,6 +206,18 @@ var<workgroup> wgM2: array<f32, ${spec.ACT}>;
       C[c0 + C_SLOPE] = sx;
       C[c0 + C_SLOPE + 1] = sz;
       C[c0 + C_FLOOR_Y] = floorD;
+      C[c0 + C_HANDFL] = CMD[cm + ${MUSC_CMD.HANDFL_X}];
+      C[c0 + C_HANDFL + 1] = CMD[cm + ${MUSC_CMD.HANDFL_Y}];
+      C[c0 + C_HANDFL + 2] = CMD[cm + ${MUSC_CMD.HANDFL_Z}];
+      C[c0 + C_HANDFR] = CMD[cm + ${MUSC_CMD.HANDFR_X}];
+      C[c0 + C_HANDFR + 1] = CMD[cm + ${MUSC_CMD.HANDFR_Y}];
+      C[c0 + C_HANDFR + 2] = CMD[cm + ${MUSC_CMD.HANDFR_Z}];
+      C[c0 + C_RAIL] = CMD[cm + ${MUSC_CMD.RAIL_MODE}];
+      C[c0 + C_RAIL + 1] = CMD[cm + ${MUSC_CMD.RAIL_X}];
+      C[c0 + C_RAIL + 2] = CMD[cm + ${MUSC_CMD.RAIL_Y}];
+      C[c0 + C_RAIL + 3] = CMD[cm + ${MUSC_CMD.RAIL_Z}];
+      C[c0 + C_RAIL + 4] = CMD[cm + ${MUSC_CMD.RAIL_NX}];
+      C[c0 + C_RAIL + 5] = CMD[cm + ${MUSC_CMD.RAIL_NZ}];
       wgActCond = select(2u, 1u, CMD[cm + ${MUSC_CMD.PASSIVE}] > 0.5);
     }
   }
@@ -250,6 +279,14 @@ var<workgroup> wgM2: array<f32, ${spec.ACT}>;
       wgRaw[OB_GOAL] = CMD[cm + ${MUSC_CMD.GOAL_X}];
       wgRaw[OB_POSEUP + 1] = 1.0;
       wgRaw[OB_TIME] = 0.5;
+    } else if (CMD[cm + ${MUSC_CMD.POSE_A}] >= 0.0) {
+      let pa = i32(CMD[cm + ${MUSC_CMD.POSE_A}] + 0.5) * 3;
+      let pb = i32(CMD[cm + ${MUSC_CMD.POSE_B}] + 0.5) * 3;
+      let pt = clamp(CMD[cm + ${MUSC_CMD.POSE_T}], 0.0, 1.0);
+      let gup = normalize(mix(vec3f(ACT_UP[pa], ACT_UP[pa + 1], ACT_UP[pa + 2]), vec3f(ACT_UP[pb], ACT_UP[pb + 1], ACT_UP[pb + 2]), pt));
+      wgRaw[OB_POSEUP] = gup.x; wgRaw[OB_POSEUP + 1] = gup.y; wgRaw[OB_POSEUP + 2] = gup.z;
+      if (abs(CMD[cm + ${MUSC_CMD.GOAL_RAW_X}]) > 1e-4) { wgRaw[OB_GOAL] = CMD[cm + ${MUSC_CMD.GOAL_RAW_X}]; }
+      if (CMD[cm + ${MUSC_CMD.TIME_VAL}] > 0.0) { wgRaw[OB_TIME] = CMD[cm + ${MUSC_CMD.TIME_VAL}]; }
     }
     wgRaw[OB_SPEED] = clamp(CMD[cm + ${MUSC_CMD.SPEED}], 0.0, 8.0);
     for (var k = 0; k < NTASK; k++) { wgRaw[OB_TASK + k] = select(0.0, 1.0, k == task); }
@@ -266,6 +303,12 @@ var<workgroup> wgM2: array<f32, ${spec.ACT}>;
       wgRaw[OB_POSE + j] = JOINT_SEEN[j] * clamp(riseGoalQ(i32(CMD[cm + ${MUSC_CMD.GOAL_Z}] + 0.5), CMD[cm + ${MUSC_CMD.GOAL_X}], j) - qj, -3.0, 3.0);
     } else if (task == T_ONEFOOT) {
       wgRaw[OB_POSE + j] = JOINT_SEEN[j] * clamp(liftGoal(j, CMD[cm + ${MUSC_CMD.GOAL_X}]) - qj, -3.0, 3.0);
+    } else if (CMD[cm + ${MUSC_CMD.POSE_A}] >= 0.0) {
+      let pa = i32(CMD[cm + ${MUSC_CMD.POSE_A}] + 0.5);
+      let pb = i32(CMD[cm + ${MUSC_CMD.POSE_B}] + 0.5);
+      let pt = clamp(CMD[cm + ${MUSC_CMD.POSE_T}], 0.0, 1.0);
+      let aq = mix(ACT_Q[pa * NJ + j], ACT_Q[pb * NJ + j], pt);
+      wgRaw[OB_POSE + j] = JOINT_SEEN[j] * clamp(aq - qj, -3.0, 3.0);
     }
   }
   workgroupBarrier();
@@ -382,7 +425,13 @@ fn rowMat3ToQuat(off: i32) -> vec4f {
   let palmL = O[o + O_FLAGS + 2] > 0.5;
   let palmR = O[o + O_FLAGS + 3] > 0.5;
   let fallen = (pos.y - floorY) < 0.55 * STAND_Y || upY < 0.52;
-  let flags = select(0u, 1u, footL) | select(0u, 2u, footR) | select(0u, 4u, fallen) | select(0u, 8u, palmL) | select(0u, 16u, palmR);
+  let kLY = X[eB + B_PW + B_KNEE_L * 3 + 1] - floorY;
+  let kRY = X[eB + B_PW + B_KNEE_R * 3 + 1] - floorY;
+  let bLY = X[eB + B_PW + B_BALL_L * 3 + 1] - floorY;
+  let bRY = X[eB + B_PW + B_BALL_R * 3 + 1] - floorY;
+  let kneesUp = kLY > RISE_KNEES_UP && kRY > RISE_KNEES_UP;
+  let ballsDown = bLY < RISE_BALL_DOWN && bRY < RISE_BALL_DOWN;
+  let flags = select(0u, 1u, footL) | select(0u, 2u, footR) | select(0u, 4u, fallen) | select(0u, 8u, palmL) | select(0u, 16u, palmR) | select(0u, 32u, kneesUp) | select(0u, 64u, ballsDown);
 
   TEL[t0 + 0] = pos.x; TEL[t0 + 1] = pos.y; TEL[t0 + 2] = pos.z;
   TEL[t0 + 3] = yaw;

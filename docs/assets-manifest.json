@@ -189,6 +189,26 @@
     "bytes": 942824,
     "sha256": "95e4c709958fe33b04390197996d35b6bb16fea9504ea91168378bfce539ba3e"
   },
+  "assets/world/saba/height.bin": {
+    "url": "assets/world/saba/height.44a7a266ceebe8c9.bin",
+    "bytes": 526338,
+    "sha256": "44a7a266ceebe8c920fbe0fb8a3aa0b159dd89660ccfce37791861615ed93b28"
+  },
+  "assets/world/saba/albedo.png": {
+    "url": "assets/world/saba/albedo.ad19953a2635b227.png",
+    "bytes": 721715,
+    "sha256": "ad19953a2635b2270cc2a5ecca8ed93d16fda09d41a7689c25de4b6ebd4a8ef5"
+  },
+  "assets/world/saba/biome.bin": {
+    "url": "assets/world/saba/biome.a1f4077874c02161.bin",
+    "bytes": 262144,
+    "sha256": "a1f4077874c02161181aa49b2ec43db987897912d8619939a9f96b8c2e80a953"
+  },
+  "assets/world/saba/manifest.json": {
+    "url": "assets/world/saba/manifest.2697c31e9c5d8c95.json",
+    "bytes": 4754,
+    "sha256": "2697c31e9c5d8c957567fc8bf2217b40812fb32aadfa1d1a706b5a984710a89d"
+  },
   "assets/audio/voices/crew-ines.mp3": {
     "url": "assets/audio/voices/crew-ines.1caae9b50de9e4ec.mp3",
     "bytes": 14402,
@@ -303,41 +323,6 @@
     "url": "assets/audio/voices/anchor-release.61c1a56ed3e20001.mp3",
     "bytes": 20325,
     "sha256": "61c1a56ed3e20001d5e2d64235ddf3829b8cb3938b296d8fc097bb2badc9480d"
-  },
-  "assets/world/saba/height.bin": {
-    "url": "assets/world/saba/height.44a7a266ceebe8c9.bin",
-    "bytes": 526338,
-    "sha256": "44a7a266ceebe8c920fbe0fb8a3aa0b159dd89660ccfce37791861615ed93b28"
-  },
-  "assets/world/saba/albedo.png": {
-    "url": "assets/world/saba/albedo.ad19953a2635b227.png",
-    "bytes": 721715,
-    "sha256": "ad19953a2635b2270cc2a5ecca8ed93d16fda09d41a7689c25de4b6ebd4a8ef5"
-  },
-  "assets/world/saba/biome.bin": {
-    "url": "assets/world/saba/biome.a1f4077874c02161.bin",
-    "bytes": 262144,
-    "sha256": "a1f4077874c02161181aa49b2ec43db987897912d8619939a9f96b8c2e80a953"
-  },
-  "assets/world/saba/manifest.json": {
-    "url": "assets/world/saba/manifest.2697c31e9c5d8c95.json",
-    "bytes": 4754,
-    "sha256": "2697c31e9c5d8c957567fc8bf2217b40812fb32aadfa1d1a706b5a984710a89d"
-  },
-  "assets/crew/human-body/body-male.json": {
-    "url": "assets/crew/human-body/body-male.da892290aa7c7b44.json",
-    "bytes": 2416362,
-    "sha256": "da892290aa7c7b446bdebae37d58e0ec68f8ed282dee053a05f4d939b3fb6d98"
-  },
-  "assets/crew/human-body/motor-policies.json": {
-    "url": "assets/crew/human-body/motor-policies.5c003dfaee9d7bc3.json",
-    "bytes": 213,
-    "sha256": "5c003dfaee9d7bc333d7b3ffe48ee696777e69f85f2c673f0c096ac85bc9af81"
-  },
-  "assets/crew/human-body/motor-policies.bin": {
-    "url": "assets/crew/human-body/motor-policies.c238e395582f3455.bin",
-    "bytes": 3713100,
-    "sha256": "c238e395582f34551e35ba0611a41115acab447bdb5c96b4f4019207a4a14075"
   },
   "assets/boards/lisbon-1550.json": {
     "url": "assets/boards/lisbon-1550.aaabaf52c686873d.json",
@@ -809,6 +794,166 @@
     "bytes": 5181222,
     "sha256": "2045093be4b7124d362be032dfcaa086147173893bd71912cd528d5bc9f4f080"
   },
+  "assets/crew/human-body/body-male.json": {
+    "url": "assets/crew/human-body/body-male.da892290aa7c7b44.json",
+    "bytes": 2416362,
+    "sha256": "da892290aa7c7b446bdebae37d58e0ec68f8ed282dee053a05f4d939b3fb6d98"
+  },
+  "assets/crew/human-body/motor-policies.json": {
+    "url": "assets/crew/human-body/motor-policies.1f68be83fc76182c.json",
+    "bytes": 228,
+    "sha256": "1f68be83fc76182c7c0e33470ecbd44ec0d146dae158c1d55e56b4d1ef72ed4a"
+  },
+  "assets/crew/human-body/motor-policies.bin": {
+    "url": "assets/crew/human-body/motor-policies.c4c4832fcd189554.bin",
+    "bytes": 4455720,
+    "sha256": "c4c4832fcd18955471f4a478ed866f6d27d12c1323af3c2ea42380e80dd7ab3e"
+  },
+  "assets/props/cleat.glb": {
+    "url": "assets/props/cleat.43180ec2b333ce1b.glb",
+    "bytes": 60008,
+    "sha256": "43180ec2b333ce1b89efe3d225786ff7e6e40af040a01f76fb67bd5ae465fa29"
+  },
+  "assets/props/jetty-weathered.glb": {
+    "url": "assets/props/jetty-weathered.6c5fe79b108effc6.glb",
+    "bytes": 134100,
+    "sha256": "6c5fe79b108effc665313562048f5e5ece1c7061cd6ddfdfc0f2bbffa2fa48ba"
+  },
+  "assets/props/jetty-planked.glb": {
+    "url": "assets/props/jetty-planked.c8015f5c74ddbd43.glb",
+    "bytes": 181268,
+    "sha256": "c8015f5c74ddbd435cae3b08157e35cbcc79aac46bdc2d30c28f9f5ad984fb28"
+  },
+  "assets/props/oak-barrel.glb": {
+    "url": "assets/props/oak-barrel.2907f0f614cb269c.glb",
+    "bytes": 111356,
+    "sha256": "2907f0f614cb269c3663acec051423f43a5c91e5164dcee6827f382c1c37ccf8"
+  },
+  "assets/props/cargo-crate.glb": {
+    "url": "assets/props/cargo-crate.ba628ddf640306e9.glb",
+    "bytes": 157988,
+    "sha256": "ba628ddf640306e995f74e164781ab8ab32e74e8d4aafb11db12532b1a3e7a98"
+  },
+  "assets/props/street-bench.glb": {
+    "url": "assets/props/street-bench.12ee86f8d65b4e80.glb",
+    "bytes": 124188,
+    "sha256": "12ee86f8d65b4e805ff51a319b60d8f3d9ecf471c2758e03cfb4cfdac9090207"
+  },
+  "assets/props/stone-bollard.glb": {
+    "url": "assets/props/stone-bollard.d652b57637a51641.glb",
+    "bytes": 98820,
+    "sha256": "d652b57637a51641520aee7a1ecffb5930ee23037f026d978a223f9fc32f3030"
+  },
+  "assets/props/terracotta-planter.glb": {
+    "url": "assets/props/terracotta-planter.3d2310bc2c3e2c7d.glb",
+    "bytes": 149460,
+    "sha256": "3d2310bc2c3e2c7d56cecd9a0a17e0ac54555d3d723933f5ee2d72891a2665ad"
+  },
+  "assets/props/rope-coil.glb": {
+    "url": "assets/props/rope-coil.9d206cf60d499916.glb",
+    "bytes": 236940,
+    "sha256": "9d206cf60d499916e08d9dfc15a65a213b6daed88aa4a5d22ab005389a87c266"
+  },
+  "assets/props/grain-sacks.glb": {
+    "url": "assets/props/grain-sacks.fd44d3b7436d3c50.glb",
+    "bytes": 210092,
+    "sha256": "fd44d3b7436d3c5008ad85b2687ee473ff2a7440e66f6fbe8cabc7cb290ee00c"
+  },
+  "assets/props/wicker-basket.glb": {
+    "url": "assets/props/wicker-basket.38aa7c0ce1561fdf.glb",
+    "bytes": 162552,
+    "sha256": "38aa7c0ce1561fdf66bb3a5dd55be0b4110ef9c07d79bab9b523e9c4b7d2acd4"
+  },
+  "assets/props/water-amphora.glb": {
+    "url": "assets/props/water-amphora.24bc2e3f362b0d06.glb",
+    "bytes": 82864,
+    "sha256": "24bc2e3f362b0d06ddc4a32edf127132c69e25efc9310aaa33fed11d09d7cb69"
+  },
+  "assets/props/handcart.glb": {
+    "url": "assets/props/handcart.3ea405021636b8b8.glb",
+    "bytes": 187888,
+    "sha256": "3ea405021636b8b8f1d3cf4e89e6c724af5353c74112048e43bd01636d573657"
+  },
+  "assets/props/firewood-stack.glb": {
+    "url": "assets/props/firewood-stack.dc370ac5fcd15ddf.glb",
+    "bytes": 245616,
+    "sha256": "dc370ac5fcd15ddf53a5fd8deea7d9a9fffbfcf2da96f97d884109cb725943bb"
+  },
+  "assets/props/stone-trough.glb": {
+    "url": "assets/props/stone-trough.e737a908ad527564.glb",
+    "bytes": 146704,
+    "sha256": "e737a908ad5275647bbcadb2373ed8fb96e2558301d3efc1e98aa3e4c6e9af19"
+  },
+  "assets/props/chicken-coop.glb": {
+    "url": "assets/props/chicken-coop.792c3480529b0a9b.glb",
+    "bytes": 266872,
+    "sha256": "792c3480529b0a9bfe6984a791873fa0a35f339b76587159a559c041258e3b04"
+  },
+  "assets/props/ships-chest.glb": {
+    "url": "assets/props/ships-chest.46f61f0037303a59.glb",
+    "bytes": 222000,
+    "sha256": "46f61f0037303a5984816e259fafc03765448558d1a04201bc6a58d8cd3d7f76"
+  },
+  "assets/props/wooden-bucket.glb": {
+    "url": "assets/props/wooden-bucket.b8cedcc044f16871.glb",
+    "bytes": 168432,
+    "sha256": "b8cedcc044f16871e0af7911310d6edbb6b1ff0430550924884dc274e961bf51"
+  },
+  "assets/props/anchor-buoy.glb": {
+    "url": "assets/props/anchor-buoy.13e5fb123b0ea69c.glb",
+    "bytes": 328216,
+    "sha256": "13e5fb123b0ea69c0f07c2d9be206a22598129afd59b97e3bb007a55d3ba6500"
+  },
+  "assets/props/cloth-bale.glb": {
+    "url": "assets/props/cloth-bale.4b505324db26c16b.glb",
+    "bytes": 220360,
+    "sha256": "4b505324db26c16bcb0bf5191e69dd9c24a4f0517996fe9905d82acf285ab2a3"
+  },
+  "assets/props/spare-spars.glb": {
+    "url": "assets/props/spare-spars.d84084b833102de0.glb",
+    "bytes": 191796,
+    "sha256": "d84084b833102de08dca5fd2fda9703428095bb55d66e02345d51f7bdcc779bd"
+  },
+  "assets/props/haystack.glb": {
+    "url": "assets/props/haystack.0e6da7b171eadb29.glb",
+    "bytes": 181956,
+    "sha256": "0e6da7b171eadb296a7e507ccfb58e58fdb4181cc58dba8ba1eb31ab076d7037"
+  },
+  "assets/props/wheat-stook.glb": {
+    "url": "assets/props/wheat-stook.cceb7a8ab6994930.glb",
+    "bytes": 805280,
+    "sha256": "cceb7a8ab6994930e23bb5223e6a6b72010d15f2255ca10c39e8870727354d42"
+  },
+  "assets/props/tool-hammer.glb": {
+    "url": "assets/props/tool-hammer.bc46a98d6bfeb47d.glb",
+    "bytes": 71312,
+    "sha256": "bc46a98d6bfeb47d1536f64a24a2e4704168a9480745f0fb82af371255fa323d"
+  },
+  "assets/props/tool-scythe.glb": {
+    "url": "assets/props/tool-scythe.c2b328b26e6477c7.glb",
+    "bytes": 80592,
+    "sha256": "c2b328b26e6477c7e809eca29a5f0f2f1c85b605a1a993dd6d7e88a62236911e"
+  },
+  "assets/props/tool-hoe.glb": {
+    "url": "assets/props/tool-hoe.f384eb4eb7a6f532.glb",
+    "bytes": 75012,
+    "sha256": "f384eb4eb7a6f53298807e0fc52cf8cc8b918f24384357b5f2fd0c6315882625"
+  },
+  "assets/props/tool-axe.glb": {
+    "url": "assets/props/tool-axe.4951bae4b815b2a5.glb",
+    "bytes": 66948,
+    "sha256": "4951bae4b815b2a5e1bb9ef8fde5f8c7365f6ea8803f23e7b297d697b6a2b557"
+  },
+  "assets/props/tool-bread-peel.glb": {
+    "url": "assets/props/tool-bread-peel.fbf2b5cb488498d6.glb",
+    "bytes": 57064,
+    "sha256": "fbf2b5cb488498d654d670da4303da7be70933b980353b8db0c7e662fddf591b"
+  },
+  "assets/props/tool-shepherd-crook.glb": {
+    "url": "assets/props/tool-shepherd-crook.180103e74048273b.glb",
+    "bytes": 60272,
+    "sha256": "180103e74048273b314ee7f046d2bc78ac8b4ee6a4732e03d521f0a7330dc1e8"
+  },
   "assets/world/hyg-stars.bin": {
     "url": "assets/world/hyg-stars.e648341c03cb753b.bin",
     "bytes": 42975,
@@ -1114,10 +1259,45 @@
     "bytes": 17842,
     "sha256": "80d34d7d222a5ab206874dbe821bc78e36d8c1f5b14408d69dcf220cb6e986b0"
   },
-  "assets/wildlife/whale.glb": {
-    "url": "assets/wildlife/whale.af1b3d2448efbc0f.glb",
-    "bytes": 8319500,
-    "sha256": "af1b3d2448efbc0f67673f46494c890aa901a4728ac627c3d2d55e3b00fe43f3"
+  "assets/vineyard-continuum/manifest.json": {
+    "url": "assets/vineyard-continuum/manifest.e03b2cf3eb671583.json",
+    "bytes": 82956,
+    "sha256": "e03b2cf3eb6715836246e289ea7e0ed386c8299e1839519cf88260d13b1146d3"
+  },
+  "assets/vineyard-continuum/atlas.bin.gz": {
+    "url": "assets/vineyard-continuum/atlas.bin.37577351ea2abfca.gz",
+    "bytes": 13839570,
+    "sha256": "37577351ea2abfca44b61d73ca6661f984ac25d3d821a9350bb4b2b4017ea378"
+  },
+  "assets/vineyard-continuum/bark-albedo.webp": {
+    "url": "assets/vineyard-continuum/bark-albedo.84f8e46f28305386.webp",
+    "bytes": 1072360,
+    "sha256": "84f8e46f2830538676a3dd86f88e8756c756101be67309dc430c06a1516f0e06"
+  },
+  "assets/vineyard-continuum/bark-detail.webp": {
+    "url": "assets/vineyard-continuum/bark-detail.6bb8cbd9f1127303.webp",
+    "bytes": 2613816,
+    "sha256": "6bb8cbd9f11273036ca59d8b04343aaabb3b3cdfb6939ad60f63829271fbbd41"
+  },
+  "assets/vineyard-continuum/leaf-albedo.png": {
+    "url": "assets/vineyard-continuum/leaf-albedo.f95c09184e5f59b6.png",
+    "bytes": 337653,
+    "sha256": "f95c09184e5f59b6dd0bb12b3cf1d833944714f4ca7780177745a69d0bb559ec"
+  },
+  "assets/vineyard-continuum/leaf-detail.png": {
+    "url": "assets/vineyard-continuum/leaf-detail.bfe6f458176a9f02.png",
+    "bytes": 335464,
+    "sha256": "bfe6f458176a9f02b6e3761e72756d9cc374eec18350d33049ee791dee95bd36"
+  },
+  "assets/mobile-continuum/vineyard/manifest.json": {
+    "url": "assets/mobile-continuum/vineyard/manifest.e508e766a5ff73d5.json",
+    "bytes": 109125,
+    "sha256": "e508e766a5ff73d5b226e0e0db735176948dac7d4712c53eee29d70dceea9a28"
+  },
+  "assets/mobile-continuum/vineyard/atlas.bin.gz": {
+    "url": "assets/mobile-continuum/vineyard/atlas.bin.6dbc80e87080d909.gz",
+    "bytes": 3931274,
+    "sha256": "6dbc80e87080d90991e04c0e482619b9e2ac5b532fd2f54630572cac38edf01e"
   },
   "assets/animal-continuum/manifest.json": {
     "url": "assets/animal-continuum/manifest.742c6e797ee400f6.json",
@@ -1249,170 +1429,25 @@
     "bytes": 483716,
     "sha256": "b8a2d9ae138570310fa39f572ac164f7582f6d740aaf87c9c9b75743e9148641"
   },
-  "assets/props/cleat.glb": {
-    "url": "assets/props/cleat.43180ec2b333ce1b.glb",
-    "bytes": 60008,
-    "sha256": "43180ec2b333ce1b89efe3d225786ff7e6e40af040a01f76fb67bd5ae465fa29"
+  "assets/crew/skeleton-continuum/manifest.json": {
+    "url": "assets/crew/skeleton-continuum/manifest.bd9db6ec9bb3a8c2.json",
+    "bytes": 97775,
+    "sha256": "bd9db6ec9bb3a8c2e764b55f2b2a3466c98d562108030d3cab87915cf01decfd"
   },
-  "assets/props/jetty-weathered.glb": {
-    "url": "assets/props/jetty-weathered.6c5fe79b108effc6.glb",
-    "bytes": 134100,
-    "sha256": "6c5fe79b108effc665313562048f5e5ece1c7061cd6ddfdfc0f2bbffa2fa48ba"
+  "assets/crew/skeleton-continuum/atlas.bin.gz": {
+    "url": "assets/crew/skeleton-continuum/atlas.bin.f104220200be272c.gz",
+    "bytes": 1274644,
+    "sha256": "f104220200be272c34138e90718ace90b9c0c0dfe9c3ccce56935f165dbdc73c"
   },
-  "assets/props/jetty-planked.glb": {
-    "url": "assets/props/jetty-planked.c8015f5c74ddbd43.glb",
-    "bytes": 181268,
-    "sha256": "c8015f5c74ddbd435cae3b08157e35cbcc79aac46bdc2d30c28f9f5ad984fb28"
+  "assets/crew/skeleton-continuum/bone-albedo.jpg": {
+    "url": "assets/crew/skeleton-continuum/bone-albedo.a709288b8e0d7a97.jpg",
+    "bytes": 267189,
+    "sha256": "a709288b8e0d7a97b420f349699b0b42b674e3d17252adba6a47b0099a699bc8"
   },
-  "assets/props/oak-barrel.glb": {
-    "url": "assets/props/oak-barrel.2907f0f614cb269c.glb",
-    "bytes": 111356,
-    "sha256": "2907f0f614cb269c3663acec051423f43a5c91e5164dcee6827f382c1c37ccf8"
-  },
-  "assets/props/cargo-crate.glb": {
-    "url": "assets/props/cargo-crate.ba628ddf640306e9.glb",
-    "bytes": 157988,
-    "sha256": "ba628ddf640306e995f74e164781ab8ab32e74e8d4aafb11db12532b1a3e7a98"
-  },
-  "assets/props/street-bench.glb": {
-    "url": "assets/props/street-bench.12ee86f8d65b4e80.glb",
-    "bytes": 124188,
-    "sha256": "12ee86f8d65b4e805ff51a319b60d8f3d9ecf471c2758e03cfb4cfdac9090207"
-  },
-  "assets/props/stone-bollard.glb": {
-    "url": "assets/props/stone-bollard.d652b57637a51641.glb",
-    "bytes": 98820,
-    "sha256": "d652b57637a51641520aee7a1ecffb5930ee23037f026d978a223f9fc32f3030"
-  },
-  "assets/props/terracotta-planter.glb": {
-    "url": "assets/props/terracotta-planter.3d2310bc2c3e2c7d.glb",
-    "bytes": 149460,
-    "sha256": "3d2310bc2c3e2c7d56cecd9a0a17e0ac54555d3d723933f5ee2d72891a2665ad"
-  },
-  "assets/props/rope-coil.glb": {
-    "url": "assets/props/rope-coil.9d206cf60d499916.glb",
-    "bytes": 236940,
-    "sha256": "9d206cf60d499916e08d9dfc15a65a213b6daed88aa4a5d22ab005389a87c266"
-  },
-  "assets/props/grain-sacks.glb": {
-    "url": "assets/props/grain-sacks.fd44d3b7436d3c50.glb",
-    "bytes": 210092,
-    "sha256": "fd44d3b7436d3c5008ad85b2687ee473ff2a7440e66f6fbe8cabc7cb290ee00c"
-  },
-  "assets/props/wicker-basket.glb": {
-    "url": "assets/props/wicker-basket.38aa7c0ce1561fdf.glb",
-    "bytes": 162552,
-    "sha256": "38aa7c0ce1561fdf66bb3a5dd55be0b4110ef9c07d79bab9b523e9c4b7d2acd4"
-  },
-  "assets/props/water-amphora.glb": {
-    "url": "assets/props/water-amphora.24bc2e3f362b0d06.glb",
-    "bytes": 82864,
-    "sha256": "24bc2e3f362b0d06ddc4a32edf127132c69e25efc9310aaa33fed11d09d7cb69"
-  },
-  "assets/props/handcart.glb": {
-    "url": "assets/props/handcart.3ea405021636b8b8.glb",
-    "bytes": 187888,
-    "sha256": "3ea405021636b8b8f1d3cf4e89e6c724af5353c74112048e43bd01636d573657"
-  },
-  "assets/props/firewood-stack.glb": {
-    "url": "assets/props/firewood-stack.dc370ac5fcd15ddf.glb",
-    "bytes": 245616,
-    "sha256": "dc370ac5fcd15ddf53a5fd8deea7d9a9fffbfcf2da96f97d884109cb725943bb"
-  },
-  "assets/props/stone-trough.glb": {
-    "url": "assets/props/stone-trough.e737a908ad527564.glb",
-    "bytes": 146704,
-    "sha256": "e737a908ad5275647bbcadb2373ed8fb96e2558301d3efc1e98aa3e4c6e9af19"
-  },
-  "assets/props/chicken-coop.glb": {
-    "url": "assets/props/chicken-coop.792c3480529b0a9b.glb",
-    "bytes": 266872,
-    "sha256": "792c3480529b0a9bfe6984a791873fa0a35f339b76587159a559c041258e3b04"
-  },
-  "assets/props/ships-chest.glb": {
-    "url": "assets/props/ships-chest.46f61f0037303a59.glb",
-    "bytes": 222000,
-    "sha256": "46f61f0037303a5984816e259fafc03765448558d1a04201bc6a58d8cd3d7f76"
-  },
-  "assets/props/wooden-bucket.glb": {
-    "url": "assets/props/wooden-bucket.b8cedcc044f16871.glb",
-    "bytes": 168432,
-    "sha256": "b8cedcc044f16871e0af7911310d6edbb6b1ff0430550924884dc274e961bf51"
-  },
-  "assets/props/anchor-buoy.glb": {
-    "url": "assets/props/anchor-buoy.13e5fb123b0ea69c.glb",
-    "bytes": 328216,
-    "sha256": "13e5fb123b0ea69c0f07c2d9be206a22598129afd59b97e3bb007a55d3ba6500"
-  },
-  "assets/props/cloth-bale.glb": {
-    "url": "assets/props/cloth-bale.4b505324db26c16b.glb",
-    "bytes": 220360,
-    "sha256": "4b505324db26c16bcb0bf5191e69dd9c24a4f0517996fe9905d82acf285ab2a3"
-  },
-  "assets/props/spare-spars.glb": {
-    "url": "assets/props/spare-spars.d84084b833102de0.glb",
-    "bytes": 191796,
-    "sha256": "d84084b833102de08dca5fd2fda9703428095bb55d66e02345d51f7bdcc779bd"
-  },
-  "assets/props/haystack.glb": {
-    "url": "assets/props/haystack.0e6da7b171eadb29.glb",
-    "bytes": 181956,
-    "sha256": "0e6da7b171eadb296a7e507ccfb58e58fdb4181cc58dba8ba1eb31ab076d7037"
-  },
-  "assets/props/wheat-stook.glb": {
-    "url": "assets/props/wheat-stook.cceb7a8ab6994930.glb",
-    "bytes": 805280,
-    "sha256": "cceb7a8ab6994930e23bb5223e6a6b72010d15f2255ca10c39e8870727354d42"
-  },
-  "assets/props/tool-hammer.glb": {
-    "url": "assets/props/tool-hammer.bc46a98d6bfeb47d.glb",
-    "bytes": 71312,
-    "sha256": "bc46a98d6bfeb47d1536f64a24a2e4704168a9480745f0fb82af371255fa323d"
-  },
-  "assets/props/tool-scythe.glb": {
-    "url": "assets/props/tool-scythe.c2b328b26e6477c7.glb",
-    "bytes": 80592,
-    "sha256": "c2b328b26e6477c7e809eca29a5f0f2f1c85b605a1a993dd6d7e88a62236911e"
-  },
-  "assets/props/tool-hoe.glb": {
-    "url": "assets/props/tool-hoe.f384eb4eb7a6f532.glb",
-    "bytes": 75012,
-    "sha256": "f384eb4eb7a6f53298807e0fc52cf8cc8b918f24384357b5f2fd0c6315882625"
-  },
-  "assets/props/tool-axe.glb": {
-    "url": "assets/props/tool-axe.4951bae4b815b2a5.glb",
-    "bytes": 66948,
-    "sha256": "4951bae4b815b2a5e1bb9ef8fde5f8c7365f6ea8803f23e7b297d697b6a2b557"
-  },
-  "assets/props/tool-bread-peel.glb": {
-    "url": "assets/props/tool-bread-peel.fbf2b5cb488498d6.glb",
-    "bytes": 57064,
-    "sha256": "fbf2b5cb488498d654d670da4303da7be70933b980353b8db0c7e662fddf591b"
-  },
-  "assets/props/tool-shepherd-crook.glb": {
-    "url": "assets/props/tool-shepherd-crook.180103e74048273b.glb",
-    "bytes": 60272,
-    "sha256": "180103e74048273b314ee7f046d2bc78ac8b4ee6a4732e03d521f0a7330dc1e8"
-  },
-  "assets/crew/hair-continuum/manifest.json": {
-    "url": "assets/crew/hair-continuum/manifest.260555f7bbc7e04a.json",
-    "bytes": 13449,
-    "sha256": "260555f7bbc7e04a7ee01a0da612c7a5d39315e8b23ebe26a05cb619df083801"
-  },
-  "assets/crew/hair-continuum/atlas.bin.gz": {
-    "url": "assets/crew/hair-continuum/atlas.bin.4ad824b59693512e.gz",
-    "bytes": 22248393,
-    "sha256": "4ad824b59693512edb70629e03b539eb3634c5f48845dcc33580ec215b5d1815"
-  },
-  "assets/mobile-continuum/hair/manifest.json": {
-    "url": "assets/mobile-continuum/hair/manifest.c1aa90b794042b0a.json",
-    "bytes": 16631,
-    "sha256": "c1aa90b794042b0a66efae71c7cd835478858a533f7df9f8971f54c6264fd691"
-  },
-  "assets/mobile-continuum/hair/atlas.bin.gz": {
-    "url": "assets/mobile-continuum/hair/atlas.bin.3079b19a8b06fb10.gz",
-    "bytes": 4347822,
-    "sha256": "3079b19a8b06fb10e27362fabe78c538bf593fc1898ab473ec33995d9e55eda5"
+  "assets/crew/skeleton-continuum/bone-detail.webp": {
+    "url": "assets/crew/skeleton-continuum/bone-detail.3ffda158f969cc3f.webp",
+    "bytes": 599212,
+    "sha256": "3ffda158f969cc3f37b4de01afa03f5c60538bd96959aded04c2aa1c18f50142"
   },
   "assets/crew/continuum/sailor-male/manifest.json": {
     "url": "assets/crew/continuum/sailor-male/manifest.c3d085de8394e13b.json",
@@ -2119,115 +2154,30 @@
     "bytes": 804938,
     "sha256": "1d698acc29e2558b4c56358814da1cc8b7fc038dab2b0f350d6c55ef787adfa9"
   },
-  "assets/crew/skeleton-continuum/manifest.json": {
-    "url": "assets/crew/skeleton-continuum/manifest.bd9db6ec9bb3a8c2.json",
-    "bytes": 97775,
-    "sha256": "bd9db6ec9bb3a8c2e764b55f2b2a3466c98d562108030d3cab87915cf01decfd"
+  "assets/crew/hair-continuum/manifest.json": {
+    "url": "assets/crew/hair-continuum/manifest.260555f7bbc7e04a.json",
+    "bytes": 13449,
+    "sha256": "260555f7bbc7e04a7ee01a0da612c7a5d39315e8b23ebe26a05cb619df083801"
   },
-  "assets/crew/skeleton-continuum/atlas.bin.gz": {
-    "url": "assets/crew/skeleton-continuum/atlas.bin.f104220200be272c.gz",
-    "bytes": 1274644,
-    "sha256": "f104220200be272c34138e90718ace90b9c0c0dfe9c3ccce56935f165dbdc73c"
+  "assets/crew/hair-continuum/atlas.bin.gz": {
+    "url": "assets/crew/hair-continuum/atlas.bin.4ad824b59693512e.gz",
+    "bytes": 22248393,
+    "sha256": "4ad824b59693512edb70629e03b539eb3634c5f48845dcc33580ec215b5d1815"
   },
-  "assets/crew/skeleton-continuum/bone-albedo.jpg": {
-    "url": "assets/crew/skeleton-continuum/bone-albedo.a709288b8e0d7a97.jpg",
-    "bytes": 267189,
-    "sha256": "a709288b8e0d7a97b420f349699b0b42b674e3d17252adba6a47b0099a699bc8"
+  "assets/mobile-continuum/hair/manifest.json": {
+    "url": "assets/mobile-continuum/hair/manifest.c1aa90b794042b0a.json",
+    "bytes": 16631,
+    "sha256": "c1aa90b794042b0a66efae71c7cd835478858a533f7df9f8971f54c6264fd691"
   },
-  "assets/crew/skeleton-continuum/bone-detail.webp": {
-    "url": "assets/crew/skeleton-continuum/bone-detail.3ffda158f969cc3f.webp",
-    "bytes": 599212,
-    "sha256": "3ffda158f969cc3f37b4de01afa03f5c60538bd96959aded04c2aa1c18f50142"
+  "assets/mobile-continuum/hair/atlas.bin.gz": {
+    "url": "assets/mobile-continuum/hair/atlas.bin.3079b19a8b06fb10.gz",
+    "bytes": 4347822,
+    "sha256": "3079b19a8b06fb10e27362fabe78c538bf593fc1898ab473ec33995d9e55eda5"
   },
-  "assets/vineyard-continuum/manifest.json": {
-    "url": "assets/vineyard-continuum/manifest.e03b2cf3eb671583.json",
-    "bytes": 82956,
-    "sha256": "e03b2cf3eb6715836246e289ea7e0ed386c8299e1839519cf88260d13b1146d3"
-  },
-  "assets/vineyard-continuum/atlas.bin.gz": {
-    "url": "assets/vineyard-continuum/atlas.bin.37577351ea2abfca.gz",
-    "bytes": 13839570,
-    "sha256": "37577351ea2abfca44b61d73ca6661f984ac25d3d821a9350bb4b2b4017ea378"
-  },
-  "assets/vineyard-continuum/bark-albedo.webp": {
-    "url": "assets/vineyard-continuum/bark-albedo.84f8e46f28305386.webp",
-    "bytes": 1072360,
-    "sha256": "84f8e46f2830538676a3dd86f88e8756c756101be67309dc430c06a1516f0e06"
-  },
-  "assets/vineyard-continuum/bark-detail.webp": {
-    "url": "assets/vineyard-continuum/bark-detail.6bb8cbd9f1127303.webp",
-    "bytes": 2613816,
-    "sha256": "6bb8cbd9f11273036ca59d8b04343aaabb3b3cdfb6939ad60f63829271fbbd41"
-  },
-  "assets/vineyard-continuum/leaf-albedo.png": {
-    "url": "assets/vineyard-continuum/leaf-albedo.f95c09184e5f59b6.png",
-    "bytes": 337653,
-    "sha256": "f95c09184e5f59b6dd0bb12b3cf1d833944714f4ca7780177745a69d0bb559ec"
-  },
-  "assets/vineyard-continuum/leaf-detail.png": {
-    "url": "assets/vineyard-continuum/leaf-detail.bfe6f458176a9f02.png",
-    "bytes": 335464,
-    "sha256": "bfe6f458176a9f02b6e3761e72756d9cc374eec18350d33049ee791dee95bd36"
-  },
-  "assets/mobile-continuum/vineyard/manifest.json": {
-    "url": "assets/mobile-continuum/vineyard/manifest.e508e766a5ff73d5.json",
-    "bytes": 109125,
-    "sha256": "e508e766a5ff73d5b226e0e0db735176948dac7d4712c53eee29d70dceea9a28"
-  },
-  "assets/mobile-continuum/vineyard/atlas.bin.gz": {
-    "url": "assets/mobile-continuum/vineyard/atlas.bin.6dbc80e87080d909.gz",
-    "bytes": 3931274,
-    "sha256": "6dbc80e87080d90991e04c0e482619b9e2ac5b532fd2f54630572cac38edf01e"
-  },
-  "assets/world/saba/wells-bay/manifest.json": {
-    "url": "assets/world/saba/wells-bay/manifest.ea96929e0544074f.json",
-    "bytes": 4302,
-    "sha256": "ea96929e0544074f31dd5676fc7ffae37203fc3121e6f164295b5a29e2a5c938"
-  },
-  "assets/world/saba/wells-bay/height.bin": {
-    "url": "assets/world/saba/wells-bay/height.f96f6c800a76b668.bin",
-    "bytes": 1052676,
-    "sha256": "f96f6c800a76b668e5bbf2b2cbe79ea31ad30a09c97a2a0dfc58e6979080e768"
-  },
-  "assets/world/saba/wells-bay/measured.bin": {
-    "url": "assets/world/saba/wells-bay/measured.860ac988318ebd60.bin",
-    "bytes": 263169,
-    "sha256": "860ac988318ebd60cd392a6d0f5bc17b6697ca5d659bef84229754e64df5893b"
-  },
-  "assets/world/saba/wells-bay/albedo.png": {
-    "url": "assets/world/saba/wells-bay/albedo.40f4ab5de9b803a3.png",
-    "bytes": 1063137,
-    "sha256": "40f4ab5de9b803a3331cd4fe56e38526bc46cd5040ebf8aa03d142b34b27b5d1"
-  },
-  "assets/forest-scenery/portugal/groves/manifest.json": {
-    "url": "assets/forest-scenery/portugal/groves/manifest.5f6b8e92ea3467f0.json",
-    "bytes": 680,
-    "sha256": "5f6b8e92ea3467f021c534c1bb9605282244077db2bfcbcba351f3b060547e6a"
-  },
-  "assets/forest-scenery/portugal/groves/trees.bin.gz": {
-    "url": "assets/forest-scenery/portugal/groves/trees.bin.85a487981205c611.gz",
-    "bytes": 13943,
-    "sha256": "85a487981205c61175701b22cac1d1845e370d9081eb2b66ed0d289b87733533"
-  },
-  "assets/forest-scenery/northern/groves/manifest.json": {
-    "url": "assets/forest-scenery/northern/groves/manifest.57aed1a8b518b002.json",
-    "bytes": 684,
-    "sha256": "57aed1a8b518b0025c683553cb9b37fac6355d304649bc8fe5e078a7f5c204b8"
-  },
-  "assets/forest-scenery/northern/groves/trees.bin.gz": {
-    "url": "assets/forest-scenery/northern/groves/trees.bin.e6a9df44baca7f1e.gz",
-    "bytes": 19597,
-    "sha256": "e6a9df44baca7f1e257695f8af5adae09e0709a3564713a5bdb29daf8013de8d"
-  },
-  "assets/forest-scenery/subtropical/groves/manifest.json": {
-    "url": "assets/forest-scenery/subtropical/groves/manifest.85615c46ef0d8e34.json",
-    "bytes": 661,
-    "sha256": "85615c46ef0d8e3493365dad9c1698737ce9f26507723b29c094b2a4f92a048e"
-  },
-  "assets/forest-scenery/subtropical/groves/trees.bin.gz": {
-    "url": "assets/forest-scenery/subtropical/groves/trees.bin.40250fb88f9c43af.gz",
-    "bytes": 68550,
-    "sha256": "40250fb88f9c43af3049ff419bbf636ab5f088afc3126de2d675b93fdd4f7313"
+  "assets/wildlife/whale.glb": {
+    "url": "assets/wildlife/whale.af1b3d2448efbc0f.glb",
+    "bytes": 8319500,
+    "sha256": "af1b3d2448efbc0f67673f46494c890aa901a4728ac627c3d2d55e3b00fe43f3"
   },
   "assets/forest-scenery/saba/manifest.json": {
     "url": "assets/forest-scenery/saba/manifest.3c09ab2e0678efd7.json",
@@ -3514,25 +3464,70 @@
     "bytes": 101745,
     "sha256": "9a522e461792d36b43183459d6a0a691cacb64a2e17e9af0dfb96043f317a428"
   },
-  "assets/marine-fauna/manifest.json": {
-    "url": "assets/marine-fauna/manifest.1ea3be3a39c6141a.json",
-    "bytes": 5619,
-    "sha256": "1ea3be3a39c6141a6fc2610f69f4473e0dc53d464e85bb4dc395eeb416ef0576"
+  "assets/world/saba/wells-bay/manifest.json": {
+    "url": "assets/world/saba/wells-bay/manifest.ea96929e0544074f.json",
+    "bytes": 4302,
+    "sha256": "ea96929e0544074f31dd5676fc7ffae37203fc3121e6f164295b5a29e2a5c938"
   },
-  "assets/marine-fauna/atlas.bin.gz": {
-    "url": "assets/marine-fauna/atlas.bin.33e9bec1fe5d2729.gz",
-    "bytes": 6018323,
-    "sha256": "33e9bec1fe5d272950d165be925903620551e66f9a34bbe0391fb7fc1a2008e2"
+  "assets/world/saba/wells-bay/height.bin": {
+    "url": "assets/world/saba/wells-bay/height.f96f6c800a76b668.bin",
+    "bytes": 1052676,
+    "sha256": "f96f6c800a76b668e5bbf2b2cbe79ea31ad30a09c97a2a0dfc58e6979080e768"
   },
-  "assets/marine-fauna/fauna-albedo.webp": {
-    "url": "assets/marine-fauna/fauna-albedo.d11d797327016f61.webp",
-    "bytes": 1946548,
-    "sha256": "d11d797327016f613bb0253f12cb27688f7a4a85b34ed7ae861a861adef1ca40"
+  "assets/world/saba/wells-bay/measured.bin": {
+    "url": "assets/world/saba/wells-bay/measured.860ac988318ebd60.bin",
+    "bytes": 263169,
+    "sha256": "860ac988318ebd60cd392a6d0f5bc17b6697ca5d659bef84229754e64df5893b"
   },
-  "assets/marine-fauna/fauna-detail.webp": {
-    "url": "assets/marine-fauna/fauna-detail.3cafe3597e84487e.webp",
-    "bytes": 4006424,
-    "sha256": "3cafe3597e84487e290c4f9232d8cf791df84b88654438dc4668bb286008e082"
+  "assets/world/saba/wells-bay/albedo.png": {
+    "url": "assets/world/saba/wells-bay/albedo.40f4ab5de9b803a3.png",
+    "bytes": 1063137,
+    "sha256": "40f4ab5de9b803a3331cd4fe56e38526bc46cd5040ebf8aa03d142b34b27b5d1"
+  },
+  "assets/forest-scenery/portugal/groves/manifest.json": {
+    "url": "assets/forest-scenery/portugal/groves/manifest.5f6b8e92ea3467f0.json",
+    "bytes": 680,
+    "sha256": "5f6b8e92ea3467f021c534c1bb9605282244077db2bfcbcba351f3b060547e6a"
+  },
+  "assets/forest-scenery/portugal/groves/trees.bin.gz": {
+    "url": "assets/forest-scenery/portugal/groves/trees.bin.85a487981205c611.gz",
+    "bytes": 13943,
+    "sha256": "85a487981205c61175701b22cac1d1845e370d9081eb2b66ed0d289b87733533"
+  },
+  "assets/forest-scenery/northern/groves/manifest.json": {
+    "url": "assets/forest-scenery/northern/groves/manifest.57aed1a8b518b002.json",
+    "bytes": 684,
+    "sha256": "57aed1a8b518b0025c683553cb9b37fac6355d304649bc8fe5e078a7f5c204b8"
+  },
+  "assets/forest-scenery/northern/groves/trees.bin.gz": {
+    "url": "assets/forest-scenery/northern/groves/trees.bin.e6a9df44baca7f1e.gz",
+    "bytes": 19597,
+    "sha256": "e6a9df44baca7f1e257695f8af5adae09e0709a3564713a5bdb29daf8013de8d"
+  },
+  "assets/forest-scenery/subtropical/groves/manifest.json": {
+    "url": "assets/forest-scenery/subtropical/groves/manifest.85615c46ef0d8e34.json",
+    "bytes": 661,
+    "sha256": "85615c46ef0d8e3493365dad9c1698737ce9f26507723b29c094b2a4f92a048e"
+  },
+  "assets/forest-scenery/subtropical/groves/trees.bin.gz": {
+    "url": "assets/forest-scenery/subtropical/groves/trees.bin.40250fb88f9c43af.gz",
+    "bytes": 68550,
+    "sha256": "40250fb88f9c43af3049ff419bbf636ab5f088afc3126de2d675b93fdd4f7313"
+  },
+  "assets/coastal-rock/coastal-rock-albedo.webp": {
+    "url": "assets/coastal-rock/coastal-rock-albedo.04ad1daad7bbf989.webp",
+    "bytes": 953180,
+    "sha256": "04ad1daad7bbf9895af00c7da05f79435d202b09e5babf3bea136bb904862248"
+  },
+  "assets/coastal-rock/coastal-rock-detail.webp": {
+    "url": "assets/coastal-rock/coastal-rock-detail.ab4ded871937f325.webp",
+    "bytes": 888336,
+    "sha256": "ab4ded871937f325f609e4e286352312f1671b7552f2e6a95a0a4c10809794db"
+  },
+  "assets/ports/1550/land-materials-pbr.png": {
+    "url": "assets/ports/1550/land-materials-pbr.60b41737a938f56f.png",
+    "bytes": 2799201,
+    "sha256": "60b41737a938f56f861ad2e789cdee84e39ec6b97dc229a8d8cdb65d198f7d95"
   },
   "assets/boulder-continuum/manifest.json": {
     "url": "assets/boulder-continuum/manifest.7fb39ef1c70f292d.json",
@@ -3564,25 +3559,25 @@
     "bytes": 1814958,
     "sha256": "b1901b6585a49b498923efc97a2b48bb4892fd5b7199f3be9bfc379fde020a67"
   },
-  "assets/coastal-rock/coastal-rock-albedo.webp": {
-    "url": "assets/coastal-rock/coastal-rock-albedo.04ad1daad7bbf989.webp",
-    "bytes": 953180,
-    "sha256": "04ad1daad7bbf9895af00c7da05f79435d202b09e5babf3bea136bb904862248"
+  "assets/marine-fauna/manifest.json": {
+    "url": "assets/marine-fauna/manifest.1ea3be3a39c6141a.json",
+    "bytes": 5619,
+    "sha256": "1ea3be3a39c6141a6fc2610f69f4473e0dc53d464e85bb4dc395eeb416ef0576"
   },
-  "assets/coastal-rock/coastal-rock-detail.webp": {
-    "url": "assets/coastal-rock/coastal-rock-detail.ab4ded871937f325.webp",
-    "bytes": 888336,
-    "sha256": "ab4ded871937f325f609e4e286352312f1671b7552f2e6a95a0a4c10809794db"
+  "assets/marine-fauna/atlas.bin.gz": {
+    "url": "assets/marine-fauna/atlas.bin.33e9bec1fe5d2729.gz",
+    "bytes": 6018323,
+    "sha256": "33e9bec1fe5d272950d165be925903620551e66f9a34bbe0391fb7fc1a2008e2"
   },
-  "assets/ports/1550/land-materials-pbr.png": {
-    "url": "assets/ports/1550/land-materials-pbr.60b41737a938f56f.png",
-    "bytes": 2799201,
-    "sha256": "60b41737a938f56f861ad2e789cdee84e39ec6b97dc229a8d8cdb65d198f7d95"
+  "assets/marine-fauna/fauna-albedo.webp": {
+    "url": "assets/marine-fauna/fauna-albedo.d11d797327016f61.webp",
+    "bytes": 1946548,
+    "sha256": "d11d797327016f613bb0253f12cb27688f7a4a85b34ed7ae861a861adef1ca40"
   },
-  "assets/neural-pbr/neural-light-weights.bin": {
-    "url": "assets/neural-pbr/neural-light-weights.38fcb4df7f809366.bin",
-    "bytes": 12480,
-    "sha256": "38fcb4df7f8093660e345a928a12d827a78e277bc116b41f873ece511d2ad3b8"
+  "assets/marine-fauna/fauna-detail.webp": {
+    "url": "assets/marine-fauna/fauna-detail.3cafe3597e84487e.webp",
+    "bytes": 4006424,
+    "sha256": "3cafe3597e84487e290c4f9232d8cf791df84b88654438dc4668bb286008e082"
   },
   "assets/ships/continuum/trade-cog-underway/manifest.json": {
     "url": "assets/ships/continuum/trade-cog-underway/manifest.315eb172d453b2f7.json",
@@ -3859,6 +3854,11 @@
     "bytes": 93575,
     "sha256": "7713d7bf93768fa788e6ec698a293493693b205a19c2fe6f8b1d485cf6abcfd8"
   },
+  "assets/neural-pbr/neural-light-weights.bin": {
+    "url": "assets/neural-pbr/neural-light-weights.38fcb4df7f809366.bin",
+    "bytes": 12480,
+    "sha256": "38fcb4df7f8093660e345a928a12d827a78e277bc116b41f873ece511d2ad3b8"
+  },
   "assets/prop-continuum/manifest.json": {
     "url": "assets/prop-continuum/manifest.7fb0aff0a7caeb43.json",
     "bytes": 48082,
@@ -3868,11 +3868,6 @@
     "url": "assets/prop-continuum/atlas.bin.63ec4debc2ee1cd3.gz",
     "bytes": 2712995,
     "sha256": "63ec4debc2ee1cd3c8ca9c81a5981de7da8c4182377561d7dd35a12d5925606d"
-  },
-  "assets/neural-pbr/neural-pbr-latents.bin.gz": {
-    "url": "assets/neural-pbr/neural-pbr-latents.bin.deda697d44bac595.gz",
-    "bytes": 456603,
-    "sha256": "deda697d44bac59572b69a6b9440a9903d1dca47216825be248fc4f7f98fa666"
   },
   "assets/board/game.js": {
     "url": "assets/board/game.225aeb85112bd8be.js",
@@ -3888,6 +3883,11 @@
     "url": "assets/boards/partner-ports-1550.c2f3349eda0fa2dc.json",
     "bytes": 712248,
     "sha256": "c2f3349eda0fa2dcabfa1b585137a50929a621a74bbe2016226c5eda55a4f55a"
+  },
+  "assets/neural-pbr/neural-pbr-latents.bin.gz": {
+    "url": "assets/neural-pbr/neural-pbr-latents.bin.deda697d44bac595.gz",
+    "bytes": 456603,
+    "sha256": "deda697d44bac59572b69a6b9440a9903d1dca47216825be248fc4f7f98fa666"
   },
   "assets/continuum/bake-worker.js": {
     "url": "assets/continuum/bake-worker.40444c7e7faf4aa1.js",

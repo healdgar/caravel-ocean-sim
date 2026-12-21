@@ -144,6 +144,8 @@ function createHumanMusculoRuntime(device, shader, crewSolverPromise) {
       goalX = 0, goalZ = 0, hasGoal = 0,
       floorD = 0, sx = 0, sz = 0, mu = 0.85,
       gravity = null, externalForce = null, passive = false,
+      handForceL = null, handForceR = null, rail = null,
+      poseA = -1, poseB = -1, poseT = 0, goalRawX = 0, timeVal = 0,
     } = {}) {
       if (slot < 0 || slot >= maxActors) return;
       const b = slot * MUSC_CMD_STRIDE;
@@ -167,6 +169,23 @@ function createHumanMusculoRuntime(device, shader, crewSolverPromise) {
       cmdData[b + MUSC_CMD.EXTF_Y] = externalForce ? externalForce[1] : 0;
       cmdData[b + MUSC_CMD.EXTF_Z] = externalForce ? externalForce[2] : 0;
       cmdData[b + MUSC_CMD.PASSIVE] = passive ? 1 : 0;
+      cmdData[b + MUSC_CMD.HANDFL_X] = handForceL ? handForceL[0] : 0;
+      cmdData[b + MUSC_CMD.HANDFL_Y] = handForceL ? handForceL[1] : 0;
+      cmdData[b + MUSC_CMD.HANDFL_Z] = handForceL ? handForceL[2] : 0;
+      cmdData[b + MUSC_CMD.HANDFR_X] = handForceR ? handForceR[0] : 0;
+      cmdData[b + MUSC_CMD.HANDFR_Y] = handForceR ? handForceR[1] : 0;
+      cmdData[b + MUSC_CMD.HANDFR_Z] = handForceR ? handForceR[2] : 0;
+      cmdData[b + MUSC_CMD.RAIL_MODE] = rail ? rail[0] : 0;
+      cmdData[b + MUSC_CMD.RAIL_X] = rail ? rail[1] : 0;
+      cmdData[b + MUSC_CMD.RAIL_Y] = rail ? rail[2] : 0;
+      cmdData[b + MUSC_CMD.RAIL_Z] = rail ? rail[3] : 0;
+      cmdData[b + MUSC_CMD.RAIL_NX] = rail ? rail[4] : 0;
+      cmdData[b + MUSC_CMD.RAIL_NZ] = rail ? rail[5] : 0;
+      cmdData[b + MUSC_CMD.POSE_A] = poseA;
+      cmdData[b + MUSC_CMD.POSE_B] = poseB >= 0 ? poseB : poseA;
+      cmdData[b + MUSC_CMD.POSE_T] = poseT;
+      cmdData[b + MUSC_CMD.GOAL_RAW_X] = goalRawX;
+      cmdData[b + MUSC_CMD.TIME_VAL] = timeVal;
       if (tClamped > maxTicksThisFrame) maxTicksThisFrame = tClamped;
       dirtyCmd = true;
     },

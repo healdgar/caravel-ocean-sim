@@ -790,8 +790,8 @@ fn startEpisode(e: i32) {
       let spd = mix(1.60 + 0.85 * rand(), 1.65 + 3.95 * rand(), level);
       EP[ep + E_SPEED] = spd;
       goalSpread = 0.12 + 1.05 * level;
-      // 75% rolling start (smooth transition from stride) + 25% acceleration from walk/jog so live shift-sprint works cleanly!
-      let v0 = select(0.75 + 0.70 * rand(), 0.72 * spd, rand() < 0.75);
+      // 60% rolling start + 40% standing/walk acceleration start (0..1.3 m/s) so live walk->sprint & dead-stop sprint never faceplant!
+      let v0 = select(rand() * 1.35, 0.72 * spd, rand() < 0.60);
       S[s + S_V0 + 5] = v0;
       let sd = select(-1.0, 1.0, rand() < 0.5);
       let sAmp = clamp((spd - 1.2) / 3.5, 0.2, 1.0);
@@ -1331,7 +1331,7 @@ fn criticAt(e: i32) -> f32 {
     let armFwdPen = select(0.45 * clamp((0.02 - armFwdMean) / 0.25, 0.0, 1.0) + 0.22 * clamp((abs(armFwdMean - armFwdCenter) - armFwdTol) / 0.25, 0.0, 1.0), 0.0, isCarry);
     let clavHunch = select(0.30 * min(1.5, abs(O[o + O_Q + J_CLAV_PR_L]) + abs(O[o + O_Q + J_CLAV_PR_R]) + abs(O[o + O_Q + J_CLAV_EL_L]) + abs(O[o + O_Q + J_CLAV_EL_R])), 0.0, isCarry);
     let armAnti = clamp(-handLead * footLead / select(0.040, 0.055, isRun), 0.0, 1.0) * taking;
-    let targetElb = mix(0.35, 1.55, clamp((speed - 1.5) / 2.2, 0.0, 1.0));
+    let targetElb = mix(0.35, 1.55, clamp((speed - 1.3) / 1.8, 0.0, 1.0));
     let elbL = O[o + O_Q + J_ELBOW_L] - targetElb; let elbR = O[o + O_Q + J_ELBOW_R] - targetElb;
     let elbowR = 0.5 * (exp(-4.0 * elbL * elbL) + exp(-4.0 * elbR * elbR));
     let prL = O[o + O_Q + J_PRON_L] - Q_STAND[J_PRON_L]; let prR = O[o + O_Q + J_PRON_R] - Q_STAND[J_PRON_R];
@@ -1361,7 +1361,7 @@ fn criticAt(e: i32) -> f32 {
     let velR = (0.45 * clamp(toward / max(speed, 0.40), -0.3, 1.0) + 0.65 * exp(-sv * sv)) * clamp(facing, 0.0, 1.0) * taking;
     let uprWalk = select(upr, clamp((up + 0.06) / 1.06, 0.0, 1.0), isRun);
     let flightTerm = select(-select(0.0, 0.25, !footL && !footR), select(0.0, 0.22 * clamp((speed - 2.0) / 1.5, 0.0, 1.0), !footL && !footR), isRun);
-    let armBonus = select(select(0.30, 0.48, isRun) * armAnti * moveFrac + select(0.10, 0.16, isRun) * elbowR * moveFrac + handRelax - 0.18 * min(1.5, armSplay) - 0.45 * min(1.5, armTuck), carryR, isCarry);
+    let armBonus = select(select(0.30, 0.50, isRun) * armAnti * moveFrac + select(0.10, 0.36, isRun) * elbowR * moveFrac + handRelax - 0.18 * min(1.5, armSplay) - 0.45 * min(1.5, armTuck), carryR, isCarry);
     r = velR
       + 0.25 * clamp(facing, -1.0, 1.0) + 0.25 * uprWalk * uprWalk + 0.15 * exp(-hd * hd)
       + 0.22 * headStab + armBonus + stanceR + stepR + flightTerm

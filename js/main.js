@@ -3073,7 +3073,7 @@ async function main() {
       const stroll=Boolean(keys.AltLeft||keys.AltRight);
       const moveX=fwd*sy+str*cy, moveZ=-fwd*cy+str*sy;
       const moveMag=Math.hypot(moveX,moveZ);
-      const maxSpd=fast?3.85:(stroll?1.15:1.80);
+      const maxSpd=fast?2.80:(stroll?1.05:1.45);
       const cmdSpeed=moveMag>0.05?Math.min(1,moveMag)*maxSpd:0;
       const curHeading=bipedPelvisHeading(captainTorqueCtrl.state);
       const desiredHeading=moveMag>0.05?Math.atan2(moveX,moveZ):(!ashore.thirdPerson?Math.atan2(sy,-cy):curHeading);
@@ -3083,6 +3083,7 @@ async function main() {
           captainTorquePushTimer=Math.max(0,captainTorquePushTimer-dt);
           extPush=captainTorquePush;
         }
+        const curEmotes=playerEmotes?.sample?.(performance.now()*0.001);
         stepMusculoController(captainTorqueCtrl,{
           cmdSpeed,
           desiredHeading,
@@ -3092,6 +3093,7 @@ async function main() {
           sampleSurface:ashoreTorqueSamplers.sampleSurface,
           sampleObstacle:ashoreTorqueSamplers.sampleObstacle,
           externalForcePelvis:extPush,
+          activeEmote:curEmotes?.[0]??null,
         },dt);
       }
       ashore.jumpQueued=false;
