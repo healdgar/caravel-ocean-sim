@@ -48,6 +48,17 @@ export function humanGymWgsl(model, spec) {
   const riseUpFlat = []; const riseH = []; const risePitchArr = [];
   for (let s = 1; s <= 4; s++) { riseUpFlat.push(...rise.stages[s].up); riseH.push(rise.stages[s].pelvisH); risePitchArr.push(rise.stages[s].pitch); }
   const teachCap = Array.from({ length: L.NJ }, (_, j) => Math.max(1e-3, Math.min(1e5, model.data[L.M_TEACH + j * 3 + 2])));
+  // Muscle-volume share per group (fmax * fibre length, normalized to sum to 1): weights metabolic ATP cost by real
+  // muscle mass (quads/glutes/calves vs tiny finger muscles) rather than diluting across 104 joints.
+  const groupVol = new Float32Array(L.NG);
+  let volSum = 0;
+  for (let m = 0; m < L.NM; m++) {
+    const src = model.json.muscles[model.lines[m].source];
+    if (src.ligament) continue;
+    const g = model.lines[m].group, v = src.fmax * src.fibre;
+    groupVol[g] += v; volSum += v;
+  }
+  for (let g = 0; g < L.NG; g++) groupVol[g] /= Math.max(volSum, 1e-6);
 
   const COMMON = /* wgsl */`
 const OBS: i32 = ${G.OBS}; const H1: i32 = ${G.H1}; const H2: i32 = ${G.H2}; const ACT: i32 = ${G.ACT}; const NJ: i32 = ${G.NJ}; const RAW: i32 = ${G.RAW};
@@ -315,6 +326,7 @@ const Q_HI = ${fArr(spec.hi)};
 const Q_STAND = ${fArr(Float32Array.from(model.anatomicalPose))};
 const Q_QUAD = ${fArr(quadPose)};   // hands and knees, palms flat: the end posture the crawl task shows
 const TEACH_CAP = ${fArr(Float32Array.from(teachCap))};
+const GROUP_VOL = ${fArr(groupVol)};
 const JOINT_SEEN = ${fArr(spec.jointSeen)};   // 0 for the finger and thumb joints (see js/human-policy.js)
 const LEG_JOINT = ${fArr(Float32Array.from(legMask))};
 const EP_STEPS = array<f32, 8>(300.0, 300.0, 500.0, 400.0, 400.0, 400.0, 500.0, 150.0);
@@ -1055,7 +1067,14 @@ fn criticAt(e: i32) -> f32 {
       + 0.15 * headStab + 0.25 * armAnti * moveFrac + 0.10 * elbowR * moveFrac + stanceR + stepR
       - limp - handOff - leanBack - 0.35 * min(1.0, max(0.0, sideways - 0.15) / 0.30) - 0.15 * min(1.5, armSplay)
       - select(0.0, 0.25, !footL && !footR) - min(0.3, (otherF + palmF) / WEIGHT);
-    pen += 0.04 * qdN + 0.35 * clamp((back - 0.17) / 0.5, 0.0, 1.0);
+    // Real metabolic cost of transport: volume-weighted muscle activation^2 (kills co-contraction & stiff muscles)
+    // plus real mechanical power |tau * qd| / weight (kills 900+ W high-knee marching in favor of pendular walking).
+    var metab = 0.0;
+    let sAct0 = e * ST + S_ACT;
+    for (var g = 0; g < NG; g++) { let a = S[sAct0 + g]; metab += GROUP_VOL[g] * a * a; }
+    var mechW = 0.0;
+    for (var j = 0; j < NJ; j++) { mechW += abs(O[o + O_TAU + j] * O[o + O_QD + j]); }
+    pen += 0.04 * qdN + 0.35 * clamp((back - 0.17) / 0.5, 0.0, 1.0) + 1.20 * metab + 0.35 * min(2.5, mechW / WEIGHT);
     EP[ep + E_METRIC] += clamp(toward / speed, -0.5, 1.3) * clamp(facing, 0.0, 1.0); EP[ep + E_METRICN] += 1.0;
   }
   EP[ep + E_STEP] += 1.0;
