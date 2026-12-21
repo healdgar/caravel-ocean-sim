@@ -70,6 +70,7 @@ function createHumanMusculoRuntime(device, shader, crewSolverPromise) {
   let dirtyCmd = false;
   let anyResetThisFrame = false;
   let maxTicksThisFrame = 0;
+  let debugPoseFrozen = false;
 
   const rt = {
     maxActors,
@@ -201,9 +202,19 @@ function createHumanMusculoRuntime(device, shader, crewSolverPromise) {
       return n;
     },
 
+    /** Writes an exact 66-vec4f pose into `buf.poses` for visual home/teacher pose validation (pass null to resume). */
+    setDebugPose(slot, poseVec4s) {
+      if (!ready || !buf?.poses || slot < 0 || slot >= maxActors) return false;
+      if (!poseVec4s) { debugPoseFrozen = false; return true; }
+      debugPoseFrozen = true;
+      const arr = poseVec4s instanceof Float32Array ? poseVec4s : new Float32Array(poseVec4s);
+      device.queue.writeBuffer(buf.poses, slot * MUSC_POSE_STRIDE * 16, arr, 0, MUSC_POSE_STRIDE * 4);
+      return true;
+    },
+
     /** Encodes all musculoskeletal resets, policy + 4x200Hz physics ticks, and 65-seg pose export into `pass`. */
     encode(pass) {
-      if (!ready || !buf || !pipes) return;
+      if (!ready || !buf || !pipes || debugPoseFrozen) return;
       let count = 0;
       for (let i = maxActors - 1; i >= 0; i--) {
         if (allocated[i]) { count = i + 1; break; }

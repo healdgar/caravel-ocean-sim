@@ -215,7 +215,7 @@ def main():
             cfit, r = sphere_fit(head)
             if 0.012 < r < 0.035 and np.linalg.norm(cfit - c) < 0.04:
                 measured[n] = f"ball fitted to humeral head, r {r * 1000:.0f} mm, {np.linalg.norm(cfit - c) * 1000:.0f} mm from rig joint"; c = cfit
-            dofs = [dof("abduct", side * Z, D(-95), D(80)), dof("forward", -side * Y, D(-45), D(130)), dof("twist", side * X, D(-80), D(80))]
+            dofs = [dof("abduct", side * Z, D(-95), D(80)), dof("forward", -side * Y, D(-45), D(130)), dof("twist", X, D(-80), D(80))]
         elif n.startswith("lowerarm_"):
             hum = ww[f"humerus_{sd}"]
             a, b = rest[slot[f"upperarm_{sd}"]], rest[slot[f"lowerarm_{sd}"]]
@@ -229,10 +229,17 @@ def main():
             measured[n] = f"hinge through the middle of the trochlea and capitulum (r {rad * 1000:.0f} mm), {math.degrees(math.acos(min(1, abs(ax @ Y)))):.0f} deg from vertical, {moved * 1000:.0f} mm from rig joint, {np.linalg.norm(c_new - c0) * 1000:.0f} mm from the end of the bone"
             dofs = [dof("flex", ax, 0.0, D(145))]
         elif n.startswith("radius_"):
-            a, b = rest[slot[f"lowerarm_{sd}"]], rest[slot[f"hand_{sd}"]]
-            c = a.copy()
-            # Zero is the game's palm-down rest pose, the pronated end of the range; the anatomical (palm forward) posture is -90.
-            dofs = [dof("pronate", X, D(-165), D(10))]
+            rad, uln = ww[f"radius_{sd}"], ww[f"ulna_{sd}"]
+            r_prox = rad[rad[:, 0] * side <= np.percentile(rad[:, 0] * side, 8)].mean(axis=0)
+            u_dist = uln[uln[:, 0] * side >= np.percentile(uln[:, 0] * side, 92)].mean(axis=0)
+            c = r_prox
+            # True anatomical radioulnar pronation axis (radial head -> distal ulnar head). Zero is the game's
+            # neutral mid-position (palm inward, thumb forward when arms hang at sides); full supination (anatomical
+            # palm-forward) is -90 deg and full pronation (palm-down/back) is +85 deg.
+            pax = toward(u_dist - r_prox, c, rest[slot[f"thumb_01_{sd}"]], -Y)
+            pax = pax / np.linalg.norm(pax)
+            measured[n] = f"radial head -> ulnar head pronation axis, {math.degrees(math.acos(min(1, abs(pax @ X)))):.0f} deg from X"
+            dofs = [dof("pronate", pax, D(-90), D(85))]
         elif n.startswith("hand_"):
             ray = rest[slot[f"middle_01_{sd}"]] - c
             fx = toward(np.cross(ray, Y), c, c + ray, -Y)
@@ -251,7 +258,7 @@ def main():
             if f == "thumb":
                 dofs = [dof("flex", fx, D(-15), D(50)), dof("abduct", toward(up, c, c + ray, -Y), D(-15), D(45))] if k == 1 else [dof("flex", fx, D(-10), D(60 if k == 2 else 80))]
             elif k == 1:
-                dofs = [dof("flex", fx, D(-25), D(90)), dof("spread", up, D(-20), D(20))]
+                dofs = [dof("flex", fx, D(-25), D(90)), dof("spread", side * up, D(-20), D(20))]
             else:
                 dofs = [dof("flex", fx, 0.0, D(105 if k == 2 else 80))]
         elif n.startswith("thigh_"):
@@ -675,6 +682,23 @@ def main():
                 thigh_pts = [dict(q) for q in pts if q["seg"] == it]
                 upper_pts = [dict(q) for q in pts if q["seg"] != it and not (q["seg"] == ip and q["p"][1] < hc[1] + 0.045)]
                 return (thigh_pts + [via] + upper_pts) if pts[0]["seg"] == it else (upper_pts + [via] + thigh_pts)
+        if base == "pronator quadratus":
+            # Scan slice centroids collapsed to an 8 mm cluster; place on the actual anterior (volar, -Y in T-pose)
+            # distal fifth of the ulna and radius (~2.8 cm span, matching cadaver optimal fibre length).
+            key_u, key_r = (side, "pq_ulna"), (side, "pq_radius")
+            if key_u not in landmark_at:
+                sgn = 1.0 if side == "l" else -1.0
+                uln, rad = ww[f"ulna_{side}"], ww[f"radius_{side}"]
+                u_x0, u_x1 = float(np.percentile(uln[:, 0] * sgn, 76)), float(np.percentile(uln[:, 0] * sgn, 90))
+                ub = uln[(uln[:, 0] * sgn >= u_x0) & (uln[:, 0] * sgn <= u_x1)]
+                rb = rad[(rad[:, 0] * sgn >= u_x0) & (rad[:, 0] * sgn <= u_x1)]
+                landmark_at[key_u] = ub[ub[:, 1] <= np.percentile(ub[:, 1], 15)].mean(axis=0)
+                landmark_at[key_r] = rb[rb[:, 1] <= np.percentile(rb[:, 1], 15)].mean(axis=0)
+                print(f"  pronator_quadratus_{side}: ulna->radius span {np.linalg.norm(landmark_at[key_r] - landmark_at[key_u]) * 1000:.1f} mm")
+            return [
+                dict(seg=int(name_to[f"lowerarm_{side}"]), bone=f"ulna_{side}", p=[float(x) for x in landmark_at[key_u]], landmark=True),
+                dict(seg=int(name_to[f"radius_{side}"]), bone=f"radius_{side}", p=[float(x) for x in landmark_at[key_r]], landmark=True),
+            ]
         if base == "rectus capitis posterior minor":
             # The scan's two attachment endpoints collapsed onto the same occipital point, inverting this extensor's sign.
             key_c1, key_oc = (side, "rcpm_c1"), (side, "rcpm_occ")
@@ -761,6 +785,33 @@ def main():
             pts, wrap = knee_wrap(base, m["side"], pts)
             pts = knee_flexor_end(base, m["side"], pts)
             pts = landmark_ends(base, m["side"], pts)
+            # Enforce segment-tree path monotonicity: a muscle slides smoothly from origin segment to insertion
+            # segment along the unique tree path between them without ping-ponging across intermediate joints
+            # (e.g. flexor carpi radialis jumping lowerarm -> radius -> lowerarm -> radius and creating a 34 mm
+            # phantom supination windlass, or sternocleidomastoid jumping head -> neck_02 -> head).
+            if len(pts) >= 3 and pts[0]["seg"] != pts[-1]["seg"]:
+                def anc_list(si):
+                    out_a = []
+                    while si >= 0:
+                        out_a.append(si); si = segs[si]["parent"]
+                    return out_a
+                a0, a1 = anc_list(pts[0]["seg"]), anc_list(pts[-1]["seg"])
+                s1_set = set(a1)
+                lca = next(x for x in a0 if x in s1_set)
+                tree_path = a0[:a0.index(lca) + 1] + list(reversed(a1[:a1.index(lca)]))
+                path_pos = {sg_i: idx for idx, sg_i in enumerate(tree_path)}
+                def project_seg(sg_i):
+                    while sg_i >= 0 and sg_i not in path_pos:
+                        sg_i = segs[sg_i]["parent"]
+                    return path_pos.get(sg_i, 0)
+                hi_pos = 0
+                for k_pt in range(1, len(pts) - 1):
+                    pi = project_seg(pts[k_pt]["seg"])
+                    if pi < hi_pos:
+                        pi = hi_pos
+                    else:
+                        hi_pos = pi
+                    pts[k_pt]["seg"] = int(tree_path[pi])
             if len({p["seg"] for p in pts}) < 2:
                 continue  # both ends on one rigid segment: it cannot move anything in this body
             line_recs.append((m["name"], len(out_m)))

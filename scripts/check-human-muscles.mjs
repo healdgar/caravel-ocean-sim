@@ -24,6 +24,8 @@ const EXPECT = [
   ['clavicular part of deltoid', 'upperarm_l.forward', 1], ['spinal part of deltoid', 'upperarm_l.forward', -1], ['clavicular part of pectoralis major', 'upperarm_l.forward', 1],
   ['flexor carpi radialis', 'hand_l.flex', 1], ['extensor carpi radialis longus', 'hand_l.flex', -1], ['extensor carpi ulnaris', 'hand_l.flex', -1],
   ['flexor digitorum profundus', 'hand_l.flex', 1], ['extensor digitorum', 'hand_l.flex', -1],
+  ['extensor carpi ulnaris', 'hand_l.deviate', 1], ['extensor carpi radialis longus', 'hand_l.deviate', -1],
+  ['pronator quadratus', 'radius_l.pronate', 1], ['humeral head of pronator teres', 'radius_l.pronate', 1], ['supinator', 'radius_l.pronate', -1],
   ['latissimus dorsi', 'upperarm_l.forward', -1], ['latissimus dorsi', 'upperarm_l.abduct', -1], ['rectus abdominis', 'spine_01.flex', 1], ['rectus abdominis', 'spine_02.flex', 1], ['multifidus', 'spine_01.flex', -1], ['internal oblique', 'spine_02.flex', 1],
   ['iliocostalis lumborum', 'spine_01.flex', -1], ['longissimus thoracis', 'spine_02.flex', -1], ['external oblique', 'spine_02.flex', 1],
 ];

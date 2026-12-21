@@ -19,7 +19,9 @@ const ROWS = [
   ['upperarm_l.abduct', [-80, -40, 0, 40], ['adduct', 'abduct'], ['acromial part of deltoid', 'supraspinatus', 'latissimus dorsi']],
   ['upperarm_l.forward', [-40, 0, 45, 90], ['extend', 'flex'], ['clavicular part of deltoid', 'spinal part of deltoid', 'latissimus dorsi']],
   ['lowerarm_l.flex', [0, 30, 60, 90, 120, 145], ['extend', 'flex'], ['long head of biceps brachii', 'brachialis', 'brachioradialis', 'long head of triceps brachii']],
+  ['radius_l.pronate', [-80, -40, 0, 40, 80], ['supinate', 'pronate'], ['pronator quadratus', 'humeral head of pronator teres', 'supinator', 'long head of biceps brachii', 'flexor carpi radialis']],
   ['hand_l.flex', [-60, -30, 0, 30, 60], ['extend', 'flex'], ['flexor carpi radialis', 'extensor carpi radialis longus']],
+  ['hand_l.deviate', [-15, 0, 15, 25], ['radial', 'ulnar'], ['extensor carpi radialis longus', 'flexor carpi radialis', 'extensor carpi ulnaris', 'humeral head of flexor carpi ulnaris']],
   ['spine_01.flex', [-10, 0, 10], ['extend', 'flex'], ['rectus abdominis', 'iliocostalis']],
 ];
 for (const [jn, degs, [neg, pos], chief] of ROWS) {

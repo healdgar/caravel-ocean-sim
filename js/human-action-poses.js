@@ -135,20 +135,20 @@ export function buildHumanActionPoses(model) {
 
   const defs = {
     // ---- 10 Waterworld Emotes (js/player-emotes.js) ----
-    // 1. Wave / Hail: right hand raised high beside head, palm forward, sweeping side to side
+    // 1. Wave / Hail: right hand raised high beside head, palm forward (+Z), sweeping side to side
     wave_a: {
       openHands: true,
       q: {
-        'clavicle_r.elevate': 0.28, 'upperarm_r.abduct': 0.55, 'upperarm_r.forward': 0.35, 'upperarm_r.twist': -0.85,
-        'lowerarm_r.flex': 1.45, 'radius_r.pronate': -0.45, 'hand_r.flex': -0.10, 'hand_r.deviate': -0.15,
+        'clavicle_r.elevate': 0.28, 'upperarm_r.abduct': 0.45, 'upperarm_r.forward': 0.25, 'upperarm_r.twist': -0.85,
+        'lowerarm_r.flex': 1.35, 'radius_r.pronate': 0.85, 'hand_r.flex': -0.08, 'hand_r.deviate': -0.12,
         'spine_03.bend': -0.05, 'neck_01.bend': 0.08, 'head.flex': -0.04,
       },
     },
     wave_b: {
       openHands: true,
       q: {
-        'clavicle_r.elevate': 0.32, 'upperarm_r.abduct': 0.78, 'upperarm_r.forward': 0.25, 'upperarm_r.twist': -0.70,
-        'lowerarm_r.flex': 0.95, 'radius_r.pronate': -0.35, 'hand_r.flex': -0.08, 'hand_r.deviate': 0.20,
+        'clavicle_r.elevate': 0.32, 'upperarm_r.abduct': 0.68, 'upperarm_r.forward': 0.20, 'upperarm_r.twist': -0.75,
+        'lowerarm_r.flex': 0.95, 'radius_r.pronate': 0.85, 'hand_r.flex': -0.06, 'hand_r.deviate': 0.16,
         'spine_03.bend': -0.07, 'neck_01.bend': 0.06, 'head.flex': -0.04,
       },
     },
@@ -157,59 +157,59 @@ export function buildHumanActionPoses(model) {
       q: {
         'thigh_l.flex': 0.38, 'calf_l.flex': 0.65, 'thigh_r.flex': 0.14, 'calf_r.flex': 0.28, 'foot_r.dorsiflex': 0.14,
         'spine_02.bend': -0.08, 'spine_03.twist': 0.10,
-        'upperarm_l.abduct': -0.55, 'upperarm_l.forward': 0.15, 'lowerarm_l.flex': 1.45, 'radius_l.pronate': -0.80,
-        'upperarm_r.abduct': -0.45, 'upperarm_r.forward': 0.30, 'lowerarm_r.flex': 1.25, 'radius_r.pronate': -0.60,
+        'upperarm_l.abduct': -0.55, 'upperarm_l.forward': 0.15, 'lowerarm_l.flex': 1.45, 'radius_l.pronate': 0.35,
+        'upperarm_r.abduct': -0.45, 'upperarm_r.forward': 0.30, 'lowerarm_r.flex': 1.25, 'radius_r.pronate': 0.25,
       },
     },
     jig_r: {
       q: {
         'thigh_r.flex': 0.38, 'calf_r.flex': 0.65, 'thigh_l.flex': 0.14, 'calf_l.flex': 0.28, 'foot_l.dorsiflex': 0.14,
         'spine_02.bend': 0.08, 'spine_03.twist': -0.10,
-        'upperarm_r.abduct': -0.55, 'upperarm_r.forward': 0.15, 'lowerarm_r.flex': 1.45, 'radius_r.pronate': -0.80,
-        'upperarm_l.abduct': -0.45, 'upperarm_l.forward': 0.30, 'lowerarm_l.flex': 1.25, 'radius_l.pronate': -0.60,
+        'upperarm_r.abduct': -0.55, 'upperarm_r.forward': 0.15, 'lowerarm_r.flex': 1.45, 'radius_r.pronate': 0.35,
+        'upperarm_l.abduct': -0.45, 'upperarm_l.forward': 0.30, 'lowerarm_l.flex': 1.25, 'radius_l.pronate': 0.25,
       },
     },
-    // 3. Courtly Bow: balanced hip hinge with hips shifted back, right arm across abdomen, left arm swept back-out
+    // 3. Courtly Bow: balanced hip hinge with hips shifted back, right arm across abdomen (palm inward/back), left arm swept back-out
     bow: {
       pitch: 0.42,
       q: {
         'thigh_*.flex': 0.56, 'calf_*.flex': 0.26, 'foot_*.dorsiflex': 0.12,
         'spine_01.flex': 0.20, 'spine_02.flex': 0.18, 'spine_03.flex': 0.10, 'neck_01.flex': 0.16, 'head.flex': 0.10,
-        'upperarm_r.abduct': -1.10, 'upperarm_r.forward': 0.65, 'upperarm_r.twist': 0.75, 'lowerarm_r.flex': 1.35, 'radius_r.pronate': -0.95,
-        'upperarm_l.abduct': -0.85, 'upperarm_l.forward': -0.35, 'lowerarm_l.flex': 0.30, 'radius_l.pronate': -0.25,
+        'upperarm_r.abduct': -1.05, 'upperarm_r.forward': 0.60, 'upperarm_r.twist': 0.70, 'lowerarm_r.flex': 1.35, 'radius_r.pronate': 0.40,
+        'upperarm_l.abduct': -0.85, 'upperarm_l.forward': -0.35, 'lowerarm_l.flex': 0.30, 'radius_l.pronate': 0.15,
       },
     },
-    // 4. Cheer / Hurrah: both fists raised high in triumphant V
+    // 4. Cheer / Hurrah: both fists raised high in triumphant V (knuckles back, thumbs inward)
     cheer: {
       gripL: 0.8, gripR: 0.8,
       q: {
-        'clavicle_*.elevate': 0.38, 'upperarm_*.abduct': 0.92, 'upperarm_*.forward': 0.45, 'upperarm_*.twist': -0.55,
-        'lowerarm_*.flex': 0.55, 'radius_*.pronate': -0.60,
+        'clavicle_*.elevate': 0.38, 'upperarm_*.abduct': 0.92, 'upperarm_*.forward': 0.45, 'upperarm_*.twist': -0.45,
+        'lowerarm_*.flex': 0.55, 'radius_*.pronate': 0.55,
         'spine_03.flex': -0.05, 'spine_04.flex': -0.04, 'neck_01.flex': -0.14, 'head.flex': -0.10,
       },
     },
-    // 5. Applaud / Clap: hands meeting at mid-chest <-> opening 25 cm apart
+    // 5. Applaud / Clap: hands meeting at mid-chest <-> opening 25 cm apart (palms facing each other!)
     clap_in: {
       openHands: true,
       q: {
-        'clavicle_*.protract': 0.18, 'upperarm_*.abduct': -0.95, 'upperarm_*.forward': 0.78, 'upperarm_*.twist': 0.48,
-        'lowerarm_*.flex': 1.50, 'radius_*.pronate': -0.20, 'hand_*.flex': -0.05,
+        'clavicle_*.protract': 0.18, 'upperarm_*.abduct': -0.95, 'upperarm_*.forward': 0.78, 'upperarm_*.twist': 0.42,
+        'lowerarm_*.flex': 1.50, 'radius_*.pronate': 0.0, 'hand_*.flex': 0.0,
       },
     },
     clap_out: {
       openHands: true,
       q: {
-        'clavicle_*.protract': 0.08, 'upperarm_*.abduct': -0.85, 'upperarm_*.forward': 0.58, 'upperarm_*.twist': 0.10,
-        'lowerarm_*.flex': 1.35, 'radius_*.pronate': -0.25, 'hand_*.flex': -0.05,
+        'clavicle_*.protract': 0.08, 'upperarm_*.abduct': -0.85, 'upperarm_*.forward': 0.58, 'upperarm_*.twist': 0.12,
+        'lowerarm_*.flex': 1.35, 'radius_*.pronate': 0.0, 'hand_*.flex': 0.0,
       },
     },
-    // 6. Salute: crisp right hand to brow, tall chest, left arm relaxed at side
+    // 6. Salute: crisp right hand to brow (palm down/inward), tall chest, left arm relaxed at side
     salute: {
       openHands: true,
       q: {
-        'clavicle_r.elevate': 0.15, 'upperarm_r.abduct': -0.05, 'upperarm_r.forward': 0.75, 'upperarm_r.twist': -0.35,
-        'lowerarm_r.flex': 2.05, 'radius_r.pronate': -1.25, 'hand_r.flex': 0.0,
-        'upperarm_l.abduct': -1.36, 'upperarm_l.forward': 0.04, 'lowerarm_l.flex': 0.18,
+        'clavicle_r.elevate': 0.18, 'upperarm_r.abduct': -0.05, 'upperarm_r.forward': 0.55, 'upperarm_r.twist': -0.65,
+        'lowerarm_r.flex': 2.05, 'radius_r.pronate': 0.75, 'hand_r.flex': 0.0,
+        'upperarm_l.abduct': -1.42, 'upperarm_l.forward': 0.04, 'lowerarm_l.flex': 0.18,
       },
     },
     // 7. Belly Laugh: hands on belly/hips, head tipped back, chest lifted
@@ -218,49 +218,49 @@ export function buildHumanActionPoses(model) {
         'thigh_*.flex': 0.12, 'calf_*.flex': 0.18, 'foot_*.dorsiflex': 0.08,
         'spine_02.flex': -0.06, 'spine_03.flex': -0.06, 'neck_01.flex': -0.22, 'neck_02.flex': -0.18, 'head.flex': -0.12,
         'upperarm_*.abduct': -0.82, 'upperarm_*.forward': 0.35, 'upperarm_*.twist': 0.55,
-        'lowerarm_*.flex': 1.55, 'radius_*.pronate': -0.90,
+        'lowerarm_*.flex': 1.55, 'radius_*.pronate': 0.50,
       },
     },
-    // 8. Point Ahead: right arm extended forward at horizon level, torso slightly turned
+    // 8. Point Ahead: right arm extended forward at horizon level (palm down/inward), torso slightly turned
     point: {
       q: {
         'spine_03.twist': -0.10, 'spine_04.twist': -0.08, 'neck_02.twist': 0.14,
-        'clavicle_r.protract': 0.22, 'upperarm_r.abduct': -0.15, 'upperarm_r.forward': 1.28, 'upperarm_r.twist': -0.15,
-        'lowerarm_r.flex': 0.12, 'radius_r.pronate': -1.15, 'hand_r.flex': 0.0,
-        'upperarm_l.abduct': -1.32, 'upperarm_l.forward': 0.06, 'lowerarm_l.flex': 0.26,
+        'clavicle_r.protract': 0.22, 'upperarm_r.abduct': -0.15, 'upperarm_r.forward': 1.28, 'upperarm_r.twist': 0.15,
+        'lowerarm_r.flex': 0.12, 'radius_r.pronate': 0.95, 'hand_r.flex': 0.0,
+        'upperarm_l.abduct': -1.38, 'upperarm_l.forward': 0.04, 'lowerarm_l.flex': 0.22,
       },
     },
-    // 9. Shrug: shoulders up, elbows near waist, forearms open, palms upward
+    // 9. Shrug: shoulders up, elbows near waist, forearms open, palms facing UP (+Y)
     shrug: {
       openHands: true,
       q: {
-        'clavicle_*.elevate': 0.42, 'upperarm_*.abduct': -1.05, 'upperarm_*.forward': 0.10, 'upperarm_*.twist': -0.65,
-        'lowerarm_*.flex': 1.38, 'radius_*.pronate': -0.05, 'hand_*.flex': -0.25,
+        'clavicle_*.elevate': 0.42, 'upperarm_*.abduct': -1.05, 'upperarm_*.forward': 0.10, 'upperarm_*.twist': -0.60,
+        'lowerarm_*.flex': 1.38, 'radius_*.pronate': -1.20, 'hand_*.flex': -0.15,
         'neck_01.bend': 0.16, 'head.flex': 0.04,
       },
     },
-    // 10. Facepalm: right palm gently over forehead, head bowed
+    // 10. Facepalm: right palm gently over forehead (palm facing back -Z toward face), head bowed
     facepalm: {
       openHands: true,
       q: {
         'clavicle_r.elevate': 0.14, 'clavicle_r.protract': 0.18,
-        'upperarm_r.abduct': -0.35, 'upperarm_r.forward': 1.15, 'upperarm_r.twist': 0.20,
-        'lowerarm_r.flex': 2.05, 'radius_r.pronate': -0.30, 'hand_r.flex': 0.15,
+        'upperarm_r.abduct': -0.35, 'upperarm_r.forward': 1.15, 'upperarm_r.twist': 0.25,
+        'lowerarm_r.flex': 2.05, 'radius_r.pronate': -0.85, 'hand_r.flex': 0.05,
         'neck_01.flex': 0.22, 'neck_02.flex': 0.18, 'head.flex': 0.10,
       },
     },
 
     // ---- Ship & Harbor Work Actions ----
-    // Deck Brace: wide low sea-legs stance for heavy waves (no rail needed)
+    // Deck Brace: wide low sea-legs stance for heavy waves (palms inward/down for balance)
     brace_deck: {
       pitch: 0.10,
       q: {
         'thigh_*.abduct': 0.22, 'thigh_*.flex': 0.36, 'calf_*.flex': 0.44, 'foot_*.dorsiflex': 0.18,
         'spine_01.flex': 0.08, 'spine_02.flex': 0.06,
-        'upperarm_*.abduct': -0.95, 'upperarm_*.forward': 0.32, 'lowerarm_*.flex': 0.65, 'radius_*.pronate': -0.55,
+        'upperarm_*.abduct': -0.95, 'upperarm_*.forward': 0.32, 'lowerarm_*.flex': 0.65, 'radius_*.pronate': 0.45,
       },
     },
-    // Rail / Market Stall Counter Lean: leaning forward with hands/forearms resting on a waist-high rail (~0.98m, z=+0.36m)
+    // Rail / Market Stall Counter Lean: leaning forward with palms flat DOWN (-Y) on a waist-high rail (~0.98m, z=+0.36m)
     brace_rail: {
       pitch: 0.24,
       openHands: true,
@@ -268,7 +268,7 @@ export function buildHumanActionPoses(model) {
         'thigh_*.abduct': 0.14, 'thigh_*.flex': 0.34, 'calf_*.flex': 0.18, 'foot_*.dorsiflex': 0.08,
         'spine_01.flex': 0.12, 'spine_02.flex': 0.10, 'neck_01.flex': -0.18, 'neck_02.flex': -0.14,
         'upperarm_*.abduct': -1.02, 'upperarm_*.forward': 0.58, 'upperarm_*.twist': 0.15,
-        'lowerarm_*.flex': 0.68, 'radius_*.pronate': -1.35, 'hand_*.flex': -0.55,
+        'lowerarm_*.flex': 0.68, 'radius_*.pronate': 1.25, 'hand_*.flex': -0.55,
       },
     },
     // Mast-Hug / Shroud Grip: left arm wrapped securely around vertical mast/shroud ahead-left, wide sea-legs!
@@ -280,17 +280,17 @@ export function buildHumanActionPoses(model) {
         'calf_l.flex': 0.44, 'calf_r.flex': 0.34, 'foot_*.dorsiflex': 0.18,
         'spine_02.twist': -0.10, 'spine_03.twist': -0.10,
         'clavicle_l.protract': 0.25, 'upperarm_l.abduct': -0.42, 'upperarm_l.forward': 1.05, 'upperarm_l.twist': 0.45,
-        'lowerarm_l.flex': 1.48, 'radius_l.pronate': -0.60, 'hand_l.flex': 0.10,
-        'upperarm_r.abduct': -1.00, 'upperarm_r.forward': 0.25, 'lowerarm_r.flex': 0.55, 'radius_r.pronate': -0.45,
+        'lowerarm_l.flex': 1.48, 'radius_l.pronate': 0.15, 'hand_l.flex': 0.10,
+        'upperarm_r.abduct': -1.00, 'upperarm_r.forward': 0.25, 'lowerarm_r.flex': 0.55, 'radius_r.pronate': 0.25,
       },
     },
-    // Carry Heavy Crate / Barrel (16-20 kg): arms cradling load at waist/lower chest, palms facing inward
+    // Carry Heavy Crate / Barrel (16-20 kg): arms cradling load at waist/lower chest, palms facing inward/up
     carry_crate: {
       gripL: 0.7, gripR: 0.7,
       q: {
         'clavicle_*.protract': 0.14,
-        'upperarm_*.abduct': -1.08, 'upperarm_*.forward': 0.52, 'upperarm_*.twist': 0.28,
-        'lowerarm_*.flex': 1.48, 'radius_*.pronate': -0.20, 'hand_*.flex': 0.05,
+        'upperarm_*.abduct': -1.08, 'upperarm_*.forward': 0.52, 'upperarm_*.twist': 0.22,
+        'lowerarm_*.flex': 1.48, 'radius_*.pronate': -0.45, 'hand_*.flex': 0.05,
         'spine_01.flex': -0.04, 'spine_02.flex': -0.03,
       },
     },
@@ -302,8 +302,8 @@ export function buildHumanActionPoses(model) {
         'thigh_l.flex': 0.62, 'thigh_l.abduct': 0.16, 'calf_l.flex': 0.58, 'foot_l.dorsiflex': 0.24,
         'thigh_r.flex': -0.26, 'thigh_r.abduct': 0.18, 'calf_r.flex': 0.34, 'foot_r.dorsiflex': 0.26,
         'spine_02.twist': -0.08, 'spine_03.twist': -0.12,
-        'clavicle_l.protract': 0.28, 'upperarm_l.abduct': -0.25, 'upperarm_l.forward': 1.32, 'lowerarm_l.flex': 0.42, 'radius_l.pronate': -0.65,
-        'clavicle_r.protract': 0.10, 'upperarm_r.abduct': -0.78, 'upperarm_r.forward': 0.65, 'lowerarm_r.flex': 1.55, 'radius_r.pronate': -0.55,
+        'clavicle_l.protract': 0.28, 'upperarm_l.abduct': -0.25, 'upperarm_l.forward': 1.32, 'lowerarm_l.flex': 0.42, 'radius_l.pronate': 0.35,
+        'clavicle_r.protract': 0.10, 'upperarm_r.abduct': -0.78, 'upperarm_r.forward': 0.65, 'lowerarm_r.flex': 1.55, 'radius_r.pronate': 0.15,
       },
     },
     haul_pull: {
@@ -313,19 +313,19 @@ export function buildHumanActionPoses(model) {
         'thigh_l.flex': 0.58, 'thigh_l.abduct': 0.16, 'calf_l.flex': 0.66, 'foot_l.dorsiflex': 0.28,
         'thigh_r.flex': -0.30, 'thigh_r.abduct': 0.18, 'calf_r.flex': 0.48, 'foot_r.dorsiflex': 0.30,
         'spine_02.twist': 0.08, 'spine_03.twist': 0.12,
-        'clavicle_r.protract': 0.24, 'upperarm_r.abduct': -0.30, 'upperarm_r.forward': 1.20, 'lowerarm_r.flex': 0.55, 'radius_r.pronate': -0.65,
-        'clavicle_l.protract': -0.05, 'upperarm_l.abduct': -0.92, 'upperarm_l.forward': 0.25, 'lowerarm_l.flex': 1.68, 'radius_l.pronate': -0.55,
+        'clavicle_r.protract': 0.24, 'upperarm_r.abduct': -0.30, 'upperarm_r.forward': 1.20, 'lowerarm_r.flex': 0.55, 'radius_r.pronate': 0.35,
+        'clavicle_l.protract': -0.05, 'upperarm_l.abduct': -0.92, 'upperarm_l.forward': 0.25, 'lowerarm_l.flex': 1.68, 'radius_l.pronate': 0.15,
       },
     },
-    // Helm Tiller Steering: leaning shoulder/hips left or right pushing waist-height tiller beam
+    // Helm Tiller Steering: leaning shoulder/hips left or right gripping over waist-height tiller beam (palms down!)
     tiller_port: {
       pitch: 0.08, roll: -0.08,
       gripL: 0.9, gripR: 0.9,
       q: {
         'thigh_l.abduct': 0.26, 'thigh_r.abduct': 0.22, 'thigh_*.flex': 0.34, 'calf_*.flex': 0.40, 'foot_*.dorsiflex': 0.16,
         'spine_02.bend': -0.10, 'spine_03.twist': -0.12,
-        'upperarm_l.abduct': -0.95, 'upperarm_l.forward': 0.62, 'lowerarm_l.flex': 1.25, 'radius_l.pronate': -1.05,
-        'upperarm_r.abduct': -0.70, 'upperarm_r.forward': 0.85, 'lowerarm_r.flex': 0.78, 'radius_r.pronate': -1.10,
+        'upperarm_l.abduct': -0.95, 'upperarm_l.forward': 0.62, 'lowerarm_l.flex': 1.25, 'radius_l.pronate': 0.95,
+        'upperarm_r.abduct': -0.70, 'upperarm_r.forward': 0.85, 'lowerarm_r.flex': 0.78, 'radius_r.pronate': 0.95,
       },
     },
     tiller_stbd: {
@@ -334,8 +334,8 @@ export function buildHumanActionPoses(model) {
       q: {
         'thigh_l.abduct': 0.22, 'thigh_r.abduct': 0.26, 'thigh_*.flex': 0.34, 'calf_*.flex': 0.40, 'foot_*.dorsiflex': 0.16,
         'spine_02.bend': 0.10, 'spine_03.twist': 0.12,
-        'upperarm_r.abduct': -0.95, 'upperarm_r.forward': 0.62, 'lowerarm_r.flex': 1.25, 'radius_r.pronate': -1.05,
-        'upperarm_l.abduct': -0.70, 'upperarm_l.forward': 0.85, 'lowerarm_l.flex': 0.78, 'radius_l.pronate': -1.10,
+        'upperarm_r.abduct': -0.95, 'upperarm_r.forward': 0.62, 'lowerarm_r.flex': 1.25, 'radius_r.pronate': 0.95,
+        'upperarm_l.abduct': -0.70, 'upperarm_l.forward': 0.85, 'lowerarm_l.flex': 0.78, 'radius_l.pronate': 0.95,
       },
     },
 
@@ -347,10 +347,10 @@ export function buildHumanActionPoses(model) {
         'thigh_r.flex': 0.52, 'thigh_r.abduct': 0.18, 'calf_r.flex': 0.56, 'foot_r.dorsiflex': 0.20,
         'thigh_l.flex': -0.10, 'thigh_l.abduct': 0.22, 'calf_l.flex': 0.32, 'foot_l.dorsiflex': 0.18,
         'spine_02.twist': -0.06, 'spine_03.twist': -0.12, 'spine_04.twist': -0.10, 'neck_02.twist': 0.22,
-        'upperarm_r.abduct': -0.58, 'upperarm_r.forward': 0.92, 'upperarm_r.twist': -0.25,
-        'lowerarm_r.flex': 0.85, 'radius_r.pronate': -0.55, 'hand_r.deviate': 0.18,
-        'upperarm_l.abduct': -0.78, 'upperarm_l.forward': 0.52, 'upperarm_l.twist': 0.35,
-        'lowerarm_l.flex': 1.38, 'radius_l.pronate': -0.45,
+        'upperarm_r.abduct': -0.82, 'upperarm_r.forward': 0.72, 'upperarm_r.twist': -0.15,
+        'lowerarm_r.flex': 0.95, 'radius_r.pronate': -0.10, 'hand_r.deviate': 0.18,
+        'upperarm_l.abduct': -0.78, 'upperarm_l.forward': 0.52, 'upperarm_l.twist': 0.15,
+        'lowerarm_l.flex': 1.38, 'radius_l.pronate': -0.35,
       },
     },
     sword_cut_high: {
@@ -360,8 +360,8 @@ export function buildHumanActionPoses(model) {
         'thigh_r.flex': 0.58, 'thigh_r.abduct': 0.18, 'calf_r.flex': 0.62, 'foot_r.dorsiflex': 0.22,
         'thigh_l.flex': -0.14, 'thigh_l.abduct': 0.22, 'calf_l.flex': 0.30, 'foot_l.dorsiflex': 0.18,
         'spine_03.twist': 0.12, 'spine_04.twist': 0.12, 'neck_02.twist': -0.18,
-        'clavicle_r.protract': 0.35, 'upperarm_r.abduct': -0.25, 'upperarm_r.forward': 1.48, 'upperarm_r.twist': 0.45,
-        'lowerarm_r.flex': 0.25, 'radius_r.pronate': -1.25, 'hand_r.flex': 0.20,
+        'clavicle_r.protract': 0.35, 'upperarm_r.abduct': -0.25, 'upperarm_r.forward': 1.48, 'upperarm_r.twist': -0.35,
+        'lowerarm_r.flex': 0.25, 'radius_r.pronate': 0.75, 'hand_r.flex': 0.15,
         'upperarm_l.abduct': -0.82, 'upperarm_l.forward': 0.15, 'lowerarm_l.flex': 1.40,
       },
     },
@@ -372,8 +372,8 @@ export function buildHumanActionPoses(model) {
         'thigh_r.flex': 0.50, 'thigh_r.abduct': 0.20, 'calf_r.flex': 0.54, 'foot_r.dorsiflex': 0.20,
         'thigh_l.flex': -0.10, 'thigh_l.abduct': 0.22, 'calf_l.flex': 0.34, 'foot_l.dorsiflex': 0.18,
         'spine_03.twist': -0.14, 'spine_04.twist': -0.14, 'neck_02.twist': 0.24,
-        'upperarm_r.abduct': 0.10, 'upperarm_r.forward': 0.42, 'upperarm_r.twist': -0.65,
-        'lowerarm_r.flex': 0.22, 'radius_r.pronate': -0.35,
+        'upperarm_r.abduct': 0.10, 'upperarm_r.forward': 0.42, 'upperarm_r.twist': 0.55,
+        'lowerarm_r.flex': 0.22, 'radius_r.pronate': 0.45,
         'upperarm_l.abduct': -0.70, 'upperarm_l.forward': 0.68, 'lowerarm_l.flex': 1.45,
       },
     },
@@ -383,8 +383,8 @@ export function buildHumanActionPoses(model) {
       q: {
         'thigh_r.flex': 0.44, 'thigh_r.abduct': 0.20, 'calf_r.flex': 0.52, 'foot_r.dorsiflex': 0.18,
         'thigh_l.flex': -0.06, 'thigh_l.abduct': 0.20, 'calf_l.flex': 0.36, 'foot_l.dorsiflex': 0.18,
-        'clavicle_r.elevate': 0.32, 'upperarm_r.abduct': 0.45, 'upperarm_r.forward': 1.10, 'upperarm_r.twist': -0.70,
-        'lowerarm_r.flex': 1.35, 'radius_r.pronate': -1.05,
+        'clavicle_r.elevate': 0.32, 'upperarm_r.abduct': 0.45, 'upperarm_r.forward': 1.10, 'upperarm_r.twist': 0.45,
+        'lowerarm_r.flex': 1.35, 'radius_r.pronate': 0.65,
         'upperarm_l.abduct': -0.55, 'upperarm_l.forward': 0.85, 'lowerarm_l.flex': 1.42,
       },
     },
@@ -394,8 +394,8 @@ export function buildHumanActionPoses(model) {
       q: {
         'thigh_r.flex': 0.56, 'thigh_r.abduct': 0.20, 'calf_r.flex': 0.62, 'foot_r.dorsiflex': 0.22,
         'thigh_l.flex': -0.08, 'thigh_l.abduct': 0.20, 'calf_l.flex': 0.40, 'foot_l.dorsiflex': 0.20,
-        'upperarm_r.abduct': -0.95, 'upperarm_r.forward': 0.72, 'upperarm_r.twist': 0.55,
-        'lowerarm_r.flex': 0.62, 'radius_r.pronate': -1.45,
+        'upperarm_r.abduct': -0.95, 'upperarm_r.forward': 0.72, 'upperarm_r.twist': -0.35,
+        'lowerarm_r.flex': 0.62, 'radius_r.pronate': 1.10,
         'upperarm_l.abduct': -0.68, 'upperarm_l.forward': 0.72, 'lowerarm_l.flex': 1.38,
       },
     },
@@ -406,8 +406,8 @@ export function buildHumanActionPoses(model) {
         'thigh_r.flex': 1.05, 'thigh_r.abduct': 0.16, 'calf_r.flex': 1.05, 'foot_r.dorsiflex': 0.26,
         'thigh_l.flex': -0.35, 'thigh_l.abduct': 0.18, 'calf_l.flex': 0.12, 'foot_l.dorsiflex': 0.24,
         'spine_01.flex': 0.12, 'spine_02.flex': 0.10, 'spine_03.twist': -0.14, 'neck_02.twist': 0.24,
-        'clavicle_r.protract': 0.42, 'upperarm_r.abduct': -0.10, 'upperarm_r.forward': 1.38, 'upperarm_r.twist': -0.10,
-        'lowerarm_r.flex': 0.08, 'radius_r.pronate': -0.45, 'hand_r.deviate': 0.25,
+        'clavicle_r.protract': 0.42, 'upperarm_r.abduct': -0.10, 'upperarm_r.forward': 1.38, 'upperarm_r.twist': 0.10,
+        'lowerarm_r.flex': 0.08, 'radius_r.pronate': 0.25, 'hand_r.deviate': 0.22,
         'upperarm_l.abduct': -0.45, 'upperarm_l.forward': -0.45, 'lowerarm_l.flex': 0.32,
       },
     },

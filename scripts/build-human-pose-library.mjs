@@ -173,6 +173,33 @@ for (const sub of SUBJECTS) {
   const asf = parseAsf(unzipText(asfPath));
   const Q = restAlignment(asf);
   const trials = listing.filter((l) => new RegExp(`/${id}/${id}_\\d+\\.amc$`).test(l)).sort();
+  // CMU Vicon placed only a single dorsal marker on each hand, creating a per-subject constant 15-35 deg wrist
+  // cocking bias even in relaxed standing/walking. Measure each subject's median local hand rotation relative to
+  // the forearm across all their frames and align it to our body's straight 0-deg home wrist while preserving
+  // real dynamic wrist flexion/extension (e.g. floor push-ups, handstands).
+  const handHome = { lhand: I3(), rhand: I3() };
+  {
+    const logs = { lhand: [[], [], []], rhand: [[], [], []] };
+    for (const t of trials) {
+      const frames = parseAmc(unzipText(t));
+      for (let f = 0; f < frames.length; f += EVERY * 2) {
+        const pose = cmuPose(asf, frames[f]);
+        for (const [h, w] of [['lhand', 'lwrist'], ['rhand', 'rwrist']]) {
+          if (!pose.R[h] || !pose.R[w]) continue;
+          const v = logR(mul(tr(pose.R[w]), pose.R[h]));
+          logs[h][0].push(v[0]); logs[h][1].push(v[1]); logs[h][2].push(v[2]);
+        }
+      }
+    }
+    const med = (a) => { if (!a.length) return 0; const s = a.slice().sort((x, y) => x - y); return s[s.length >> 1]; };
+    for (const h of ['lhand', 'rhand']) {
+      const v = [med(logs[h][0]), med(logs[h][1]), med(logs[h][2])];
+      const ang = Math.hypot(...v);
+      if (ang > 1e-4) handHome[h] = axisRot(v.map((x) => x / ang), -ang);
+    }
+  }
+  Q.hand_l = handHome.lhand;
+  Q.hand_r = handHome.rhand;
   let n = 0;
   // CMU lengths to this body's metres: by leg length (thigh + shank).
   const toBody = bodyLeg / legCmu(asf);
@@ -209,4 +236,10 @@ void clampSum;
 fs.mkdirSync(path.dirname(OUT), { recursive: true });
 fs.writeFileSync(`${OUT}.bin`, Buffer.from(new Float32Array(poses).buffer));
 fs.writeFileSync(`${OUT}.json`, JSON.stringify({ source: 'CMU Graphics Lab Motion Capture Database (mocap.cs.cmu.edu), funded by NSF EIA-0196217', body: 'assets/crew/human-body/body-male.json', stride: STRIDE, layout: `${NJ} joint angles (rad), pelvis quaternion x y z w, pelvis position x y z (m, body-sized, height grounded per clip)`, every: EVERY, poses: index }));
+for (const jn of ['upperarm_l.twist', 'upperarm_r.twist', 'radius_l.pronate', 'radius_r.pronate', 'hand_l.flex', 'hand_r.flex', 'hand_l.deviate', 'hand_r.deviate']) {
+  const j = body.jointIndex(jn), arr = [];
+  for (let i = 0; i < index.length; i++) arr.push(poses[i * STRIDE + j] / D2R);
+  arr.sort((a, b) => a - b);
+  console.log(`  audit ${jn.padEnd(20)} p05=${arr[Math.floor(0.05 * arr.length)].toFixed(1).padStart(6)} p50=${arr[arr.length >> 1].toFixed(1).padStart(6)} p95=${arr[Math.floor(0.95 * arr.length)].toFixed(1).padStart(6)} deg`);
+}
 console.log(`${index.length} poses -> ${OUT}.bin (${(poses.length * 4 / 1e6).toFixed(1)} MB); mean angle between captured and retargeted limb directions ${(errSum / errN).toFixed(1)} deg over ${errN} limb checks`);

@@ -655,9 +655,9 @@ export function calibrateHumanBody(model) {
     }
     return q;
   };
-  // Relaxed human standing posture: arms hanging naturally beside the hips, slight internal humeral rotation so
-  // palms turn squarely inward toward the thighs (thumbs forward), elbows softly unlocked, 0-deg straight collinear
-  // neutral wrists, and a gentle natural finger curl cascade.
+  // Relaxed human standing home posture: arms hanging naturally beside the hips, slight internal humeral rotation,
+  // elbows softly unlocked, zero-offset neutral forearm pronation (0 deg = palm inward, thumb forward) and straight
+  // neutral wrists (0 deg flex, 0 deg deviate — matching the GLB rest mesh with zero artificial compensation).
   const standFingers = {
     'index_01_*.flex': 16, 'index_02_*.flex': 22, 'index_03_*.flex': 12,
     'middle_01_*.flex': 20, 'middle_02_*.flex': 28, 'middle_03_*.flex': 14,
@@ -666,18 +666,18 @@ export function calibrateHumanBody(model) {
     'thumb_01_*.flex': 12, 'thumb_02_*.flex': 15, 'thumb_03_*.flex': 10,
   };
   model.anatomicalPose = set(new Float64Array(L.NJ), {
-    'upperarm_*.abduct': -82, 'upperarm_*.forward': 2, 'upperarm_*.twist': 12, 'lowerarm_*.flex': 12,
-    'radius_*.pronate': 2, 'hand_*.flex': 3, 'hand_*.deviate': 10, ...standFingers,
+    'upperarm_*.abduct': -82, 'upperarm_*.forward': 2, 'upperarm_*.twist': 10, 'lowerarm_*.flex': 12,
+    'radius_*.pronate': 0, 'hand_*.flex': 0, 'hand_*.deviate': 0, ...standFingers,
   });
   const fingers = {};
   for (const f of ['index', 'middle', 'ring', 'pinky']) Object.assign(fingers, { [`${f}_01_*.flex`]: 30, [`${f}_02_*.flex`]: 35, [`${f}_03_*.flex`]: 15 });
-  // Physiological mid-range neutral posture for passive fibre slack calibration: arms relaxed near the sides (not
-  // splayed T-pose or supinated T-rex arms) so relaxed hanging arms carry ~0 N passive brachialis/deltoid/wrist pull
-  // while keeping full active force-length capacity across flexed reaches, crawling, and combat.
+  // Physiological mid-range neutral posture for passive fibre slack calibration: arms relaxed near the sides with
+  // neutral forearm and wrists (0 deg) so relaxed hanging arms carry ~0 N passive pull while preserving full active
+  // force-length capacity across flexed reaches, crawling, and combat.
   const q = set(new Float64Array(L.NJ), {
     'thigh_*.flex': 35, 'calf_*.flex': 45, 'foot_*.dorsiflex': 5,
-    'upperarm_*.abduct': -78, 'upperarm_*.forward': 10, 'upperarm_*.twist': 12, 'lowerarm_*.flex': 26,
-    'radius_*.pronate': -4, 'hand_*.flex': 4, 'hand_*.deviate': 6,
+    'upperarm_*.abduct': -78, 'upperarm_*.forward': 10, 'upperarm_*.twist': 8, 'lowerarm_*.flex': 26,
+    'radius_*.pronate': 0, 'hand_*.flex': 0, 'hand_*.deviate': 0,
     'thumb_01_*.flex': 10, 'thumb_02_*.flex': 15, 'thumb_03_*.flex': 15,
     'spine_01.flex': 3, 'spine_02.flex': 3, 'spine_03.flex': 2, ...fingers,
   });
@@ -693,9 +693,9 @@ export function calibrateHumanBody(model) {
       continue;
     }
     let fibre = M[o + 2];
-    // (A line too short for its fibres has them shortened and its force raised to keep its volume; the raise is
-    // limited to fourfold, so a line a millimetre long cannot become thousands of newtons.)
-    if (fibre * M[o + 4] > 0.9 * len) { const lenSafe = Math.max(len, 0.25 * fibre * M[o + 4] / 0.9); M[o + 1] *= fibre / (0.9 * lenSafe / M[o + 4]); fibre = 0.9 * Math.max(len, 1e-3) / M[o + 4]; M[o + 2] = fibre; shortened++; }
+    // A line shorter than its table fibre length fits its fibres into 90% of its length without inflating
+    // published cadaver peak force (previously multiplying fmax up to 4x on short muscles like pronator quadratus).
+    if (fibre * M[o + 4] > 0.9 * len) { fibre = 0.9 * Math.max(len, 1e-3) / M[o + 4]; M[o + 2] = fibre; shortened++; }
     M[o + 3] = len - fibre * M[o + 4];
     // Range of movement: `reach` is the longest this line gets across captured human movement
     // (scripts/build-human-muscle-reach.mjs). People reach those postures without their muscles binding, so the
