@@ -239,7 +239,7 @@ for (let k = 0; k < steps; k++) {
       line(pR[0], pR[1], anc[0], anc[1], [165, 130, 75], 2, lo, hi);
     };
   } else if (mode === 'tiller') {
-    const helm = Math.sin(tSec * 1.4) >= 0 ? 0.85 : -0.85;
+    const helm = 0.85 * Math.sin(tSec * 1.1);
     setBlendPose(actionPack.poses.tiller_port, actionPack.poses.tiller_stbd, 0.5 + 0.5 * helm);
     cmd.lift = helm; // places helm into OB_GOAL[0]
     cmd.pose = { q: blendQ, up: blendUp, stepsLeft: 0 };
