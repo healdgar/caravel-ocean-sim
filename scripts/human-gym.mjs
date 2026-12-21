@@ -94,6 +94,7 @@ export async function runHumanGym(cfg) {
     for (let k = 0; k < DEV_NUM_TASKS; k++) gym.task.levels[k] = levels[k];
     if (poseLib) { const c = poseCeiling(levels[DEV_TASK_NAMES.indexOf('pose')]), h = poseLib.heights; let lo = 0, hi = h.length; while (lo < hi) { const m = (lo + hi) >> 1; if (h[m] <= c) lo = m + 1; else hi = m; } gym.task.poseLimit = Math.max(Math.min(64, h.length), lo); }
   };
+  gym.task.taskMode = cfg.taskMode ?? 0;
   pushLevels();
   gym.setSeed((cfg.seed * 2654435761) >>> 0);
   gym.restartAll();
@@ -178,7 +179,8 @@ export async function runHumanGym(cfg) {
         tasks[DEV_TASK_NAMES[k]] = { n, success: s, metric: acc[o + 2] / n, ret: acc[o + 3] / n, len: acc[o + 4] / n, fell: acc[o + 5] / n, level: levels[k] };
       }
       acc.fill(0);
-      pushLevels();
+      gym.task.taskMode = cfg.taskMode ?? 0;
+  pushLevels();
     }
     if (report || save) { await gym.readParams(); P.set(gym.params); }
     if (report) {

@@ -251,7 +251,7 @@ var<workgroup> wgM2: array<f32, ${spec.ACT}>;
       wgRaw[OB_POSEUP + 1] = 1.0;
       wgRaw[OB_TIME] = 0.5;
     }
-    wgRaw[OB_SPEED] = clamp(CMD[cm + ${MUSC_CMD.SPEED}], 0.0, 3.0);
+    wgRaw[OB_SPEED] = clamp(CMD[cm + ${MUSC_CMD.SPEED}], 0.0, 8.0);
     for (var k = 0; k < NTASK; k++) { wgRaw[OB_TASK + k] = select(0.0, 1.0, k == task); }
   }
   for (var j = lane; j < NJ; j += 64) {

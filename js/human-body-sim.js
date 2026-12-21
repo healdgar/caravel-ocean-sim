@@ -193,6 +193,59 @@ export function stepHumanSubstep(st, excitation, env = null) {
     pAb[vo + 3] = v1 * w6[5] - v2 * w6[4]; pAb[vo + 4] = v2 * w6[3] - v0 * w6[5]; pAb[vo + 5] = v0 * w6[4] - v1 * w6[3];
   }
   if (env?.externalForcePelvis) { const ef = env.externalForcePelvis; rotWT(R, 0, ef[0], ef[1], ef[2], t3, 0); F[3] += t3[0]; F[4] += t3[1]; F[5] += t3[2]; }
+  const bHandL = model._bHandL ?? (model._bHandL = model.segBody[model.json.segments.findIndex((s) => s.name === 'hand_l')]);
+  const bHandR = model._bHandR ?? (model._bHandR = model.segBody[model.json.segments.findIndex((s) => s.name === 'hand_r')]);
+  const bElbL = model._bElbL ?? (model._bElbL = model.segBody[model.json.segments.findIndex((s) => s.name === 'lowerarm_l')]);
+  const bElbR = model._bElbR ?? (model._bElbR = model.segBody[model.json.segments.findIndex((s) => s.name === 'lowerarm_r')]);
+  if (env?.handForceL) { const fl = env.handForceL; rotWT(R, bHandL, fl[0], fl[1], fl[2], t3, 0); F[bHandL * 6 + 3] += t3[0]; F[bHandL * 6 + 4] += t3[1]; F[bHandL * 6 + 5] += t3[2]; }
+  if (env?.handForceR) { const fr = env.handForceR; rotWT(R, bHandR, fr[0], fr[1], fr[2], t3, 0); F[bHandR * 6 + 3] += t3[0]; F[bHandR * 6 + 4] += t3[1]; F[bHandR * 6 + 5] += t3[2]; }
+  if (env?.rail && env.rail[0] > 0.5) {
+    const [rmode, rx, ry, rz, rnx, rnz] = env.rail;
+    const limbs = [bHandL, bHandR, bElbL, bElbR];
+    for (let li = 0; li < 4; li++) {
+      const bi = limbs[li], pwx = P[bi * 3], pwy = P[bi * 3 + 1], pwz = P[bi * 3 + 2];
+      const vo = bi * 6;
+      rotW(R, bi, V[vo + 3], V[vo + 4], V[vo + 5], t3b, 0);
+      const vx = t3b[0], vy = t3b[1], vz = t3b[2];
+      let fwx = 0, fwy = 0, fwz = 0;
+      if (rmode < 1.5) {
+        const dN = (pwx - rx) * rnx + (pwz - rz) * rnz, dY = pwy - ry;
+        const qN = Math.max(0, dN), qY = Math.max(0, dY);
+        const dist = Math.hypot(qN, qY), pen = 0.055 - dist;
+        if (pen > 0 && dN > -0.45 && dY > -0.35) {
+          let nx = 0, ny = 1, nz = 0;
+          if (dist > 1e-5) { nx = (qN / dist) * rnx; ny = qY / dist; nz = (qN / dist) * rnz; }
+          else if (dN > dY) { nx = rnx; ny = 0; nz = rnz; }
+          const vn = vx * nx + vy * ny + vz * nz;
+          const fn = Math.max(0, Math.min(260, 4200 * Math.min(pen, 0.06) - 160 * vn));
+          if (fn > 0) {
+            const vtx = vx - vn * nx, vty = vy - vn * ny, vtz = vz - vn * nz, vtm = Math.hypot(vtx, vty, vtz);
+            const ftm = Math.min(90 * vtm, 0.85 * fn), fts = vtm > 1e-5 ? -ftm / vtm : 0;
+            fwx = fn * nx + fts * vtx; fwy = fn * ny + fts * vty; fwz = fn * nz + fts * vtz;
+          }
+        }
+      } else {
+        const dx = pwx - rx, dz = pwz - rz, rDist = Math.hypot(dx, dz), rMast = Math.max(0.03, ry);
+        const ux = rDist > 1e-5 ? dx / rDist : 1, uz = rDist > 1e-5 ? dz / rDist : 0;
+        const pen = (rMast + 0.045) - rDist;
+        if (pen > 0) {
+          const vn = vx * ux + vz * uz;
+          const fn = Math.max(0, Math.min(260, 4200 * Math.min(pen, 0.06) - 160 * vn));
+          fwx += fn * ux; fwz += fn * uz;
+        }
+        if (li < 2 && rDist < rMast + 0.16 && pwy > 0.70) {
+          const gap = Math.max(0, rDist - (rMast + 0.04));
+          const gx = -900 * gap * ux - 90 * vx, gy = -90 * vy, gz = -900 * gap * uz - 90 * vz;
+          const gm = Math.hypot(gx, gy, gz), sc = gm > 260 ? 260 / gm : 1;
+          fwx += gx * sc; fwy += gy * sc; fwz += gz * sc;
+        }
+      }
+      if (fwx || fwy || fwz) {
+        rotWT(R, bi, fwx, fwy, fwz, t3, 0);
+        F[bi * 6 + 3] += t3[0]; F[bi * 6 + 4] += t3[1]; F[bi * 6 + 5] += t3[2];
+      }
+    }
+  }
   for (let k = 0; k < NB * 6; k++) pAb[k] -= F[k];
 
   // Volumetric flesh+muscle capsule-vs-capsule self-collision (exact Newton's 3rd law at shared world midpoint,

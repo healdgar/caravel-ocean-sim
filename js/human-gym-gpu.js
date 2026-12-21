@@ -74,7 +74,7 @@ export function createHumanGymGpu(device, model, spec, { count, horizon, minibat
   const tpData = new ArrayBuffer(112), tpU = new Uint32Array(tpData), tpF = new Float32Array(tpData);
   const hyper = { lrA: 3e-4, lrC: 1e-3, clipEps: 0.2, entCoef: 0.0005, minLs: Math.log(0.05), maxLs: Math.log(0.6), gamma: 0.99, lambda: 0.95, rewardScale: 0.1 };
   // poseLimit: how many of the lowest start poses the pose task draws from (0 = all).
-  const task = { cdf: new Float32Array(8).fill(1), levels: new Float32Array(8), poseLimit: 0 };
+  const task = { cdf: new Float32Array(8).fill(1), levels: new Float32Array(8), poseLimit: 0, taskMode: 0 };
   let seed = 0x1234567, adamStep = 0, advMean = 0, advInv = 1;
   const setGp = (o) => {
     gpU[0] = N; gpU[1] = o.tick ?? 0; gpU[2] = seed; gpU[3] = o.mode ?? 0;
@@ -87,7 +87,7 @@ export function createHumanGymGpu(device, model, spec, { count, horizon, minibat
   const setTp = (tick) => {
     tpU[0] = N; tpU[1] = tick; tpU[2] = seed; tpU[3] = T;
     tpF[4] = hyper.rewardScale; tpF[5] = statN; tpF[6] = hyper.gamma; tpF[7] = hyper.lambda;
-    tpU[8] = nPoses; tpU[9] = Math.min(nPoses, task.poseLimit || nPoses);
+    tpU[8] = nPoses; tpU[9] = Math.min(nPoses, task.poseLimit || nPoses); tpU[10] = task.taskMode ?? 0; tpU[11] = 0;
     tpF.set(task.cdf, 12); tpF.set(task.levels, 20);
     device.queue.writeBuffer(buf.tp, 0, tpData);
   };

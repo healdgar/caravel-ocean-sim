@@ -70,7 +70,7 @@ export function packHumanObservation(spec, st, cmd, out = new Float32Array(spec.
   }
   // One-foot task: which foot is to be off the ground (+1 left, -1 right, 0 both down), in the first goal slot.
   if (cmd.lift != null) out[g] = cmd.lift;
-  out[spec.O_SPEED] = cl(cmd.speed ?? 0, 0, 3);
+  out[spec.O_SPEED] = cl(cmd.speed ?? 0, 0, 8);
   for (let k = 0; k < HUMAN_NUM_TASKS; k++) out[spec.O_TASK + k] = cmd.task === k ? 1 : 0;
   for (let k = spec.O_POSE; k < spec.OBS; k++) out[k] = 0;
   if (cmd.pose) {

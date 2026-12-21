@@ -6,6 +6,11 @@
 import { HUMAN_NUM_TASKS } from '../human-policy.js';
 import { humanBodyGpuLayout } from './human-body-physics.js';
 import { solveHumanRisePoses } from '../human-rise-poses.js';
+import { buildHumanActionPoses, EMOTE_POSE_ORDER, WORK_POSE_ORDER, SWORD_POSE_ORDER } from '../human-action-poses.js';
+
+export const HUMAN_GYM_MODES = Object.freeze({
+  default: 0, run: 1, brace: 2, emote: 3, carry: 4, haul: 5, tiller: 6, sword: 7, rise_crouch: 8,
+});
 
 export const HEP = Object.freeze({
   TASK: 0, LEVEL: 1, STEP: 2, MAXSTEPS: 3, GOALX: 4, GOALZ: 5, SPEED: 6, STARTDIST: 7, HASGOAL: 8,
@@ -42,6 +47,17 @@ export function humanGymWgsl(model, spec) {
   const thighLen = dist(seg('thigh_l'), seg('calf_l'));
   const standY = model.standPelvisY, standHead = model.standHeadY;
   const legMask = model.joints.map((j) => (/^(thigh|calf|foot|ball)_/.test(j.name) ? 1 : 0));
+  const upperMask = model.joints.map((j, idx) => (poseOn[idx] && /^(spine|neck|head|clavicle|upperarm|lowerarm|radius)_/.test(j.name) ? 1 : 0));
+  const actionPack = buildHumanActionPoses(model);
+  const allActionPoses = [...actionPack.emotes, ...actionPack.work, ...actionPack.sword];
+  const actQFlat = new Float32Array(allActionPoses.length * L.NJ);
+  const actUpFlat = new Float32Array(allActionPoses.length * 3);
+  allActionPoses.forEach((p, pi) => {
+    actQFlat.set(p.q, pi * L.NJ);
+    actUpFlat.set(p.up, pi * 3);
+  });
+  const ACT_IDX_WORK = EMOTE_POSE_ORDER.length;
+  const ACT_IDX_SWORD = ACT_IDX_WORK + WORK_POSE_ORDER.length;
   const quadPose = new Float32Array(L.NJ);
   for (const sd of ['l', 'r']) for (const [n, v] of [['thigh', 'flex', 1.31], ['calf', 'flex', 1.67], ['foot', 'dorsiflex', -0.6], ['upperarm', 'abduct', 0], ['upperarm', 'forward', 1.0], ['lowerarm', 'flex', 0.05], ['radius', 'pronate', -0.41], ['hand', 'flex', -1.5]].map(([a, b, c]) => [`${a}_${sd}.${b}`, c])) quadPose[J(n)] = v;
   const rise = solveHumanRisePoses(model);
@@ -107,6 +123,7 @@ const CT: i32 = ${L.CT}; const C_EXC: i32 = ${L.C_EXC}; const C_STIFF: i32 = ${L
 const Q_LO = ${fArr(spec.lo)};
 const Q_HI = ${fArr(spec.hi)};
 const Q_REF = ${fArr(spec.ref)};
+const P_JSEEN = ${fArr(spec.jointSeen)};
 @group(0) @binding(0) var<uniform> gp: GP;
 @group(0) @binding(1) var<storage, read> P: array<f32>;
 @group(0) @binding(2) var<storage, read> OBSRAW: array<f32>;
@@ -333,6 +350,13 @@ const TEACH_CAP = ${fArr(Float32Array.from(teachCap))};
 const GROUP_VOL = ${fArr(groupVol)};
 const JOINT_SEEN = ${fArr(spec.jointSeen)};   // 0 for the finger and thumb joints (see js/human-policy.js)
 const LEG_JOINT = ${fArr(Float32Array.from(legMask))};
+const UPPER_JOINT = ${fArr(Float32Array.from(upperMask))};
+const MODE_DEFAULT: u32 = 0u; const MODE_RUN: u32 = 1u; const MODE_BRACE: u32 = 2u; const MODE_EMOTE: u32 = 3u;
+const MODE_CARRY: u32 = 4u; const MODE_HAUL: u32 = 5u; const MODE_TILLER: u32 = 6u; const MODE_SWORD: u32 = 7u; const MODE_RISE_CROUCH: u32 = 8u;
+const ACT_WORK0: i32 = ${ACT_IDX_WORK}; const ACT_SWORD0: i32 = ${ACT_IDX_SWORD};
+const ACT_BRACE_DECK: i32 = ${ACT_IDX_WORK + 0}; const ACT_BRACE_RAIL: i32 = ${ACT_IDX_WORK + 1}; const ACT_BRACE_MAST: i32 = ${ACT_IDX_WORK + 2};
+const ACT_CARRY: i32 = ${ACT_IDX_WORK + 3}; const ACT_HAUL_A: i32 = ${ACT_IDX_WORK + 4}; const ACT_HAUL_B: i32 = ${ACT_IDX_WORK + 5};
+const ACT_TILLER_P: i32 = ${ACT_IDX_WORK + 6}; const ACT_TILLER_S: i32 = ${ACT_IDX_WORK + 7};
 const EP_STEPS = array<f32, 8>(300.0, 300.0, 500.0, 400.0, 400.0, 400.0, 500.0, 150.0);
 const WEIGHT: f32 = ${model.weight}; const THIGH_LEN: f32 = ${thighLen}; const STAND_Y: f32 = ${standY}; const STAND_HEAD: f32 = ${standHead};
 const RISE_BALL_DOWN: f32 = ${rise.thresholds.ballDownMaxY}; const RISE_KNEE_DOWN: f32 = ${rise.thresholds.kneeDownMaxY};
@@ -349,7 +373,7 @@ const B_ELBOW_L: i32 = ${segBody('lowerarm_l')}; const B_ELBOW_R: i32 = ${segBod
 struct TP {
   count: u32, tick: u32, seed: u32, T: u32,
   rewardScale: f32, statN: f32, gamma: f32, lambda: f32,
-  nPoses: u32, poseLimit: u32, tpPad1: u32, tpPad2: u32,
+  nPoses: u32, poseLimit: u32, taskMode: u32, tpPad2: u32,
   cdf: array<vec4f, 2>,
   levels: array<vec4f, 2>,
 };
@@ -366,6 +390,44 @@ const Q_RISE4 = ${fArr(rise.stages[4].q)};
 const RISE_UP = ${fArr(riseUpFlat)};
 const RISE_H = ${fArr(riseH)};
 const RISE_PITCH = ${fArr(risePitchArr)};
+const ACT_Q = ${fArr(actQFlat)};
+const ACT_UP = ${fArr(actUpFlat)};
+fn actionTarget(ep: i32) -> vec3f {
+  // Returns (idxA, idxB, blendT) for modes brace/emote/carry/haul/tiller/sword.
+  let m = tp.taskMode;
+  if (m == MODE_BRACE) {
+    let sub = clamp(i32(EP[ep + E_SPEED] + 0.5), 0, 2);
+    return vec3f(f32(ACT_BRACE_DECK + sub), f32(ACT_BRACE_DECK + sub), 0.0);
+  }
+  if (m == MODE_EMOTE) {
+    let a = EP[ep + E_PREVP]; let b = EP[ep + E_PREVP + 1]; let freq = EP[ep + E_PREVP + 2];
+    let t = select(0.0, 0.5 - 0.5 * cos(EP[ep + E_STEP] * freq), freq > 0.0);
+    return vec3f(a, b, t);
+  }
+  if (m == MODE_CARRY) { return vec3f(f32(ACT_CARRY), f32(ACT_CARRY), 0.0); }
+  if (m == MODE_HAUL) {
+    let t = 0.5 - 0.5 * cos(EP[ep + E_STEP] * 0.095);
+    return vec3f(f32(ACT_HAUL_A), f32(ACT_HAUL_B), t);
+  }
+  if (m == MODE_TILLER) {
+    let helm = clamp(EP[ep + E_PREVP], -1.0, 1.0);
+    return vec3f(f32(ACT_TILLER_P), f32(ACT_TILLER_S), 0.5 + 0.5 * helm);
+  }
+  if (m == MODE_SWORD) {
+    let a = EP[ep + E_PREVP]; let b = EP[ep + E_PREVP + 1];
+    let t = clamp(EP[ep + E_PREVP + 2], 0.0, 1.0);
+    return vec3f(a, b, t);
+  }
+  return vec3f(0.0);
+}
+fn actQAt(tgt: vec3f, j: i32) -> f32 {
+  let a = i32(tgt.x + 0.5); let b = i32(tgt.y + 0.5);
+  return mix(ACT_Q[a * NJ + j], ACT_Q[b * NJ + j], tgt.z);
+}
+fn actUpAt(tgt: vec3f) -> vec3f {
+  let a = i32(tgt.x + 0.5) * 3; let b = i32(tgt.y + 0.5) * 3;
+  return normalize(mix(vec3f(ACT_UP[a], ACT_UP[a + 1], ACT_UP[a + 2]), vec3f(ACT_UP[b], ACT_UP[b + 1], ACT_UP[b + 2]), tgt.z));
+}
 fn riseGoalQ(stage: i32, lead: f32, j: i32) -> f32 {
   if (stage >= 5) { return Q_STAND[j]; }
   let jj = select(j, ACT_MIDX[j], lead < 0.0);
@@ -443,7 +505,16 @@ fn packObs(e: i32, x: ptr<function, array<f32, ${G.OBS}>>) {
     (*x)[OB_POSEUP + 1] = 1.0;
     (*x)[OB_TIME] = clamp((EP[ep + E_GOALZ] - EP[ep + E_STEP]) / 100.0, 0.0, 3.0);
   }
-  (*x)[OB_SPEED] = select(clamp(EP[ep + E_SPEED], 0.0, 3.0), 0.0, i32(EP[ep + E_TASK]) == T_POSE);   // the pose task keeps its own count there
+  if (i32(EP[ep + E_TASK]) == T_STAND && (tp.taskMode == MODE_BRACE || tp.taskMode == MODE_EMOTE || tp.taskMode == MODE_HAUL || tp.taskMode == MODE_TILLER || tp.taskMode == MODE_SWORD)) {
+    let tgt = actionTarget(ep);
+    for (var j = 0; j < NJ; j++) { (*x)[OB_POSE + j] = JOINT_SEEN[j] * clamp(actQAt(tgt, j) - O[o + O_Q + j], -3.0, 3.0); }
+    let gup = actUpAt(tgt);
+    (*x)[OB_POSEUP] = gup.x; (*x)[OB_POSEUP + 1] = gup.y; (*x)[OB_POSEUP + 2] = gup.z;
+    if (tp.taskMode == MODE_TILLER) { (*x)[OB_GOAL] = EP[ep + E_PREVP]; }
+    if (tp.taskMode == MODE_HAUL) { (*x)[OB_TIME] = tgt.z; }
+    if (tp.taskMode == MODE_SWORD) { (*x)[OB_TIME] = tgt.z; }
+  }
+  (*x)[OB_SPEED] = select(clamp(EP[ep + E_SPEED], 0.0, 8.0), 0.0, i32(EP[ep + E_TASK]) == T_POSE);   // the pose task keeps its own count there
   let task = i32(EP[ep + E_TASK]);
   for (var k = 0; k < NTASK; k++) { (*x)[OB_TASK + k] = select(0.0, 1.0, k == task); }
   if (task == T_POSE) {
@@ -540,43 +611,43 @@ fn startEpisode(e: i32) {
     // Shoves from the side as it gets good (it fell off its hands and knees after a single slack tick in a test).
     EP[ep + E_PUSHMAX] = 90.0 * level; EP[ep + E_PUSHNEXT] = 50.0 + floor(rand() * 80.0);
   } else if (task == T_RISE) {
-    // Backwards-chained rising curriculum from hands and knees (W0 -> W1 -> W2 -> W3 -> W4 -> W5 stand):
-    // 0.00..0.25: split squat (W4); 0.25..0.50: ramp half-kneeling (W3); 0.50..0.75: ramp tall kneeling (W2);
-    // 0.75..1.00: ramp tucked quadruped (W1) and full hands-and-knees (W0), keeping a mix of later stages sharp.
-    let lead = select(-1.0, 1.0, rand() < 0.5);
-    let u = rand();
-    var s0: i32 = 4;
-    if (level >= 0.75) {
-      let f = clamp((level - 0.75) / 0.25, 0.0, 1.0);
-      let p0 = 0.60 * f; let p1 = 0.15 * f;
-      if (u < p0) { s0 = 0; }
-      else if (u < p0 + p1) { s0 = 1; }
+    if (tp.taskMode == MODE_RISE_CROUCH) {
+      EP[ep + E_MAXSTEPS] = 220.0;
+      let lead = select(-1.0, 1.0, rand() < 0.5);
+      let s0 = select(2, 0, rand() < 0.70 + 0.20 * level);
+      EP[ep + E_GOALX] = lead; EP[ep + E_GOALZ] = f32(s0 + 1); EP[ep + E_STARTDIST] = f32(s0); EP[ep + E_METRIC] = -1.0;
+      if (s0 == 0) { poseQuadruped(s); pitch = QUAD_PITCH; }
       else {
-        let u2 = (u - p0 - p1) / max(1e-4, 1.0 - p0 - p1);
-        s0 = select(select(4, 3, u2 < 0.72), 2, u2 < 0.45);
+        for (var j = 0; j < NJ; j++) { S[s + S_Q + j] = clamp(riseGoalQ(s0, lead, j) + JOINT_SEEN[j] * (rand() - 0.5) * 0.08, Q_LO[j], Q_HI[j]); }
+        pitch = RISE_PITCH[s0 - 1] + (rand() - 0.5) * 0.05; roll = (rand() - 0.5) * 0.04;
       }
-    } else if (level >= 0.50) {
-      let p2 = 0.55 * clamp((level - 0.50) / 0.25, 0.0, 1.0);
-      if (u < p2) { s0 = 2; }
-      else { s0 = select(4, 3, (u - p2) / max(1e-4, 1.0 - p2) < 0.65); }
-    } else if (level >= 0.25) {
-      let p3 = 0.65 * clamp((level - 0.25) / 0.25, 0.0, 1.0);
-      s0 = select(4, 3, u < p3);
-    }
-    EP[ep + E_GOALX] = lead;
-    EP[ep + E_GOALZ] = f32(s0 + 1);
-    EP[ep + E_STARTDIST] = f32(s0);
-    EP[ep + E_METRIC] = -1.0;
-    if (s0 == 0) {
-      poseQuadruped(s); pitch = QUAD_PITCH;
     } else {
-      for (var j = 0; j < NJ; j++) {
-        let q0 = riseGoalQ(s0, lead, j);
-        let jit = JOINT_SEEN[j] * (rand() - 0.5) * 0.08;
-        S[s + S_Q + j] = clamp(q0 + jit, Q_LO[j], Q_HI[j]);
+      // Full-chain simultaneous mix (level 0: 40% quad, 20% bear, 20% lunge, 20% crouch -> level 1: 85% quad, 5% each):
+      let lead = select(-1.0, 1.0, rand() < 0.5);
+      let qFrac = 0.40 + 0.45 * level;
+      let u = rand();
+      var s0 = 0;
+      if (u >= qFrac) {
+        let rem = (u - qFrac) / max(1e-4, 1.0 - qFrac);
+        if (rem < 0.333) { s0 = 2; }
+        else if (rem < 0.667) { s0 = 3; }
+        else { s0 = 4; }
       }
-      pitch = RISE_PITCH[s0 - 1] + (rand() - 0.5) * 0.05;
-      roll = (rand() - 0.5) * 0.04;
+      EP[ep + E_GOALX] = lead;
+      EP[ep + E_GOALZ] = f32(s0 + 1);
+      EP[ep + E_STARTDIST] = f32(s0);
+      EP[ep + E_METRIC] = -1.0;
+      if (s0 == 0) {
+        poseQuadruped(s); pitch = QUAD_PITCH;
+      } else {
+        for (var j = 0; j < NJ; j++) {
+          let q0 = riseGoalQ(s0, lead, j);
+          let jit = JOINT_SEEN[j] * (rand() - 0.5) * 0.08;
+          S[s + S_Q + j] = clamp(q0 + jit, Q_LO[j], Q_HI[j]);
+        }
+        pitch = RISE_PITCH[s0 - 1] + (rand() - 0.5) * 0.05;
+        roll = (rand() - 0.5) * 0.04;
+      }
     }
   } else if (task == T_STANDUP) {
     // Easiest first, then back toward the crawl. The crouch deepens gradually with the level (to a full squat at
@@ -638,27 +709,107 @@ fn startEpisode(e: i32) {
     EP[ep + E_GOALZ] = 30.0 + floor(rand() * 30.0);           // tick of the next change
     EP[ep + E_STARTDIST] = select(-1.0, 1.0, rand() < 0.5);   // the foot that lifts next
   } else if (task == T_STAND) {
-    poseCrouch(s, rand() * 0.12);
-    pitch = (rand() - 0.5) * 0.10; roll = (rand() - 0.5) * 0.08;
-    // Half of higher-level episodes begin with walking momentum (0.35..1.40 m/s) + stride offset so the standing
-    // policy learns crisp 1-2 step walk-to-stop braking in addition to quiet balance and shove recovery!
-    if (level > 0.10 && rand() < 0.50 * clamp((level - 0.05) / 0.45, 0.0, 1.0)) {
-      let vFwd = (0.25 + 1.05 * rand()) * level;
-      let vLat = (rand() - 0.5) * 0.40 * level;
-      S[s + S_V0 + 5] = vFwd; S[s + S_V0 + 3] = vLat;
-      let sd = select(-1.0, 1.0, rand() < 0.5);
-      S[s + S_Q + J_THIGH_L] += sd * 0.22 * level; S[s + S_Q + J_THIGH_R] -= sd * 0.22 * level;
-      S[s + S_Q + J_CALF_L] += max(0.0, sd) * 0.25 * level; S[s + S_Q + J_CALF_R] += max(0.0, -sd) * 0.25 * level;
-      S[s + S_Q + J_ARM_FWD_L] -= sd * 0.18 * level; S[s + S_Q + J_ARM_FWD_R] += sd * 0.18 * level;
-      pitch += 0.05 * level;
+    if (tp.taskMode == MODE_BRACE) {
+      let sub = select(select(0, 1, rand() < 0.55), 2, rand() < 0.33);
+      EP[ep + E_SPEED] = f32(sub);
+      let pi0 = ACT_BRACE_DECK + sub;
+      for (var j = 0; j < NJ; j++) { S[s + S_Q + j] = clamp(mix(Q_STAND[j], ACT_Q[pi0 * NJ + j], 0.5) + JOINT_SEEN[j] * (rand() - 0.5) * 0.06, Q_LO[j], Q_HI[j]); }
+      pitch = select(0.06, 0.14, sub == 1) + (rand() - 0.5) * 0.06; roll = (rand() - 0.5) * 0.06;
+      EP[ep + E_PREVP + 3] = 0.02 + rand() * 0.025; // wave rad/tick (~1.0-2.2 rad/s)
+      EP[ep + E_PREVP + 4] = rand() * 6.283;
+      EP[ep + E_PREVP + 5] = (0.06 + 0.18 * level); // deck roll amp up to +-14 deg!
+      EP[ep + E_PREVP + 6] = (0.04 + 0.12 * level); // deck pitch amp
+      EP[ep + E_PUSHMAX] = 30.0 + 150.0 * level; EP[ep + E_PUSHNEXT] = 45.0 + floor(rand() * 65.0);
+    } else if (tp.taskMode == MODE_EMOTE) {
+      EP[ep + E_MAXSTEPS] = 260.0;
+      poseCrouch(s, rand() * 0.06);
+      pitch = (rand() - 0.5) * 0.06; roll = (rand() - 0.5) * 0.05;
+      let eid = 1 + min(9, i32(rand() * 10.0));
+      EP[ep + E_STARTDIST] = f32(eid);
+      var pa = 0; var pb = 0; var freq = 0.0;
+      if (eid == 1) { pa = 0; pb = 1; freq = 0.16; }       // wave
+      else if (eid == 2) { pa = 2; pb = 3; freq = 0.14; }  // jig
+      else if (eid == 3) { pa = 4; pb = 4; }               // bow
+      else if (eid == 4) { pa = 5; pb = 5; }               // cheer
+      else if (eid == 5) { pa = 6; pb = 7; freq = 0.18; }  // clap
+      else if (eid == 6) { pa = 8; pb = 8; }               // salute
+      else if (eid == 7) { pa = 9; pb = 9; }               // laugh
+      else if (eid == 8) { pa = 10; pb = 10; }             // point
+      else if (eid == 9) { pa = 11; pb = 11; }             // shrug
+      else { pa = 12; pb = 12; }                           // facepalm
+      EP[ep + E_PREVP] = f32(pa); EP[ep + E_PREVP + 1] = f32(pb); EP[ep + E_PREVP + 2] = freq;
+      EP[ep + E_PUSHMAX] = 35.0 * level; EP[ep + E_PUSHNEXT] = 70.0 + floor(rand() * 80.0);
+    } else if (tp.taskMode == MODE_HAUL) {
+      EP[ep + E_MAXSTEPS] = 320.0;
+      for (var j = 0; j < NJ; j++) { S[s + S_Q + j] = clamp(mix(Q_STAND[j], ACT_Q[ACT_HAUL_A * NJ + j], 0.6) + JOINT_SEEN[j] * (rand() - 0.5) * 0.06, Q_LO[j], Q_HI[j]); }
+      pitch = -0.05 + (rand() - 0.5) * 0.06; roll = (rand() - 0.5) * 0.05;
+      EP[ep + E_PREVP + 2] = 60.0 + 150.0 * level; // real 60..210 N halyard/sheet rope tension!
+      EP[ep + E_PREVP + 3] = 0.022 + rand() * 0.02; EP[ep + E_PREVP + 4] = rand() * 6.283;
+      EP[ep + E_PREVP + 5] = 0.10 * level;
+    } else if (tp.taskMode == MODE_TILLER) {
+      EP[ep + E_MAXSTEPS] = 320.0;
+      let helm = select(-1.0, 1.0, rand() < 0.5) * (0.35 + 0.65 * rand());
+      let ti0 = select(ACT_TILLER_P, ACT_TILLER_S, helm >= 0.0);
+      for (var j = 0; j < NJ; j++) { S[s + S_Q + j] = clamp(mix(Q_STAND[j], ACT_Q[ti0 * NJ + j], 0.6) + JOINT_SEEN[j] * (rand() - 0.5) * 0.06, Q_LO[j], Q_HI[j]); }
+      pitch = 0.06 + (rand() - 0.5) * 0.06; roll = 0.06 * helm;
+      EP[ep + E_PREVP] = helm;
+      EP[ep + E_PREVP + 3] = 40.0 + 115.0 * level; // real 40..155 N lateral rudder load!
+      EP[ep + E_PREVP + 4] = 0.022 + rand() * 0.02; EP[ep + E_PREVP + 5] = rand() * 6.283;
+      EP[ep + E_PREVP + 6] = 0.14 * level;
+    } else if (tp.taskMode == MODE_SWORD) {
+      EP[ep + E_MAXSTEPS] = 320.0;
+      for (var j = 0; j < NJ; j++) { S[s + S_Q + j] = clamp(mix(Q_STAND[j], ACT_Q[ACT_SWORD0 * NJ + j], 0.7) + JOINT_SEEN[j] * (rand() - 0.5) * 0.06, Q_LO[j], Q_HI[j]); }
+      pitch = 0.07 + (rand() - 0.5) * 0.05; roll = (rand() - 0.5) * 0.05;
+      EP[ep + E_PREVP] = f32(ACT_SWORD0); EP[ep + E_PREVP + 1] = f32(ACT_SWORD0); EP[ep + E_PREVP + 2] = 0.0;
+      EP[ep + E_PREVP + 3] = 35.0 + floor(rand() * 25.0); // next attack/parry switch tick
+      EP[ep + E_PREVP + 4] = 0.02 + rand() * 0.02; EP[ep + E_PREVP + 5] = rand() * 6.283;
+      EP[ep + E_PREVP + 6] = 0.12 * level; // ship boarding deck roll!
+      EP[ep + E_PUSHMAX] = 40.0 + 120.0 * level; EP[ep + E_PUSHNEXT] = 40.0 + floor(rand() * 50.0); // blade-clash impulse!
+    } else {
+      poseCrouch(s, rand() * 0.12);
+      pitch = (rand() - 0.5) * 0.10; roll = (rand() - 0.5) * 0.08;
+      // Half of higher-level episodes begin with walking momentum (0.35..1.40 m/s) + stride offset so the standing
+      // policy learns crisp 1-2 step walk-to-stop braking in addition to quiet balance and shove recovery!
+      if (level > 0.10 && rand() < 0.50 * clamp((level - 0.05) / 0.45, 0.0, 1.0)) {
+        let vFwd = (0.25 + 1.05 * rand()) * level;
+        let vLat = (rand() - 0.5) * 0.40 * level;
+        S[s + S_V0 + 5] = vFwd; S[s + S_V0 + 3] = vLat;
+        let sd = select(-1.0, 1.0, rand() < 0.5);
+        S[s + S_Q + J_THIGH_L] += sd * 0.22 * level; S[s + S_Q + J_THIGH_R] -= sd * 0.22 * level;
+        S[s + S_Q + J_CALF_L] += max(0.0, sd) * 0.25 * level; S[s + S_Q + J_CALF_R] += max(0.0, -sd) * 0.25 * level;
+        S[s + S_Q + J_ARM_FWD_L] -= sd * 0.18 * level; S[s + S_Q + J_ARM_FWD_R] += sd * 0.18 * level;
+        pitch += 0.05 * level;
+      }
+      EP[ep + E_PUSHMAX] = 20.0 + 160.0 * level; EP[ep + E_PUSHNEXT] = 50.0 + floor(rand() * 60.0);
     }
-    EP[ep + E_PUSHMAX] = 20.0 + 160.0 * level; EP[ep + E_PUSHNEXT] = 50.0 + floor(rand() * 60.0);
   } else {
     poseCrouch(s, rand() * 0.06);
     pitch = (rand() - 0.5) * 0.04; roll = (rand() - 0.5) * 0.04;
     goalDist = 30.0; goalSpread = 0.15 + 1.40 * level;
-    EP[ep + E_SPEED] = 0.50 + rand() * (0.35 + 0.75 * level);
-    EP[ep + E_PUSHMAX] = 75.0 * level; EP[ep + E_PUSHNEXT] = 80.0 + floor(rand() * 80.0);
+    if (tp.taskMode == MODE_RUN) {
+      let spd = mix(1.60 + 0.85 * rand(), 1.65 + 3.95 * rand(), level);
+      EP[ep + E_SPEED] = spd;
+      goalSpread = 0.12 + 1.05 * level;
+      // 75% rolling start (smooth transition from stride) + 25% acceleration from walk/jog so live shift-sprint works cleanly!
+      let v0 = select(0.75 + 0.70 * rand(), 0.72 * spd, rand() < 0.75);
+      S[s + S_V0 + 5] = v0;
+      let sd = select(-1.0, 1.0, rand() < 0.5);
+      let sAmp = clamp((spd - 1.2) / 3.5, 0.2, 1.0);
+      S[s + S_Q + J_THIGH_L] += sd * 0.35 * sAmp; S[s + S_Q + J_THIGH_R] -= sd * 0.35 * sAmp;
+      S[s + S_Q + J_CALF_L] += max(0.0, sd) * 0.55 * sAmp; S[s + S_Q + J_CALF_R] += max(0.0, -sd) * 0.55 * sAmp;
+      S[s + S_Q + J_ELBOW_L] = mix(0.45, 1.45, sAmp); S[s + S_Q + J_ELBOW_R] = mix(0.45, 1.45, sAmp);
+      S[s + S_Q + J_ARM_FWD_L] -= sd * 0.32 * sAmp; S[s + S_Q + J_ARM_FWD_R] += sd * 0.32 * sAmp;
+      pitch = 0.06 + 0.08 * sAmp + (rand() - 0.5) * 0.04;
+      EP[ep + E_PUSHMAX] = 65.0 * level; EP[ep + E_PUSHNEXT] = 90.0 + floor(rand() * 80.0);
+    } else if (tp.taskMode == MODE_CARRY) {
+      for (var j = 0; j < NJ; j++) { if (UPPER_JOINT[j] > 0.5) { S[s + S_Q + j] = ACT_Q[ACT_CARRY * NJ + j]; } }
+      EP[ep + E_SPEED] = 0.45 + rand() * (0.35 + 0.45 * level);
+      EP[ep + E_PREVP + 7] = 60.0 + 130.0 * level; // 6..19.4 kg real crate weight in hands!
+      EP[ep + E_PUSHMAX] = 55.0 * level; EP[ep + E_PUSHNEXT] = 90.0 + floor(rand() * 80.0);
+    } else {
+      EP[ep + E_SPEED] = 0.50 + rand() * (0.35 + 0.75 * level);
+      EP[ep + E_PUSHMAX] = 75.0 * level; EP[ep + E_PUSHNEXT] = 80.0 + floor(rand() * 80.0);
+    }
   }
   let yaw = (rand() - 0.5) * 6.28;
   let cy = cos(yaw * 0.5); let sy = sin(yaw * 0.5); let cp = cos(pitch * 0.5); let sp = sin(pitch * 0.5); let cr = cos(roll * 0.5); let sr = sin(roll * 0.5);
@@ -676,6 +827,25 @@ fn startEpisode(e: i32) {
     let a = (rand() - 0.5) * 2.0 * goalSpread;
     let d = vec2f(f.x * cos(a) - f.y * sin(a), f.x * sin(a) + f.y * cos(a));
     EP[ep + E_HASGOAL] = 1.0; EP[ep + E_GOALX] = d.x * goalDist; EP[ep + E_GOALZ] = d.y * goalDist; EP[ep + E_STARTDIST] = goalDist;
+  }
+  // Spawn-aligned world frames for physical rail/mast/rope/tiller actions (f = forward XZ, lat = left XZ):
+  let lat = vec2f(f.y, -f.x);
+  if (task == T_STAND && tp.taskMode == MODE_BRACE) {
+    let sub = i32(EP[ep + E_SPEED] + 0.5);
+    if (sub == 1) {
+      // Ship rail / market counter placed 0.34 m directly ahead at waist height 0.96..1.04 m!
+      EP[ep + E_HASGOAL] = 1.0; EP[ep + E_GOALX] = f.x * 0.34; EP[ep + E_GOALZ] = f.y * 0.34;
+      EP[ep + E_PREVP] = -f.x; EP[ep + E_PREVP + 1] = -f.y; EP[ep + E_PREVP + 2] = 0.94 + rand() * 0.10;
+    } else if (sub == 2) {
+      // Vertical mast/shroud placed 0.30 m ahead and 0.08 m left!
+      EP[ep + E_HASGOAL] = 1.0; EP[ep + E_GOALX] = f.x * 0.30 + lat.x * 0.08; EP[ep + E_GOALZ] = f.y * 0.30 + lat.y * 0.08;
+      EP[ep + E_PREVP] = -f.x; EP[ep + E_PREVP + 1] = -f.y; EP[ep + E_PREVP + 2] = 0.08 + rand() * 0.10;
+    }
+  } else if (task == T_STAND && tp.taskMode == MODE_HAUL) {
+    EP[ep + E_HASGOAL] = 1.0; EP[ep + E_GOALX] = f.x * 4.0; EP[ep + E_GOALZ] = f.y * 4.0;
+    EP[ep + E_PREVP] = f.x; EP[ep + E_PREVP + 1] = f.y;
+  } else if (task == T_STAND && tp.taskMode == MODE_TILLER) {
+    EP[ep + E_PREVP + 1] = lat.x; EP[ep + E_PREVP + 2] = lat.y;
   }
   for (var k = 0; k < ACT; k++) { FA[e * 2 * ACT + ACT + k] = 0.0; }
 }
@@ -820,13 +990,22 @@ fn criticAt(e: i32) -> f32 {
     let hh = clamp((headH - 0.15) / (STAND_HEAD - 0.15), 0.0, 1.0);
     let ph = clamp((pelvisH - 0.10) / (STAND_Y * 0.97 - 0.10), 0.0, 1.0);
     let upr = clamp(up, 0.0, 1.0);
-    // Rising height and foot-carry progress across all stages (matching approved standup).
-    r = 0.25 * hh + 0.25 * ph + 0.15 * feet * ph;
-    // Weight over the feet once the feet carry the body.
+    let uprAll = clamp((up + 0.20) / 1.20, 0.0, 1.0);
+    let collapsed = headH < RISE_HEAD_FALL || thoraxH < RISE_THORAX_FALL || (stage >= 4 && pelvisH < RISE_DROP_PELV);
+    // Zero camping jackpot on knees (stage 1..2 earns ~+7 total vs -0.5 fall); steep monotonic reward ladder for
+    // lifting knees off floor (bear ~+90), loading feet + centering COM (lunge/crouch ~+145), and quiet stand (~+250)!
     let support = 0.25 * (ob3(o + O_PW + B_FOOT_L * 3).xz + ob3(o + O_PW + B_FOOT_R * 3).xz + ob3(o + O_PW + B_BALL_L * 3).xz + ob3(o + O_PW + B_BALL_R * 3).xz);
     let off = length(ob3(o + O_COM).xz - support);
-    r += 0.30 * exp(-(off * off) / 0.0064) * clamp(footF / (0.6 * WEIGHT), 0.0, 1.0);
-    // Potential-based closing distance + small anchor toward current waypoint W1..W4 (never rewards camping).
+    let kneeLift = 0.5 * (clamp((O[o + O_PW + B_KNEE_L * 3 + 1] - 0.08) / 0.14, 0.0, 1.0) + clamp((O[o + O_PW + B_KNEE_R * 3 + 1] - 0.08) / 0.14, 0.0, 1.0));
+    let footShare = clamp(footF / (0.65 * WEIGHT), 0.0, 1.0);
+    let comBack = exp(-(off * off) / 0.25);
+    let comOver = exp(-(off * off) / 0.0144);
+    r = select(0.14, 0.0, collapsed)
+      + 0.55 * max(0.0, f32(stage - 2))
+      + 0.35 * hh + 0.35 * ph + 0.45 * uprAll
+      + 0.70 * footShare + 0.70 * kneeLift * (0.35 + 0.65 * footShare)
+      + 0.70 * comBack * footShare + 0.60 * comOver * footShare;
+    // Gentle potential-based waypoint hint (never forces rigid joint matching over natural lunge/downward-dog).
     if (stage <= 4) {
       var se = 0.0; var sw = 0.0;
       for (var j = 0; j < NJ; j++) { let d = riseGoalQ(stage, lead, j) - O[o + O_Q + j]; se += TEACH_ON[j] * d * d; sw += TEACH_ON[j]; }
@@ -834,44 +1013,53 @@ fn criticAt(e: i32) -> f32 {
       let gup = riseGoalUp(stage, lead);
       let upDot = O[o + O_R + 3] * gup.x + O[o + O_R + 4] * gup.y + O[o + O_R + 5] * gup.z;
       let err = rms + 0.5 * (1.0 - clamp(upDot, -1.0, 1.0)) + abs(pelvisH - riseGoalH(stage));
-      r += select(3.0 * (EP[ep + E_METRIC] - err), 0.0, EP[ep + E_METRIC] < 0.0) + 0.15 * exp(-4.0 * err * err);
+      r += select(2.5 * (EP[ep + E_METRIC] - err), 0.0, EP[ep + E_METRIC] < 0.0) + 0.08 * exp(-4.0 * err * err);
       EP[ep + E_METRIC] = err;
     } else if (ph > 0.9 && upr > 0.9) {
       // Finished quiet stand: strictly the highest steady payout in the episode, with Q_STAND likeness matching standup.
       var se = 0.0; var sw = 0.0;
       for (var j = 0; j < NJ; j++) { let d = Q_STAND[j] - O[o + O_Q + j]; se += TEACH_ON[j] * d * d; sw += TEACH_ON[j]; }
-      r += (0.50 + 0.25 * exp(-4.0 * se / sw)) * exp(-3.0 * spd * spd) * exp(-(otherF + palmF) / (0.05 * WEIGHT));
+      r += (1.40 + 0.45 * exp(-4.0 * se / sw)) * exp(-3.0 * spd * spd) * exp(-(otherF + palmF) / (0.05 * WEIGHT));
     }
-    // State-triggered monotonic stage advancement (one-time +1.5 milestone bonus per cleared stage).
+    // State-triggered monotonic stage advancement (tiny +0.3 for free tucked, huge +4.0 for knees-off bear/lunge/crouch).
     let ballLY = O[o + O_PW + B_BALL_L * 3 + 1]; let ballRY = O[o + O_PW + B_BALL_R * 3 + 1];
     let kneeLY = O[o + O_PW + B_KNEE_L * 3 + 1]; let kneeRY = O[o + O_PW + B_KNEE_R * 3 + 1];
-    let leadFootF = select(O[o + O_F + 1], O[o + O_F], lead >= 0.0);
-    let leadKneeY = select(kneeRY, kneeLY, lead >= 0.0);
     var advanced = false;
     if (stage == 1 && ballLY < RISE_BALL_DOWN && ballRY < RISE_BALL_DOWN && kneeLY < RISE_KNEE_DOWN && kneeRY < RISE_KNEE_DOWN && pelvisH > RISE_TUCK_PELV && thoraxH > RISE_TUCK_THORAX) { advanced = true; }
-    else if (stage == 2 && up > 0.85 && pelvisH > RISE_KNEEL_PELV && palmF < 0.05 * WEIGHT) { advanced = true; }
-    else if (stage == 3 && leadFootF > 0.25 * WEIGHT && leadKneeY > RISE_LEAD_KNEE && up > 0.80) { advanced = true; }
-    else if (stage == 4 && kneeLY > RISE_KNEES_UP && kneeRY > RISE_KNEES_UP && footF > 0.70 * WEIGHT && (otherF + palmF) < 0.05 * WEIGHT && pelvisH > RISE_SPLIT_PELV) { advanced = true; }
+    else if (stage == 2 && kneeLY > RISE_KNEES_UP && kneeRY > RISE_KNEES_UP && footF > 0.25 * WEIGHT && pelvisH > RISE_KNEEL_PELV) { advanced = true; }
+    else if (stage == 3 && kneeLY > RISE_KNEE_DOWN && kneeRY > RISE_KNEE_DOWN && footF > 0.50 * WEIGHT && up > 0.35 && pelvisH > RISE_TUCK_PELV) { advanced = true; }
+    else if (stage == 4 && kneeLY > RISE_KNEES_UP && kneeRY > RISE_KNEES_UP && footF > 0.70 * WEIGHT && (otherF + palmF) < 0.08 * WEIGHT && up > 0.75 && pelvisH > RISE_KNEEL_PELV) { advanced = true; }
     if (advanced) {
-      r += 1.5;
+      r += select(4.0, 0.3, stage == 1);
       EP[ep + E_GOALZ] = f32(stage + 1);
       EP[ep + E_METRIC] = -1.0;
     }
-    // Same trunk/lurch/damping charges as approved standup (lurching charged from tall kneeling onward).
+    // Trunk back-arch & lurch penalties apply only once upright (stage >= 4) so quadruped/bear neck extension isn't penalized!
     var back = 0.0;
     for (var k = 0; k < 8; k++) { back += max(0.0, -O[o + O_Q + J_BACK[k]]); }
-    pen += select(0.0, 0.15 * clamp((spd - 0.3) / 0.5, 0.0, 1.0), stage >= 2)
-      + 0.30 * clamp((back - 0.17) / 0.5, 0.0, 1.0)
-      + 0.20 * qdN;
+    pen += select(0.0, 0.15 * clamp((spd - 0.3) / 0.5, 0.0, 1.0) + 0.30 * clamp((back - 0.17) / 0.5, 0.0, 1.0), stage >= 4)
+      + 0.15 * qdN;
     // Collapse termination after 0.5 s down (brief tap and recovery is allowed).
-    let collapsed = headH < RISE_HEAD_FALL || thoraxH < RISE_THORAX_FALL || (stage >= 4 && pelvisH < RISE_DROP_PELV);
     if (collapsed) { EP[ep + E_AIRL] += 1.0; } else { EP[ep + E_AIRL] = 0.0; }
     fell = EP[ep + E_AIRL] >= 25.0;
-    let isStand = stage == 5 && ph > 0.9 && upr > 0.9 && spd < 0.35 && (otherF + palmF) < 0.05 * WEIGHT;
-    if (isStand) {
-      EP[ep + E_STOODSTEPS] += 1.0;
-      if (EP[ep + E_STOODSTEPS] == 25.0 && EP[ep + E_STOODAT] < 0.0) { EP[ep + E_STOODAT] = EP[ep + E_STEP]; }
-    } else { EP[ep + E_STOODSTEPS] = 0.0; }
+    if (tp.taskMode == MODE_RISE_CROUCH) {
+      let isCrouchOk = stage >= 4 && footF > 0.65 * WEIGHT && (otherF + palmF) < 0.08 * WEIGHT && up > 0.72 && pelvisH > 0.42 && off < 0.18;
+      if (isCrouchOk) {
+        r += 2.20 * exp(-2.0 * spd * spd);
+        EP[ep + E_STOODSTEPS] += 1.0;
+        if (EP[ep + E_STOODSTEPS] >= 15.0 && EP[ep + E_STOODAT] < 0.0) {
+          EP[ep + E_STOODAT] = EP[ep + E_STEP];
+          r += 18.0;
+          EP[ep + E_STEP] = EP[ep + E_MAXSTEPS]; // end immediately in clean SUCCESS ready for standup handoff!
+        }
+      } else { EP[ep + E_STOODSTEPS] = 0.0; }
+    } else {
+      let isStand = stage == 5 && ph > 0.9 && upr > 0.9 && spd < 0.35 && (otherF + palmF) < 0.05 * WEIGHT;
+      if (isStand) {
+        EP[ep + E_STOODSTEPS] += 1.0;
+        if (EP[ep + E_STOODSTEPS] == 25.0 && EP[ep + E_STOODAT] < 0.0) { EP[ep + E_STOODAT] = EP[ep + E_STEP]; }
+      } else { EP[ep + E_STOODSTEPS] = 0.0; }
+    }
   } else if (task == T_STANDUP) {
     let hh = clamp((headH - 0.15) / (STAND_HEAD - 0.15), 0.0, 1.0);
     let ph = clamp((pelvisH - 0.10) / (STAND_Y * 0.97 - 0.10), 0.0, 1.0);
@@ -979,11 +1167,8 @@ fn criticAt(e: i32) -> f32 {
       else { EP[ep + E_GOALX] = EP[ep + E_STARTDIST]; EP[ep + E_GOALZ] += 50.0 + floor(100.0 * EP[ep + E_LEVEL]); }
     }
   } else if (task == T_STAND) {
-    fell = pelvisH < 0.55 * STAND_Y || up < 0.5;
-    var se = 0.0; var sw = 0.0;
-    for (var j = 0; j < NJ; j++) { let d = O[o + O_Q + j] - Q_STAND[j]; se += TEACH_ON[j] * d * d; sw += TEACH_ON[j]; }
+    fell = pelvisH < 0.52 * STAND_Y || up < 0.48;
     let upr = clamp(up, 0.0, 1.0);
-    let hd = (pelvisH - STAND_Y) / 0.06;
     let support = 0.25 * (ob3(o + O_PW + B_FOOT_L * 3).xz + ob3(o + O_PW + B_FOOT_R * 3).xz + ob3(o + O_PW + B_BALL_L * 3).xz + ob3(o + O_PW + B_BALL_R * 3).xz);
     let comOff = length(ob3(o + O_COM).xz - support);
     var back = 0.0;
@@ -991,15 +1176,73 @@ fn criticAt(e: i32) -> f32 {
     var metab = 0.0;
     let sAct0 = e * ST + S_ACT;
     for (var g = 0; g < NG; g++) { let a = S[sAct0 + g]; metab += GROUP_VOL[g] * a * a; }
-    let calm = exp(-4.0 * spd * spd);
-    let wrL = O[o + O_Q + J_WRIST_L] - Q_STAND[J_WRIST_L]; let wrR = O[o + O_Q + J_WRIST_R] - Q_STAND[J_WRIST_R];
-    let wristRelax = 0.5 * (exp(-4.0 * wrL * wrL) + exp(-4.0 * wrR * wrR));
-    let armSplayS = max(0.0, O[o + O_Q + J_ARM_ABD_L] + 1.15) + max(0.0, O[o + O_Q + J_ARM_ABD_R] + 1.15);
-    r = 0.28 * upr * upr + 0.20 * exp(-hd * hd) + 0.30 * exp(-3.5 * spd * spd)
-      + calm * (0.28 * exp(-3.5 * se / sw) + 0.16 * exp(-(comOff * comOff) / 0.0081) + 0.10 * feet + 0.06 * wristRelax - 0.18 * min(1.5, armSplayS))
-      - min(0.3, (otherF + palmF) / WEIGHT);
-    pen += 0.06 * qdN + 0.30 * clamp((back - 0.17) / 0.5, 0.0, 1.0) + 0.50 * metab;
-    EP[ep + E_METRIC] += 1.0; EP[ep + E_METRICN] += 1.0;
+    if (tp.taskMode == MODE_BRACE || tp.taskMode == MODE_EMOTE || tp.taskMode == MODE_HAUL || tp.taskMode == MODE_TILLER || tp.taskMode == MODE_SWORD) {
+      // Dynamic schedule updates for tiller & sword combat actions:
+      if (tp.taskMode == MODE_TILLER && (i32(EP[ep + E_STEP]) % 90) == 89) {
+        EP[ep + E_PREVP] = -EP[ep + E_PREVP];
+      }
+      if (tp.taskMode == MODE_SWORD) {
+        EP[ep + E_PREVP + 2] = min(1.0, EP[ep + E_PREVP + 2] + 0.08);
+        if (EP[ep + E_STEP] >= EP[ep + E_PREVP + 3]) {
+          let curB = i32(EP[ep + E_PREVP + 1] + 0.5);
+          EP[ep + E_PREVP] = f32(curB);
+          let nxt = select(ACT_SWORD0, ACT_SWORD0 + 1 + min(4, i32(rand() * 5.0)), curB == ACT_SWORD0);
+          EP[ep + E_PREVP + 1] = f32(nxt);
+          EP[ep + E_PREVP + 2] = 0.0;
+          EP[ep + E_PREVP + 3] = EP[ep + E_STEP] + 45.0 + floor(rand() * 25.0);
+        }
+      }
+      let tgt = actionTarget(ep);
+      var seAll = 0.0; var swAll = 0.0; var seUp = 0.0; var swUp = 0.0;
+      for (var j = 0; j < NJ; j++) {
+        let d = actQAt(tgt, j) - O[o + O_Q + j];
+        seAll += TEACH_ON[j] * d * d; swAll += TEACH_ON[j];
+        seUp += UPPER_JOINT[j] * d * d; swUp += UPPER_JOINT[j];
+      }
+      let gup = actUpAt(tgt);
+      let upDot = clamp(O[o + O_R + 3] * gup.x + O[o + O_R + 4] * gup.y + O[o + O_R + 5] * gup.z, 0.0, 1.0);
+      let poseAll = exp(-4.0 * seAll / max(swAll, 1.0));
+      let poseUp = exp(-4.5 * seUp / max(swUp, 1.0));
+      var extra = 0.0;
+      if (tp.taskMode == MODE_BRACE) {
+        let sub = i32(EP[ep + E_SPEED] + 0.5);
+        let hL = ob3(o + O_PW + B_HAND_L * 3); let hR = ob3(o + O_PW + B_HAND_R * 3);
+        if (sub == 1) {
+          // Reward resting hands/forearms right onto the physical rail/counter top (rx, ry, rz)!
+          let rx = EP[ep + E_GOALX]; let rz = EP[ep + E_GOALZ]; let ry = EP[ep + E_PREVP + 2];
+          let rnx = EP[ep + E_PREVP]; let rnz = EP[ep + E_PREVP + 1];
+          let dL = abs((hL.x - rx) * rnx + (hL.z - rz) * rnz) + abs(hL.y - (ry + 0.04));
+          let dR = abs((hR.x - rx) * rnx + (hR.z - rz) * rnz) + abs(hR.y - (ry + 0.04));
+          extra = 0.45 * 0.5 * (exp(-14.0 * dL * dL) + exp(-14.0 * dR * dR));
+        } else if (sub == 2) {
+          // Reward wrapping left hand snugly around vertical mast/shroud cylinder!
+          let rx = EP[ep + E_GOALX]; let rz = EP[ep + E_GOALZ]; let rm = EP[ep + E_PREVP + 2];
+          let rL = abs(length(vec2f(hL.x - rx, hL.z - rz)) - (rm + 0.05));
+          extra = 0.50 * exp(-25.0 * rL * rL) * select(0.3, 1.0, hL.y > 0.90);
+        } else {
+          extra = 0.25 * exp(-(comOff * comOff) / 0.0144);
+        }
+      }
+      let keepStill = exp(-2.5 * spd * spd);
+      r = 0.30 * upDot * upDot + 0.22 * keepStill + 0.18 * feet + 0.14 * exp(-(comOff * comOff) / 0.0144)
+        + 0.42 * poseUp + 0.34 * poseAll + extra - min(0.3, (otherF + palmF) / WEIGHT);
+      pen += 0.05 * qdN + 0.22 * clamp((back - 0.35) / 0.5, 0.0, 1.0) + 0.32 * metab;
+      EP[ep + E_METRIC] += 0.5 * (poseUp + poseAll); EP[ep + E_METRICN] += 1.0;
+    } else {
+      fell = pelvisH < 0.55 * STAND_Y || up < 0.5;
+      var se = 0.0; var sw = 0.0;
+      for (var j = 0; j < NJ; j++) { let d = O[o + O_Q + j] - Q_STAND[j]; se += TEACH_ON[j] * d * d; sw += TEACH_ON[j]; }
+      let hd = (pelvisH - STAND_Y) / 0.06;
+      let calm = exp(-4.0 * spd * spd);
+      let wrL = O[o + O_Q + J_WRIST_L] - Q_STAND[J_WRIST_L]; let wrR = O[o + O_Q + J_WRIST_R] - Q_STAND[J_WRIST_R];
+      let wristRelax = 0.5 * (exp(-4.0 * wrL * wrL) + exp(-4.0 * wrR * wrR));
+      let armSplayS = max(0.0, O[o + O_Q + J_ARM_ABD_L] + 1.15) + max(0.0, O[o + O_Q + J_ARM_ABD_R] + 1.15);
+      r = 0.28 * upr * upr + 0.20 * exp(-hd * hd) + 0.30 * exp(-3.5 * spd * spd)
+        + calm * (0.28 * exp(-3.5 * se / sw) + 0.16 * exp(-(comOff * comOff) / 0.0081) + 0.10 * feet + 0.06 * wristRelax - 0.18 * min(1.5, armSplayS))
+        - min(0.3, (otherF + palmF) / WEIGHT);
+      pen += 0.06 * qdN + 0.30 * clamp((back - 0.17) / 0.5, 0.0, 1.0) + 0.50 * metab;
+      EP[ep + E_METRIC] += 1.0; EP[ep + E_METRICN] += 1.0;
+    }
   } else {
     // Mid-stride heading turn at higher curriculum levels so the walker steers smoothly on the move.
     if (EP[ep + E_LEVEL] >= 0.5 && EP[ep + E_STEP] == 225.0 && rand() < 0.5) {
@@ -1032,19 +1275,26 @@ fn criticAt(e: i32) -> f32 {
     // Multiplying velocity, arm-swing, and step rewards by taking slashes one-sided galloping by 75%.
     EP[ep + E_PREVP + 1] = 0.985 * EP[ep + E_PREVP + 1] + 0.015 * footLead;
     EP[ep + E_PREVP + 6] = 0.985 * EP[ep + E_PREVP + 6] + 0.015 * handLead;
-    let taking = 1.0 - 0.75 * max(clamp(abs(EP[ep + E_PREVP + 1]) / 0.10, 0.0, 1.0), 0.85 * clamp(abs(EP[ep + E_PREVP + 6]) / 0.12, 0.0, 1.0));
+    let isRun = tp.taskMode == MODE_RUN;
+    let isCarry = tp.taskMode == MODE_CARRY;
+    let runF = select(0.0, clamp((speed - 1.5) / 3.0, 0.0, 1.0), isRun);
+    let airTarget = mix(0.38, 0.24, runF);
+    let passTarget = mix(0.42, 0.72, runF);
+    let heelW = select(0.70, 0.70 * (1.0 - clamp((speed - 1.8) / 1.2, 0.0, 1.0)), isRun);
+    let knTarget = mix(0.60, 1.05, runF);
+    let taking = 1.0 - 0.75 * max(clamp(abs(EP[ep + E_PREVP + 1]) / 0.10, 0.0, 1.0), select(0.85 * clamp(abs(EP[ep + E_PREVP + 6]) / 0.12, 0.0, 1.0), 0.0, isCarry));
     var stepR = 0.0;
     if (footL) {
       if (EP[ep + E_AIRL] >= 4.0) {
         let airSec = EP[ep + E_AIRL] * 0.02;
         let alt = select(0.15, 1.0, EP[ep + E_PREVP] <= 0.0);
-        let aNorm = clamp(airSec / 0.38, 0.0, 1.15);
+        let aNorm = clamp(airSec / airTarget, 0.0, 1.15);
         let airScale = aNorm * aNorm * clamp(1.0 - max(0.0, airSec - 0.55) / 0.25, 0.0, 1.0);
-        let passLen = clamp(footLead / 0.42, 0.0, 1.0);
+        let passLen = clamp(footLead / passTarget, 0.0, 1.0);
         let heelR = clamp((ankL + 0.20) / 0.24, 0.0, 1.0);
         let clrR = clamp(EP[ep + E_PREVP + 2] / 0.07, 0.0, 1.0);
-        let knR = clamp((EP[ep + E_PREVP + 4] - 0.25) / 0.60, 0.0, 1.0);
-        stepR += alt * airScale * passLen * (2.60 + 0.70 * heelR + 0.50 * clrR + 0.60 * knR) * moveFrac * taking;
+        let knR = clamp((EP[ep + E_PREVP + 4] - 0.25) / knTarget, 0.0, 1.0);
+        stepR += alt * airScale * passLen * (2.60 + heelW * heelR + 0.50 * clrR + 0.65 * knR) * moveFrac * taking;
         EP[ep + E_PREVP] = 1.0;
       }
       EP[ep + E_AIRL] = 0.0; EP[ep + E_PREVP + 2] = 0.0; EP[ep + E_PREVP + 4] = 0.0;
@@ -1057,13 +1307,13 @@ fn criticAt(e: i32) -> f32 {
       if (EP[ep + E_AIRR] >= 4.0) {
         let airSec = EP[ep + E_AIRR] * 0.02;
         let alt = select(0.15, 1.0, EP[ep + E_PREVP] >= 0.0);
-        let aNorm = clamp(airSec / 0.38, 0.0, 1.15);
+        let aNorm = clamp(airSec / airTarget, 0.0, 1.15);
         let airScale = aNorm * aNorm * clamp(1.0 - max(0.0, airSec - 0.55) / 0.25, 0.0, 1.0);
-        let passLen = clamp(-footLead / 0.42, 0.0, 1.0);
+        let passLen = clamp(-footLead / passTarget, 0.0, 1.0);
         let heelR = clamp((ankR + 0.20) / 0.24, 0.0, 1.0);
         let clrR = clamp(EP[ep + E_PREVP + 3] / 0.07, 0.0, 1.0);
-        let knR = clamp((EP[ep + E_PREVP + 5] - 0.25) / 0.60, 0.0, 1.0);
-        stepR += alt * airScale * passLen * (2.60 + 0.70 * heelR + 0.50 * clrR + 0.60 * knR) * moveFrac * taking;
+        let knR = clamp((EP[ep + E_PREVP + 5] - 0.25) / knTarget, 0.0, 1.0);
+        stepR += alt * airScale * passLen * (2.60 + heelW * heelR + 0.50 * clrR + 0.65 * knR) * moveFrac * taking;
         EP[ep + E_PREVP] = -1.0;
       }
       EP[ep + E_AIRR] = 0.0; EP[ep + E_PREVP + 3] = 0.0; EP[ep + E_PREVP + 5] = 0.0;
@@ -1073,15 +1323,16 @@ fn criticAt(e: i32) -> f32 {
       EP[ep + E_PREVP + 5] = max(EP[ep + E_PREVP + 5], calfR);
     }
     let limp = 0.35 * clamp((abs(EP[ep + E_PREVP + 1]) - 0.04) / 0.10, 0.0, 1.0)
-      + 0.30 * clamp((abs(EP[ep + E_PREVP + 6]) - 0.05) / 0.12, 0.0, 1.0);
-    // Natural opposite arm-leg swing centered slightly forward beside the hips (never hunched forward or pinned behind
-    // the back!) with relaxed shoulders, clean lateral ribcage/hip clearance, and relaxed ~20 deg elbows.
+      + select(0.30 * clamp((abs(EP[ep + E_PREVP + 6]) - 0.05) / 0.12, 0.0, 1.0), 0.0, isCarry);
+    // Natural opposite arm-leg swing (walk/run) OR steady two-handed crate cradle (carry):
     let armFwdMean = 0.5 * (O[o + O_Q + J_ARM_FWD_L] + O[o + O_Q + J_ARM_FWD_R]);
-    let armFwdPen = 0.45 * clamp((0.02 - armFwdMean) / 0.25, 0.0, 1.0)
-      + 0.22 * clamp((abs(armFwdMean - 0.08) - 0.12) / 0.25, 0.0, 1.0);
-    let clavHunch = 0.30 * min(1.5, abs(O[o + O_Q + J_CLAV_PR_L]) + abs(O[o + O_Q + J_CLAV_PR_R]) + abs(O[o + O_Q + J_CLAV_EL_L]) + abs(O[o + O_Q + J_CLAV_EL_R]));
-    let armAnti = clamp(-handLead * footLead / 0.040, 0.0, 1.0) * taking;
-    let elbL = O[o + O_Q + J_ELBOW_L] - 0.35; let elbR = O[o + O_Q + J_ELBOW_R] - 0.35;
+    let armFwdCenter = select(0.08, 0.18, isRun);
+    let armFwdTol = select(0.12, 0.26, isRun);
+    let armFwdPen = select(0.45 * clamp((0.02 - armFwdMean) / 0.25, 0.0, 1.0) + 0.22 * clamp((abs(armFwdMean - armFwdCenter) - armFwdTol) / 0.25, 0.0, 1.0), 0.0, isCarry);
+    let clavHunch = select(0.30 * min(1.5, abs(O[o + O_Q + J_CLAV_PR_L]) + abs(O[o + O_Q + J_CLAV_PR_R]) + abs(O[o + O_Q + J_CLAV_EL_L]) + abs(O[o + O_Q + J_CLAV_EL_R])), 0.0, isCarry);
+    let armAnti = clamp(-handLead * footLead / select(0.040, 0.055, isRun), 0.0, 1.0) * taking;
+    let targetElb = mix(0.35, 1.55, clamp((speed - 1.5) / 2.2, 0.0, 1.0));
+    let elbL = O[o + O_Q + J_ELBOW_L] - targetElb; let elbR = O[o + O_Q + J_ELBOW_R] - targetElb;
     let elbowR = 0.5 * (exp(-4.0 * elbL * elbL) + exp(-4.0 * elbR * elbR));
     let prL = O[o + O_Q + J_PRON_L] - Q_STAND[J_PRON_L]; let prR = O[o + O_Q + J_PRON_R] - Q_STAND[J_PRON_R];
     let wrL = O[o + O_Q + J_WRIST_L] - Q_STAND[J_WRIST_L]; let wrR = O[o + O_Q + J_WRIST_R] - Q_STAND[J_WRIST_R];
@@ -1089,35 +1340,41 @@ fn criticAt(e: i32) -> f32 {
       + 0.06 * 0.5 * (exp(-4.0 * wrL * wrL) + exp(-4.0 * wrR * wrR));
     let armSplay = max(0.0, O[o + O_Q + J_ARM_ABD_L] + 1.10) + max(0.0, O[o + O_Q + J_ARM_ABD_R] + 1.10);
     let armTuck = max(0.0, -1.45 - O[o + O_Q + J_ARM_ABD_L]) + max(0.0, -1.45 - O[o + O_Q + J_ARM_ABD_R]);
-    // Stabilized gaze-forward head, level lateral pelvis (kills side-to-side waddle!), and upright core.
+    var carryR = 0.0;
+    if (isCarry) {
+      var cErr = 0.0; var cW = 0.0;
+      for (var j = 0; j < NJ; j++) { let d = ACT_Q[ACT_CARRY * NJ + j] - O[o + O_Q + j]; cErr += UPPER_JOINT[j] * d * d; cW += UPPER_JOINT[j]; }
+      carryR = 0.72 * exp(-4.5 * cErr / max(cW, 1.0));
+    }
     var headSq = 0.0;
     for (var k = 0; k < 9; k++) { let v = O[o + O_Q + J_HEAD_ALL[k]]; headSq += v * v; }
     let headStab = exp(-2.5 * headSq);
     var back = 0.0;
     for (var k = 0; k < 8; k++) { back += max(0.0, -O[o + O_Q + J_BACK[k]]); }
-    // Pelvis pitch (O_R[5] = world Y dot pelvis Z) & pelvis lateral roll (O_R[3] = world Y dot pelvis X).
     let leanBack = 0.35 * clamp((O[o + O_R + 5] - 0.03) / 0.18, 0.0, 1.0);
     let rollPen = 0.45 * clamp((abs(O[o + O_R + 3]) - 0.04) / 0.16, 0.0, 1.0);
-    // Extended stance leg and flat-foot (non-tiptoe) stance contact during single support.
     let stanceKnee = select(select(0.0, max(0.0, calfR - 0.22), footR && !footL), max(0.0, calfL - 0.22), footL && !footR);
     let stanceAnk = select(select(0.0, max(0.0, -ankR - 0.22), footR && !footL), max(0.0, -ankL - 0.22), footL && !footR);
-    let stanceR = (0.18 * exp(-5.0 * stanceKnee * stanceKnee) + 0.12 * exp(-5.0 * stanceAnk * stanceAnk)) * select(0.0, 1.0, footL != footR);
-    let sv = (toward - speed) / 0.45;
+    let stanceR = (0.18 * exp(-5.0 * stanceKnee * stanceKnee) + 0.12 * (1.0 - runF) * exp(-5.0 * stanceAnk * stanceAnk)) * select(0.0, 1.0, footL != footR);
+    let svDen = select(0.45, max(0.45, 0.18 * speed), isRun);
+    let sv = (toward - speed) / svDen;
     let velR = (0.45 * clamp(toward / max(speed, 0.40), -0.3, 1.0) + 0.65 * exp(-sv * sv)) * clamp(facing, 0.0, 1.0) * taking;
+    let uprWalk = select(upr, clamp((up + 0.06) / 1.06, 0.0, 1.0), isRun);
+    let flightTerm = select(-select(0.0, 0.25, !footL && !footR), select(0.0, 0.22 * clamp((speed - 2.0) / 1.5, 0.0, 1.0), !footL && !footR), isRun);
+    let armBonus = select(select(0.30, 0.48, isRun) * armAnti * moveFrac + select(0.10, 0.16, isRun) * elbowR * moveFrac + handRelax - 0.18 * min(1.5, armSplay) - 0.45 * min(1.5, armTuck), carryR, isCarry);
     r = velR
-      + 0.25 * clamp(facing, -1.0, 1.0) + 0.25 * upr * upr + 0.15 * exp(-hd * hd)
-      + 0.22 * headStab + 0.30 * armAnti * moveFrac + 0.10 * elbowR * moveFrac + handRelax + stanceR + stepR
-      - limp - armFwdPen - clavHunch - leanBack - rollPen - 0.35 * min(1.0, max(0.0, sideways - 0.15) / 0.30)
-      - 0.18 * min(1.5, armSplay) - 0.45 * min(1.5, armTuck)
-      - select(0.0, 0.25, !footL && !footR) - min(0.3, (otherF + palmF) / WEIGHT);
-    // Real metabolic cost of transport: volume-weighted muscle activation^2 (kills co-contraction & stiff muscles)
-    // plus real mechanical power |tau * qd| / weight (kills 900+ W high-knee marching in favor of pendular walking).
+      + 0.25 * clamp(facing, -1.0, 1.0) + 0.25 * uprWalk * uprWalk + 0.15 * exp(-hd * hd)
+      + 0.22 * headStab + armBonus + stanceR + stepR + flightTerm
+      - limp - armFwdPen - clavHunch - leanBack - rollPen - 0.35 * min(1.0, max(0.0, sideways - select(0.15, 0.24, isRun)) / 0.30)
+      - min(0.3, (otherF + palmF) / WEIGHT);
     var metab = 0.0;
     let sAct0 = e * ST + S_ACT;
     for (var g = 0; g < NG; g++) { let a = S[sAct0 + g]; metab += GROUP_VOL[g] * a * a; }
     var mechW = 0.0;
     for (var j = 0; j < NJ; j++) { mechW += abs(O[o + O_TAU + j] * O[o + O_QD + j]); }
-    pen += 0.04 * qdN + 0.35 * clamp((back - 0.17) / 0.5, 0.0, 1.0) + 1.20 * metab + 0.35 * min(2.5, mechW / WEIGHT);
+    let metabW = select(1.20, 0.45, isRun);
+    let mechWW = select(0.35, 0.12, isRun);
+    pen += 0.04 * qdN + 0.35 * clamp((back - 0.17) / 0.5, 0.0, 1.0) + metabW * metab + mechWW * min(select(2.5, 4.0, isRun), mechW / WEIGHT);
     EP[ep + E_METRIC] += clamp(toward / speed, -0.5, 1.3) * clamp(facing, 0.0, 1.0); EP[ep + E_METRICN] += 1.0;
   }
   EP[ep + E_STEP] += 1.0;
@@ -1139,7 +1396,8 @@ fn criticAt(e: i32) -> f32 {
     else if (task == T_CRAWL) { success = select(0.0, 1.0, !fell && mean >= 0.6 * EP[ep + E_SPEED]); }
     else if (task == T_RISE) {
       let stood = EP[ep + E_STOODAT] >= 0.0;
-      success = select(0.0, 1.0, !fell && stood && EP[ep + E_STOODSTEPS] >= 25.0);
+      let req = select(25.0, 15.0, tp.taskMode == MODE_RISE_CROUCH);
+      success = select(0.0, 1.0, !fell && stood && EP[ep + E_STOODSTEPS] >= req);
       metric = select(10.0, EP[ep + E_STOODAT] * 0.02, stood);
     } else if (task == T_STANDUP) {
       let stood = EP[ep + E_STOODAT] >= 0.0;
@@ -1148,7 +1406,11 @@ fn criticAt(e: i32) -> f32 {
     } else if (task == T_WALK) { success = select(0.0, 1.0, !fell && mean >= 0.7); }
     else if (task == T_POSE) { metric = EP[ep + E_BEST]; success = select(0.0, 1.0, !fell && metric < 0.20 + 0.3 * EP[ep + E_POSE0]); }   // within 0.20 (joints, tilt, height, travel) plus 30% of the distance it had to go
     else if (task == T_ONEFOOT) { success = select(0.0, 1.0, !fell && mean >= 0.6); }   // on the right single foot 60% of the lift time
-    else { success = select(1.0, 0.0, fell); metric = EP[ep + E_STEP] * 0.02; }
+    else {
+      let actionMode = tp.taskMode == MODE_BRACE || tp.taskMode == MODE_EMOTE || tp.taskMode == MODE_HAUL || tp.taskMode == MODE_TILLER || tp.taskMode == MODE_SWORD;
+      success = select(select(1.0, 0.0, fell), select(0.0, 1.0, !fell && mean >= 0.55), actionMode);
+      metric = select(EP[ep + E_STEP] * 0.02, mean, actionMode);
+    }
     let so = e * E_STAT_STRIDE + task * E_STAT_FIELDS;
     STATS[so] += 1.0; STATS[so + 1] += success; STATS[so + 2] += metric; STATS[so + 3] += EP[ep + E_EPRET]; STATS[so + 4] += EP[ep + E_STEP]; STATS[so + 5] += select(0.0, 1.0, fell);
     if (timeout) { REW[k + 2] = criticAt(e); }
@@ -1207,16 +1469,60 @@ ${RNG}
     // and a harness: it takes weight as the pelvis sinks below standing height (a baby held under the arms).
     C[c + C_EXTF + 1] = max(0.0, 3.0 * hold * (STAND_Y - O[o + O_POS + 1]) - 0.3 * hold * O[o + O_COMV + 1]);
   }
+  // Physical rail/mast contact, real bilateral hand loads (crate/rope/tiller/cutlass+buckler), & rolling sea deck!
+  let oTask = i32(EP[ep + E_TASK]);
+  if (oTask == T_STAND && tp.taskMode == MODE_BRACE) {
+    let sub = i32(EP[ep + E_SPEED] + 0.5);
+    let ang = EP[ep + E_STEP] * EP[ep + E_PREVP + 3] + EP[ep + E_PREVP + 4];
+    C[c + C_SLOPE] = sin(ang) * EP[ep + E_PREVP + 5];
+    C[c + C_SLOPE + 1] = cos(ang * 0.73) * EP[ep + E_PREVP + 6];
+    if (sub >= 1) {
+      C[c + C_RAIL] = f32(sub);
+      C[c + C_RAIL + 1] = EP[ep + E_GOALX]; C[c + C_RAIL + 2] = EP[ep + E_PREVP + 2]; C[c + C_RAIL + 3] = EP[ep + E_GOALZ];
+      C[c + C_RAIL + 4] = EP[ep + E_PREVP]; C[c + C_RAIL + 5] = EP[ep + E_PREVP + 1];
+    }
+  } else if (oTask == T_WALK && tp.taskMode == MODE_CARRY) {
+    let halfLoad = -0.5 * EP[ep + E_PREVP + 7];
+    C[c + C_HANDFL + 1] = halfLoad; C[c + C_HANDFR + 1] = halfLoad;
+  } else if (oTask == T_STAND && tp.taskMode == MODE_HAUL) {
+    let ang = EP[ep + E_STEP] * EP[ep + E_PREVP + 3] + EP[ep + E_PREVP + 4];
+    C[c + C_SLOPE] = sin(ang) * EP[ep + E_PREVP + 5];
+    let ux = EP[ep + E_PREVP]; let uz = EP[ep + E_PREVP + 1];
+    let tension = EP[ep + E_PREVP + 2];
+    let rDir = normalize(vec3f(ux, 0.35, uz));
+    let wL = 0.30 + 0.40 * (0.5 - 0.5 * cos(EP[ep + E_STEP] * 0.095));
+    let wR = 1.0 - wL;
+    C[c + C_HANDFL] = rDir.x * tension * wL; C[c + C_HANDFL + 1] = rDir.y * tension * wL; C[c + C_HANDFL + 2] = rDir.z * tension * wL;
+    C[c + C_HANDFR] = rDir.x * tension * wR; C[c + C_HANDFR + 1] = rDir.y * tension * wR; C[c + C_HANDFR + 2] = rDir.z * tension * wR;
+  } else if (oTask == T_STAND && tp.taskMode == MODE_TILLER) {
+    let ang = EP[ep + E_STEP] * EP[ep + E_PREVP + 4] + EP[ep + E_PREVP + 5];
+    C[c + C_SLOPE] = sin(ang) * EP[ep + E_PREVP + 6];
+    let fLat = -EP[ep + E_PREVP] * EP[ep + E_PREVP + 3] * 0.5;
+    let lx = EP[ep + E_PREVP + 1]; let lz = EP[ep + E_PREVP + 2];
+    C[c + C_HANDFL] = lx * fLat; C[c + C_HANDFL + 2] = lz * fLat;
+    C[c + C_HANDFR] = lx * fLat; C[c + C_HANDFR + 2] = lz * fLat;
+  } else if (oTask == T_STAND && tp.taskMode == MODE_SWORD) {
+    let ang = EP[ep + E_STEP] * EP[ep + E_PREVP + 4] + EP[ep + E_PREVP + 5];
+    C[c + C_SLOPE] = sin(ang) * EP[ep + E_PREVP + 6];
+    // Real 1.0 kg naval cutlass in right hand + 0.8 kg buckler in left hand!
+    C[c + C_HANDFR + 1] = -10.0;
+    C[c + C_HANDFL + 1] = -8.0;
+  }
   if (EP[ep + E_PUSHMAX] > 0.0) {
     if (EP[ep + E_STEP] == EP[ep + E_PUSHNEXT]) {
       let a = rand() * 6.283; let mag = EP[ep + E_PUSHMAX] * (0.4 + 0.6 * rand());
       EP[ep + E_PUSHF] = cos(a) * mag; EP[ep + E_PUSHF + 1] = 0.0; EP[ep + E_PUSHF + 2] = sin(a) * mag;
-      EP[ep + E_PUSHT] = 10.0;
+      EP[ep + E_PUSHT] = select(10.0, 4.0, oTask == T_STAND && tp.taskMode == MODE_SWORD);
       EP[ep + E_PUSHNEXT] = EP[ep + E_STEP] + 60.0 + floor(rand() * 90.0);
     }
     if (EP[ep + E_PUSHT] > 0.0) {
       EP[ep + E_PUSHT] -= 1.0;
-      C[c + C_EXTF] = EP[ep + E_PUSHF]; C[c + C_EXTF + 1] = EP[ep + E_PUSHF + 1]; C[c + C_EXTF + 2] = EP[ep + E_PUSHF + 2];
+      if (oTask == T_STAND && tp.taskMode == MODE_SWORD) {
+        // Real blade-clash / buckler-block impulse directly on the weapon/shield hand!
+        C[c + C_HANDFR] += EP[ep + E_PUSHF]; C[c + C_HANDFR + 2] += EP[ep + E_PUSHF + 2];
+      } else {
+        C[c + C_EXTF] = EP[ep + E_PUSHF]; C[c + C_EXTF + 1] = EP[ep + E_PUSHF + 1]; C[c + C_EXTF + 2] = EP[ep + E_PUSHF + 2];
+      }
     }
   }
 }

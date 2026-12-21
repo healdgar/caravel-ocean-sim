@@ -180,9 +180,12 @@ export function humanBodyPhysicsLiveWgsl(model) {
   const consts = Object.entries(L).map(([k, v]) => `const ${k}: i32 = ${v};`).join('\n');
   const f = (x) => (Number.isInteger(x) ? x.toFixed(1) : String(x));
   const iArr = (a) => `array<i32, ${a.length}>(${Array.from(a).join(',')})`;
+  const segB = (n) => model.segBody[model.json.segments.findIndex((s) => s.name === n)];
 
   return /* wgsl */`
 ${consts}
+const B_HAND_L: i32 = ${segB('hand_l')}; const B_HAND_R: i32 = ${segB('hand_r')};
+const B_ELBOW_L: i32 = ${segB('lowerarm_l')}; const B_ELBOW_R: i32 = ${segB('lowerarm_r')};
 const M_JOFF: i32 = ${T.mJOff}; const M_JCSR: i32 = ${T.mJCsr};
 const M_GOFF: i32 = ${T.mGOff}; const M_GJ: i32 = ${T.mGJ};
 const M_JGOFF: i32 = ${T.mJGOff}; const M_JGCSR: i32 = ${T.mJGCsr};
@@ -1152,6 +1155,64 @@ fn substepWg(lane: i32, dt: f32) {
   if (lane == 0) {
     let ef = vec3f(C[eC + C_EXTF], C[eC + C_EXTF + 1], C[eC + C_EXTF + 2]);
     if (dot(ef, ef) > 0.0) { let fb = rotWT(0, ef); X[eB + B_PAB + 3] -= fb.x; X[eB + B_PAB + 4] -= fb.y; X[eB + B_PAB + 5] -= fb.z; }
+    let hfl = vec3f(C[eC + C_HANDFL], C[eC + C_HANDFL + 1], C[eC + C_HANDFL + 2]);
+    if (dot(hfl, hfl) > 0.0) { let fb = rotWT(B_HAND_L, hfl); let po = eB + B_PAB + B_HAND_L * 6; X[po + 3] -= fb.x; X[po + 4] -= fb.y; X[po + 5] -= fb.z; }
+    let hfr = vec3f(C[eC + C_HANDFR], C[eC + C_HANDFR + 1], C[eC + C_HANDFR + 2]);
+    if (dot(hfr, hfr) > 0.0) { let fb = rotWT(B_HAND_R, hfr); let po = eB + B_PAB + B_HAND_R * 6; X[po + 3] -= fb.x; X[po + 4] -= fb.y; X[po + 5] -= fb.z; }
+    let rmode = C[eC + C_RAIL];
+    if (rmode > 0.5) {
+      let rx = C[eC + C_RAIL + 1]; let ry = C[eC + C_RAIL + 2]; let rz = C[eC + C_RAIL + 3];
+      let rnx = C[eC + C_RAIL + 4]; let rnz = C[eC + C_RAIL + 5];
+      let limbs = array<i32, 4>(B_HAND_L, B_HAND_R, B_ELBOW_L, B_ELBOW_R);
+      for (var li = 0; li < 4; li++) {
+        let bi = limbs[li];
+        let pw = ld3(eB + B_PW + bi * 3);
+        let vw = rotW(bi, ld3(eB + B_V + bi * 6 + 3));
+        var fw = vec3f(0.0);
+        if (rmode < 1.5) {
+          let dN = (pw.x - rx) * rnx + (pw.z - rz) * rnz;
+          let dY = pw.y - ry;
+          let qN = max(0.0, dN); let qY = max(0.0, dY);
+          let dist = sqrt(qN * qN + qY * qY);
+          let pen = 0.055 - dist;
+          if (pen > 0.0 && dN > -0.45 && dY > -0.35) {
+            var n = vec3f(0.0, 1.0, 0.0);
+            if (dist > 1e-5) { n = vec3f((qN / dist) * rnx, qY / dist, (qN / dist) * rnz); }
+            else if (dN > dY) { n = vec3f(rnx, 0.0, rnz); }
+            let vn = dot(vw, n);
+            let fn_ = clamp(4200.0 * min(pen, 0.06) - 160.0 * vn, 0.0, 260.0);
+            if (fn_ > 0.0) {
+              let vt = vw - vn * n; let vtm = length(vt);
+              let ftm = min(90.0 * vtm, 0.85 * fn_);
+              let fts = select(0.0, -ftm / vtm, vtm > 1e-5);
+              fw = fn_ * n + fts * vt;
+            }
+          }
+        } else {
+          let dx = pw.x - rx; let dz = pw.z - rz;
+          let rDist = sqrt(dx * dx + dz * dz);
+          let rMast = max(0.03, ry);
+          let ux = select(1.0, dx / rDist, rDist > 1e-5); let uz = select(0.0, dz / rDist, rDist > 1e-5);
+          let pen = (rMast + 0.045) - rDist;
+          if (pen > 0.0) {
+            let vn = vw.x * ux + vw.z * uz;
+            let fn_ = clamp(4200.0 * min(pen, 0.06) - 160.0 * vn, 0.0, 260.0);
+            fw += vec3f(fn_ * ux, 0.0, fn_ * uz);
+          }
+          if (li < 2 && rDist < rMast + 0.16 && pw.y > 0.70) {
+            let gap = max(0.0, rDist - (rMast + 0.04));
+            let gf = vec3f(-900.0 * gap * ux - 90.0 * vw.x, -90.0 * vw.y, -900.0 * gap * uz - 90.0 * vw.z);
+            let gm = length(gf);
+            fw += gf * select(1.0, 260.0 / gm, gm > 260.0);
+          }
+        }
+        if (dot(fw, fw) > 0.0) {
+          let fb = rotWT(bi, fw);
+          let po = eB + B_PAB + bi * 6;
+          X[po + 3] -= fb.x; X[po + 4] -= fb.y; X[po + 5] -= fb.z;
+        }
+      }
+    }
   }
   workgroupBarrier();
   selfCollisionsWg(lane);
