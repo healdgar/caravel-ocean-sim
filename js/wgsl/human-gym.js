@@ -37,9 +37,10 @@ export function humanGymWgsl(model, spec) {
   // pelvis height, poses left in the clip.
   const POSE_STRIDE = 2 * spec.NJ + 13;
   const teachOn = Array.from({ length: L.NJ }, (_, j) => (model.data[L.M_TEACH + j * 3] > 0 ? 1 : 0));
-  // Joints whose angles count in the pose error: those the teacher steers, less toes and wrists, which the muscle
-  // data cannot yet place (toe extensors fire with the ankle; wrist deviation is one-sided).
-  const poseOn = teachOn.map((v, j) => (v && !/^(ball|hand)_/.test(model.joints[j].name) ? 1 : 0));
+  // Joints whose angles count in the pose error: those the teacher steers, less toes and ulnar/radial wrist
+  // deviation (toe extensors couple with the ankle; wrist deviation is strongly asymmetric). Wrist flexion
+  // IS included now that the forearm/wrist pipeline is rebuilt cleanly.
+  const poseOn = teachOn.map((v, j) => (v && !/^(ball_|hand_[lr]\.deviate)/.test(model.joints[j].name) ? 1 : 0));
   const J = (n) => { const j = model.jointIndex(n); if (j == null) throw new Error(`no joint ${n}`); return j; };
   const segBody = (n) => model.segBody[model.json.segments.findIndex((s) => s.name === n)];
   const segs = model.json.segments, seg = (n) => segs.find((s) => s.name === n);
