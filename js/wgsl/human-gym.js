@@ -783,8 +783,9 @@ fn startEpisode(e: i32) {
       EP[ep + E_PREVP + 6] = 0.14 * level;
     } else if (tp.taskMode == MODE_SWORD) {
       EP[ep + E_MAXSTEPS] = 320.0;
-      for (var j = 0; j < NJ; j++) { S[s + S_Q + j] = clamp(mix(Q_STAND[j], ACT_Q[ACT_SWORD0 * NJ + j], 0.7) + JOINT_SEEN[j] * (rand() - 0.5) * 0.06, Q_LO[j], Q_HI[j]); }
-      pitch = 0.07 + (rand() - 0.5) * 0.05; roll = (rand() - 0.5) * 0.05;
+      let startMix = select(0.7, 0.0, rand() < 0.50);
+      for (var j = 0; j < NJ; j++) { S[s + S_Q + j] = clamp(mix(Q_STAND[j], ACT_Q[ACT_SWORD0 * NJ + j], startMix) + JOINT_SEEN[j] * (rand() - 0.5) * 0.06, Q_LO[j], Q_HI[j]); }
+      pitch = select(0.07, 0.02, startMix < 0.1) + (rand() - 0.5) * 0.05; roll = (rand() - 0.5) * 0.05;
       EP[ep + E_PREVP] = f32(ACT_SWORD0); EP[ep + E_PREVP + 1] = f32(ACT_SWORD0); EP[ep + E_PREVP + 2] = 0.0;
       EP[ep + E_PREVP + 3] = 35.0 + floor(rand() * 25.0); // next attack/parry switch tick
       EP[ep + E_PREVP + 4] = 0.02 + rand() * 0.02; EP[ep + E_PREVP + 5] = rand() * 6.283;
