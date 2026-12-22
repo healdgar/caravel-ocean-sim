@@ -839,21 +839,13 @@ fn startEpisode(e: i32) {
     } else {
       let spd = 0.50 + rand() * (0.35 + 0.75 * level);
       EP[ep + E_SPEED] = spd;
-      // Break exact L/R mirror-symmetry deadlock for our mirror-symmetric policy: 50% gentle mid-stride walking
-      // starts (random lead leg, natural counter-swinging arms, 0.55*spd) + 50% standing starts with subtle L/R
-      // weight-shift cue so the policy learns both rhythmic stepping AND clean walk initiation from rest.
+      // Start upright from natural stance with a tiny L/R asymmetry cue (sd = +1: left steps first, -1: right steps
+      // first) so our mirror-symmetric policy breaks symmetry cleanly without mid-stride spawn shock.
       let sd = select(-1.0, 1.0, rand() < 0.5);
-      if (rand() < 0.50) {
-        S[s + S_V0 + 5] = 0.55 * spd;
-        S[s + S_Q + J_THIGH_L] += select(-0.16, 0.30, sd > 0.0);
-        S[s + S_Q + J_THIGH_R] += select(0.30, -0.16, sd > 0.0);
-        S[s + S_Q + J_CALF_L] += select(0.24, 0.10, sd > 0.0);
-        S[s + S_Q + J_CALF_R] += select(0.10, 0.24, sd > 0.0);
-        S[s + S_Q + J_ARM_FWD_L] -= sd * 0.20; S[s + S_Q + J_ARM_FWD_R] += sd * 0.20;
-        pitch = 0.05 + (rand() - 0.5) * 0.03;
-      } else {
-        roll += sd * 0.025;
-      }
+      S[s + S_Q + J_THIGH_L] += sd * 0.04;
+      S[s + S_Q + J_THIGH_R] -= sd * 0.04;
+      EP[ep + E_PREVP] = -sd;
+      EP[ep + E_BEST] = select(3.1415926, 0.0, sd > 0.0);
       EP[ep + E_PUSHMAX] = 75.0 * level; EP[ep + E_PUSHNEXT] = 80.0 + floor(rand() * 80.0);
     }
   }
@@ -1395,6 +1387,7 @@ fn criticAt(e: i32) -> f32 {
         let clrR = clamp(clr / 0.045, 0.0, 1.0) * mix(clamp(1.0 - max(0.0, clr - 0.09) / 0.09, 0.0, 1.0), 1.0, runF);
         let knR = clamp((EP[ep + E_PREVP + 4] - 0.22) / knTarget, 0.0, 1.0) * mix(clamp(1.0 - max(0.0, EP[ep + E_PREVP + 4] - 0.85) / 0.45, 0.0, 1.0), 1.0, runF);
         stepR += alt * airScale * passLen * (7.50 + heelW * heelR + 0.80 * clrR + 0.80 * knR) * moveFrac * taking;
+        if (alt > 0.5) { EP[ep + E_BEST] = 1.5708; }
         EP[ep + E_PREVP] = 1.0;
       }
       EP[ep + E_AIRL] = 0.0; EP[ep + E_PREVP + 2] = 0.0; EP[ep + E_PREVP + 4] = 0.0;
@@ -1423,6 +1416,7 @@ fn criticAt(e: i32) -> f32 {
         let clrR = clamp(clr / 0.045, 0.0, 1.0) * mix(clamp(1.0 - max(0.0, clr - 0.09) / 0.09, 0.0, 1.0), 1.0, runF);
         let knR = clamp((EP[ep + E_PREVP + 5] - 0.22) / knTarget, 0.0, 1.0) * mix(clamp(1.0 - max(0.0, EP[ep + E_PREVP + 5] - 0.85) / 0.45, 0.0, 1.0), 1.0, runF);
         stepR += alt * airScale * passLen * (7.50 + heelW * heelR + 0.80 * clrR + 0.80 * knR) * moveFrac * taking;
+        if (alt > 0.5) { EP[ep + E_BEST] = -1.5708; }
         EP[ep + E_PREVP] = -1.0;
       }
       EP[ep + E_AIRR] = 0.0; EP[ep + E_PREVP + 3] = 0.0; EP[ep + E_PREVP + 5] = 0.0;
@@ -1510,8 +1504,33 @@ fn criticAt(e: i32) -> f32 {
     // Gate standing-posture bonuses by (0.10 + 0.90 * moveFrac) so standing still pays almost nothing while
     // steady-state walking (moveFrac = 1) keeps the exact full posture reward.
     let walkPosture = (0.35 + 0.65 * moveFrac) * (0.25 * clamp(facing, -1.0, 1.0) + 0.34 * uprWalk * uprWalk + 0.22 * headStab);
+    // Gentle fading state-locked stride-rhythm cue (L0.00 -> L0.45, IDENTICALLY 0.0 at L >= 0.45): guides the 299
+    // muscles smoothly into alternating hip/knee/ankle heel-to-toe strides + opposite arm swing during early learning,
+    // phase-locked at every real touchdown so it never drifts, then disappears completely for L0.45..1.00 free walking.
+    var hintR = 0.0;
+    if (!isRun && !isCarry && EP[ep + E_LEVEL] < 0.45) {
+      let hw = 1.0 - EP[ep + E_LEVEL] / 0.45;
+      var phi = EP[ep + E_BEST];
+      let omega = 0.095 + 0.035 * clamp(speed - 0.6, 0.0, 1.0);
+      if (EP[ep + E_PREVP] <= 0.0) { phi = min(1.5708, phi + omega); }
+      else { phi = min(4.7124, phi + omega); }
+      EP[ep + E_BEST] = phi;
+      let sp = sin(phi); let cp = cos(phi);
+      let eTL = O[o + O_Q + J_THIGH_L] - (0.08 + 0.34 * sp);
+      let eTR = O[o + O_Q + J_THIGH_R] - (0.08 - 0.34 * sp);
+      let eKL = O[o + O_Q + J_CALF_L]  - (0.08 + 0.62 * max(0.0, cp));
+      let eKR = O[o + O_Q + J_CALF_R]  - (0.08 + 0.62 * max(0.0, -cp));
+      let eAL = O[o + O_Q + J_ANKLE_L] - (0.14 * max(0.0, sp) - 0.22 * max(0.0, -sp));
+      let eAR = O[o + O_Q + J_ANKLE_R] - (0.14 * max(0.0, -sp) - 0.22 * max(0.0, sp));
+      let eSL = O[o + O_Q + J_ARM_FWD_L] - (-0.26 * sp);
+      let eSR = O[o + O_Q + J_ARM_FWD_R] - (0.26 * sp);
+      let eEL = O[o + O_Q + J_ELBOW_L] - (0.24 + 0.16 * max(0.0, -sp));
+      let eER = O[o + O_Q + J_ELBOW_R] - (0.24 + 0.16 * max(0.0, sp));
+      let qErr = (eTL * eTL + eTR * eTR + 0.7 * (eKL * eKL + eKR * eKR) + 0.5 * (eAL * eAL + eAR * eAR) + 0.5 * (eSL * eSL + eSR * eSR) + 0.3 * (eEL * eEL + eER * eER)) / 6.0;
+      hintR = 1.80 * hw * exp(-4.5 * qErr);
+    }
     r = velR
-      + walkPosture + armBonus + stanceR + stepR + toeRollR + flightTerm
+      + walkPosture + hintR + armBonus + stanceR + stepR + toeRollR + flightTerm
       - limp - leanBack - leanFwd - stompPen - rollPen - 0.35 * min(1.0, max(0.0, sideways - select(0.15, 0.24, isRun)) / 0.30)
       - min(0.3, (otherF + palmF) / WEIGHT);
     var metab = 0.0;
