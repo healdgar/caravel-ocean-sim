@@ -817,19 +817,26 @@ fn startEpisode(e: i32) {
     pitch = (rand() - 0.5) * 0.04; roll = (rand() - 0.5) * 0.04;
     goalDist = 30.0; goalSpread = 0.15 + 1.40 * level;
     if (tp.taskMode == MODE_RUN) {
-      let spd = mix(1.60 + 0.85 * rand(), 1.65 + 3.95 * rand(), level);
+      // Smooth walk->jog->run speed ramp starting right inside Gold Walk's comfort envelope (1.35..1.90 m/s at L0)
+      // up to full 1.65..5.25 m/s jog+fast-run at L1, bringing in rolling starts gradually above L0.15 so Gold Walk
+      // transitions cleanly without tick-0 spawn shock.
+      let spd = mix(1.35 + 0.55 * rand(), 1.65 + 3.60 * rand(), level);
       EP[ep + E_SPEED] = spd;
       goalSpread = 0.12 + 1.05 * level;
-      // 60% rolling start + 40% standing/walk acceleration start (0..1.3 m/s) so live walk->sprint & dead-stop sprint never faceplant!
-      let v0 = select(rand() * 1.35, 0.72 * spd, rand() < 0.60);
-      S[s + S_V0 + 5] = v0;
-      let sd = select(-1.0, 1.0, rand() < 0.5);
-      let sAmp = clamp((spd - 1.2) / 3.5, 0.2, 1.0);
-      S[s + S_Q + J_THIGH_L] += sd * 0.35 * sAmp; S[s + S_Q + J_THIGH_R] -= sd * 0.35 * sAmp;
-      S[s + S_Q + J_CALF_L] += max(0.0, sd) * 0.55 * sAmp; S[s + S_Q + J_CALF_R] += max(0.0, -sd) * 0.55 * sAmp;
-      S[s + S_Q + J_ELBOW_L] = mix(0.45, 1.45, sAmp); S[s + S_Q + J_ELBOW_R] = mix(0.45, 1.45, sAmp);
-      S[s + S_Q + J_ARM_FWD_L] -= sd * 0.32 * sAmp; S[s + S_Q + J_ARM_FWD_R] += sd * 0.32 * sAmp;
-      pitch = 0.06 + 0.08 * sAmp + (rand() - 0.5) * 0.04;
+      let rollFrac = 0.55 * clamp((level - 0.15) / 0.35, 0.0, 1.0);
+      if (rand() < rollFrac) {
+        let sd = select(-1.0, 1.0, rand() < 0.5);
+        let sAmp = clamp((spd - 1.4) / 3.2, 0.2, 1.0);
+        S[s + S_V0 + 5] = 0.72 * spd;
+        S[s + S_Q + J_THIGH_L] += sd * 0.32 * sAmp; S[s + S_Q + J_THIGH_R] -= sd * 0.32 * sAmp;
+        S[s + S_Q + J_CALF_L] += max(0.0, sd) * 0.50 * sAmp; S[s + S_Q + J_CALF_R] += max(0.0, -sd) * 0.50 * sAmp;
+        S[s + S_Q + J_ELBOW_L] = mix(0.40, 1.40, sAmp); S[s + S_Q + J_ELBOW_R] = mix(0.40, 1.40, sAmp);
+        S[s + S_Q + J_ARM_FWD_L] -= sd * 0.30 * sAmp; S[s + S_Q + J_ARM_FWD_R] += sd * 0.30 * sAmp;
+        pitch = 0.05 + 0.08 * sAmp + (rand() - 0.5) * 0.04;
+      } else {
+        let sd = select(-1.0, 1.0, rand() < 0.5);
+        S[s + S_Q + J_THIGH_L] += sd * 0.04; S[s + S_Q + J_THIGH_R] -= sd * 0.04;
+      }
       EP[ep + E_PUSHMAX] = 65.0 * level; EP[ep + E_PUSHNEXT] = 90.0 + floor(rand() * 80.0);
     } else if (tp.taskMode == MODE_CARRY) {
       for (var j = 0; j < NJ; j++) { if (UPPER_JOINT[j] > 0.5) { S[s + S_Q + j] = ACT_Q[ACT_CARRY * NJ + j]; } }
