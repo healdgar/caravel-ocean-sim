@@ -1501,7 +1501,7 @@ fn criticAt(e: i32) -> f32 {
     let stanceR = (0.26 * exp(-6.0 * stanceKnee * stanceKnee) + 0.12 * (1.0 - runF) * exp(-5.0 * stanceAnk * stanceAnk)) * select(0.0, 1.0, footL != footR);
     let svDen = select(0.28, max(0.45, 0.18 * speed), isRun);
     let sv = (toward - speed) / svDen;
-    let strideGate = select(0.25 + 0.75 * clamp(EP[ep + E_PREVP + 7] / passTarget, 0.0, 1.0), 1.0, isCarry || EP[ep + E_PREVP + 7] <= 0.001);
+    let strideGate = select(0.25 + 0.75 * clamp(EP[ep + E_PREVP + 7] / passTarget, 0.0, 1.0), 1.0, isCarry);
     let velR = (0.45 * clamp(toward / max(speed, 0.40), -0.3, 1.0) + 0.65 * exp(-sv * sv)) * clamp(facing, 0.0, 1.0) * taking * strideGate;
     let uprWalk = select(upr, clamp((up + 0.06) / 1.06, 0.0, 1.0), isRun);
     let flightTerm = select(-select(0.0, 0.25, !footL && !footR), select(0.0, 0.65 * clamp((speed - 1.8) / 1.4, 0.0, 1.0), !footL && !footR), isRun);
