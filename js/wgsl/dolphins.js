@@ -169,25 +169,57 @@ export const DOLPHIN_RENDER=DOLPHIN_SEA_WGSL;
 
 // What a sea family's state writes for each animal (SEA_PLACE_VEC4S vec4f): where it swims, its depth under the sea and
 // its yaw (the continuum's turns the other way from its heading); its pitch, roll, scale and its stroke's phase
-// (radians); its type (below 0: none) and its seed (u32 bits).
+// (radians); its type (below 0: none), its seed (u32 bits), and for whales: swim clock age (s) and stroke amplitude.
 export const SEA_PLACE_VEC4S=3;
+export const MARINE_RIG_MAX_NODES=24;
+export const MARINE_RIG_MAX_JOINTS=24;
 
 // The stand: each animal's record set on the moving sea under it at its depth and turned, afloat and important (a
 // breach, a fin, a blow is what the player watches); a shark near the surface pitched with the wave it rides. Its
 // joints are written as scripts/prepare-animal-continuum.mjs measured them: a dolphin's or shark's spine stations
-// bent by its stroke or, `marine`, the whale's rig's bones as its state poses them (column-major, to rows).
+// bent by its stroke, or (`marine`) the whale's 18-bone SmartRig evaluated directly on the GPU from its static
+// rest hierarchy + inverse binds + channel table (zero per-frame CPU skinning or bone uploads!).
 export function seaStandWGSL(marine){
   const A=ANIMAL_TYPE;
-  return FRAME_WGSL+TIDE_STATE_STUB+CONTINUUM_RECORD_WGSL+SKINNED_POSE_WGSL+/* wgsl */ `
+  const whaleStruct=marine?/* wgsl */ `
+struct MarineRigNode { restR:vec4f, restT:vec4f, restS:vec4f, axisAmp:vec4f, chan:vec4f };
+struct MarineWhaleRig {
+  C:mat4x4f,
+  inverseC:mat4x4f,
+  counts:vec4u,
+  jointTopo:array<vec4u,${MARINE_RIG_MAX_JOINTS/4}>,
+  nodes:array<MarineRigNode,${MARINE_RIG_MAX_NODES}>,
+  invBinds:array<mat4x4f,${MARINE_RIG_MAX_JOINTS}>,
+};`:'';
+  const whaleFns=marine?/* wgsl */ `
+fn marineQuatMul(a:vec4f,b:vec4f)->vec4f {
+  return vec4f(
+    a.w*b.x+a.x*b.w+a.y*b.z-a.z*b.y,
+    a.w*b.y-a.x*b.z+a.y*b.w+a.z*b.x,
+    a.w*b.z+a.x*b.y-a.y*b.x+a.z*b.w,
+    a.w*b.w-a.x*b.x-a.y*b.y-a.z*b.z
+  );
+}
+fn marineTRS(t:vec3f,q:vec4f,s:vec3f)->mat4x4f {
+  let xx=q.x*q.x;let yy=q.y*q.y;let zz=q.z*q.z;let xy=q.x*q.y;let xz=q.x*q.z;let yz=q.y*q.z;
+  let wx=q.w*q.x;let wy=q.w*q.y;let wz=q.w*q.z;
+  return mat4x4f(
+    vec4f((1.0-2.0*(yy+zz))*s.x,2.0*(xy+wz)*s.x,2.0*(xz-wy)*s.x,0.0),
+    vec4f(2.0*(xy-wz)*s.y,(1.0-2.0*(xx+zz))*s.y,2.0*(yz+wx)*s.y,0.0),
+    vec4f(2.0*(xz+wy)*s.z,2.0*(yz-wx)*s.z,(1.0-2.0*(xx+yy))*s.z,0.0),
+    vec4f(t,1.0)
+  );
+}`:'';
+  return FRAME_WGSL+TIDE_STATE_STUB+CONTINUUM_RECORD_WGSL+SKINNED_POSE_WGSL+whaleStruct+/* wgsl */ `
 @group(0) @binding(0) var<uniform> F:Frame;
 @group(0) @binding(1) var<storage,read> seaPlaces:array<vec4f>;
 @group(0) @binding(2) var<storage,read_write> seaRecords:array<ContinuumRecord>;
 @group(0) @binding(3) var<storage,read_write> skinnedPoses:array<vec4f>;
 @group(0) @binding(4) var<uniform> seaRig:array<vec4f,${ANIMAL_CONTINUUM_TYPES.length*ANIMAL_RIG_VEC4S}>;
-${marine?'@group(0) @binding(5) var<storage,read> marineBones:array<mat4x4f>;':''}
+${marine?'@group(0) @binding(5) var<storage,read> marineRig:MarineWhaleRig;':''}
 @group(0) @binding(6) var displacement:texture_2d_array<f32>;
 @group(0) @binding(7) var seaSampler:sampler;
-`+DOLPHIN_SEA_HEIGHT+/* wgsl */ `
+`+DOLPHIN_SEA_HEIGHT+whaleFns+/* wgsl */ `
 const SEA_POSE_VEC4S:u32=${ANIMAL_POSE_VEC4S}u;
 const SEA_RIG_VEC4S:u32=${ANIMAL_RIG_VEC4S}u;
 const SEA_STATIONS:u32=${ANIMAL_SEA_STATIONS}u;
@@ -220,8 +252,25 @@ fn seaStation(model:u32,k:u32,reach:f32,beat:f32)->SkinnedJoint {
   let head=seaRigAt(model,2u);let count=min(u32(head.x),${ANIMAL_POSE_JOINTS}u);let slack=head.y;
   skinnedWriteHead(at,count,slack);${marine?`
   if(model==${A.whale}u){
+    let phase=fract(c.z/5.2)*6.28318530718;
+    let strength=clamp(c.w,0.0,1.0);
+    let nCount=min(marineRig.counts.x,${MARINE_RIG_MAX_NODES}u);
+    var wMat:array<mat4x4f,${MARINE_RIG_MAX_NODES}>;
+    for(var i=0u;i<nCount;i++){
+      let nd=marineRig.nodes[i];
+      var q=nd.restR;
+      if(abs(nd.axisAmp.w)>1e-7||abs(nd.chan.y)>1e-7){
+        let half=(nd.chan.y+sin(phase+nd.chan.x)*nd.axisAmp.w)*strength*0.5;
+        let s=sin(half);
+        q=marineQuatMul(q,vec4f(nd.axisAmp.xyz*s,cos(half)));
+      }
+      let loc=marineTRS(nd.restT.xyz,q,nd.restS.xyz);
+      let pIdx=i32(nd.chan.z);
+      if(pIdx>=0){wMat[i]=wMat[u32(pIdx)]*loc;}else{wMat[i]=loc;}
+    }
     for(var j=0u;j<count;j++){
-      let m=marineBones[j];
+      let topo=marineRig.jointTopo[j>>2u][j&3u];
+      let m=marineRig.C*(wMat[topo]*marineRig.invBinds[j])*marineRig.inverseC;
       skinnedWriteJoint(at,count,j,SkinnedJoint(vec4f(m[0].x,m[1].x,m[2].x,m[3].x),vec4f(m[0].y,m[1].y,m[2].y,m[3].y),vec4f(m[0].z,m[1].z,m[2].z,m[3].z)),seaRigAt(model,3u+j),slack,false);
     }
     return;

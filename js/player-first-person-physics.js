@@ -23,14 +23,6 @@ import {
   computeAcousticBlastImpulse,
 } from './world-physics-core.js';
 import {
-  MOTOR_OBS_DIM,
-  MOTOR_ACT_DIM,
-  packMotorObservations,
-  evaluateHumanMotorPolicy,
-} from './human-motor-policy.js';
-import { HUMAN_MOTOR_WEIGHTS } from './models/human-motor-weights.js';
-import {
-  createBipedTorqueController,
   resetBipedTorqueController,
   initDeckTorqueStance,
   stepBipedTorqueController,
@@ -43,8 +35,7 @@ import {
   stepMusculoController,
   getMusculoHeadEyeWorld,
 } from './human-musculo-controller.js';
-import { bipedPelvisHeading, bipedSpinalCpgQ } from './biped-torque-policy.js';
-import { BIPED_BODY, BIPED_J } from './biped-torque-sim.js';
+import { BIPED_BODY } from './biped-torque-sim.js';
 
 const fpClamp = (v, lo, hi) => (v < lo ? lo : (v > hi ? hi : v));
 const fpWrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -78,8 +69,6 @@ export function createPlayerDeckPhysics() {
     prevRates: null,
     exertion: 0.14,
     lastInertial: null,
-    obs: new Float32Array(MOTOR_OBS_DIM),
-    act: new Float32Array(MOTOR_ACT_DIM),
     eyeOffsetHull: [0, 0, 0],
     torqueCtrl: createMusculoController({ sex: 'male', allowDeck: true }),
     torquePlaced: false,
@@ -102,8 +91,6 @@ export function resetPlayerDeckPhysics(st) {
   st.prevGunFires = 0; st.prevRates = null;
   st.exertion = 0.14;
   st.lastInertial = null;
-  st.obs.fill(0);
-  st.act.fill(0);
   st.eyeOffsetHull[0] = 0; st.eyeOffsetHull[1] = 0; st.eyeOffsetHull[2] = 0;
   st.torquePlaced = false;
   st._placedBoatId = null;
@@ -247,7 +234,7 @@ export function stepPlayerDeckPhysics(st, boat, input = {}, rawDt = 1 / 60) {
       const initSurf = samplers.sampleSurface(rx, rz);
       const initGy = Number.isFinite(initSurf?.y) ? initSurf.y : curDeckY;
       if (tc.isMusculo) {
-        resetMusculoController(tc, { x: rx, z: rz, yaw: actorYaw, groundY: initGy, surface: initSurf });
+        resetMusculoController(tc, { x: rx, z: rz, yaw: actorYaw, groundY: initGy, surface: initSurf, gravity: inertial.gEffHull, seaSwell: 0.20 });
       } else {
         initDeckTorqueStance(tc, { x: rx, z: rz, yaw: actorYaw, groundY: initGy, surface: initSurf, gravity: inertial.gEffHull, seaSwell: 0.20 });
       }
@@ -257,8 +244,11 @@ export function stepPlayerDeckPhysics(st, boat, input = {}, rawDt = 1 / 60) {
     const mag = Math.hypot(fwdRaw, strRaw);
     const fwd = mag > 1 ? fwdRaw / mag : fwdRaw;
     const str = mag > 1 ? strRaw / mag : strRaw;
-    const baseMaxSpeed = Math.max(1.25, Math.min(1.55, (boat.length || 20) * 0.075));
-    const speedMps = sprint ? 2.60 : baseMaxSpeed;
+    const useMuscSpeed = Boolean(tc.isMusculo && tc.ready);
+    const baseMaxSpeed = useMuscSpeed
+      ? Math.max(1.25, Math.min(1.55, (boat.length || 20) * 0.075))
+      : Math.max(2.3, Math.min(3.8, (boat.length || 20) * 0.12));
+    const speedMps = useMuscSpeed ? (sprint ? 2.60 : baseMaxSpeed) : baseMaxSpeed * (sprint ? 1.45 : 1.0);
     const wantVx = (fwd * sy + str * cy) * speedMps;
     const wantVz = (-fwd * cy + str * sy) * speedMps;
     const wantSpd = Math.hypot(wantVx, wantVz);
@@ -318,7 +308,7 @@ export function stepPlayerDeckPhysics(st, boat, input = {}, rawDt = 1 / 60) {
     const uBalActor = hullVecToActorLocal(inertial.uBalanceHull, actorYaw);
     st.comX = fpClamp(tst.comWorld[0] - curX * scaleX, -0.25, 0.25);
     st.comZ = fpClamp(tst.comWorld[2] - curZ * scaleZ, -0.25, 0.25);
-    const standPelvY = tc.model?.standPelvisY ?? 0.9534;
+    const standPelvY = (tc.isMusculo && !tc.ready ? tc.fallback?.model?.standPelvisY : tc.model?.standPelvisY) ?? 0.9534;
     st.comDropY = Math.max(0, standPelvY - (tst.pos[1] - nominalDeckY));
     const thOff = BIPED_BODY.THORAX * 9;
     if (tst.R_w.length > thOff + 7) {
@@ -437,10 +427,8 @@ export function stepPlayerDeckPhysics(st, boat, input = {}, rawDt = 1 / 60) {
     st.stridePhase = (st.stridePhase + ((st.speed * dt) / strideLen) * Math.PI * 2) % (Math.PI * 2);
   }
 
-  // 4. Evaluate the trained 206-bone Real-Environment Neural Motor Policy (same MLP weights as the ship's crew!).
+  // 4. Crow's-nest / pre-boot fallback kinematics (zero CPU neural MLP — main deck & ashore run on GPU musculo!)
   const uBalActor = hullVecToActorLocal(inertial.uBalanceHull, actorYaw);
-  const rateActor = hullVecToActorLocal([inertial.rollRate, inertial.heaveVel, inertial.pitchRate], actorYaw);
-  const cmdActor = hullVecToActorLocal([st.vx, 0, st.vz], actorYaw);
 
   // Spring-damper physical CoM & trunk sway driven by felt ship gravity and damped by human ankle/hip balance.
   const targetComX = fpClamp(uBalActor[0] * 0.085, -0.095, 0.095);
@@ -464,57 +452,18 @@ export function stepPlayerDeckPhysics(st, boat, input = {}, rawDt = 1 / 60) {
   st.comDropY += (targetDropY - st.comDropY) * (1 - Math.exp(-dt * 10));
   st.exertion += (fpClamp(0.14 + st.speed * 0.18 + tiltMag * 0.65, 0.12, 1.5) - st.exertion) * (1 - Math.exp(-dt * 2.5));
 
-  packMotorObservations({
-    gLocalX: uBalActor[0],
-    gLocalY: uBalActor[1],
-    gLocalZ: uBalActor[2],
-    rollRateLoc: rateActor[0],
-    pitchRateLoc: rateActor[2],
-    heaveVelLoc: rateActor[1],
-    comX: st.comX,
-    comZ: st.comZ,
-    comVelX: st.comVelX,
-    comVelZ: st.comVelZ,
-    comDropY: st.comDropY,
-    trunkPitch: st.trunkPitch,
-    trunkRoll: st.trunkRoll,
-    trunkPitchVel: st.trunkPitchVel,
-    trunkRollVel: st.trunkRollVel,
-    cmdVx: cmdActor[0],
-    cmdVz: cmdActor[2],
-    cmdYawRate: st.turnRate,
-    gaitSin: Math.sin(st.stridePhase),
-    gaitCos: Math.cos(st.stridePhase),
-    footRiseL: 0,
-    footRiseR: 0,
-    slopePitch: 0,
-    slopeRoll: 0,
-    isHauling: 0,
-    ropePullN: 0,
-    ropeElevM: 0,
-    ropeCycleSin: 0,
-    avoidX: 0,
-    avoidZ: 0,
-    avoidUrgency: 0,
-    exertion: st.exertion,
-  }, st.obs);
-  evaluateHumanMotorPolicy(st.obs, HUMAN_MOTOR_WEIGHTS, st.act);
-
   st.blastFlinchY *= Math.exp(-dt * 7.5);
   st.blastRoll *= Math.exp(-dt * 8.5);
 
-  // 5. Translate neural 206-bone balance outputs into physical 1st-person eye offset (hull-local) & horizon roll.
+  // 5. Translate physical balance sway into 1st-person eye offset (hull-local) & vestibulo-ocular horizon roll.
   const bobAmp = st.walkWeight * (0.017 + fpClamp((st.speed - 2.2) / 2.4, 0, 1) * 0.015);
   const bobY = Math.sin(st.stridePhase * 2) * bobAmp;
   const bobSide = Math.cos(st.stridePhase) * bobAmp * 0.45;
 
-  // Actor-local eye sway: pelvis CoM shift + spinal counter-lean lever (~0.62 m pelvis-to-eyes) + stride sway.
-  const neuralSpineRoll = (st.act[4] + st.act[7] + st.act[10] + st.act[13]) * 0.22;
-  const neuralSpinePitch = (st.act[3] + st.act[6] + st.act[9] + st.act[12]) * 0.22;
-  const eyeActorX = fpClamp(st.act[0] * 0.65 - Math.sin(neuralSpineRoll) * 0.24 + bobSide, -0.14, 0.14);
-  const eyeActorZ = fpClamp(st.act[2] * 0.65 + Math.sin(neuralSpinePitch) * 0.22, -0.14, 0.14);
+  const eyeActorX = fpClamp(st.comX * 0.65 - Math.sin(st.trunkRoll * 0.45) * 0.24 + bobSide, -0.14, 0.14);
+  const eyeActorZ = fpClamp(st.comZ * 0.65 + Math.sin(st.trunkPitch * 0.45) * 0.22, -0.14, 0.14);
   const eyeActorY = fpClamp(
-    st.act[1] * 0.55 - st.comDropY * 0.55 - fpClamp(inertial.vertGLoad * 0.016, -0.05, 0.06) + bobY - st.blastFlinchY,
+    -st.comDropY * 0.65 - fpClamp(inertial.vertGLoad * 0.016, -0.05, 0.06) + bobY - st.blastFlinchY,
     -0.22,
     0.09,
   );
@@ -525,14 +474,12 @@ export function stepPlayerDeckPhysics(st, boat, input = {}, rawDt = 1 / 60) {
   st.eyeOffsetHull[1] = eyeActorY;
   st.eyeOffsetHull[2] = -sa * eyeActorX + ca * eyeActorZ;
 
-  // Human vestibulo-ocular reflex: keeps ~62% of raw ship roll compensated toward the true sea horizon
-  // so you feel the rolling oak deck under your knees without rigid GoPro-bolted stiffness or seasickness,
-  // modulated dynamically by the neural policy's cervical/head roll channel (act[16]) and cannon blast shock.
+  // Human vestibulo-ocular reflex: keeps ~62% of raw ship roll compensated toward the true sea horizon.
   const horizonLevelRoll = computeDeckHorizonLevelRoll(boat, viewYaw);
-  const neuralHeadTrim = fpClamp(st.act[16] * 0.14, -0.048, 0.048);
+  const headTrim = fpClamp(-st.trunkRoll * 0.14, -0.048, 0.048);
   const strideBank = fpClamp(-st.turnRate * Math.min(st.speed, 3.5) * 0.008, -0.032, 0.032);
   const targetRoll = fpClamp(
-    horizonLevelRoll * PLAYER_FP_VESTIBULO_GAIN + neuralHeadTrim + strideBank + st.blastRoll,
+    horizonLevelRoll * PLAYER_FP_VESTIBULO_GAIN + headTrim + strideBank + st.blastRoll,
     -PLAYER_FP_MAX_DECK_ROLL_RAD,
     PLAYER_FP_MAX_DECK_ROLL_RAD,
   );
@@ -545,22 +492,19 @@ export function createAshoreFirstPersonState() {
   return {
     camRollRad: 0,
     eyeOffsetWorld: [0, 0, 0],
-    obs: new Float32Array(MOTOR_OBS_DIM),
-    act: new Float32Array(MOTOR_ACT_DIM),
   };
 }
 
 /**
- * Computes physical 1st-person eye sway and subtle human horizon roll ashore by running the
- * trained 206-bone neural motor policy (`evaluateHumanMotorPolicy`) directly over `ashore.loco`
- * (weighted gait, uphill/downhill terrain slope, cornering bank, and ballistic landing squash).
+ * Computes physical 1st-person eye sway and subtle human horizon roll ashore directly from the
+ * GPU musculoskeletal skull (`captainTorqueCtrl`), with lightweight kinematic fallback when absent.
  */
 export function stepAshoreFirstPersonCamera(fp, loco, captainPhys, camYaw, rawDt = 1 / 60, captainTorqueCtrl = null) {
   if (!fp) return fp;
   const dt = fpClamp(Number.isFinite(rawDt) ? rawDt : 1 / 60, 0, 0.06);
   const cy = Math.cos(camYaw || 0), sy = Math.sin(camYaw || 0);
 
-  // When the 29-DOF Floating-Base Featherstone Torque Humanoid is live ashore, derive the 1st-person
+  // When the GPU musculoskeletal humanoid is live ashore, derive the 1st-person
   // eye position and subtle vestibulo-ocular horizon roll directly from the real physical skull!
   if (captainTorqueCtrl?.state) {
     fp._eyeScratch ??= { x: 0, y: 0, z: 0, upX: 0, upY: 1, upZ: 0, fwdX: 0, fwdY: 0, fwdZ: 1 };
@@ -582,79 +526,29 @@ export function stepAshoreFirstPersonCamera(fp, loco, captainPhys, camYaw, rawDt
     return fp;
   }
 
-  const speed = loco?.speed ?? 0;
-  const slopePitch = loco?.slopePitch ?? 0;
   const slopeRoll = loco?.slopeRoll ?? 0;
   const bankRoll = loco?.bankRoll ?? 0;
   const leanForward = loco?.leanForward ?? 0;
   const landSquash = loco?.landSquash ?? 0;
   const bobPhase = loco?.headBobPhase ?? 0;
   const bobAmp = loco?.headBobAmp ?? 0;
-  const stridePhase = loco?.stridePhase ?? 0;
-
-  // Run the trained 206-bone neural motor policy live in 1st-person on current locomotion & slope state.
-  fp.obs ??= new Float32Array(MOTOR_OBS_DIM);
-  fp.act ??= new Float32Array(MOTOR_ACT_DIM);
-  packMotorObservations({
-    gLocalX: Math.sin(slopeRoll),
-    gLocalY: Math.cos(slopePitch) * Math.cos(slopeRoll),
-    gLocalZ: Math.sin(slopePitch),
-    rollRateLoc: 0,
-    pitchRateLoc: 0,
-    heaveVelLoc: loco?.vy ?? 0,
-    comX: fpClamp(-bankRoll * 0.14, -0.09, 0.09),
-    comZ: fpClamp(leanForward * 0.12, -0.09, 0.09),
-    comVelX: 0,
-    comVelZ: 0,
-    comDropY: landSquash * 0.12,
-    trunkPitch: leanForward,
-    trunkRoll: bankRoll,
-    trunkPitchVel: 0,
-    trunkRollVel: 0,
-    cmdVx: 0,
-    cmdVz: speed,
-    cmdYawRate: loco?.turnRate ?? 0,
-    gaitSin: Math.sin(stridePhase),
-    gaitCos: Math.cos(stridePhase),
-    footRiseL: 0,
-    footRiseR: 0,
-    slopePitch,
-    slopeRoll,
-    isHauling: 0,
-    ropePullN: 0,
-    ropeElevM: 0,
-    ropeCycleSin: 0,
-    avoidX: 0,
-    avoidZ: 0,
-    avoidUrgency: 0,
-    exertion: fpClamp(0.15 + speed * 0.22, 0.12, 1.5),
-  }, fp.obs);
-  evaluateHumanMotorPolicy(fp.obs, HUMAN_MOTOR_WEIGHTS, fp.act);
-  const act = fp.act;
   void captainPhys;
 
   const bobY = Math.sin(bobPhase * 2) * bobAmp;
   const bobSide = Math.cos(bobPhase) * bobAmp * 0.44;
-  const neuralLat = fpClamp(act[0] * 0.38, -0.04, 0.04);
-  const neuralDropY = fpClamp(act[1] * 0.35, -0.06, 0.04);
-  const neuralFwd = fpClamp(act[2] * 0.35, -0.04, 0.04);
-
-  // Forward torso drive when sprinting or climbing steep Lisbon hills.
-  const leanFwdOffset = fpClamp(leanForward * 0.14 + neuralFwd, -0.06, 0.09);
-  const sideOffset = bobSide + neuralLat;
+  const leanFwdOffset = fpClamp(leanForward * 0.14, -0.06, 0.09);
 
   // World-space eye displacement (forward along (sy, -cy), right along (cy, sy)).
-  fp.eyeOffsetWorld[0] = sy * leanFwdOffset + cy * sideOffset;
-  fp.eyeOffsetWorld[1] = -landSquash * 0.24 - (loco?.camLandDip ?? 0) * 0.65 + bobY + neuralDropY;
-  fp.eyeOffsetWorld[2] = -cy * leanFwdOffset + sy * sideOffset;
+  fp.eyeOffsetWorld[0] = sy * leanFwdOffset + cy * bobSide;
+  fp.eyeOffsetWorld[1] = -landSquash * 0.24 - (loco?.camLandDip ?? 0) * 0.65 + bobY;
+  fp.eyeOffsetWorld[2] = -cy * leanFwdOffset + sy * bobSide;
 
-  // Subtle visceral roll into sharp turns, lateral cross-slopes, neural cervical stabilization, and stride weight transfer.
+  // Subtle visceral roll into sharp turns, lateral cross-slopes, and stride weight transfer.
   const cornerRoll = -bankRoll * 0.22;
   const latSlopeRoll = -slopeRoll * 0.11;
-  const neuralHeadRoll = fpClamp(act[16] * 0.06, -0.025, 0.025);
   const strideRoll = Math.cos(bobPhase) * bobAmp * 0.38;
   const targetRoll = fpClamp(
-    cornerRoll + latSlopeRoll + neuralHeadRoll + strideRoll,
+    cornerRoll + latSlopeRoll + strideRoll,
     -PLAYER_FP_MAX_ASHORE_ROLL_RAD,
     PLAYER_FP_MAX_ASHORE_ROLL_RAD,
   );

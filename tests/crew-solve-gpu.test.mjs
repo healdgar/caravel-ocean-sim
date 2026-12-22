@@ -40,6 +40,7 @@ test('the pose pass puts every joint where the JavaScript skeleton has it, for c
       const { stepCrewWork, crewGunStation } = await import('/js/crew-work.js');
       const { poseCrewWork } = await import('/js/crew-pose.js');
       const { applyCrewRealism, issueCrewCommand } = await import('/js/crew-physics.js');
+      const { createBipedTorqueController, stepBipedTorqueController } = await import('/js/biped-torque-controller.js');
       const { applyCrewWounds } = await import('/js/crew-wounds.js');
       const { getShipModel, resolveShipNode } = await import('/js/ship-models.js');
       const { createGunDefinitions } = await import('/js/gunnery-models.js');
@@ -122,6 +123,10 @@ test('the pose pass puts every joint where the JavaScript skeleton has it, for c
         // Command-conditioned 206-bone whole-body GPU neural policy (dance_jig + bow on rolling deck!)
         set('command jig', 29, (s) => { issueCrewCommand(s, 'dance_jig', { loop: true }); }, { work: false });
         set('command bow', 30, (s) => { issueCrewCommand(s, 'bow', { loop: true }); }, { work: false });
+        // Dedicated 47-DOF torquePose op parity check (live deckhands now run on GPU musculoRuntime, zero CPU Featherstone)
+        const torqueWalker = set('torque loco', 31, (s) => {
+          s.torqueCtrl = createBipedTorqueController({ sex: s.sex === 'female' ? 'female' : 'male', x: s.position[0], z: s.position[2], yaw: s.yaw ?? 0 });
+        }, { work: false, each: () => { stepBipedTorqueController(torqueWalker.torqueCtrl, { cmdSpeed: 1.0, desiredHeading: torqueWalker.yaw ?? 0 }, 0.05); } });
       }
       const companies = cast.filter((c) => c.company), people = cast.filter((c) => c.s);
       people.forEach((c, i) => { c.index = i; c.rig = i % models.length; });

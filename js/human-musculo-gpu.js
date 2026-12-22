@@ -19,7 +19,7 @@ import {
   humanMusculoRuntimeWgsl,
 } from './wgsl/human-musculo-runtime.js';
 
-export const MUSC_MAX_ACTORS = 32;
+export const MUSC_MAX_ACTORS = 96;
 export const MUSC_BODY_ASSET = 'assets/crew/human-body/body-male.json';
 export const MUSC_POLICY_MANIFEST_ASSET = 'assets/crew/human-body/motor-policies.json';
 export const MUSC_POLICY_BIN_ASSET = 'assets/crew/human-body/motor-policies.bin';
@@ -66,7 +66,9 @@ function createHumanMusculoRuntime(device, shader, crewSolverPromise) {
   let maxStepSlots = 3; // stepIdx 0, 1, 2 (dedicated uniform buffers per stepIdx in one pass!)
   let telReadBusy = [false, false];
   let telCopySlot = -1;
+  let telCopyCount = 0;
   let telNextSlot = 0;
+  const readCount = [0, 0];
   let dirtyCmd = false;
   let anyResetThisFrame = false;
   let maxTicksThisFrame = 0;
@@ -83,7 +85,14 @@ function createHumanMusculoRuntime(device, shader, crewSolverPromise) {
     hasSkill(name) { return Object.hasOwn(skills, name); },
     skillSlot(name) { return Object.hasOwn(skills, name) ? skills[name] : -1; },
 
-    allocActor() {
+    freeSlotCount() {
+      let free = 0;
+      for (let i = 0; i < maxActors; i++) if (!allocated[i]) free++;
+      return free;
+    },
+
+    allocActor(reserve = 0) {
+      if (reserve > 0 && rt.freeSlotCount() <= reserve) return -1;
       for (let i = 0; i < maxActors; i++) {
         if (!allocated[i]) {
           allocated[i] = 1;
@@ -269,7 +278,9 @@ function createHumanMusculoRuntime(device, shader, crewSolverPromise) {
       // Remember that we should copy telemetry after the compute pass closes.
       if (!telReadBusy[telNextSlot]) {
         telCopySlot = telNextSlot;
+        telCopyCount = count;
         readEpoch[telCopySlot] = frameEpoch;
+        readCount[telCopySlot] = count;
         telNextSlot ^= 1;
       }
     },
@@ -278,9 +289,11 @@ function createHumanMusculoRuntime(device, shader, crewSolverPromise) {
     encodeTelemetryCopy(enc) {
       if (!ready || !buf || telCopySlot < 0) return;
       const slot = telCopySlot;
+      const copyCount = Math.max(1, Math.min(maxActors, telCopyCount));
       telCopySlot = -1;
+      telCopyCount = 0;
       telReadBusy[slot] = true;
-      enc.copyBufferToBuffer(buf.tel, 0, buf.telRead[slot], 0, maxActors * MUSC_TEL_STRIDE * 4);
+      enc.copyBufferToBuffer(buf.tel, 0, buf.telRead[slot], 0, copyCount * MUSC_TEL_STRIDE * 4);
       rt._pendingReadSlot = slot;
     },
 
@@ -290,10 +303,11 @@ function createHumanMusculoRuntime(device, shader, crewSolverPromise) {
       if (slot == null || slot < 0 || !buf) return;
       rt._pendingReadSlot = -1;
       const epoch = readEpoch[slot];
+      const count = Math.max(1, Math.min(maxActors, readCount[slot] || maxActors));
       const readBuf = buf.telRead[slot];
-      readBuf.mapAsync(GPUMapMode.READ).then(() => {
-        const view = new Float32Array(readBuf.getMappedRange());
-        for (let i = 0; i < maxActors; i++) {
+      readBuf.mapAsync(GPUMapMode.READ, 0, count * MUSC_TEL_STRIDE * 4).then(() => {
+        const view = new Float32Array(readBuf.getMappedRange(0, count * MUSC_TEL_STRIDE * 4));
+        for (let i = 0; i < count; i++) {
           if (!allocated[i]) continue;
           // Drop stale pre-teleport readbacks cleanly.
           if (epoch < resetEpoch[i]) continue;

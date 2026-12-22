@@ -10,6 +10,7 @@ import { WORLD_GRAVITY_MPS2, COBBLE_FRICTION } from './world-physics-core.js';
 import {
   createBipedTorqueController,
   resetBipedTorqueController,
+  initDeckTorqueStance,
   stepBipedTorqueController,
   getBipedHeadEyeWorld,
 } from './biped-torque-controller.js';
@@ -85,16 +86,19 @@ function syncShimFromTelemetry(ctrl, tel) {
   ctrl.headFwd[0] = tel[16]; ctrl.headFwd[1] = tel[17]; ctrl.headFwd[2] = tel[18];
 }
 
-export function createMusculoController({ sex = 'male', x = 0, z = 0, yaw = 0, groundY = 0, allowDeck = false } = {}) {
-  const fallback = createBipedTorqueController({ sex, x, z, yaw });
+export function createMusculoController({ sex = 'male', x = 0, z = 0, yaw = 0, groundY = 0, allowDeck = false, noFallback = false, reserveSlots = 0 } = {}) {
+  const fallback = noFallback ? null : createBipedTorqueController({ sex, x, z, yaw });
   const shim = makeMusculoStateShim(x, groundY + 0.9534, z, yaw);
   const ctrl = {
     isMusculo: true,
     sex,
     allowDeck,
+    noFallback: Boolean(noFallback),
+    reserveSlots: Math.max(0, reserveSlots | 0),
     fallback,
     slot: -1,
     gpuSynced: false,
+    _pendingReset: { x, z, yaw, groundY, sx: 0, sz: 0, mu: COBBLE_FRICTION, mode: 0 },
     accumDt: 0,
     passive: false,
     cmdSpeed: 0,
@@ -104,7 +108,7 @@ export function createMusculoController({ sex = 'male', x = 0, z = 0, yaw = 0, g
     lastGroundY: groundY,
     lastSlopePitch: 0,
     lastSlopeRoll: 0,
-    activeSkill: 'fallback',
+    activeSkill: noFallback ? 'idle-wait' : 'fallback',
     brakeTimer: 0,
     brakeYaw: yaw,
     standBraked: false,
@@ -126,7 +130,7 @@ export function createMusculoController({ sex = 'male', x = 0, z = 0, yaw = 0, g
       return Boolean(activeMusculoRuntime?.ready && this.slot >= 0 && this.gpuSynced);
     },
     get state() {
-      return this.ready ? this._shim : this.fallback.state;
+      return (this.ready || !this.fallback) ? this._shim : this.fallback.state;
     },
   };
   return ctrl;
@@ -143,7 +147,12 @@ export function resetMusculoController(ctrl, opts = {}) {
   const sx = Number.isFinite(opts.sx) ? opts.sx : (s ? muscClamp(-(s.nx ?? 0) / ny, -0.45, 0.45) : 0);
   const sz = Number.isFinite(opts.sz) ? opts.sz : (s ? muscClamp(-(s.nz ?? 0) / ny, -0.45, 0.45) : 0);
   const mu = Number.isFinite(opts.mu) ? opts.mu : (s?.mu ?? COBBLE_FRICTION);
-  resetBipedTorqueController(ctrl.fallback, opts);
+  const mode = opts.quad ? 1 : 0;
+  if (ctrl.fallback) {
+    if (ctrl.allowDeck && opts.gravity) initDeckTorqueStance(ctrl.fallback, opts);
+    else resetBipedTorqueController(ctrl.fallback, opts);
+  }
+  ctrl._pendingReset = { x, z, yaw, groundY, sx, sz, mu, mode };
   ctrl.accumDt = 0;
   ctrl.cmdSpeed = 0;
   ctrl.smoothSpeed = 0;
@@ -156,11 +165,13 @@ export function resetMusculoController(ctrl, opts = {}) {
   ctrl.riseStage = 1;
   const rt = activeMusculoRuntime;
   if (rt?.ready) {
-    if (ctrl.slot < 0) ctrl.slot = rt.allocActor();
+    if (ctrl.slot < 0) ctrl.slot = rt.allocActor(ctrl.reserveSlots || 0);
     if (ctrl.slot >= 0) {
-      rt.resetActor(ctrl.slot, { x, groundY, z, yaw, sx, sz, mu, mode: opts.quad ? 1 : 0 });
+      rt.resetActor(ctrl.slot, { x, groundY, z, yaw, sx, sz, mu, mode });
       ctrl.gpuSynced = true;
       syncShimFromTelemetry(ctrl, rt.getTelemetry(ctrl.slot));
+    } else {
+      ctrl.gpuSynced = false;
     }
   } else {
     ctrl.gpuSynced = false;
@@ -182,8 +193,12 @@ export function stepMusculoController(ctrl, input = {}, rawDt = 1 / 60) {
   const dt = muscClamp(Number.isFinite(rawDt) ? rawDt : 1 / 60, 0, 0.05);
   const rt = activeMusculoRuntime;
 
-  // Fallback smoothly during initial ~80 ms asset download (or if WebGPU runtime unavailable).
+  // Fallback smoothly during initial ~80 ms asset download (or stay zero-CPU if noFallback: true).
   if (!rt?.ready || !rt.hasSkill('walk')) {
+    if (ctrl.noFallback || !ctrl.fallback) {
+      ctrl.activeSkill = 'idle-wait';
+      return ctrl;
+    }
     ctrl.activeSkill = 'fallback';
     ctrl.fallback.passive = input.passive != null ? Boolean(input.passive) : ctrl.passive;
     stepBipedTorqueController(ctrl.fallback, input, dt);
@@ -195,23 +210,29 @@ export function stepMusculoController(ctrl, input = {}, rawDt = 1 / 60) {
     return ctrl;
   }
 
-  // First frame once GPU runtime becomes ready: seamlessly adopt the fallback's live position & heading!
-  if (ctrl.slot < 0) ctrl.slot = rt.allocActor();
+  // First frame once GPU runtime becomes ready: seamlessly adopt live position & heading!
+  if (ctrl.slot < 0) ctrl.slot = rt.allocActor(ctrl.reserveSlots || 0);
   if (ctrl.slot < 0) {
+    if (ctrl.noFallback || !ctrl.fallback) {
+      ctrl.activeSkill = 'pool-wait';
+      return ctrl;
+    }
     // Pool full: stay cleanly on fallback rather than crashing.
     stepBipedTorqueController(ctrl.fallback, input, dt);
     return ctrl;
   }
   if (!ctrl.gpuSynced) {
-    const fst = ctrl.fallback.state;
-    const x0 = fst.pos[0], z0 = fst.pos[2];
-    const yaw0 = bipedPelvisHeading(fst);
-    const s0 = input.sampleSurface ? input.sampleSurface(x0, z0) : { y: ctrl.lastGroundY, nx: 0, ny: 1, nz: 0, mu: COBBLE_FRICTION };
-    const gy0 = Number.isFinite(s0?.y) ? s0.y : ctrl.lastGroundY;
+    const pr = ctrl._pendingReset;
+    const fst = ctrl.fallback?.state;
+    const x0 = fst ? fst.pos[0] : (pr?.x ?? ctrl._shim.pos[0]);
+    const z0 = fst ? fst.pos[2] : (pr?.z ?? ctrl._shim.pos[2]);
+    const yaw0 = fst ? bipedPelvisHeading(fst) : (pr?.yaw ?? 0);
+    const s0 = input.sampleSurface ? input.sampleSurface(x0, z0) : { y: pr?.groundY ?? ctrl.lastGroundY, nx: 0, ny: 1, nz: 0, mu: pr?.mu ?? COBBLE_FRICTION };
+    const gy0 = Number.isFinite(s0?.y) ? s0.y : (pr?.groundY ?? ctrl.lastGroundY);
     const ny0 = Math.max(0.25, s0?.ny ?? 1);
     rt.resetActor(ctrl.slot, {
       x: x0, groundY: gy0, z: z0, yaw: yaw0,
-      sx: -(s0?.nx ?? 0) / ny0, sz: -(s0?.nz ?? 0) / ny0, mu: s0?.mu ?? COBBLE_FRICTION,
+      sx: -(s0?.nx ?? 0) / ny0, sz: -(s0?.nz ?? 0) / ny0, mu: s0?.mu ?? COBBLE_FRICTION, mode: pr?.mode ?? 0,
     });
     ctrl.gpuSynced = true;
   }
@@ -472,12 +493,12 @@ export function stepMusculoController(ctrl, input = {}, rawDt = 1 / 60) {
   });
 
   // Also keep fallback state roughly synced in case anything inspects it.
-  ctrl.fallback.lastGroundY = gy;
+  if (ctrl.fallback) ctrl.fallback.lastGroundY = gy;
   return ctrl;
 }
 
 export function getMusculoHeadEyeWorld(ctrl, out = { x: 0, y: 0, z: 0, upX: 0, upY: 1, upZ: 0, fwdX: 0, fwdY: 0, fwdZ: 1 }) {
-  if (!ctrl?.ready) return getBipedHeadEyeWorld(ctrl.fallback, out);
+  if (!ctrl?.ready && ctrl?.fallback) return getBipedHeadEyeWorld(ctrl.fallback, out);
   out.x = ctrl.eyeWorld[0]; out.y = ctrl.eyeWorld[1]; out.z = ctrl.eyeWorld[2];
   out.upX = ctrl.headUp[0]; out.upY = ctrl.headUp[1]; out.upZ = ctrl.headUp[2];
   out.fwdX = ctrl.headFwd[0]; out.fwdY = ctrl.headFwd[1]; out.fwdZ = ctrl.headFwd[2];

@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Six Cailloux, LLC. MIT.
 import {gltfQuatMultiply,gltfMatMultiply} from './gltf.js';
+import {MARINE_RIG_MAX_NODES,MARINE_RIG_MAX_JOINTS} from './wgsl/dolphins.js';
 
 export const MARINE_SWIM_PERIOD=5.2;
 
@@ -12,10 +13,7 @@ export function marineStrokeAmplitude(depth){
   return 1-.8*t*t*(3-2*t);
 }
 
-// The straight sperm whale has an 18-bone SmartRig and no authored clips.
-// Preserve its neutral bind shape; the existing posterior chain carries a
-// travelling dorsoventral stroke with a growing amplitude toward the flukes.
-export function createMarineRig(model){
+function marineRigSpec(model){
   const animator=model?.skin?.animator,normalization=model?.normalization;
   if(!animator||!normalization)throw Error('Marine rig needs a skinned, normalized model');
   const {scale,headSign,sourceCentre}=normalization;
@@ -27,8 +25,6 @@ export function createMarineRig(model){
     inverseC[i*5]=axes[i]/scale;inverseC[12+i]=sourceCentre[i];
   }
   C[15]=inverseC[15]=1;
-  const palette=new Float32Array(animator.joints.length*16),views=animator.joints.map((_,i)=>palette.subarray(i*16,i*16+16));
-  const rawViews=animator.joints.map((_,i)=>animator.palette.subarray(i*16,i*16+16)),matrix=new Float32Array(16),delta=new Float32Array(4);
   const channels=[];
   const channel=(name,axis,amplitude,phase,bias=0)=>{
     const node=animator.names.indexOf(name);if(node<0)throw Error('Missing whale rig joint: '+name);
@@ -44,6 +40,61 @@ export function createMarineRig(model){
   // their roots. Opposite longitudinal rotations produce a paired stroke.
   channel('Bone_011',2,.055,1.3);channel('Bone_014',2,-.055,1.3);
   channel('Bone_010',2,.025,.95);channel('Bone_013',2,-.025,.95);
+  return {animator,C,inverseC,channels};
+}
+
+// Packs the whale's static rest skeleton, topological hierarchy, inverse bind matrices,
+// change-of-basis C/inverseC, and swimming channel axes into a single static std430 buffer
+// uploaded ONCE to WebGPU (`seaStandCS` evaluates the full 18-bone rig on the GPU every frame).
+export function packMarineRigGpu(model){
+  const {animator,C,inverseC,channels}=marineRigSpec(model);
+  const nodeCount=animator.names.length,jointCount=animator.joints.length;
+  if(nodeCount>MARINE_RIG_MAX_NODES||jointCount>MARINE_RIG_MAX_JOINTS)throw Error('Marine rig exceeds GPU static buffer limits');
+  // Topological parent-before-child ordering so seaStandCS computes world matrices in one forward loop.
+  const topo=[],nodeToTopo=new Int32Array(nodeCount).fill(-1),visited=new Uint8Array(nodeCount);
+  const visit=(n)=>{
+    if(visited[n])return;
+    visited[n]=1;
+    const p=animator.parent[n];
+    if(p>=0)visit(p);
+    nodeToTopo[n]=topo.length;
+    topo.push(n);
+  };
+  for(let i=0;i<nodeCount;i++)visit(i);
+  const chanByNode=new Map(channels.map(ch=>[ch.node,ch]));
+  const totalFloats=16+16+4+MARINE_RIG_MAX_JOINTS+MARINE_RIG_MAX_NODES*20+MARINE_RIG_MAX_JOINTS*16;
+  const buf=new ArrayBuffer(totalFloats*4),f=new Float32Array(buf),u=new Uint32Array(buf);
+  f.set(C,0);
+  f.set(inverseC,16);
+  u.set([nodeCount,jointCount,0,0],32);
+  for(let j=0;j<jointCount;j++)u[36+j]=nodeToTopo[animator.joints[j]];
+  const nodesOff=36+MARINE_RIG_MAX_JOINTS;
+  for(let ti=0;ti<nodeCount;ti++){
+    const n=topo[ti],at=nodesOff+ti*20,rest=animator.rest[n],ch=chanByNode.get(n);
+    const p=animator.parent[n],pTopo=p>=0?nodeToTopo[p]:-1;
+    f.set(rest.r,at);
+    f.set(rest.t,at+4);
+    f.set(rest.s,at+8);
+    if(ch){
+      f.set([ch.axis[0],ch.axis[1],ch.axis[2],ch.amplitude],at+12);
+      f.set([ch.phase,ch.bias,pTopo,0],at+16);
+    }else{
+      f.set([0,0,0,0],at+12);
+      f.set([0,0,pTopo,0],at+16);
+    }
+  }
+  const invOff=nodesOff+MARINE_RIG_MAX_NODES*20;
+  f.set(animator.inverseBinds.subarray(0,jointCount*16),invOff);
+  return f;
+}
+
+// The straight sperm whale has an 18-bone SmartRig and no authored clips.
+// Preserve its neutral bind shape; the existing posterior chain carries a
+// travelling dorsoventral stroke with a growing amplitude toward the flukes.
+export function createMarineRig(model){
+  const {animator,C,inverseC,channels}=marineRigSpec(model);
+  const palette=new Float32Array(animator.joints.length*16),views=animator.joints.map((_,i)=>palette.subarray(i*16,i*16+16));
+  const rawViews=animator.joints.map((_,i)=>animator.palette.subarray(i*16,i*16+16)),matrix=new Float32Array(16),delta=new Float32Array(4);
   function update(time,amplitude=1){
     if(!Number.isFinite(time)||!Number.isFinite(amplitude))throw Error('Invalid marine rig time or amplitude');
     const strength=Math.max(0,Math.min(1,amplitude)),phase=((time%MARINE_SWIM_PERIOD)+MARINE_SWIM_PERIOD)%MARINE_SWIM_PERIOD/MARINE_SWIM_PERIOD*Math.PI*2;

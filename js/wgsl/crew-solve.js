@@ -44,9 +44,9 @@ export const CREW_SOLVE_BONES = Object.freeze(['root', 'pelvis', 'spine_01', 'sp
 // A limb is its upper bone's place in that list: an arm at 8 and 12, a leg at 15 and 19.
 export const CREW_SOLVE_LIMBS = Object.freeze({ upperarm_l: 0, upperarm_r: 1, thigh_l: 2, thigh_r: 3 });
 export const CREW_SOLVE_JOINTS = CREW_JOINT_COUNT;
-// What the pass remembers of each sailor between solves: every joint's last turn, the turn it is easing from, and
-// the pelvis's place for both.
-export const CREW_SOLVE_MEMORY = CREW_SOLVE_JOINTS * 2 + 2;
+// What the pass remembers of each sailor between solves: every joint's last turn, the turn it is easing from,
+// the pelvis's place for both, and 3 closed-loop GPU neural proprioception state vec4s (trunk, CoM, CoM vel).
+export const CREW_SOLVE_MEMORY = CREW_SOLVE_JOINTS * 2 + 5;
 export const CREW_INJURY_KINDS = Object.freeze({ severed: 1, crushed: 2, broken: 3 });
 
 export const crewSolveWGSL = ({ brokenAngle, crushedScale }) => /* wgsl */`
@@ -93,6 +93,7 @@ const CLAVICLE_R = 11u; const UPPERARM_R = 12u; const HAND_R = 14u;
 const THIGH_L = 15u; const FOOT_L = 17u; const UP = vec3f(0.0, 1.0, 0.0);
 
 var<private> RIG: u32;
+var<private> SAILOR_MEM: u32;
 // A thread's working pose is 80 bytes a joint, inside the 8 KB of private memory WGSL promises everywhere and small
 // enough not to spill on tile GPUs: each joint's turn under its parent; its place under its parent with, in .w, how
 // an injury has left its scale (0 as the rig has it, 1 severed, 2 crushed); and where it is in the sailor's own
@@ -966,8 +967,58 @@ fn motorPolicy(k: u32) {
     obs[b + 0u] = op.a.x; obs[b + 1u] = op.a.y; obs[b + 2u] = op.a.z; obs[b + 3u] = op.a.w;
     obs[b + 4u] = op.b.x; obs[b + 5u] = op.b.y; obs[b + 6u] = op.b.z; obs[b + 7u] = op.b.w;
   }
+  let gpuProp = (flags & 16u) != 0u;
+  var gEffX = 0.0; var gEffZ = 0.0; var propDt = 0.0; var scaleFactor = 1.0; var allowDrop = 1.0;
+  var trk = vec4f(0.0); var com = vec4f(0.0); var comV = vec4f(0.0);
+  let mBase = SAILOR_MEM * ${CREW_SOLVE_MEMORY}u;
+  if (gpuProp) {
+    gEffX = obs[6]; gEffZ = obs[7]; propDt = obs[8]; scaleFactor = obs[9]; allowDrop = obs[10];
+    if ((flags & 32u) == 0u) {
+      trk = memory[mBase + ${CREW_JOINT_COUNT * 2 + 2}u];
+      com = memory[mBase + ${CREW_JOINT_COUNT * 2 + 3}u];
+      comV = memory[mBase + ${CREW_JOINT_COUNT * 2 + 4}u];
+    }
+    obs[6]  = clamp(com.x / 0.12, -2.5, 2.5);
+    obs[7]  = clamp(com.y / 0.12, -2.5, 2.5);
+    obs[8]  = clamp(comV.x / 0.6, -2.5, 2.5);
+    obs[9]  = clamp(comV.y / 0.6, -2.5, 2.5);
+    obs[10] = clamp(com.z / 0.14, -2.0, 2.5);
+    obs[11] = clamp(trk.x / 0.45, -2.5, 2.5);
+    obs[12] = clamp(trk.y / 0.45, -2.5, 2.5);
+    obs[13] = clamp(trk.z / 1.8, -2.5, 2.5);
+    obs[14] = clamp(trk.w / 1.8, -2.5, 2.5);
+  }
   var act: array<f32, ${MOTOR_ACT_DIM}>;
   evalHumanMotorPolicy(&obs, &act);
+  if (gpuProp) {
+    if (propDt > 1e-6) {
+      let extPitchAcc = (76.0 * 0.95 * 0.72 * (gEffZ + 9.80665 * sin(trk.x))) / 24.8;
+      let extRollAcc = (76.0 * 0.95 * 0.72 * (gEffX + 9.80665 * sin(trk.y))) / 21.9;
+      let actPitchSum = act[3] + act[6] + act[9] + act[12];
+      let actRollSum = act[4] + act[7] + act[10] + act[13];
+      let aPitch = 24.0 * (actPitchSum - trk.x) - 6.5 * trk.z + extPitchAcc;
+      let aRoll = 24.0 * (actRollSum - trk.y) - 6.5 * trk.w + extRollAcc;
+      trk.z = clamp(trk.z + aPitch * propDt, -6.0, 6.0);
+      trk.w = clamp(trk.w + aRoll * propDt, -6.0, 6.0);
+      trk.x = clamp(trk.x + trk.z * propDt, -0.75, 0.75);
+      trk.y = clamp(trk.y + trk.w * propDt, -0.75, 0.75);
+
+      let omega2 = 196.0; let damp = 21.84;
+      let invDenom = 1.0 / (1.0 + damp * propDt + omega2 * propDt * propDt);
+      let tgtComX = clamp(act[0] * scaleFactor, -0.085, 0.085);
+      let tgtComZ = clamp(act[2] * scaleFactor, -0.075, 0.075);
+      let tgtDropY = select(0.0, clamp(max(0.0, -act[1]) * scaleFactor, 0.0, 0.11), allowDrop > 0.5);
+      comV.x = (comV.x + omega2 * (tgtComX - com.x) * propDt) * invDenom;
+      comV.y = (comV.y + omega2 * (tgtComZ - com.y) * propDt) * invDenom;
+      comV.z = (comV.z + omega2 * (tgtDropY - com.z) * propDt) * invDenom;
+      com.x = clamp(com.x + comV.x * propDt, -0.085, 0.085);
+      com.y = clamp(com.y + comV.y * propDt, -0.075, 0.075);
+      com.z = clamp(com.z + comV.z * propDt, 0.0, 0.11);
+    }
+    memory[mBase + ${CREW_JOINT_COUNT * 2 + 2}u] = trk;
+    memory[mBase + ${CREW_JOINT_COUNT * 2 + 3}u] = com;
+    memory[mBase + ${CREW_JOINT_COUNT * 2 + 4}u] = comV;
+  }
 
   // 1. Grounded 3D pelvis CoM shift, curved-deck/slope boot pinning, knee stance & toe-ball push-off
   if ((flags & 1u) != 0u) {
@@ -1063,8 +1114,44 @@ fn commandPolicy(k: u32) {
     obs[b + 0u] = op.a.x; obs[b + 1u] = op.a.y; obs[b + 2u] = op.a.z; obs[b + 3u] = op.a.w;
     obs[b + 4u] = op.b.x; obs[b + 5u] = op.b.y; obs[b + 6u] = op.b.z; obs[b + 7u] = op.b.w;
   }
+  let gpuProp = (flags & 16u) != 0u;
+  var gEffX = 0.0; var gEffZ = 0.0; var propDt = 0.0; var tm = 0.0; var slopeP = 0.0; var slopeR = 0.0;
+  var trk = vec4f(0.0); var com = vec4f(0.0); var comV = vec4f(0.0);
+  let mBase = SAILOR_MEM * ${CREW_SOLVE_MEMORY}u;
+  if (gpuProp) {
+    gEffX = obs[6]; gEffZ = obs[7]; propDt = obs[8]; tm = obs[11]; slopeP = obs[12]; slopeR = obs[13];
+    if ((flags & 32u) == 0u) {
+      trk = memory[mBase + ${CREW_JOINT_COUNT * 2 + 2}u];
+      com = memory[mBase + ${CREW_JOINT_COUNT * 2 + 3}u];
+      comV = memory[mBase + ${CREW_JOINT_COUNT * 2 + 4}u];
+    }
+    obs[6]  = clamp(com.x / 0.14, -2.5, 2.5);
+    obs[7]  = clamp(com.y / 0.14, -2.5, 2.5);
+    obs[8]  = clamp(comV.x / 0.6, -2.5, 2.5);
+    obs[9]  = clamp(comV.y / 0.6, -2.5, 2.5);
+    obs[10] = clamp(com.z / 0.18, -2.0, 2.5);
+    obs[11] = clamp(trk.x / 0.55, -2.5, 2.5);
+    obs[12] = clamp(trk.y / 0.45, -2.5, 2.5);
+    obs[13] = clamp(trk.z / 2.0, -2.5, 2.5);
+    obs[14] = clamp(trk.w / 2.0, -2.5, 2.5);
+  }
   var act: array<f32, ${CMD_ACT_DIM}>;
   evalHumanCommandPolicy(&obs, &act);
+  if (gpuProp) {
+    if (propDt > 1e-6) {
+      let cPitch = act[3] * 0.55 + act[6] + act[9] + act[12];
+      let cRoll = act[4] * 0.60 + act[7] + act[10] + act[13];
+      let extP = ((76.0 + tm) * 0.95 * 0.65 * (gEffZ + 9.80665 * sin(trk.x + slopeP))) / 24.8;
+      let extR = ((76.0 + tm) * 0.95 * 0.65 * (gEffX + 9.80665 * sin(trk.y + slopeR))) / 21.9;
+      trk.z = clamp(trk.z + (28.0 * (cPitch - trk.x) - 7.2 * trk.z + extP) * propDt, -8.0, 8.0);
+      trk.w = clamp(trk.w + (28.0 * (cRoll - trk.y) - 7.2 * trk.w + extR) * propDt, -8.0, 8.0);
+      trk.x = clamp(trk.x + trk.z * propDt, -1.1, 1.1);
+      trk.y = clamp(trk.y + trk.w * propDt, -0.9, 0.9);
+    }
+    memory[mBase + ${CREW_JOINT_COUNT * 2 + 2}u] = trk;
+    memory[mBase + ${CREW_JOINT_COUNT * 2 + 3}u] = com;
+    memory[mBase + ${CREW_JOINT_COUNT * 2 + 4}u] = comV;
+  }
 
   // 1. Grounded 3D pelvis CoM shift, bounce/bow drop, stance widening & curved-deck/slope boot pinning
   if ((flags & 1u) != 0u) {
@@ -1282,6 +1369,7 @@ fn inertia(sailor: u32, flags: u32, weight: f32) {
   let sailor = sailors[id.x]; let flags = u32(sailor.more.y);
   if ((flags & 1u) == 0u) { return; }
   RIG = sailor.at.z;
+  SAILOR_MEM = sailor.at.w;
   gripped[0] = 0u; gripped[1] = 0u;
   motorGripMod = vec2f(0.0);
   for (var j = 0u; j < ${CREW_JOINT_COUNT}u; j++) { T[j] = vec4f(rigs[RIG].joints[j].t.xyz, 0.0); }

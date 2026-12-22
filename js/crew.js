@@ -34,9 +34,9 @@ import { CREW_CONTINUUM_BODIES } from './crew-continuum.js';
 import { HUMAN_GENOME_WORDS, HUMAN_LOCUS_INDEX, expressHumanPhenotype, packHumanGenome, sampleFounderHumanGenome } from './human-genome.js';
 import { CAPTAIN_DEFAULT_EPOCH_MS, PLAYER_CAPTAIN_FACE_IDENTITY, ageFromBirthDate, applyCaptainProfileToActor, birthDateForAge } from './captain-profile.js';
 import { computeShipInertialAcceleration, WORLD_GRAVITY_MPS2 } from './world-physics-core.js';
-import { BIPED_J } from './biped-torque-sim.js';
-import { createBipedTorqueController, initDeckTorqueStance, stepBipedTorqueController, createDeckTorqueSamplers } from './biped-torque-controller.js';
-import { bipedPelvisHeading, bipedSpinalCpgQ } from './biped-torque-policy.js';
+import { createDeckTorqueSamplers } from './biped-torque-controller.js';
+import { createMusculoController, resetMusculoController, stepMusculoController, releaseMusculoController, getGlobalMusculoRuntime } from './human-musculo-controller.js';
+import { bipedPelvisHeading } from './biped-torque-policy.js';
 import { VICTORY_MASTS } from './models/victory.js';
 import { PROCEDURAL_DESIGNS } from './models/procedural.js';
 import { RIG_MASTS } from './rigging.js';
@@ -121,9 +121,19 @@ export function isPirateVessel(boat){
 }
 // Every hull is drawn twelve design units long, so no deck reaches past this along her length.
 const CREW_DECK_END_Z=5.9;
+function releaseDeckhandMusculo(s){
+  if(!s)return;
+  if(s.torqueCtrl?.isMusculo){releaseMusculoController(s.torqueCtrl);s.torqueCtrl=null;}
+  if(s._savedTorqueCtrl?.isMusculo){releaseMusculoController(s._savedTorqueCtrl);s._savedTorqueCtrl=null;}
+}
+function releaseCompanyMusculo(company){
+  if(!company?.crew)return;
+  for(const s of company.crew)if(!isCaptainActor(s))releaseDeckhandMusculo(s);
+}
 // Every actor back on their feet at their post, for a new ship in a pooled hull.
 export function reviveCompany(company){
   if(!company?.crew)return;
+  releaseCompanyMusculo(company);
   for(const s of company.crew){
     s.casualtyState='able';s.wounded=null;s.health=1;s.strength=1;s.woundSeverity=0;s.scorchAmount=0;s.knockdownTimer=0;
     s.job=null;s.aloftFall=null;s.seatedPose=null;s.climbPitch=0;s.navigationPath=null;s.navigationKey=null;s.phys=undefined;
@@ -285,7 +295,7 @@ export function issueCaptainOrder(company,boat,id) {
   for(const s of company.crew)s.decisionIn=0;
   return true;
 }
-export function stepCompany(company,boat,dt,wind) {
+export function stepCompany(company,boat,dt,wind,camera=null,allowMusculo=true) {
   company.boat=boat;if(boat)boat.crewCompany=company;
   const shouldBePirate=isPirateVessel(boat)&&!company.indigenousAttire;
   if(Boolean(company.pirateAttire)!==shouldBePirate)applyPirateCrewAttire(company,shouldBePirate);
@@ -408,7 +418,7 @@ export function stepCompany(company,boat,dt,wind) {
       gltfTRS(s.transform,s.position,s.rotation,s.scale);
     }
     s._cameraSpawnSettled=true;
-    stepDeckhandTorque(s,boat,sailorDt,company);
+    stepDeckhandTorque(s,boat,sailorDt,company,camera,allowMusculo);
     stepCrewPhysicsState(s,boat,sailorDt,company);
   }
   crewTrafficAfterStep(company,boat,dt);
@@ -767,11 +777,15 @@ export function stepDeckhand(s,boat,dt,wind=0,company=null,skipCameraKeepOut=fal
   return s;
 }
 
-function stepDeckhandTorque(s,boat,dt,company){
+function stepDeckhandTorque(s,boat,dt,company,camera=null,allowMusculo=true){
   if(!s||!boat)return;
-  const eligible=!s.job&&!s.seatedPose&&!s.activeCommand&&!s.overboard?.inWater&&s.role!=='Helmsman'&&s.casualtyState!=='fallen'&&s.casualtyState!=='wounded'&&!((s.knockdownTimer??0)>0)&&!((s.firePanic??0)>0.25)&&!Object.hasOwn(ROWING_DESIGNS,boat.modelId)&&dt>1e-5;
-  if(!eligible){
-    if(s.torqueCtrl){s._savedTorqueCtrl=s.torqueCtrl;s.torqueCtrl=null;}
+  const rt=allowMusculo?getGlobalMusculoRuntime():null;
+  const eligible=Boolean(rt?.ready&&rt.hasSkill('walk'))&&!s.job&&!s.seatedPose&&!s.activeCommand&&!s.overboard?.inWater&&s.role!=='Helmsman'&&s.casualtyState!=='fallen'&&s.casualtyState!=='wounded'&&!((s.knockdownTimer??0)>0)&&!((s.firePanic??0)>0.25)&&!Object.hasOwn(ROWING_DESIGNS,boat.modelId)&&dt>1e-5;
+  const appDist=(eligible&&camera&&s.position)?crewApparentDistance(s.position,boat,camera):0;
+  const inRange=eligible&&(s.torqueCtrl?appDist<=54:appDist<=46);
+  if(!inRange){
+    releaseDeckhandMusculo(s);
+    if(s.torqueCtrl&&!s.torqueCtrl.isMusculo)s.torqueCtrl=null;
     return;
   }
   const sx=Math.max(0.25,(boat.beam||3.6)/3.6);
@@ -792,15 +806,20 @@ function stepDeckhandTorque(s,boat,dt,company){
     deckSurf=samplers.sampleSurface(wantHx,wantHz);
     wantDeckY=Number.isFinite(deckSurf?.y)?deckSurf.y:wantDeckY;
   }
-  if(!s.torqueCtrl){
+  if(!s.torqueCtrl?.isMusculo){
     s._torquePrevRates={
       rollRate:boat.rollVelocity??0,pitchRate:boat.pitchVelocity??0,
       heaveVel:boat.heaveVelocity??0,leewayVel:boat.leewayVelocity??0,
       rollAccel:0,pitchAccel:0,heaveAccel:0,swayAccel:0,surgeAccel:0,
     };
-    const inertial0=computeShipInertialAcceleration(boat,[wantHx,wantDeckY,wantHz],s._torquePrevRates,dt);
-    s.torqueCtrl=s._savedTorqueCtrl??createBipedTorqueController({sex:s.sex==='female'?'female':'male',x:wantHx,z:wantHz,yaw:s.yaw??0});
-    initDeckTorqueStance(s.torqueCtrl,{x:wantHx,z:wantHz,yaw:s.yaw??0,groundY:wantDeckY,surface:deckSurf,gravity:inertial0.gEffHull,seaSwell:0.20});
+    const tc=createMusculoController({
+      sex:s.sex==='female'?'female':'male',
+      x:wantHx,z:wantHz,yaw:s.yaw??0,groundY:wantDeckY,
+      allowDeck:true,noFallback:true,reserveSlots:4,
+    });
+    resetMusculoController(tc,{x:wantHx,z:wantHz,yaw:s.yaw??0,groundY:wantDeckY,surface:deckSurf});
+    if(tc.slot<0){s.torqueCtrl=null;return;}
+    s.torqueCtrl=tc;
   }
   const tc=s.torqueCtrl;
   const tst=tc.state;
@@ -816,15 +835,15 @@ function stepDeckhandTorque(s,boat,dt,company){
   }
   const inertial=computeShipInertialAcceleration(boat,[tst.pos[0],curDeckY,tst.pos[2]],s._torquePrevRates,dt);
   const dx=wantHx-tst.pos[0], dz=wantHz-tst.pos[2], dist=Math.hypot(dx,dz);
-  if(dist>3.8&&!tc.getUpActive){
-    initDeckTorqueStance(tc,{x:wantHx,z:wantHz,yaw:s.yaw??0,groundY:wantDeckY,surface:deckSurf,gravity:inertial.gEffHull,seaSwell:0.20});
+  if(dist>3.8&&!tst.fallen){
+    resetMusculoController(tc,{x:wantHx,z:wantHz,yaw:s.yaw??0,groundY:wantDeckY,surface:deckSurf});
   }
   const stationYaw=s.yaw??0;
   // Hold braced sea-legs cleanly at station on rolling waves; only walk when genuinely patrolling or shifted far (>1.35 m)!
   const shouldWalk=((s.walk??0)>0.25&&dist>0.28)||dist>1.35;
   const cmdSpeed=shouldWalk?Math.min(1.25,Math.max(0.55,dist*0.95)):0;
   const desiredHeading=shouldWalk&&dist>0.35?Math.atan2(dx,dz):stationYaw;
-  stepBipedTorqueController(tc,{
+  stepMusculoController(tc,{
     cmdSpeed,
     desiredHeading,
     gazeHeading:desiredHeading,
@@ -1115,8 +1134,12 @@ export async function createCrew({device,frameUBO,hullUBO,transView,skyView,samp
       if(drawEnabled&&posed)orderCut();
     },
     update(boat,dt,wind,camera=null){
-      stepCompany(state,boat,dt,wind);enabled=boat.crew!==false;drawEnabled=enabled&&boat.showProw&&inSight(boat,camera)&&state.crew.some(s=>s.visible);
+      enabled=boat.crew!==false;drawEnabled=enabled&&boat.showProw&&inSight(boat,camera)&&state.crew.some(s=>s.visible);
+      if(!drawEnabled)releaseCompanyMusculo(state);
+      stepCompany(state,boat,dt,wind,camera,drawEnabled);
+      drawEnabled=enabled&&boat.showProw&&inSight(boat,camera)&&state.crew.some(s=>s.visible);
       if(!drawEnabled){
+        releaseCompanyMusculo(state);
         gunTools.update(state,boat,false);
         for(const b of batches){b.arrows.begin();b.arrows.upload();}
         // Hidden rendering does not turn a seated body's moisture samples back
@@ -1230,6 +1253,7 @@ export async function createCrew({device,frameUBO,hullUBO,transView,skyView,samp
     continuumDraws(){return drawEnabled?[...everyPart.flatMap(part=>part.continuum?.continuumDraws()??[]),...gunTools.continuumDraws()]:[];},
     status(){return state.crew.length&&!state.crew.some(s=>s.visible)?hasExtendedCrewModel(modelId)?'Crew hidden':'Crew needs a larger deck':companyStatus(state);},
     destroy(){
+      releaseCompanyMusculo(state);
       gunTools.destroy();
       if(!shared)captainTexture?.destroy?.();
       for(const part of everyPart)part.continuum?.destroy();

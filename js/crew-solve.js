@@ -22,7 +22,7 @@ const CREW_SOLVE_CLIPS = ['Idle', 'Walk', 'Brace', 'Run'], CREW_SOLVE_RATE = 30;
 const CREW_RIG_HEAD_WORDS = 68, CREW_RIG_JOINT_WORDS = 20, CREW_RIG_WORDS = CREW_RIG_HEAD_WORDS + CREW_SOLVE_JOINTS * CREW_RIG_JOINT_WORDS + CREW_SOLVE_JOINTS * 16;
 // One sailor's order is twelve words, and each entry of his list eight. A list is seldom ten entries long, and the
 // longest (a gunner or hauler running the 5-entry GPU neural motor policy) is ~22 entries: room for every sailor.
-const CREW_ORDER_WORDS = 12, CREW_STEP_WORDS = 8, CREW_STEPS_EACH = 28, CREW_STEPS_SPARE = 40;
+const CREW_ORDER_WORDS = 12, CREW_STEP_WORDS = 8, CREW_STEPS_EACH = 36, CREW_STEPS_SPARE = 64;
 const crewClipSeconds = (seconds, duration) => (duration > 0 && Number.isFinite(seconds) ? ((seconds % duration) + duration) % duration : 0);
 
 // One channel of a clip at a time within it, as the skeleton's own sampler reads it.

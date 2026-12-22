@@ -4,7 +4,7 @@ import {MARINE_LIFE_RENDER,MARINE_EFFECT_INIT,MARINE_MIST_COUNT,MARINE_BREATH_DR
 import {DOLPHIN_RIPPLE_SEGMENTS,DOLPHIN_RIPPLE_RINGS,DOLPHIN_RIPPLE_ROWS,MARINE_CONTINUUM_MATERIAL_SPEC,SEA_PLACE_VEC4S,seaStandWGSL} from './wgsl/dolphins.js';
 import {seaSource} from './dolphins.js';
 import {loadMarineGLB} from './marine-asset.js';
-import {createMarineRig,marineStrokeAmplitude} from './marine-rig.js';
+import {packMarineRigGpu,marineStrokeAmplitude} from './marine-rig.js';
 import {surfaceWaveGroups} from './surface-bindings.js';
 import {ANIMAL_TYPE} from './animal-continuum.js';
 import {requestAnimalContinuumAtlas,requestSeaSkinTextures,createAnimalScene} from './animal-scene.js';
@@ -18,7 +18,7 @@ import {LAND_SHADOW_FORMAT} from './shadows.js';
 // under it. The whale's model lends its textures and its rig; its body is the continuum's.
 export async function createMarineLife({device,frameUBO,transView,skyView,sampler,envView,sunVis,seaView,seaSampler,shadows,shader,format='rgba16float',samples=4,random=Math.random,waterOptics=null,surfaceWaves=null,state=createMarineLifeState(random)}){
   const response=await fetch('assets/wildlife/whale.glb');if(!response.ok)throw Error('Whale asset unavailable');
-  const whaleModel=loadMarineGLB(await response.arrayBuffer()),whaleRig=createMarineRig(whaleModel);
+  const whaleModel=loadMarineGLB(await response.arrayBuffer()),whaleRigGpu=packMarineRigGpu(whaleModel);
   const B=GPUBufferUsage;
   const buffer=(label,data,usage)=>{const b=device.createBuffer({label,size:data.byteLength,usage:usage|B.COPY_DST});device.queue.writeBuffer(b,0,data);return b;};
   const material=whaleModel.materials[0];
@@ -43,7 +43,7 @@ export async function createMarineLife({device,frameUBO,transView,skyView,sample
     shader(seaSource(seaStandWGSL(true),surfaceWaves),'marine stand').then(code=>device.createComputePipelineAsync({label:'marine stand',layout:'auto',compute:{module:code,entryPoint:'seaStandCS'}})),
   ]);
   const animals=createAnimalScene({device,atlas,programs,view,count:MARINE_ANIMAL_LIMIT,types:[ANIMAL_TYPE.shark,ANIMAL_TYPE.whale],frame:frameUBO,shadowUniform:shadows.uniform,samples,label:'marine animals',profile:'animals'});
-  const bones=buffer('whale joint poses',whaleRig.update(0,0),B.STORAGE);
+  const bones=buffer('whale static rig',whaleRigGpu,B.STORAGE);
   const placeWords=new Uint32Array(MARINE_ANIMAL_LIMIT*SEA_PLACE_VEC4S*4),places=new Float32Array(placeWords.buffer),placed=buffer('marine animal places',places,B.STORAGE);
   const effectValues=new Float32Array(MARINE_EFFECT_LIMIT*12);
   const effects=buffer('marine surface events',effectValues,B.STORAGE);
@@ -93,14 +93,16 @@ export async function createMarineLife({device,frameUBO,transView,skyView,sample
     },
     update(dt,boat,settings,terrain=null,vessels=[boat]){
       state.step(dt,boat,settings,terrain,vessels);waterCount=0;burstCount=0;blowCount=0;
-      if(state.active&&state.animals[0].type==='whale')device.queue.writeBuffer(bones,0,whaleRig.update(state.age,marineStrokeAmplitude(state.animals[0].depth)));
       // Each one's place: where it swims, at its depth under the sea, turned to its heading (the continuum's yaw turns
-      // the other way), pitched and rolled, at its scale, with its stroke's phase; the stand sets it on the sea.
+      // the other way), pitched and rolled, at its scale, with its stroke's phase; the stand sets it on the sea and
+      // evaluates the whale's 18-bone SmartRig directly on the GPU from (age, strokeAmplitude) in c.zw.
       standing=state.active?state.count:0;
       for(let i=0;i<standing;i++){
-        const a=state.animals[i],at=i*SEA_PLACE_VEC4S*4;
-        places.set([a.x,a.depth,a.z,-a.heading,a.pitch,a.roll,a.scale,a.phase,a.type==='whale'?ANIMAL_TYPE.whale:ANIMAL_TYPE.shark],at);
+        const a=state.animals[i],at=i*SEA_PLACE_VEC4S*4,isWhale=a.type==='whale';
+        places.set([a.x,a.depth,a.z,-a.heading,a.pitch,a.roll,a.scale,a.phase,isWhale?ANIMAL_TYPE.whale:ANIMAL_TYPE.shark],at);
         placeWords[at+9]=Math.imul(i+1,0x9e3779b9)>>>0;
+        places[at+10]=isWhale?state.age:0;
+        places[at+11]=isWhale?marineStrokeAmplitude(a.depth):0;
       }
       if(standing)device.queue.writeBuffer(placed,0,places,0,standing*SEA_PLACE_VEC4S*4);
       animals.setCount(standing);

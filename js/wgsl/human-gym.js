@@ -63,28 +63,46 @@ export function humanGymWgsl(model, spec, { kinRefs = null, kinRefWeight = 0 } =
   const ACT_IDX_SWORD = ACT_IDX_WORK + WORK_POSE_ORDER.length;
   const quadPose = new Float32Array(L.NJ);
   for (const sd of ['l', 'r']) for (const [n, v] of [['thigh', 'flex', 1.31], ['calf', 'flex', 1.67], ['foot', 'dorsiflex', -0.6], ['upperarm', 'abduct', 0], ['upperarm', 'forward', 1.20], ['lowerarm', 'flex', 0.05], ['radius', 'pronate', -0.41], ['hand', 'flex', -1.5]].map(([a, b, c]) => [`${a}_${sd}.${b}`, c])) quadPose[J(n)] = v;
-  // Optional soft manifold-projection kinematic gait prior from the game's existing Walk/Run GLB skeletons
-  // (assets/crew/human-body/kinematic-refs.json; pure training-time style reward, zero runtime pinning!).
+  // Optional soft manifold-projection kinematic gait prior & GPU Reference State Initialization (RSI)
+  // from the game's existing Walk/Run GLB skeletons (assets/crew/human-body/kinematic-refs.json;
+  // 100% GPU-evaluated during training, zero runtime pinning!).
   const KIN_JOINT_NAMES = [
-    'thigh_l.flex', 'thigh_l.abduct', 'thigh_l.twist', 'calf_l.flex', 'foot_l.dorsiflex', 'upperarm_l.forward', 'upperarm_l.abduct', 'lowerarm_l.flex',
-    'thigh_r.flex', 'thigh_r.abduct', 'thigh_r.twist', 'calf_r.flex', 'foot_r.dorsiflex', 'upperarm_r.forward', 'upperarm_r.abduct', 'lowerarm_r.flex',
+    'thigh_l.flex', 'thigh_l.abduct', 'thigh_l.twist', 'calf_l.flex', 'foot_l.dorsiflex', 'ball_l.extend',
+    'thigh_r.flex', 'thigh_r.abduct', 'thigh_r.twist', 'calf_r.flex', 'foot_r.dorsiflex', 'ball_r.extend',
+    'upperarm_l.forward', 'upperarm_l.abduct', 'lowerarm_l.flex',
+    'upperarm_r.forward', 'upperarm_r.abduct', 'lowerarm_r.flex',
+    'spine_01.flex', 'spine_01.bend', 'spine_01.twist',
+    'spine_03.flex', 'spine_03.bend', 'spine_03.twist',
+  ];
+  const KIN_JOINT_W = [
+    1.3, 1.0, 1.0, 1.3, 1.2, 0.8,
+    1.3, 1.0, 1.0, 1.3, 1.2, 0.8,
+    1.2, 1.0, 1.1,
+    1.2, 1.0, 1.1,
+    0.5, 0.5, 0.7,
+    0.5, 0.5, 0.7,
   ];
   const kinJoints = KIN_JOINT_NAMES.map((n) => J(n));
-  const kinPhases = kinRefs?.clips?.walk?.phases ?? 32;
   const kinRefW = (kinRefs?.clips?.walk && kinRefs?.clips?.run && kinRefWeight > 0) ? Number(kinRefWeight) : 0;
-  const packKinTable = (clip) => {
+  const kinPhases = kinRefW > 0 ? (kinRefs.clips.walk.phases ?? 32) : 1;
+  const packKinTable = (clip, key) => {
     const out = new Float32Array(kinPhases * kinJoints.length);
-    if (!clip?.q) return out;
+    if (kinRefW <= 0 || !clip?.[key]) return out;
     for (let p = 0; p < kinPhases; p++) {
-      const fr = clip.q[p % clip.q.length];
+      const fr = clip[key][p % clip[key].length];
       for (let k = 0; k < kinJoints.length; k++) out[p * kinJoints.length + k] = fr[kinJoints[k]] ?? 0;
     }
     return out;
   };
-  const kinWalkFlat = packKinTable(kinRefs?.clips?.walk);
-  const kinRunFlat = packKinTable(kinRefs?.clips?.run);
-  const kinWalkLead = Float32Array.from({ length: kinPhases }, (_, p) => kinRefs?.clips?.walk?.footLead?.[p] ?? 0);
-  const kinRunLead = Float32Array.from({ length: kinPhases }, (_, p) => kinRefs?.clips?.run?.footLead?.[p] ?? 0);
+  const kinWalkFlat = packKinTable(kinRefs?.clips?.walk, 'q');
+  const kinRunFlat = packKinTable(kinRefs?.clips?.run, 'q');
+  const kinWalkQdFlat = packKinTable(kinRefs?.clips?.walk, 'qd');
+  const kinRunQdFlat = packKinTable(kinRefs?.clips?.run, 'qd');
+  const kinWalkLead = Float32Array.from({ length: kinPhases }, (_, p) => (kinRefW > 0 ? (kinRefs.clips.walk.footLead?.[p] ?? 0) : 0));
+  const kinRunLead = Float32Array.from({ length: kinPhases }, (_, p) => (kinRefW > 0 ? (kinRefs.clips.run.footLead?.[p] ?? 0) : 0));
+  const kinWalkPitch = Float32Array.from({ length: kinPhases }, (_, p) => (kinRefW > 0 ? (kinRefs.clips.walk.pelvisPitch?.[p] ?? 0) : 0));
+  const kinRunPitch = Float32Array.from({ length: kinPhases }, (_, p) => (kinRefW > 0 ? (kinRefs.clips.run.pelvisPitch?.[p] ?? 0) : 0));
+  const kinJointWSum = KIN_JOINT_W.reduce((a, b) => a + b, 0);
   const rise = solveHumanRisePoses(model);
   const riseUpFlat = []; const riseH = []; const risePitchArr = [];
   for (let s = 1; s <= 4; s++) { riseUpFlat.push(...rise.stages[s].up); riseH.push(rise.stages[s].pelvisH); risePitchArr.push(rise.stages[s].pitch); }
@@ -405,11 +423,17 @@ const B_ELBOW_L: i32 = ${segBody('lowerarm_l')}; const B_ELBOW_R: i32 = ${segBod
 const KIN_REF_W: f32 = ${kinRefW.toFixed(4)};
 const KIN_PHASES: i32 = ${kinPhases};
 const KIN_NJ: i32 = ${kinJoints.length};
+const KIN_WSUM: f32 = ${kinJointWSum.toFixed(4)};
 const KIN_J = ${iArr(kinJoints)};
+const KIN_W = ${fArr(Float32Array.from(KIN_JOINT_W))};
 const KIN_WALK_Q = ${fArr(kinWalkFlat)};
 const KIN_RUN_Q = ${fArr(kinRunFlat)};
+const KIN_WALK_QD = ${fArr(kinWalkQdFlat)};
+const KIN_RUN_QD = ${fArr(kinRunQdFlat)};
 const KIN_WALK_LEAD = ${fArr(kinWalkLead)};
 const KIN_RUN_LEAD = ${fArr(kinRunLead)};
+const KIN_WALK_PITCH = ${fArr(kinWalkPitch)};
+const KIN_RUN_PITCH = ${fArr(kinRunPitch)};
 struct TP {
   count: u32, tick: u32, seed: u32, T: u32,
   rewardScale: f32, statN: f32, gamma: f32, lambda: f32,
@@ -966,13 +990,26 @@ fn startEpisode(e: i32) {
     pitch = (rand() - 0.5) * 0.04; roll = (rand() - 0.5) * 0.04;
     goalDist = 30.0; goalSpread = 0.15 + 1.40 * level;
     if (tp.taskMode == MODE_RUN) {
-      // Smooth walk->jog->run speed ramp from clean upright accelerate starts (zero forced mid-stride spawn shock
-      // that capped L0.36 at 69% pass), climbing cleanly to 1.8..5.2 m/s jog+fast-run at L1.00.
+      // Smooth walk->jog->run speed ramp from clean upright accelerate starts (plus optional GPU kinematic RSI
+      // when KIN_REF_W > 0), climbing cleanly to 1.8..5.2 m/s jog+fast-run at L1.00.
       let spd = mix(1.45 + 0.65 * rand(), 1.80 + 3.40 * rand(), level);
       EP[ep + E_SPEED] = spd;
       goalSpread = 0.12 + 1.05 * level;
-      let sd = select(-1.0, 1.0, rand() < 0.5);
-      S[s + S_Q + J_THIGH_L] += sd * 0.04; S[s + S_Q + J_THIGH_R] -= sd * 0.04;
+      if (KIN_REF_W > 0.0 && rand() < 0.35) {
+        let p = min(KIN_PHASES - 1, i32(rand() * f32(KIN_PHASES)));
+        let base = p * KIN_NJ;
+        let qdScale = clamp(spd / 2.8, 0.55, 1.35);
+        for (var k = 0; k < KIN_NJ; k++) {
+          let j = KIN_J[k];
+          S[s + S_Q + j] = clamp(KIN_RUN_Q[base + k] + (rand() - 0.5) * 0.04, Q_LO[j], Q_HI[j]);
+          S[s + S_QD + j] = clamp(KIN_RUN_QD[base + k] * qdScale, -8.0, 8.0);
+        }
+        pitch = clamp(KIN_RUN_PITCH[p], -0.10, 0.22) + (rand() - 0.5) * 0.04;
+        S[s + S_V0 + 5] = spd * 0.78;
+      } else {
+        let sd = select(-1.0, 1.0, rand() < 0.5);
+        S[s + S_Q + J_THIGH_L] += sd * 0.04; S[s + S_Q + J_THIGH_R] -= sd * 0.04;
+      }
       EP[ep + E_PUSHMAX] = 65.0 * level; EP[ep + E_PUSHNEXT] = 90.0 + floor(rand() * 80.0);
     } else if (tp.taskMode == MODE_CARRY) {
       for (var j = 0; j < NJ; j++) { if (UPPER_JOINT[j] > 0.5) { S[s + S_Q + j] = ACT_Q[ACT_CARRY * NJ + j]; } }
@@ -982,9 +1019,22 @@ fn startEpisode(e: i32) {
     } else {
       let spd = 0.50 + rand() * (0.35 + 0.75 * level);
       EP[ep + E_SPEED] = spd;
-      let sd = select(-1.0, 1.0, rand() < 0.5);
-      S[s + S_Q + J_THIGH_L] += sd * 0.04;
-      S[s + S_Q + J_THIGH_R] -= sd * 0.04;
+      if (KIN_REF_W > 0.0 && rand() < 0.35) {
+        let p = min(KIN_PHASES - 1, i32(rand() * f32(KIN_PHASES)));
+        let base = p * KIN_NJ;
+        let qdScale = clamp(spd / 1.25, 0.45, 1.25);
+        for (var k = 0; k < KIN_NJ; k++) {
+          let j = KIN_J[k];
+          S[s + S_Q + j] = clamp(KIN_WALK_Q[base + k] + (rand() - 0.5) * 0.04, Q_LO[j], Q_HI[j]);
+          S[s + S_QD + j] = clamp(KIN_WALK_QD[base + k] * qdScale, -6.0, 6.0);
+        }
+        pitch = clamp(KIN_WALK_PITCH[p], -0.10, 0.16) + (rand() - 0.5) * 0.04;
+        S[s + S_V0 + 5] = spd * 0.78;
+      } else {
+        let sd = select(-1.0, 1.0, rand() < 0.5);
+        S[s + S_Q + J_THIGH_L] += sd * 0.04;
+        S[s + S_Q + J_THIGH_R] -= sd * 0.04;
+      }
       EP[ep + E_PUSHMAX] = 75.0 * level; EP[ep + E_PUSHNEXT] = 80.0 + floor(rand() * 80.0);
     }
   }
@@ -1678,9 +1728,9 @@ fn criticAt(e: i32) -> f32 {
         for (var k = 0; k < KIN_NJ; k++) {
           let qRef = select(KIN_WALK_Q[base + k], KIN_RUN_Q[base + k], isRun);
           let d = O[o + O_Q + KIN_J[k]] - qRef;
-          seK += d * d;
+          seK += KIN_W[k] * d * d;
         }
-        bestE = min(bestE, seK / f32(KIN_NJ));
+        bestE = min(bestE, seK / KIN_WSUM);
       }
       kinRefR = KIN_REF_W * exp(-3.0 * bestE) * moveFrac * taking;
     }
