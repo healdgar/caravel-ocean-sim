@@ -1387,8 +1387,7 @@ fn criticAt(e: i32) -> f32 {
         let clrR = clamp(clr / 0.045, 0.0, 1.0) * mix(clamp(1.0 - max(0.0, clr - 0.09) / 0.09, 0.0, 1.0), 1.0, runF);
         let knR = clamp((EP[ep + E_PREVP + 4] - 0.22) / knTarget, 0.0, 1.0) * mix(clamp(1.0 - max(0.0, EP[ep + E_PREVP + 4] - 0.85) / 0.45, 0.0, 1.0), 1.0, runF);
         stepR += alt * airScale * passLen * (7.50 + heelW * heelR + 0.80 * clrR + 0.80 * knR) * moveFrac * taking;
-        if (alt > 0.5) { EP[ep + E_BEST] = 1.5708; }
-        EP[ep + E_PREVP] = 1.0;
+        if (footLead > 0.08) { EP[ep + E_PREVP] = 1.0; }
       }
       EP[ep + E_AIRL] = 0.0; EP[ep + E_PREVP + 2] = 0.0; EP[ep + E_PREVP + 4] = 0.0;
     } else {
@@ -1416,8 +1415,7 @@ fn criticAt(e: i32) -> f32 {
         let clrR = clamp(clr / 0.045, 0.0, 1.0) * mix(clamp(1.0 - max(0.0, clr - 0.09) / 0.09, 0.0, 1.0), 1.0, runF);
         let knR = clamp((EP[ep + E_PREVP + 5] - 0.22) / knTarget, 0.0, 1.0) * mix(clamp(1.0 - max(0.0, EP[ep + E_PREVP + 5] - 0.85) / 0.45, 0.0, 1.0), 1.0, runF);
         stepR += alt * airScale * passLen * (7.50 + heelW * heelR + 0.80 * clrR + 0.80 * knR) * moveFrac * taking;
-        if (alt > 0.5) { EP[ep + E_BEST] = -1.5708; }
-        EP[ep + E_PREVP] = -1.0;
+        if (-footLead > 0.08) { EP[ep + E_PREVP] = -1.0; }
       }
       EP[ep + E_AIRR] = 0.0; EP[ep + E_PREVP + 3] = 0.0; EP[ep + E_PREVP + 5] = 0.0;
     } else {
@@ -1504,30 +1502,39 @@ fn criticAt(e: i32) -> f32 {
     // Gate standing-posture bonuses by (0.10 + 0.90 * moveFrac) so standing still pays almost nothing while
     // steady-state walking (moveFrac = 1) keeps the exact full posture reward.
     let walkPosture = (0.35 + 0.65 * moveFrac) * (0.25 * clamp(facing, -1.0, 1.0) + 0.34 * uprWalk * uprWalk + 0.22 * headStab);
-    // Gentle fading state-locked stride-rhythm cue (L0.00 -> L0.45, IDENTICALLY 0.0 at L >= 0.45): guides the 299
-    // muscles smoothly into alternating hip/knee/ankle heel-to-toe strides + opposite arm swing during early learning,
-    // phase-locked at every real touchdown so it never drifts, then disappears completely for L0.45..1.00 free walking.
+    // Gentle fading state-feedback step reflex cue (L0.00 -> L0.45, IDENTICALLY 0.0 at L >= 0.45):
+    // Zero clock! Guides the next swing leg smoothly through (A) unload + knee-bend lift + forward swing while trailing,
+    // into (B) knee extension + heel-first reach once ahead of the stance foot, flipping to the opposite leg at touchdown.
     var hintR = 0.0;
     if (!isRun && !isCarry && EP[ep + E_LEVEL] < 0.45) {
       let hw = 1.0 - EP[ep + E_LEVEL] / 0.45;
-      var phi = EP[ep + E_BEST];
-      let omega = 0.095 + 0.035 * clamp(speed - 0.6, 0.0, 1.0);
-      if (EP[ep + E_PREVP] <= 0.0) { phi = min(1.5708, phi + omega); }
-      else { phi = min(4.7124, phi + omega); }
-      EP[ep + E_BEST] = phi;
-      let sp = sin(phi); let cp = cos(phi);
-      let eTL = O[o + O_Q + J_THIGH_L] - (0.08 + 0.34 * sp);
-      let eTR = O[o + O_Q + J_THIGH_R] - (0.08 - 0.34 * sp);
-      let eKL = O[o + O_Q + J_CALF_L]  - (0.08 + 0.62 * max(0.0, cp));
-      let eKR = O[o + O_Q + J_CALF_R]  - (0.08 + 0.62 * max(0.0, -cp));
-      let eAL = O[o + O_Q + J_ANKLE_L] - (0.14 * max(0.0, sp) - 0.22 * max(0.0, -sp));
-      let eAR = O[o + O_Q + J_ANKLE_R] - (0.14 * max(0.0, -sp) - 0.22 * max(0.0, sp));
-      let eSL = O[o + O_Q + J_ARM_FWD_L] - (-0.26 * sp);
-      let eSR = O[o + O_Q + J_ARM_FWD_R] - (0.26 * sp);
-      let eEL = O[o + O_Q + J_ELBOW_L] - (0.24 + 0.16 * max(0.0, -sp));
-      let eER = O[o + O_Q + J_ELBOW_R] - (0.24 + 0.16 * max(0.0, sp));
-      let qErr = (eTL * eTL + eTR * eTR + 0.7 * (eKL * eKL + eKR * eKR) + 0.5 * (eAL * eAL + eAR * eAR) + 0.5 * (eSL * eSL + eSR * eSR) + 0.3 * (eEL * eEL + eER * eER)) / 6.0;
-      hintR = 1.80 * hw * exp(-4.5 * qErr);
+      let swingL = EP[ep + E_PREVP] <= 0.0;
+      let sSign = select(-1.0, 1.0, swingL);
+      let sLead = sSign * footLead;
+      let fSw = select(O[o + O_F + 1], O[o + O_F], swingL);
+      let fSt = select(O[o + O_F], O[o + O_F + 1], swingL);
+      let ahead = clamp((sLead - 0.06) / 0.22, 0.0, 1.0);
+      let unloadGate = (0.12 + 0.88 * exp(-fSw / (0.14 * WEIGHT))) * clamp(fSt / (0.30 * WEIGHT), 0.20, 1.0);
+      let liftGate = mix(unloadGate, 1.0, ahead);
+      let swThighT = mix(0.38, 0.42, ahead);
+      let stThighT = mix(-0.14, -0.22, ahead);
+      let swCalfT  = mix(0.68, 0.06, ahead);
+      let stCalfT  = 0.06;
+      let swAnkT   = mix(0.12, 0.16, ahead);
+      let stAnkT   = -0.20;
+      let eTL = O[o + O_Q + J_THIGH_L] - select(stThighT, swThighT, swingL);
+      let eTR = O[o + O_Q + J_THIGH_R] - select(swThighT, stThighT, swingL);
+      let eKL = O[o + O_Q + J_CALF_L]  - select(stCalfT, swCalfT, swingL);
+      let eKR = O[o + O_Q + J_CALF_R]  - select(swCalfT, stCalfT, swingL);
+      let eAL = O[o + O_Q + J_ANKLE_L] - select(stAnkT, swAnkT, swingL);
+      let eAR = O[o + O_Q + J_ANKLE_R] - select(swAnkT, stAnkT, swingL);
+      let eSL = O[o + O_Q + J_ARM_FWD_L] - (-0.26 * sSign);
+      let eSR = O[o + O_Q + J_ARM_FWD_R] - (0.26 * sSign);
+      let eEL = O[o + O_Q + J_ELBOW_L] - (0.22 + 0.16 * max(0.0, -sSign));
+      let eER = O[o + O_Q + J_ELBOW_R] - (0.22 + 0.16 * max(0.0, sSign));
+      let qErr = (eTL * eTL + eTR * eTR + 0.8 * (eKL * eKL + eKR * eKR) + 0.5 * (eAL * eAL + eAR * eAR) + 0.5 * (eSL * eSL + eSR * eSR) + 0.3 * (eEL * eEL + eER * eER)) / 6.2;
+      let progR = 0.55 * clamp((sLead + 0.25) / 0.55, 0.0, 1.0) * liftGate;
+      hintR = hw * (1.80 * exp(-4.0 * qErr) * liftGate + progR) * taking;
     }
     r = velR
       + walkPosture + hintR + armBonus + stanceR + stepR + toeRollR + flightTerm
