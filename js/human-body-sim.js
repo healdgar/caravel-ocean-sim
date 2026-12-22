@@ -655,9 +655,10 @@ export function calibrateHumanBody(model) {
     }
     return q;
   };
-  // Relaxed human standing home posture: arms hanging naturally beside the hips, slight internal humeral rotation,
-  // elbows softly unlocked, zero-offset neutral forearm pronation (0 deg = palm inward, thumb forward) and straight
-  // neutral wrists (0 deg flex, 0 deg deviate — matching the GLB rest mesh with zero artificial compensation).
+  // Relaxed upright human standing posture (compensating for the supine BodyParts3D MRI table slump: hips rotated
+  // inward +18 deg so feet point ~5 deg forward instead of +24.5 deg supine duck-foot, slight -4 deg hip adduction
+  // for hip-width stance, clavicles protracted +12 deg so shoulders sit over hips instead of -10 cm behind, arms
+  // hanging vertically with thumb inward & index knuckle forward, soft unlocked elbows, neutral forearms/wrists).
   const standFingers = {
     'index_01_*.flex': 16, 'index_02_*.flex': 22, 'index_03_*.flex': 12,
     'middle_01_*.flex': 20, 'middle_02_*.flex': 28, 'middle_03_*.flex': 14,
@@ -666,17 +667,19 @@ export function calibrateHumanBody(model) {
     'thumb_01_*.flex': 12, 'thumb_02_*.flex': 15, 'thumb_03_*.flex': 10,
   };
   model.anatomicalPose = set(new Float64Array(L.NJ), {
-    'upperarm_*.abduct': -82, 'upperarm_*.forward': 0, 'upperarm_*.twist': 10, 'lowerarm_*.flex': 12,
+    'thigh_*.twist': 14, 'thigh_*.abduct': -4,
+    'clavicle_*.protract': 12,
+    'upperarm_*.abduct': -84, 'upperarm_*.forward': 0, 'upperarm_*.twist': 10, 'lowerarm_*.flex': 12,
     'radius_*.pronate': 0, 'hand_*.flex': 0, 'hand_*.deviate': 0, ...standFingers,
   });
   const fingers = {};
   for (const f of ['index', 'middle', 'ring', 'pinky']) Object.assign(fingers, { [`${f}_01_*.flex`]: 30, [`${f}_02_*.flex`]: 35, [`${f}_03_*.flex`]: 15 });
-  // Physiological mid-range neutral posture for passive fibre slack calibration: arms hanging symmetrically at 0 deg
-  // forward/back with neutral forearm and wrists (0 deg) so forward and backward arm swings carry symmetric passive
-  // tension while preserving full active force-length capacity across flexed reaches, crawling, and combat.
+  // Physiological mid-range neutral posture for passive fibre slack calibration (aligned upright hips & shoulders,
+  // arms hanging symmetrically at 0 deg forward/back with neutral forearm and wrists).
   const q = set(new Float64Array(L.NJ), {
-    'thigh_*.flex': 35, 'calf_*.flex': 45, 'foot_*.dorsiflex': 5,
-    'upperarm_*.abduct': -78, 'upperarm_*.forward': 0, 'upperarm_*.twist': 8, 'lowerarm_*.flex': 26,
+    'thigh_*.flex': 35, 'thigh_*.twist': 14, 'thigh_*.abduct': -4, 'calf_*.flex': 45, 'foot_*.dorsiflex': 5,
+    'clavicle_*.protract': 12,
+    'upperarm_*.abduct': -80, 'upperarm_*.forward': 0, 'upperarm_*.twist': 8, 'lowerarm_*.flex': 26,
     'radius_*.pronate': 0, 'hand_*.flex': 0, 'hand_*.deviate': 0,
     'thumb_01_*.flex': 10, 'thumb_02_*.flex': 15, 'thumb_03_*.flex': 15,
     'spine_01.flex': 3, 'spine_02.flex': 3, 'spine_03.flex': 2, ...fingers,

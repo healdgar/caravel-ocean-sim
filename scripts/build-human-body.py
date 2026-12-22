@@ -699,28 +699,91 @@ def main():
             if base == "teres major":
                 return [via_ia, via_ax, ins]
             return [dict(pts[0]), via_ia, via_ax, ins]
-        if base == "spinal part of deltoid":
-            # Posterior deltoid arises along the posterior spine of the scapula (~3.5 cm behind the shoulder, at/above
-            # joint height) and runs to the deltoid tuberosity on the lateral-posterior humerus. Scan centroids had
-            # dropped 6.4 cm below the shoulder into the axilla, losing backward-swing leverage.
+        if base in ("acromial part of deltoid", "clavicular part of deltoid", "spinal part of deltoid", "supraspinatus", "subscapularis"):
+            # Anatomical glenohumeral routing measured from scapula, clavicle, and humerus meshes:
+            # - Deltoid heads wrap over the spherical humeral-head deltoid cap (r ~ 3.2 cm: 2.3 cm head + 0.9 cm belly)
+            #   to the lateral deltoid tuberosity so hanging arms retain positive abduction clearance and anterior
+            #   deltoid swings the arm forward cleanly without jamming inward into the ribcage.
+            # - Supraspinatus runs over the subacromial roof to the superior facet of the lateral greater tubercle
+            #   (centered at z=0 so it never flips sign into an outward-twist trap).
+            # - Subscapularis arises strictly from the anterior subscapular fossa (clavicle/scapula segment, never
+            #   ribs) and wraps in front of the glenoid to the lesser tubercle for pure internal rotation.
             iu, icl = name_to[f"upperarm_{side}"], name_to[f"clavicle_{side}"]
             hc, cc = segs[iu]["centre"], segs[icl]["centre"]; along = seg_axis[iu]; sgn = 1.0 if side == "l" else -1.0
-            k1, k2 = (side, "sc_spine"), (side, "sc_post_acr")
-            if k1 not in landmark_at:
-                sc = ww[f"scapula_{side}"]
-                b1 = sc[(sc[:, 1] > hc[1] - 0.030) & (sc[:, 1] < hc[1] + 0.035) & (sc[:, 0] * sgn > cc[0] * sgn + 0.025)]
-                landmark_at[k1] = b1[b1[:, 2] <= np.percentile(b1[:, 2], 8)].mean(axis=0)
-                b2 = sc[(sc[:, 1] > hc[1] - 0.025) & (sc[:, 1] < hc[1] + 0.025) & (sc[:, 0] * sgn > hc[0] * sgn - 0.060)]
-                landmark_at[k2] = b2[b2[:, 2] <= np.percentile(b2[:, 2], 10)].mean(axis=0)
-                e1 = landmark_at[k1] - hc
-                print(f"  post_deltoid_{side}: arises on scapular spine {-e1[2]*1000:.0f} mm behind shoulder")
-            arm_pts = [dict(q) for q in pts if q["seg"] == iu and float((np.asarray(q["p"], dtype=float) - hc) @ along) >= 0.05]
-            if not arm_pts:
-                arm_pts = [dict(pts[-1])]
-            return [
-                dict(seg=int(icl), bone=f"scapula_{side}", p=[float(x) for x in landmark_at[k1]], landmark=True),
-                dict(seg=int(icl), bone=f"scapula_{side}", p=[float(x) for x in landmark_at[k2]], landmark=True),
-            ] + arm_pts
+            sh_key = (side, "sh_landmarks")
+            if sh_key not in landmark_at:
+                sc, cl, hm = ww[f"scapula_{side}"], ww[f"clavicula_{side}"], ww[f"humerus_{side}"]
+                h_ax = (hm - hc) @ along
+                dt_band = hm[(h_ax > 0.080) & (h_ax < 0.120)]
+                dtub = dt_band[dt_band[:, 1] >= np.percentile(dt_band[:, 1], 80)].mean(axis=0)
+                hm_prox = hm[(h_ax > -0.015) & (h_ax < 0.038)]
+                gtub_raw = hm_prox[hm_prox[:, 1] >= np.percentile(hm_prox[:, 1], 92)].mean(axis=0)
+                gtub = np.array([hc[0] + sgn * max(0.014, (gtub_raw[0] - hc[0]) * sgn), gtub_raw[1] + 0.004, hc[2]])
+                ltub_raw = hm_prox[hm_prox[:, 2] >= np.percentile(hm_prox[:, 2], 92)].mean(axis=0)
+                ltub = np.array([hc[0] + sgn * max(0.015, (ltub_raw[0] - hc[0]) * sgn), hc[1], ltub_raw[2] + 0.004])
+                acr_top = sc[sc[:, 1] >= np.percentile(sc[:, 1], 97)].mean(axis=0)
+                cl_lat = cl[(cl[:, 0] - hc[0]) * sgn >= np.percentile((cl[:, 0] - hc[0]) * sgn, 68)]
+                cl_ant = cl_lat[cl_lat[:, 2] >= np.percentile(cl_lat[:, 2], 70)].mean(axis=0)
+                sp_band = sc[(sc[:, 1] > hc[1] - 0.015) & (sc[:, 1] < hc[1] + 0.035) & ((sc[:, 0] - cc[0]) * sgn > 0.025)]
+                sc_spine = sp_band[sp_band[:, 2] <= np.percentile(sp_band[:, 2], 10)].mean(axis=0)
+                sf_band = sc[(sc[:, 1] > hc[1] - 0.020) & ((sc[:, 0] - hc[0]) * sgn < -0.045)]
+                sfossa = sf_band[sf_band[:, 1] >= np.percentile(sf_band[:, 1], 65)].mean(axis=0)
+                sb_hi = sc[(sc[:, 1] < hc[1] - 0.010) & (sc[:, 1] > hc[1] - 0.055) & ((sc[:, 0] - hc[0]) * sgn < -0.045)]
+                sb_lo = sc[(sc[:, 1] <= hc[1] - 0.055) & (sc[:, 1] > hc[1] - 0.105) & ((sc[:, 0] - hc[0]) * sgn < -0.045)]
+                sub_hi = sb_hi[sb_hi[:, 2] >= np.percentile(sb_hi[:, 2], 75)].mean(axis=0)
+                sub_lo = sb_lo[sb_lo[:, 2] >= np.percentile(sb_lo[:, 2], 75)].mean(axis=0)
+                landmark_at[sh_key] = dict(
+                    dtub=dtub, gtub=gtub, ltub=ltub, acr_top=acr_top, cl_ant=cl_ant,
+                    sc_spine=sc_spine, sfossa=sfossa, sub_hi=sub_hi, sub_lo=sub_lo,
+                    cap_mid=hc + np.array([0.026 * sgn, 0.026, 0.000]),
+                    cap_ant=hc + np.array([0.012 * sgn, 0.022, 0.032]),
+                    cap_post=hc + np.array([0.010 * sgn, 0.022, -0.032]),
+                    cap_sup=hc + np.array([-0.005 * sgn, 0.028, 0.000]),
+                    glenoid_ant=hc + np.array([-0.015 * sgn, -0.004, 0.026]),
+                )
+                print(f"  shoulder_{side}: dtub {(dtub - hc) @ along * 1000:.0f} mm down humerus; gtub {(gtub[1] - hc[1]) * 1000:.0f} mm sup; ltub {(ltub[2] - hc[2]) * 1000:.0f} mm ant")
+            lm = landmark_at[sh_key]
+            P = lambda seg_i, bone, arr: dict(seg=int(seg_i), bone=bone, p=[float(x) for x in arr], landmark=True)
+            if base == "acromial part of deltoid":
+                return [P(icl, f"scapula_{side}", lm["acr_top"]), P(icl, f"scapula_{side}", lm["cap_mid"]), P(iu, f"humerus_{side}", lm["dtub"])]
+            if base == "clavicular part of deltoid":
+                return [P(icl, f"clavicula_{side}", lm["cl_ant"]), P(icl, f"clavicula_{side}", lm["cap_ant"]), P(iu, f"humerus_{side}", lm["dtub"] + np.array([0.0, -0.004, 0.006]))]
+            if base == "spinal part of deltoid":
+                return [P(icl, f"scapula_{side}", lm["sc_spine"]), P(icl, f"scapula_{side}", lm["cap_post"]), P(iu, f"humerus_{side}", lm["dtub"] + np.array([0.0, -0.004, -0.006]))]
+            if base == "supraspinatus":
+                return [P(icl, f"scapula_{side}", lm["sfossa"]), P(icl, f"scapula_{side}", lm["cap_sup"]), P(iu, f"humerus_{side}", lm["gtub"])]
+            if base == "subscapularis":
+                orig = lm["sub_lo"] if pts and pts[0]["p"][1] < hc[1] - 0.085 else lm["sub_hi"]
+                return [P(icl, f"scapula_{side}", orig), P(icl, f"scapula_{side}", lm["glenoid_ant"]), P(iu, f"humerus_{side}", lm["ltub"])]
+        if base in ("gluteus minimus", "tensor fasciae latae"):
+            # Anatomical anterior hip abductor/internal-rotator routing measured on os_coxae and greater trochanter:
+            # Scan centroids had collapsed gluteus minimus behind the hip axis (-21 Nm external rotation instead of
+            # primary internal rotation) and pinned TFL vertically to a false pelvis:femur waypoint.
+            it, ip = name_to[f"thigh_{side}"], name_to["pelvis"]
+            hc = segs[it]["centre"]; sgn = 1.0 if side == "l" else -1.0
+            gl_key = (side, "glut_landmarks")
+            if gl_key not in landmark_at:
+                hip, fem = ww[f"os_coxae_{side}"], ww[f"femur_{side}"]
+                gt = fem[((fem[:, 0] - hc[0]) * sgn > 0.030) & (fem[:, 1] > hc[1] - 0.045) & (fem[:, 1] < hc[1] + 0.040)]
+                gt_ant = gt[gt[:, 2] >= np.percentile(gt[:, 2], 88)].mean(axis=0)
+                gt_lat = gt[(gt[:, 0] - hc[0]) * sgn >= np.percentile((gt[:, 0] - hc[0]) * sgn, 90)].mean(axis=0)
+                gt_post = gt[gt[:, 2] <= np.percentile(gt[:, 2], 12)].mean(axis=0)
+                il = hip[(hip[:, 1] > hc[1] + 0.040) & ((hip[:, 0] - hc[0]) * sgn > -0.025)]
+                il_ant = il[(il[:, 2] >= np.percentile(il[:, 2], 80)) & (il[:, 1] > hc[1] + 0.060)].mean(axis=0)
+                il_mid = il[(np.abs(il[:, 2] - hc[2]) < 0.025) & (il[:, 1] > hc[1] + 0.075)].mean(axis=0)
+                il_post = il[(il[:, 2] <= np.percentile(il[:, 2], 18)) & (il[:, 1] > hc[1] + 0.055)].mean(axis=0)
+                il_min = il[(il[:, 2] >= np.percentile(il[:, 2], 70)) & (il[:, 1] > hc[1] + 0.035) & (il[:, 1] < hc[1] + 0.085)].mean(axis=0)
+                il_tfl = hip[(hip[:, 1] > hc[1] + 0.055) & ((hip[:, 0] - hc[0]) * sgn > 0.005)]
+                asis = il_tfl[il_tfl[:, 2] >= np.percentile(il_tfl[:, 2], 85)].mean(axis=0)
+                landmark_at[gl_key] = dict(gt_ant=gt_ant, gt_lat=gt_lat, gt_post=gt_post, il_ant=il_ant, il_mid=il_mid, il_post=il_post, il_min=il_min, asis=asis)
+                print(f"  glute_{side}: ant ilium +{(il_ant[2] - hc[2]) * 1000:.0f} mm ant -> gt_ant ({(gt_ant[0] - hc[0]) * sgn * 1000:.0f} lat, {(gt_ant[2] - hc[2]) * 1000:.0f} ant)")
+            gl = landmark_at[gl_key]
+            P = lambda seg_i, bone, arr: dict(seg=int(seg_i), bone=bone, p=[float(x) for x in arr], landmark=True)
+            if base == "gluteus minimus":
+                return [P(ip, f"os_coxae_{side}", gl["il_min"]), P(it, f"femur_{side}", 0.30 * gl["gt_ant"] + 0.70 * gl["gt_lat"])]
+            if base == "tensor fasciae latae":
+                dist = [dict(q) for q in pts if q["seg"] == it and q["p"][1] < hc[1] - 0.025]
+                return [P(ip, f"os_coxae_{side}", gl["asis"]), P(it, f"femur_{side}", gl["gt_lat"])] + dist[:1]
         if base == "descending part of trapezius":
             # Upper trapezius inserts along the lateral third of the clavicle (~8 cm lateral to the sternoclavicular
             # joint), not 3.4 cm medial where the thin scan mesh terminated.
@@ -832,6 +895,44 @@ def main():
         return reach_cache[(si, child)]
     for m in mus:
         base = re.sub(r"\b(left|right) ", "", m["name"])
+        if base == "gluteus medius" and m["side"] in ("l", "r") and len(m["lines"]) == 1:
+            # Split the broad fan-shaped gluteus medius into its three anatomical compartments (anterior 38%,
+            # middle 34%, posterior 28%; Rajagopal et al. 2016) sharing the same muscle group (NG unchanged).
+            # The single scan centroid had fallen entirely behind the hip (-49 Nm external rotation), creating a
+            # 12:1 outward-twisting imbalance that splayed both feet +48 deg outward while walking.
+            sd = m["side"]; it, ip = name_to[f"thigh_{sd}"], name_to["pelvis"]
+            hc = segs[it]["centre"]; sgn = 1.0 if sd == "l" else -1.0
+            gl_key = (sd, "glut_landmarks")
+            if gl_key not in landmark_at:
+                hip, fem = ww[f"os_coxae_{sd}"], ww[f"femur_{sd}"]
+                gt = fem[((fem[:, 0] - hc[0]) * sgn > 0.030) & (fem[:, 1] > hc[1] - 0.045) & (fem[:, 1] < hc[1] + 0.040)]
+                gt_ant = gt[gt[:, 2] >= np.percentile(gt[:, 2], 88)].mean(axis=0)
+                gt_lat = gt[(gt[:, 0] - hc[0]) * sgn >= np.percentile((gt[:, 0] - hc[0]) * sgn, 90)].mean(axis=0)
+                gt_post = gt[gt[:, 2] <= np.percentile(gt[:, 2], 12)].mean(axis=0)
+                il = hip[(hip[:, 1] > hc[1] + 0.040) & ((hip[:, 0] - hc[0]) * sgn > -0.025)]
+                il_ant = il[(il[:, 2] >= np.percentile(il[:, 2], 80)) & (il[:, 1] > hc[1] + 0.060)].mean(axis=0)
+                il_mid = il[(np.abs(il[:, 2] - hc[2]) < 0.025) & (il[:, 1] > hc[1] + 0.075)].mean(axis=0)
+                il_post = il[(il[:, 2] <= np.percentile(il[:, 2], 18)) & (il[:, 1] > hc[1] + 0.055)].mean(axis=0)
+                il_min = il[(il[:, 2] >= np.percentile(il[:, 2], 70)) & (il[:, 1] > hc[1] + 0.035) & (il[:, 1] < hc[1] + 0.085)].mean(axis=0)
+                il_tfl = hip[(hip[:, 1] > hc[1] + 0.055) & ((hip[:, 0] - hc[0]) * sgn > 0.005)]
+                asis = il_tfl[il_tfl[:, 2] >= np.percentile(il_tfl[:, 2], 85)].mean(axis=0)
+                landmark_at[gl_key] = dict(gt_ant=gt_ant, gt_lat=gt_lat, gt_post=gt_post, il_ant=il_ant, il_mid=il_mid, il_post=il_post, il_min=il_min, asis=asis)
+                print(f"  glute_{sd}: ant ilium +{(il_ant[2] - hc[2]) * 1000:.0f} mm ant -> gt_ant ({(gt_ant[0] - hc[0]) * sgn * 1000:.0f} lat, {(gt_ant[2] - hc[2]) * 1000:.0f} ant)")
+            gl = landmark_at[gl_key]
+            lf_m, pen_m = ARCH[base][0] / 100 * (fr.axial_scale), D(ARCH[base][1])
+            for share_f, orig_p, ins_p in [(0.38, gl["il_ant"], 0.30 * gl["gt_ant"] + 0.70 * gl["gt_lat"]), (0.34, gl["il_mid"], gl["gt_lat"]), (0.28, gl["il_post"], gl["gt_post"])]:
+                L_f = float(np.linalg.norm(ins_p - orig_p))
+                lf_c = float(np.clip(lf_m, 0.008, 0.92 * L_f))
+                fmax_f = SPECIFIC_TENSION * (m["volumeM3"] * share_f) * math.cos(pen_m) / lf_c
+                n_table += 1; fmax_tot += fmax_f
+                pts_f = [
+                    dict(seg=int(ip), bone=f"os_coxae_{sd}", p=[float(x) for x in orig_p], landmark=True),
+                    dict(seg=int(it), bone=f"femur_{sd}", p=[float(x) for x in ins_p], landmark=True),
+                ]
+                line_recs.append((m["name"], len(out_m)))
+                out_m.append(dict(name=m["name"], side=sd, fmax=round(fmax_f, 1), fibre=round(lf_c, 4), pennation=round(pen_m, 4),
+                                  tendon=round(max(L_f - lf_c * math.cos(pen_m), 0.0), 4), anatLength=round(L_f, 4), source="table", points=pts_f))
+            continue
         for ln in m["lines"]:
             ps = np.array([p["s"] for p in ln["points"]])
             L_anat = float(np.linalg.norm(np.diff(ps, axis=0), axis=1).sum())
