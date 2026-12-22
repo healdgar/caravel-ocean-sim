@@ -162,22 +162,23 @@ def main():
     DISC = {"spine_01": 30.0, "spine_02": 34.0, "spine_03": 40.0, "spine_04": 55.0, "spine_05": 55.0, "neck_01": 9.0, "neck_02": 7.0, "head": 5.0}
 
     def passive(n):
-        # Physiologically realistic passive synovial/disc viscosity (Yoon & Mansour 1982, Winters & Stark 1985,
-        # Weiss et al. 1986): light enough that relaxed limbs pendulum freely under Earth gravity without viscous
-        # drag while preserving 200 Hz Featherstone contact stability (active damping comes from Hill FV muscles).
-        if n.startswith("spine_"): return dict(disc=DISC[n], stop=900.0, damping=1.10, armature=2e-3)
-        if n.startswith("neck_"): return dict(disc=DISC[n], stop=900.0, damping=0.45, armature=2e-3)
-        if n == "head": return dict(disc=DISC[n], stop=900.0, damping=0.35, armature=2e-3)
-        if n.startswith("thigh_"): return dict(disc=0.0, stop=900.0, damping=0.45, armature=1e-3)
-        if n.startswith("calf_"): return dict(disc=0.0, stop=900.0, damping=0.35, armature=1e-3)
-        if n.startswith("upperarm_"): return dict(disc=0.0, stop=900.0, damping=0.30, armature=1e-3)
-        if n.startswith("clavicle_"): return dict(disc=0.0, stop=500.0, damping=0.25, armature=4e-4)
-        if n.startswith("lowerarm_"): return dict(disc=0.0, stop=500.0, damping=0.15, armature=4e-4)
-        if n.startswith("foot_"): return dict(disc=0.0, stop=500.0, damping=0.25, armature=4e-4)
-        if n.startswith("radius_"): return dict(disc=0.0, stop=500.0, damping=0.08, armature=4e-4)
-        if n.startswith("hand_"): return dict(disc=0.0, stop=150.0, damping=0.06, armature=1e-4)
-        if n.startswith("ball_"): return dict(disc=0.0, stop=150.0, damping=0.08, armature=1e-4)
-        return dict(disc=0.0, stop=12.0, damping=0.012, armature=6e-6)
+        # Physiologically realistic passive synovial, capsule, and soft-tissue viscoelastic damping (Yoon & Mansour
+        # 1982, Winters & Stark 1985, Weiss et al. 1986, Charles & Hogan 2011): zero added springs outside the
+        # vertebral discs (no pose pinning), light enough that relaxed legs and arms pendulum freely under gravity
+        # while suppressing unnatural zero-resistance flesh/wrist jiggle at 200 Hz.
+        if n.startswith("spine_"): return dict(disc=DISC[n], stop=900.0, damping=1.30, armature=2e-3)
+        if n.startswith("neck_"): return dict(disc=DISC[n], stop=900.0, damping=0.60, armature=2e-3)
+        if n == "head": return dict(disc=DISC[n], stop=900.0, damping=0.45, armature=2e-3)
+        if n.startswith("thigh_"): return dict(disc=0.0, stop=900.0, damping=0.80, armature=1e-3)
+        if n.startswith("calf_"): return dict(disc=0.0, stop=900.0, damping=0.55, armature=1e-3)
+        if n.startswith("upperarm_"): return dict(disc=0.0, stop=900.0, damping=0.50, armature=1e-3)
+        if n.startswith("clavicle_"): return dict(disc=0.0, stop=500.0, damping=0.40, armature=4e-4)
+        if n.startswith("lowerarm_"): return dict(disc=0.0, stop=500.0, damping=0.28, armature=4e-4)
+        if n.startswith("foot_"): return dict(disc=0.0, stop=500.0, damping=0.40, armature=4e-4)
+        if n.startswith("radius_"): return dict(disc=0.0, stop=500.0, damping=0.18, armature=4e-4)
+        if n.startswith("hand_"): return dict(disc=0.0, stop=150.0, damping=0.22, armature=1e-4)
+        if n.startswith("ball_"): return dict(disc=0.0, stop=150.0, damping=0.14, armature=1e-4)
+        return dict(disc=0.0, stop=12.0, damping=0.020, armature=6e-6)
 
     SPINE = {  # flexion, extension, side bend, twist (rad), by the vertebrae each rig joint carries
         "spine_01": (0.35, 0.15, 0.15, 0.05), "spine_02": (0.30, 0.12, 0.15, 0.08), "spine_03": (0.15, 0.08, 0.10, 0.15),
