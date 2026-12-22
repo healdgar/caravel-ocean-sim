@@ -37,7 +37,17 @@ export const MUSC_CMD = Object.freeze({
 const muscIArr = (a) => `array<i32, ${a.length}>(${Array.from(a).join(', ')})`;
 const muscFArr = (a) => `array<f32, ${a.length}>(${Array.from(a, (v) => (Number.isInteger(v) ? v.toFixed(1) : String(v))).join(', ')})`;
 
-export function humanMusculoRuntimeWgsl(model, spec) {
+export function humanMusculoRuntimeWgsl(model, spec, muscleSpec = null, slotMeta = null) {
+  const poseSpec = spec.directMuscle ? null : spec;
+  const mSpec = muscleSpec || (spec.directMuscle ? spec : null);
+  const actPose = poseSpec ? poseSpec.ACT : spec.ACT;
+  const actMuscle = mSpec ? mSpec.ACT : spec.ACT;
+  const actMax = Math.max(actPose, actMuscle);
+  const pB3Pose = poseSpec ? poseSpec.P_B3 : spec.P_B3;
+  const pB3Muscle = mSpec ? mSpec.P_B3 : spec.P_B3;
+  const slotOffsets = slotMeta?.slotOffsets?.length ? slotMeta.slotOffsets : [0];
+  const slotDirectMuscle = slotMeta?.slotDirectMuscle?.length ? slotMeta.slotDirectMuscle : [spec.directMuscle ? 1 : 0];
+  const useSlotTable = Boolean(slotMeta?.slotOffsets?.length && slotMeta?.slotDirectMuscle?.length);
   const L = humanBodyGpuLayout(model);
   const J = (n) => { const j = model.jointIndex(n); if (j == null) throw new Error(`no joint ${n}`); return j; };
   const segBodyIdx = (n) => model.segBody[model.json.segments.findIndex((s) => s.name === n)];
@@ -47,7 +57,7 @@ export function humanMusculoRuntimeWgsl(model, spec) {
   const segBodies = Array.from({ length: MUSC_SEG_COUNT }, (_, si) => model.segBody[si]);
   const quadPose = new Float32Array(L.NJ);
   for (const sd of ['l', 'r']) {
-    for (const [a, b, c] of [['thigh', 'flex', 1.31], ['calf', 'flex', 1.67], ['foot', 'dorsiflex', -0.6], ['upperarm', 'abduct', 0], ['upperarm', 'forward', 1.0], ['lowerarm', 'flex', 0.05], ['radius', 'pronate', -0.41], ['hand', 'flex', -1.5]]) {
+    for (const [a, b, c] of [['thigh', 'flex', 1.31], ['calf', 'flex', 1.67], ['foot', 'dorsiflex', -0.6], ['upperarm', 'abduct', 0], ['upperarm', 'forward', 1.20], ['lowerarm', 'flex', 0.05], ['radius', 'pronate', -0.41], ['hand', 'flex', -1.5]]) {
       quadPose[J(`${a}_${sd}.${b}`)] = c;
     }
   }
@@ -67,7 +77,8 @@ const CMD_STRIDE: i32 = ${MUSC_CMD_STRIDE};
 const POSE_STRIDE: i32 = ${MUSC_POSE_STRIDE};
 const TEL_STRIDE: i32 = ${MUSC_TEL_STRIDE};
 const SEG_COUNT: i32 = ${MUSC_SEG_COUNT};
-const OBS: i32 = ${spec.OBS}; const H1: i32 = ${spec.H1}; const H2: i32 = ${spec.H2}; const ACT: i32 = ${spec.ACT};
+const OBS: i32 = ${spec.OBS}; const H1: i32 = ${spec.H1}; const H2: i32 = ${spec.H2}; const ACT: i32 = ${actMax};
+const ACT_POSE: i32 = ${actPose}; const ACT_MUSCLE: i32 = ${actMuscle};
 const NJ: i32 = ${L.NJ}; const NG: i32 = ${L.NG}; const NB: i32 = ${L.NB};
 const ST: i32 = ${L.ST}; const CT: i32 = ${L.CT}; const OU: i32 = ${L.OU}; const XBS: i32 = ${L.XBS};
 const S_POS: i32 = ${L.S_POS}; const S_QUAT: i32 = ${L.S_QUAT}; const S_V0: i32 = ${L.S_V0}; const S_TIME: i32 = ${L.S_TIME}; const S_FRESH: i32 = ${L.S_FRESH};
@@ -83,10 +94,13 @@ const OB_GOAL: i32 = ${spec.O_GOAL}; const OB_SPEED: i32 = ${spec.O_SPEED}; cons
 const OB_POSE: i32 = ${spec.O_POSE}; const OB_POSEUP: i32 = ${spec.O_POSEUP}; const OB_TIME: i32 = ${spec.O_TIME};
 const P_MEAN: i32 = ${spec.P_MEAN}; const P_INVSTD: i32 = ${spec.P_INVSTD};
 const P_W1: i32 = ${spec.P_W1}; const P_B1: i32 = ${spec.P_B1}; const P_W2: i32 = ${spec.P_W2}; const P_B2: i32 = ${spec.P_B2};
-const P_W3: i32 = ${spec.P_W3}; const P_B3: i32 = ${spec.P_B3};
+const P_W3: i32 = ${spec.P_W3}; const P_B3_POSE: i32 = ${pB3Pose}; const P_B3_MUSCLE: i32 = ${pB3Muscle};
+const NUM_SLOTS: i32 = ${slotOffsets.length};
+const SLOT_OFF = ${muscIArr(slotOffsets)};
+const SLOT_MUSCLE = ${muscIArr(slotDirectMuscle)};
 const NTASK: i32 = ${HUMAN_NUM_TASKS};
 const T_CRAWL: i32 = 1; const T_RISE: i32 = 2; const T_STANDUP: i32 = 3; const T_ONEFOOT: i32 = 4;
-const WEIGHT: f32 = ${model.weight}; const STAND_Y: f32 = ${model.standPelvisY}; const QUAD_PITCH: f32 = 1.75;
+const WEIGHT: f32 = ${model.weight}; const STAND_Y: f32 = ${model.standPelvisY}; const QUAD_PITCH: f32 = 1.72;
 const B_FOOT_L: i32 = ${segBodyIdx('foot_l')}; const B_FOOT_R: i32 = ${segBodyIdx('foot_r')};
 const B_HAND_L: i32 = ${segBodyIdx('hand_l')}; const B_HAND_R: i32 = ${segBodyIdx('hand_r')};
 const B_HEAD: i32 = ${segBodyIdx('head')};
@@ -98,8 +112,10 @@ const J_CALF_L: i32 = ${J('calf_l.flex')}; const J_CALF_R: i32 = ${J('calf_r.fle
 const LIFT_THIGH: f32 = 0.6; const LIFT_CALF: f32 = 1.0;
 const OBS_MIDX = ${muscIArr(spec.obsMirror)};
 const OBS_MSGN = ${muscFArr(spec.obsSign)};
-const ACT_MIDX = ${muscIArr(spec.actMirror)};
-const ACT_MSGN = ${muscFArr(spec.actSign)};
+const ACT_MIDX_P = ${muscIArr((poseSpec || spec).actMirror)};
+const ACT_MSGN_P = ${muscFArr((poseSpec || spec).actSign)};
+const ACT_MIDX_M = ${muscIArr((mSpec || spec).actMirror)};
+const ACT_MSGN_M = ${muscFArr((mSpec || spec).actSign)};
 const JOINT_SEEN = ${muscFArr(spec.jointSeen)};
 const Q_LO = ${muscFArr(spec.lo)};
 const Q_HI = ${muscFArr(spec.hi)};
@@ -127,8 +143,8 @@ ${HEADER}
 
 fn riseGoalQ(stage: i32, lead: f32, j: i32) -> f32 {
   if (stage >= 5) { return Q_REF[j]; }
-  let jj = select(j, ACT_MIDX[j], lead < 0.0);
-  let sg = select(1.0, ACT_MSGN[j], lead < 0.0);
+  let jj = select(j, ACT_MIDX_P[j], lead < 0.0);
+  let sg = select(1.0, ACT_MSGN_P[j], lead < 0.0);
   if (stage <= 1) { return sg * Q_RISE1[jj]; }
   if (stage == 2) { return sg * Q_RISE2[jj]; }
   if (stage == 3) { return sg * Q_RISE3[jj]; }
@@ -153,8 +169,8 @@ var<workgroup> wgH1a: array<f32, ${spec.H1}>;
 var<workgroup> wgH1b: array<f32, ${spec.H1}>;
 var<workgroup> wgH2a: array<f32, ${spec.H2}>;
 var<workgroup> wgH2b: array<f32, ${spec.H2}>;
-var<workgroup> wgM1: array<f32, ${spec.ACT}>;
-var<workgroup> wgM2: array<f32, ${spec.ACT}>;
+var<workgroup> wgM1: array<f32, ${actMax}>;
+var<workgroup> wgM2: array<f32, ${actMax}>;
 
 @compute @workgroup_size(64) fn musculoReset(@builtin(global_invocation_id) gid: vec3u) {
   if (gid.x >= mp.count) { return; }
@@ -315,7 +331,11 @@ var<workgroup> wgM2: array<f32, ${spec.ACT}>;
   }
   workgroupBarrier();
 
-  let wBase = i32(CMD[cm + ${MUSC_CMD.POLICY_SLOT}] + 0.5) * i32(mp.weightFloats);
+  let slot = clamp(i32(CMD[cm + ${MUSC_CMD.POLICY_SLOT}] + 0.5), 0, NUM_SLOTS - 1);
+  let wBase = ${useSlotTable ? 'SLOT_OFF[slot]' : `i32(CMD[cm + ${MUSC_CMD.POLICY_SLOT}] + 0.5) * i32(mp.weightFloats)`};
+  let isMusc = ${useSlotTable ? 'SLOT_MUSCLE[slot] > 0' : (spec.directMuscle ? 'true' : 'false')};
+  let actN = select(ACT_POSE, ACT_MUSCLE, isMusc);
+  let pB3 = select(P_B3_POSE, P_B3_MUSCLE, isMusc);
   for (var i = lane; i < OBS; i += 64) {
     let v = (wgRaw[i] - W_ALL[wBase + P_MEAN + i]) * W_ALL[wBase + P_INVSTD + i];
     wgX[i] = select(0.0, clamp(v, -5.0, 5.0), abs(v) < 1e30);
@@ -341,8 +361,8 @@ var<workgroup> wgM2: array<f32, ${spec.ACT}>;
     wgH2a[j] = tanh(sa); wgH2b[j] = tanh(sb);
   }
   workgroupBarrier();
-  for (var k = lane; k < ACT; k += 64) {
-    let b = W_ALL[wBase + P_B3 + k];
+  for (var k = lane; k < actN; k += 64) {
+    let b = W_ALL[wBase + pB3 + k];
     var sa = b; var sb = b;
     let row = wBase + P_W3 + k * H2;
     for (var j = 0; j < H2; j++) { let w = W_ALL[row + j]; sa += w * wgH2a[j]; sb += w * wgH2b[j]; }
@@ -355,26 +375,34 @@ var<workgroup> wgM2: array<f32, ${spec.ACT}>;
   let paIdx = i32(max(0.0, CMD[cm + ${MUSC_CMD.POSE_A}] + 0.5));
   let pbIdx = i32(max(0.0, CMD[cm + ${MUSC_CMD.POSE_B}] + 0.5));
   let ptMix = clamp(CMD[cm + ${MUSC_CMD.POSE_T}], 0.0, 1.0);
-  for (var k = lane; k < ACT; k += 64) {
-    let mean = 0.5 * (wgM1[k] + ACT_MSGN[k] * wgM2[ACT_MIDX[k]]);
-    let ac = clamp(mean, -1.15, 1.15);
-    let fa = ${spec.directMuscle ? 'ac' : '0.65 * ac + 0.35 * select(FA[e * ACT + k], 0.0, fresh)'};
-    FA[e * ACT + k] = fa;
-    ${spec.directMuscle
-      ? `let u = clamp(0.5 * (fa + 1.0), 0.0, 1.0);
-    C[c0 + C_EXC + k] = clamp(0.01 + 0.99 * u * u, 0.01, 1.0);`
-      : `if (k < NJ) {
-      let f = clamp(fa, -1.0, 1.0);
-      var centre = Q_REF[k];
-      if (actionPoseTask && UPPER_JOINT[k] > 0.5) {
-        centre = clamp(mix(ACT_Q[paIdx * NJ + k], ACT_Q[pbIdx * NJ + k], ptMix), Q_LO[k], Q_HI[k]);
+  if (isMusc) {
+    for (var k = lane; k < ACT_MUSCLE; k += 64) {
+      let mean = 0.5 * (wgM1[k] + ACT_MSGN_M[k] * wgM2[ACT_MIDX_M[k]]);
+      let ac = clamp(mean, -1.15, 1.15);
+      FA[e * ACT + k] = ac;
+      let u = clamp(0.5 * (ac + 1.0), 0.0, 1.0);
+      C[c0 + C_EXC + k] = clamp(0.01 + 0.99 * u * u, 0.01, 1.0);
+    }
+    if (lane == 0) { C[c0 + C_MODE] = 0.0; }
+  } else {
+    for (var k = lane; k < ACT_POSE; k += 64) {
+      let mean = 0.5 * (wgM1[k] + ACT_MSGN_P[k] * wgM2[ACT_MIDX_P[k]]);
+      let ac = clamp(mean, -1.15, 1.15);
+      let fa = 0.65 * ac + 0.35 * select(FA[e * ACT + k], 0.0, fresh);
+      FA[e * ACT + k] = fa;
+      if (k < NJ) {
+        let f = clamp(fa, -1.0, 1.0);
+        var centre = Q_REF[k];
+        if (actionPoseTask && UPPER_JOINT[k] > 0.5) {
+          centre = clamp(mix(ACT_Q[paIdx * NJ + k], ACT_Q[pbIdx * NJ + k], ptMix), Q_LO[k], Q_HI[k]);
+        }
+        C[c0 + C_EXC + k] = centre + select(f * (centre - Q_LO[k]), f * (Q_HI[k] - centre), f >= 0.0);
+      } else {
+        C[c0 + C_STIFF] = clamp(1.0 + 0.75 * fa, 0.25, 1.75);
       }
-      C[c0 + C_EXC + k] = centre + select(f * (centre - Q_LO[k]), f * (Q_HI[k] - centre), f >= 0.0);
-    } else {
-      C[c0 + C_STIFF] = clamp(1.0 + 0.75 * fa, 0.25, 1.75);
-    }`}
+    }
+    if (lane == 0) { C[c0 + C_MODE] = 1.0; }
   }
-  if (lane == 0) { C[c0 + C_MODE] = ${spec.directMuscle ? '0.0' : '1.0'}; }
 }
 `;
 

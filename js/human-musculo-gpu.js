@@ -324,16 +324,20 @@ function createHumanMusculoRuntime(device, shader, crewSolverPromise) {
       }
       const [bodyJson, manJson, binBuf] = await Promise.all([bodyRes.json(), manRes.json(), binRes.arrayBuffer()]);
       model = calibrateHumanBody(buildHumanBody(bodyJson));
-      // Populate M_TEACH in model.data before uploading to GPU (skipped by physics shader when directMuscle=true)!
+      // Populate M_TEACH in model.data before uploading to GPU (skipped dynamically per actor when C_MODE=0)!
       createMuscleTeacher(model);
-      spec = humanPolicySpec(model, { directMuscle: !!manJson.directMuscle });
+      const poseSpec = humanPolicySpec(model, { directMuscle: false });
+      const muscleSpec = humanPolicySpec(model, { directMuscle: true });
+      spec = manJson.directMuscle ? muscleSpec : poseSpec;
+      const actMax = Math.max(poseSpec.ACT, muscleSpec.ACT);
       layout = humanBodyGpuLayout(model);
       manifest = manJson;
       skills = { ...(manJson.skills || {}) };
       standPelvisY = model.standPelvisY;
       const weights = new Float32Array(binBuf);
-      if (weights.length < manJson.weightFloats) {
-        throw new Error(`motor-policies.bin too short (${weights.length} < ${manJson.weightFloats})`);
+      const expectedFloats = manJson.totalFloats || manJson.weightFloats;
+      if (weights.length < expectedFloats) {
+        throw new Error(`motor-policies.bin too short (${weights.length} < ${expectedFloats})`);
       }
 
       const SU = GPUBufferUsage.STORAGE, CD = GPUBufferUsage.COPY_DST, CS = GPUBufferUsage.COPY_SRC, UN = GPUBufferUsage.UNIFORM;
@@ -360,7 +364,7 @@ function createHumanMusculoRuntime(device, shader, crewSolverPromise) {
         xb: mk('musculo scratch xb', maxActors * layout.XBS, SU),
         cmd: mk('musculo cmd', maxActors * MUSC_CMD_STRIDE, SU | CD),
         weights: mk('musculo policy weights', weights.length, SU | CD),
-        fa: mk('musculo filtered act', maxActors * spec.ACT, SU | CD),
+        fa: mk('musculo filtered act', maxActors * actMax, SU | CD),
         poses: mk('musculo live 65-seg poses', maxActors * MUSC_POSE_STRIDE * 4, SU | CD | CS),
         tel: mk('musculo telemetry', maxActors * MUSC_TEL_STRIDE, SU | CS),
         telRead: [
@@ -373,7 +377,10 @@ function createHumanMusculoRuntime(device, shader, crewSolverPromise) {
       device.queue.writeBuffer(buf.weights, 0, weights);
 
       const physCode = humanBodyPhysicsLiveWgsl(model);
-      const rtCode = humanMusculoRuntimeWgsl(model, spec);
+      const rtCode = humanMusculoRuntimeWgsl(model, poseSpec, muscleSpec, manJson.slotOffsets ? {
+        slotOffsets: manJson.slotOffsets,
+        slotDirectMuscle: manJson.slotDirectMuscle,
+      } : null);
       const compileMod = async (code, label) => (shader ? shader(code, label) : device.createShaderModule({ label, code }));
       const [physMod, actMod, expMod] = await Promise.all([
         compileMod(physCode, 'musculo body physics'),
