@@ -1290,11 +1290,14 @@ fn criticAt(e: i32) -> f32 {
       for (var j = 0; j < NJ; j++) { mechW += abs(O[o + O_TAU + j] * O[o + O_QD + j]); }
       // Pure outcome + energy-efficiency + minimum-jerk standing reward (zero artificial arm/wrist/elbow pinning):
       // gravity and relaxed passive muscle calibration let the arms, forearms, and wrists hang naturally and quietly.
-      r = 0.26 * upr * upr + 0.18 * exp(-hd * hd) + 0.28 * exp(-3.5 * spd * spd)
+      // Strong alive-upright floor + calm-weighted energy cost prevent "relax muscles & topple" collapse during
+      // hard shoves or walk-to-stop braking while keeping full smoothness/energy penalties when standing calmly.
+      let dynW = 0.35 + 0.65 * calm;
+      r = 0.85 * upr * upr * exp(-0.4 * hd * hd) + 0.26 * upr * upr + 0.18 * exp(-hd * hd) + 0.28 * exp(-3.5 * spd * spd)
         + calm * (0.26 * exp(-5.0 * se / sw) + 0.18 * exp(-(comOff * comOff) / 0.0081) + 0.10 * feet + 0.16 * footEven)
         - min(0.3, (otherF + palmF) / WEIGHT);
       pen += 0.35 * calm * qdBody + 2.20 * calm * rate + 0.30 * clamp((back - 0.17) / 0.5, 0.0, 1.0)
-        + 0.55 * metab + 0.25 * fatigue + 0.35 * min(2.0, mechW / WEIGHT);
+        + dynW * (0.55 * metab + 0.25 * fatigue + 0.35 * min(2.0, mechW / WEIGHT));
       EP[ep + E_METRIC] += 1.0; EP[ep + E_METRICN] += 1.0;
     }
   } else {
