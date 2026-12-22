@@ -1079,8 +1079,12 @@ fn criticAt(e: i32) -> f32 {
     // Net ground progress ratio (prevents 1 Hz rocking in place on planted hands/knees from farming speed/posture rewards!)
     let moveC = clamp(EP[ep + E_PROGRESS] / (0.02 * EP[ep + E_STEP] * max(speed, 0.2) + 0.15), 0.0, 1.0);
     let staticGate = 0.15 + 0.85 * moveC;
+    // Sawtooth-proof conservative travel reward: positive speed capped at 1.0 (gated by posture/heading/alternating),
+    // negative speed NEVER clipped to -0.3 (and never shrunk by posture), making any zero-net oscillation <= 0!
+    let vNorm = clamp(ahead / speed, -6.0, 1.0);
+    let travelR = select(4.00 * vNorm, 4.00 * vNorm * face * posture * heading * heading * (1.0 + 0.10 * palms) * taking * (1.0 - 0.6 * together), vNorm > 0.0);
     r = (0.15 * posture + staticGate * (0.12 * like + 0.45 * posture * (0.6 + 0.4 * tuck) + 0.20 * flat * posture + 0.25 * heading * posture)) * face + 1.00 * stride - bothUp - oneSided
-      + 4.00 * clamp(ahead / speed, -1.25, 1.0) * face * posture * heading * heading * (1.0 + 0.10 * palms) * taking * (1.0 - 0.6 * together)
+      + travelR
       - 0.4 * min(1.0, max(0.0, sideways - 0.15) / 0.25) * posture;   // some sideways drift is free while it works out how to move
     // Down on the floor ends the try (travel paid in any face-down posture was earned by diving off the hands and
     // knees and lying there; the time is better spent on the first second, staying up).
