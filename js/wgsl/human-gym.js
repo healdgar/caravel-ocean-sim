@@ -956,8 +956,8 @@ fn criticAt(e: i32) -> f32 {
     // planted hands and faceplants at t = 2.5 s.
     let hShL = dot((ob3(o + O_PW + B_HAND_L * 3) - ob3(o + O_PW + B_SHOULDER_L * 3)).xz, hdir);
     let hShR = dot((ob3(o + O_PW + B_HAND_R * 3) - ob3(o + O_PW + B_SHOULDER_R * 3)).xz, hdir);
-    let handUnder = 0.5 * (clamp((hShL + 0.10) / 0.18, 0.0, 1.0) + clamp((hShR + 0.10) / 0.18, 0.0, 1.0));
-    let posture = max(0.0, rH) * max(0.0, tH) * exp(-lv * lv) * kneeLow * (0.5 + 0.5 * headUp) * (0.35 + 0.65 * handUnder);
+    let handUnder = 0.5 * (clamp((hShL + 0.18) / 0.14, 0.0, 1.0) + clamp((hShR + 0.18) / 0.14, 0.0, 1.0));
+    let posture = max(0.0, rH) * max(0.0, tH) * exp(-lv * lv) * kneeLow * (0.5 + 0.5 * headUp) * (0.45 + 0.55 * handUnder);
     let dHv = ob3(o + O_PW + B_HAND_L * 3) - ob3(o + O_PW + B_HAND_R * 3); let dKv = kneeL - kneeR;
     let diag = clamp(-dot(dHv.xz, gdir) * dot(dKv.xz, gdir) / 0.02, 0.0, 1.0);
     // Paid for the end results: being up on hands and knees with the trunk level, and travelling toward the goal
