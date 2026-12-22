@@ -1282,10 +1282,12 @@ fn criticAt(e: i32) -> f32 {
       pen += 0.04 * qdN + 0.18 * clamp((back - 0.38) / 0.5, 0.0, 1.0) + 0.06 * metab;
       EP[ep + E_METRIC] += 0.55 * poseArm + 0.45 * poseUp; EP[ep + E_METRICN] += 1.0;
     } else {
-      fell = pelvisH < 0.55 * STAND_Y || up < 0.5;
+      fell = pelvisH < 0.55 * STAND_Y || up < 0.5 || headH < 0.68 * STAND_HEAD;
       var se = 0.0; var sw = 0.0;
       for (var j = 0; j < NJ; j++) { let d = O[o + O_Q + j] - Q_STAND[j]; se += TEACH_ON[j] * d * d; sw += TEACH_ON[j]; }
       let hd = (pelvisH - STAND_Y) / 0.06;
+      let headD = (headH - STAND_HEAD) / 0.08;
+      let headTall = exp(-headD * headD);
       let calm = exp(-4.0 * spd * spd);
       // Quiet two-foot weight sharing when calm (eliminates 4 Hz left-right foot hopping while staying fully free
       // to shift weight or step when catching a shove, since calm -> 0 during dynamic recovery).
@@ -1295,10 +1297,10 @@ fn criticAt(e: i32) -> f32 {
       for (var j = 0; j < NJ; j++) { mechW += abs(O[o + O_TAU + j] * O[o + O_QD + j]); }
       // Pure outcome + energy-efficiency + minimum-jerk standing reward (zero artificial arm/wrist/elbow pinning):
       // gravity and relaxed passive muscle calibration let the arms, forearms, and wrists hang naturally and quietly.
-      // Strong alive-upright floor + calm-weighted energy cost prevent "relax muscles & topple" collapse during
-      // hard shoves or walk-to-stop braking while keeping full smoothness/energy penalties when standing calmly.
+      // Strong alive-upright floor + head-tall outcome + calm-weighted energy cost keep the spine/head upright
+      // instead of slouching forward while preserving dynamic shove and walk-to-stop braking recovery.
       let dynW = 0.35 + 0.65 * calm;
-      r = 0.85 * upr * upr * exp(-0.4 * hd * hd) + 0.26 * upr * upr + 0.18 * exp(-hd * hd) + 0.28 * exp(-3.5 * spd * spd)
+      r = 0.85 * upr * upr * exp(-0.4 * hd * hd) + 0.26 * upr * upr + 0.18 * exp(-hd * hd) + 0.32 * headTall + 0.28 * exp(-3.5 * spd * spd)
         + calm * (0.26 * exp(-5.0 * se / sw) + 0.18 * exp(-(comOff * comOff) / 0.0081) + 0.10 * feet + 0.16 * footEven)
         - min(0.3, (otherF + palmF) / WEIGHT);
       pen += 0.35 * calm * qdBody + 2.20 * calm * rate + 0.30 * clamp((back - 0.17) / 0.5, 0.0, 1.0)
