@@ -136,11 +136,11 @@ def main():
     tpts = np.vstack([tpts, tpts * np.array([-1.0, 1.0, 1.0])])
     sh_x = 0.5 * (abs(segs[name_to["upperarm_l"]]["centre"][0]) + abs(segs[name_to["upperarm_r"]]["centre"][0]))
     torso_specs = [
-        ("pelvis",   0.955, 0.055, 0.94, 0.96, 1.00, 0.168),
-        ("spine_01", 1.080, 0.050, 0.94, 0.96, 0.99, 0.156),
-        ("spine_02", 1.200, 0.055, 0.94, 0.96, 1.00, 0.162),
-        ("spine_03", 1.310, 0.050, 0.92, 0.96, 1.00, sh_x - 0.022),
-        ("spine_04", 1.385, 0.040, 0.90, 0.95, 0.96, sh_x - 0.030),
+        ("pelvis",   0.955, 0.055, 0.92, 0.94, 0.96, 0.148),
+        ("spine_01", 1.080, 0.050, 0.92, 0.94, 0.95, 0.136),
+        ("spine_02", 1.200, 0.055, 0.92, 0.94, 0.96, 0.142),
+        ("spine_03", 1.310, 0.050, 0.90, 0.94, 0.94, sh_x - 0.056),
+        ("spine_04", 1.385, 0.040, 0.88, 0.92, 0.92, sh_x - 0.060),
     ]
     for seg_name, y_mid, y_hb, q_depth, q_width, margin, max_xh in torso_specs:
         band = tpts[(tpts[:, 1] >= y_mid - y_hb) & (tpts[:, 1] <= y_mid + y_hb)]
@@ -151,8 +151,8 @@ def main():
         z_mid = 0.5 * (z_lo + z_hi)
         r_depth = 0.5 * (z_hi - z_lo) * margin
         x_half = min(float(np.percentile(np.abs(band[:, 0]), 100 * q_width)) * margin, max_xh)
-        r = float(np.clip(r_depth, 0.090, 0.116))
-        span = max(0.020, x_half - r)
+        r = float(np.clip(r_depth, 0.082, min(0.105, max_xh - 0.018)))
+        span = max(0.018, x_half - r)
         add_cap(seg_name, [-span, y_mid, z_mid], [span, y_mid, z_mid], r)
 
     # Head vertical capsule from neck base to crown.
@@ -167,12 +167,12 @@ def main():
     # 2. Symmetric limb longitudinal capsules (measured on combined L + mirrored-R outer skin cloud!).
     limb_specs = [
         # (seg_base, child_base, trim_prox, trim_dist, r_pct, r_min, r_max)
-        ("upperarm", "lowerarm", 0.085, 0.020, 82, 0.036, 0.050),
-        ("lowerarm", "hand",     0.020, 0.015, 80, 0.028, 0.044),
-        ("hand",     "middle_02", 0.005, 0.005, 78, 0.016, 0.026),
-        ("thigh",    "calf",     0.090, 0.030, 82, 0.056, 0.080),
-        ("calf",     "foot",     0.040, 0.040, 80, 0.038, 0.056),
-        ("foot",     "ball",     0.010, -0.025, 78, 0.028, 0.042),
+        ("upperarm", "lowerarm", 0.090, 0.020, 78, 0.034, 0.044),
+        ("lowerarm", "hand",     0.020, 0.015, 76, 0.026, 0.036),
+        ("hand",     "middle_02", 0.005, 0.005, 74, 0.014, 0.020),
+        ("thigh",    "calf",     0.090, 0.030, 78, 0.054, 0.070),
+        ("calf",     "foot",     0.040, 0.040, 78, 0.036, 0.052),
+        ("foot",     "ball",     0.010, -0.025, 76, 0.026, 0.040),
     ]
     for base, child, t_prox, t_dist, r_pct, r_min, r_max in limb_specs:
         pts_l = seg_cloud(f"{base}_l", f"{base}_r")

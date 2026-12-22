@@ -449,11 +449,19 @@ def main():
     n_contacts = 0
     for i, s in enumerate(segs):
         idx = np.where(v_seg == i)[0]
+        # Reject skin vertices misassigned across narrow anatomical gaps in the scan pose (e.g. outer thigh skin
+        # nearest to the hanging pinky phalanges, which created 9 cm ghost spheres floating 10 cm off the hands!).
+        is_finger = bool(re.search(r"_0[123]_|metacarpal", s["name"]))
+        is_hand_ball = bool(re.match(r"(hand|ball)_", s["name"]))
+        if is_finger:
+            idx = idx[depth[idx] < 0.022]
+        elif is_hand_ball:
+            idx = idx[depth[idx] < 0.045]
         s["contacts"] = []
         if len(idx) < 4:
             continue
         seg_area = float(area[idx].sum())
-        k = int(np.clip(round(seg_area / 0.012), 3, 14)) if not re.search(r"_0[123]_|metacarpal", s["name"]) else 2
+        k = int(np.clip(round(seg_area / 0.012), 3, 14)) if not is_finger else 2
         if re.match(r"(foot|ball|hand)_", s["name"]):
             k = max(k, 10 if s["name"].startswith("foot") else 6)
         chosen = [idx[np.argmin(sw[idx, 1])]]
@@ -462,10 +470,11 @@ def main():
             j = idx[np.argmax(d)]; chosen.append(j)
             d = np.minimum(d, np.linalg.norm(sw[idx] - sw[j], axis=1))
         own = np.argmin(np.linalg.norm(sw[idx][:, None, :] - sw[chosen][None, :, :], axis=2), axis=1)
+        r_max = 0.016 if is_finger else (0.025 if is_hand_ball else 0.045)
         for c_i, j in enumerate(chosen):
             patch = float(area[idx[own == c_i]].sum())
             dep = float(np.clip(np.median(depth[idx[own == c_i]]), 0.003, 0.06))
-            r = float(np.clip(math.sqrt(patch / math.pi) * 0.6, 0.008, 0.045))
+            r = float(np.clip(math.sqrt(patch / math.pi) * 0.6, 0.008, r_max))
             s["contacts"].append(dict(p=sw[j] - vn[j] * r, radius=r, depth=dep, area=patch, normal=vn[j]))
             n_contacts += 1
 
