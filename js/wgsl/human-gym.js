@@ -1488,7 +1488,7 @@ fn criticAt(e: i32) -> f32 {
     // leaning the pelvis or upper torso/head backward behind the hips is penalized equally to excessive hunching.
     let headFwd = dot((ob3(o + O_PW + B_HEAD * 3) - pos).xz, fdir);
     let backPelv = max(0.0, O[o + O_R + 5] - select(0.0, 0.08, isCarry));
-    let backTrunk = select(max(0.0, 0.015 - headFwd), 0.0, isCarry);
+    let backTrunk = select(max(0.0, mix(-0.015, 0.015, moveFrac) - headFwd), 0.0, isCarry);
     let backEx = backPelv + 1.8 * backTrunk;
     let leanBack = 1.40 * backEx / (0.16 + backEx) + 1.40 * backEx;
     let maxFwdTilt = mix(0.14, 0.32, runF);
@@ -1509,7 +1509,7 @@ fn criticAt(e: i32) -> f32 {
     // Zero pelvis-height reward during walking/running: allow natural compass-gait stride dip & vertical bounce!
     // Gate standing-posture bonuses by (0.10 + 0.90 * moveFrac) so standing still pays almost nothing while
     // steady-state walking (moveFrac = 1) keeps the exact full posture reward.
-    let walkPosture = (0.10 + 0.90 * moveFrac) * (0.25 * clamp(facing, -1.0, 1.0) + 0.34 * uprWalk * uprWalk + 0.22 * headStab);
+    let walkPosture = (0.35 + 0.65 * moveFrac) * (0.25 * clamp(facing, -1.0, 1.0) + 0.34 * uprWalk * uprWalk + 0.22 * headStab);
     r = velR
       + walkPosture + armBonus + stanceR + stepR + toeRollR + flightTerm
       - limp - leanBack - leanFwd - stompPen - rollPen - 0.35 * min(1.0, max(0.0, sideways - select(0.15, 0.24, isRun)) / 0.30)
