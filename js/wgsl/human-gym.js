@@ -1349,7 +1349,7 @@ fn criticAt(e: i32) -> f32 {
     let airTarget = mix(0.42, 0.28, runF);
     let walkPass = clamp(0.54 + 0.16 * speed, 0.62, 0.78);
     let passTarget = mix(walkPass, 0.85, runF);
-    let heelW = select(5.20, 5.20 * (1.0 - clamp((speed - 1.8) / 1.2, 0.0, 1.0)), isRun);
+    let heelW = select(10.0, 10.0 * (1.0 - clamp((speed - 1.8) / 1.2, 0.0, 1.0)), isRun);
     let knTarget = mix(0.35, 1.05, runF);
     let taking = 1.0 - 0.75 * max(clamp(abs(EP[ep + E_PREVP + 1]) / 0.10, 0.0, 1.0), select(0.85 * clamp(abs(EP[ep + E_PREVP + 6]) / 0.12, 0.0, 1.0), 0.0, isCarry));
     var stepR = 0.0;
@@ -1361,6 +1361,12 @@ fn criticAt(e: i32) -> f32 {
         let airScale = mix(aNorm * aNorm * aNorm, aNorm * aNorm, runF) * clamp(1.0 - max(0.0, airSec - 0.62) / 0.25, 0.0, 1.0);
         let passRaw = clamp(footLead / passTarget, 0.0, 1.05);
         let passLen = passRaw * passRaw;
+        // Track running EMA of actual step separation (footLead at TD) in E_PREVP+7 (free in walk/run) to gate velR!
+        if (!isCarry && alt > 0.5) {
+          let pL = EP[ep + E_PREVP + 7];
+          let cL = clamp(max(0.0, footLead), 0.0, 1.1);
+          EP[ep + E_PREVP + 7] = select(0.65 * pL + 0.35 * cL, cL, pL <= 0.001);
+        }
         // True world heel-first touchdown (zero dead zone from flat 0 cm up to +5 cm toe-up!) with straight front knee:
         let heelPitch = clamp((ballLp.y - footLp.y - FLAT_BALL_DY + 0.004) / 0.052, 0.0, 1.0);
         let sk = max(0.0, calfL - 0.05);
@@ -1386,6 +1392,11 @@ fn criticAt(e: i32) -> f32 {
         let airScale = mix(aNorm * aNorm * aNorm, aNorm * aNorm, runF) * clamp(1.0 - max(0.0, airSec - 0.62) / 0.25, 0.0, 1.0);
         let passRaw = clamp(-footLead / passTarget, 0.0, 1.05);
         let passLen = passRaw * passRaw;
+        if (!isCarry && alt > 0.5) {
+          let pL = EP[ep + E_PREVP + 7];
+          let cL = clamp(max(0.0, -footLead), 0.0, 1.1);
+          EP[ep + E_PREVP + 7] = select(0.65 * pL + 0.35 * cL, cL, pL <= 0.001);
+        }
         let heelPitch = clamp((ballRp.y - footRp.y - FLAT_BALL_DY + 0.004) / 0.052, 0.0, 1.0);
         let sk = max(0.0, calfR - 0.05);
         let heelR = heelPitch * exp(-14.0 * sk * sk);
@@ -1416,7 +1427,7 @@ fn criticAt(e: i32) -> f32 {
     let fwdSwingR = select(0.0, clamp((dot((footRp - pos).xz, fdir) - 0.05) / 0.25, 0.0, 1.0), !footR);
     let heelPrepL = clamp((ballLp.y - footLp.y - FLAT_BALL_DY + 0.004) / 0.050, 0.0, 1.0);
     let heelPrepR = clamp((ballRp.y - footRp.y - FLAT_BALL_DY + 0.004) / 0.050, 0.0, 1.0);
-    let toeRollR = (1.0 - runF) * (0.38 * (trailL * toePushL + trailR * toePushR) + 0.24 * (trailL * hipExtL + trailR * hipExtR) + 0.36 * (fwdSwingL * heelPrepL + fwdSwingR * heelPrepR)) * moveFrac * taking;
+    let toeRollR = (1.0 - runF) * (0.40 * (trailL * toePushL + trailR * toePushR) + 0.28 * (trailL * hipExtL + trailR * hipExtR) + 0.85 * (fwdSwingL * heelPrepL + fwdSwingR * heelPrepR)) * moveFrac * taking;
     // Soft inverted-pendulum heel plant (<= 1.24 W in casual walk) — penalize heavy heel stomping (> 1.24 W)!
     let peakFootW = max(O[o + O_F], O[o + O_F + 1]) / WEIGHT;
     let stompPen = (1.0 - runF) * 0.45 * clamp((peakFootW - 1.24) / 0.45, 0.0, 1.0);
@@ -1471,12 +1482,14 @@ fn criticAt(e: i32) -> f32 {
     let stanceR = (0.26 * exp(-6.0 * stanceKnee * stanceKnee) + 0.12 * (1.0 - runF) * exp(-5.0 * stanceAnk * stanceAnk)) * select(0.0, 1.0, footL != footR);
     let svDen = select(0.28, max(0.45, 0.18 * speed), isRun);
     let sv = (toward - speed) / svDen;
-    let velR = (0.45 * clamp(toward / max(speed, 0.40), -0.3, 1.0) + 0.65 * exp(-sv * sv)) * clamp(facing, 0.0, 1.0) * taking;
+    let strideGate = select(0.25 + 0.75 * clamp(EP[ep + E_PREVP + 7] / passTarget, 0.0, 1.0), 1.0, isCarry || EP[ep + E_PREVP + 7] <= 0.001);
+    let velR = (0.45 * clamp(toward / max(speed, 0.40), -0.3, 1.0) + 0.65 * exp(-sv * sv)) * clamp(facing, 0.0, 1.0) * taking * strideGate;
     let uprWalk = select(upr, clamp((up + 0.06) / 1.06, 0.0, 1.0), isRun);
     let flightTerm = select(-select(0.0, 0.25, !footL && !footR), select(0.0, 0.65 * clamp((speed - 1.8) / 1.4, 0.0, 1.0), !footL && !footR), isRun);
     let armBonus = select(select(0.45, 0.50, isRun) * armAnti * moveFrac + elbowRunR * moveFrac, carryR, isCarry);
+    // Zero pelvis-height reward during walking/running: allow natural compass-gait stride dip & vertical bounce!
     r = velR
-      + 0.25 * clamp(facing, -1.0, 1.0) + 0.34 * uprWalk * uprWalk + 0.22 * exp(-hd * hd)
+      + 0.25 * clamp(facing, -1.0, 1.0) + 0.34 * uprWalk * uprWalk
       + 0.22 * headStab + armBonus + stanceR + stepR + toeRollR + flightTerm
       - limp - leanBack - leanFwd - stompPen - rollPen - 0.35 * min(1.0, max(0.0, sideways - select(0.15, 0.24, isRun)) / 0.30)
       - min(0.3, (otherF + palmF) / WEIGHT);
@@ -1487,7 +1500,7 @@ fn criticAt(e: i32) -> f32 {
     fatigue /= f32(NG);
     var mechW = 0.0;
     for (var j = 0; j < NJ; j++) { mechW += abs(O[o + O_TAU + j] * O[o + O_QD + j]); }
-    let metabW = select(1.20, 0.45, isRun);
+    let metabW = select(0.80, 0.45, isRun);
     let fatW = select(0.08, 0.12, isRun);
     let mechWW = select(0.35, 0.12, isRun);
     pen += 0.04 * qdN + 0.45 * clamp((back - 0.06) / 0.35, 0.0, 1.0) + metabW * metab + fatW * fatigue + mechWW * min(select(2.5, 4.0, isRun), mechW / WEIGHT);
