@@ -1065,7 +1065,8 @@ fn criticAt(e: i32) -> f32 {
     EP[ep + E_PREVP + 4] = kneeL.x; EP[ep + E_PREVP + 5] = kneeL.z; EP[ep + E_PREVP + 6] = kneeR.x; EP[ep + E_PREVP + 7] = kneeR.z;
     let together = max(sHL * sHR, sKL * sKR);
     let pairStep = sHL * sKR * (1.0 - sHR) * (1.0 - sKL) + sHR * sKL * (1.0 - sHL) * (1.0 - sKR);
-    let stride = (0.5 * pairStep - 0.35 * (sHL * sHR + sKL * sKR)) * posture * face;
+    let singleHand = sHL * (1.0 - sHR) + sHR * (1.0 - sHL);
+    let stride = (0.75 * pairStep + 0.25 * singleHand - 0.35 * (sHL * sHR + sKL * sKR)) * posture * face;
     // A shuffle (the front hand steps out, the back hand steps up to it and never past) earns that pay too, but it
     // keeps one hand ahead on average. So the lead of the hands, and of the knees, averaged over about a second is
     // charged; taking turns averages to nothing.
@@ -1076,8 +1077,9 @@ fn criticAt(e: i32) -> f32 {
     let taking = 1.0 - 0.75 * max(min(1.0, abs(EP[ep + E_AIRL]) / 0.12), 0.6 * min(1.0, abs(EP[ep + E_AIRR]) / 0.12));
     let bothUp = select(0.0, 0.3, !palmL && !palmR) * posture;
     let moveC = clamp(ahead / max(speed, 0.2), 0.0, 1.0);
-    r = (0.12 * like + (0.25 + 0.35 * moveC) * posture * (0.6 + 0.4 * tuck) + 0.18 * flat * posture + 0.25 * heading * posture) * face + 0.80 * stride - bothUp - oneSided
-      + 3.20 * clamp(ahead / speed, -0.3, 1.0) * face * posture * heading * heading * (1.0 + 0.10 * palms) * taking * (1.0 - 0.6 * together)
+    let staticGate = 0.15 + 0.85 * moveC;
+    r = (0.15 * posture + staticGate * (0.12 * like + 0.45 * posture * (0.6 + 0.4 * tuck) + 0.20 * flat * posture + 0.25 * heading * posture)) * face + 1.00 * stride - bothUp - oneSided
+      + 4.00 * clamp(ahead / speed, -0.3, 1.0) * face * posture * heading * heading * (1.0 + 0.10 * palms) * taking * (1.0 - 0.6 * together)
       - 0.4 * min(1.0, max(0.0, sideways - 0.15) / 0.25) * posture;   // some sideways drift is free while it works out how to move
     // Down on the floor ends the try (travel paid in any face-down posture was earned by diving off the hands and
     // knees and lying there; the time is better spent on the first second, staying up).

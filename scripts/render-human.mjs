@@ -192,9 +192,10 @@ for (let k = 0; k < steps; k++) {
     sim.stepHumanControl(st, excVec, env);
     e = excVec;
   } else {
-    if (args.includes('--hold')) { target.set(q); } else
-    const centre = (goal ? Array.from(goal.q, (g, i) => Math.max(-3, Math.min(3, g - st.q[i])) + st.q[i]) : (taskName === 'crawl' ? q : null));
-    for (let j = 0; j < L.NJ; j++) target[j] = humanJointTarget(spec, j, Math.max(-1, Math.min(1, fa[j])), centre);
+    if (args.includes('--hold')) { target.set(q); } else {
+      const centre = (goal ? Array.from(goal.q, (g, i) => Math.max(-3, Math.min(3, g - st.q[i])) + st.q[i]) : (taskName === 'crawl' ? q : null));
+      for (let j = 0; j < L.NJ; j++) target[j] = humanJointTarget(spec, j, Math.max(-1, Math.min(1, fa[j])), centre);
+    }
     e = stepHumanControlTeacher(teacher, st, target, { stiffness: humanStiffness(fa[spec.ACT_STIFF]) }, env);
   }
   if (taskName === 'walk') {
