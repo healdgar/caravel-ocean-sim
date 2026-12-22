@@ -90,6 +90,24 @@ function initEpisode(st, epIdx) {
       sim.resetHumanState(st, { q, pitch: 0.08, roll, yaw });
       st.v0[5] = 0.65 * cmd.speed;
     }
+  } else if (skill === 'crawl') {
+    q.fill(0);
+    const d = (rand() - 0.5) * 0.25;
+    q[jThighL] = 1.31 - d; q[jThighR] = 1.31 + d;
+    q[jCalfL] = 1.67 + (rand() - 0.5) * 0.1; q[jCalfR] = 1.67 + (rand() - 0.5) * 0.1;
+    q[J('foot_l.dorsiflex')] = -0.6; q[J('foot_r.dorsiflex')] = -0.6;
+    q[jArmL] = 1.0 + d; q[jArmR] = 1.0 - d;
+    q[J('lowerarm_l.flex')] = 0.05; q[J('lowerarm_r.flex')] = 0.05;
+    q[J('radius_l.pronate')] = -0.41; q[J('radius_r.pronate')] = -0.41;
+    q[J('hand_l.flex')] = -1.5; q[J('hand_r.flex')] = -1.5;
+    sim.resetHumanState(st, { q, pitch: 1.75 + (rand() - 0.5) * 0.08, roll, yaw });
+    const fx = st.R_w[1], fz = st.R_w[7], fn = Math.hypot(fx, fz) || 1;
+    const ux = fx / fn, uz = fz / fn, gAng = (rand() - 0.5) * 0.7;
+    const dx = ux * Math.cos(gAng) - uz * Math.sin(gAng), dz = ux * Math.sin(gAng) + uz * Math.cos(gAng);
+    cmd.task = HUMAN_TASK.CRAWL;
+    cmd.speed = 0.35 + rand() * 0.25;
+    cmd.goalX = st.pos[0] + dx * 5; cmd.goalZ = st.pos[2] + dz * 5;
+    cmd.pose = { q: Float64Array.from(q), up: [0, Math.cos(1.75), -Math.sin(1.75)], stepsLeft: 0 };
   } else {
     throw new Error(`distill-human-muscle.mjs: unsupported skill "${skill}" yet`);
   }
@@ -162,8 +180,12 @@ function collectRollouts(studentW = null, eps = nEpisodes, betaStudent = 0.0) {
       epTgt.push(tgtY);
       totalTicks++;
 
-      const minY = skill === 'stand' ? 0.55 * body.standPelvisY : 0.60 * body.standPelvisY;
-      if (st.pos[1] < minY || st.R_w[4] < 0.55) { fell = true; break; }
+      if (skill === 'crawl') {
+        if (st.pos[1] < 0.20) { fell = true; break; }
+      } else {
+        const minY = skill === 'stand' ? 0.55 * body.standPelvisY : 0.60 * body.standPelvisY;
+        if (st.pos[1] < minY || st.R_w[4] < 0.55) { fell = true; break; }
+      }
     }
     // Trim the last 8 panic ticks before a fall so flailing max-excitation spikes don't poison BC!
     const keep = fell ? Math.max(0, epObs.length - 8) : epObs.length;
