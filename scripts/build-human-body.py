@@ -784,6 +784,26 @@ def main():
             if base == "tensor fasciae latae":
                 dist = [dict(q) for q in pts if q["seg"] == it and q["p"][1] < hc[1] - 0.025]
                 return [P(ip, f"os_coxae_{side}", gl["asis"]), P(it, f"femur_{side}", gl["gt_lat"])] + dist[:1]
+        if base in ("semimembranosus", "semitendinosus", "gracilis", "long head of biceps femoris"):
+            # Biarticular pelvis->tibia muscles have zero anatomical attachment along the proximal/mid femur shaft.
+            # Scan belly centroids bolted to thigh_{side} 6 cm below the ischial tuberosity created an artificial
+            # -65 Nm external-rotation lever arm and robbed hip-extension leverage; keep only pelvis origin,
+            # distal posterior condyle wrap near the knee (preserving knee-flexion moment arm), and calf insertion.
+            ip, it, ic = name_to["pelvis"], name_to[f"thigh_{side}"], name_to[f"calf_{side}"]
+            p_pts = [dict(q) for q in pts if q["seg"] == ip]
+            t_pts = [dict(q) for q in pts if q["seg"] == it]
+            c_pts = [dict(q) for q in pts if q["seg"] == ic]
+            if p_pts and c_pts:
+                return ([p_pts[0], t_pts[-1], c_pts[-1]] if t_pts else [p_pts[0], c_pts[-1]])
+        if base in ("adductor magnus", "adductor longus", "adductor brevis", "adductor minimus"):
+            # Hip adductors span from pubis/ischium to the linea aspera on the femur shaft. Proximal groin-flesh
+            # centroids bolted rigidly to thigh_{side} 6.5 cm medial to the hip created a fake -174 Nm external
+            # rotation torque and -5.2 Nm passive outward-splaying pull during hip extension (push-off).
+            ip, it = name_to["pelvis"], name_to[f"thigh_{side}"]
+            p_pts = [dict(q) for q in pts if q["seg"] == ip]
+            t_pts = [dict(q) for q in pts if q["seg"] == it]
+            if p_pts and t_pts:
+                return [p_pts[0], t_pts[-1]]
         if base == "descending part of trapezius":
             # Upper trapezius inserts along the lateral third of the clavicle (~8 cm lateral to the sternoclavicular
             # joint), not 3.4 cm medial where the thin scan mesh terminated.
