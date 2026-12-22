@@ -1509,9 +1509,9 @@ fn criticAt(e: i32) -> f32 {
     fatigue /= f32(NG);
     var mechW = 0.0;
     for (var j = 0; j < NJ; j++) { mechW += abs(O[o + O_TAU + j] * O[o + O_QD + j]); }
-    let metabW = select(0.80, 0.45, isRun);
-    let fatW = select(0.08, 0.12, isRun);
-    let mechWW = select(0.35, 0.12, isRun);
+    let metabW = select(2.40, 0.45, isRun);
+    let fatW = select(0.18, 0.12, isRun);
+    let mechWW = select(0.85, 0.12, isRun);
     pen += 0.04 * qdN + 0.30 * clamp((back - 0.25) / 0.45, 0.0, 1.0) + metabW * metab + fatW * fatigue + mechWW * min(select(2.5, 4.0, isRun), mechW / WEIGHT);
     EP[ep + E_METRIC] += clamp(toward / speed, -0.5, 1.3) * clamp(facing, 0.0, 1.0); EP[ep + E_METRICN] += 1.0;
   }
