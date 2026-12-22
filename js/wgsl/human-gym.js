@@ -1291,7 +1291,7 @@ fn criticAt(e: i32) -> f32 {
       // Pure outcome + energy-efficiency + minimum-jerk standing reward (zero artificial arm/wrist/elbow pinning):
       // gravity and relaxed passive muscle calibration let the arms, forearms, and wrists hang naturally and quietly.
       r = 0.26 * upr * upr + 0.18 * exp(-hd * hd) + 0.28 * exp(-3.5 * spd * spd)
-        + calm * (0.26 * exp(-3.5 * se / sw) + 0.18 * exp(-(comOff * comOff) / 0.0081) + 0.10 * feet + 0.16 * footEven)
+        + calm * (0.26 * exp(-5.0 * se / sw) + 0.18 * exp(-(comOff * comOff) / 0.0081) + 0.10 * feet + 0.16 * footEven)
         - min(0.3, (otherF + palmF) / WEIGHT);
       pen += 0.35 * calm * qdBody + 2.20 * calm * rate + 0.30 * clamp((back - 0.17) / 0.5, 0.0, 1.0)
         + 0.55 * metab + 0.25 * fatigue + 0.35 * min(2.0, mechW / WEIGHT);
