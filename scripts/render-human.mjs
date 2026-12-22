@@ -44,11 +44,34 @@ else if (taskName === 'rise') {
   q.set(p0.q); pitch = p0.pitch;
   riseStage = riseStartIdx + 1;
 } else if (taskName === 'standup') {
-  // --start=crouch | squat | crawl (default): the gym's three starts, easiest first.
+  // --start=crouch | squat | sitting | crawl | prone | back: matches js/wgsl/human-gym.js T_STANDUP starts.
   const start = opt('--start', 'crawl'), crouch = (d) => { both('calf_*.flex', 0.10 + d * 1.95); both('thigh_*.flex', 0.05 + d * 1.75); both('foot_*.dorsiflex', Math.min(0.42, 0.05 + d * 0.45)); q[J('spine_01.flex')] = d * 0.12; q[J('spine_02.flex')] = d * 0.12; both('upperarm_*.forward', d * 0.9); };
-  if (start === 'crouch') { crouch(0.4); pitch = 0.27 * (0.4 - 0.35) / 0.30; } else if (start === 'squat') { crouch(0.85); pitch = 0.27; }
-  else { q.fill(0); pitch = 1.75; both('thigh_*.flex', 1.31); both('calf_*.flex', 1.67); both('foot_*.dorsiflex', -0.6); both('upperarm_*.abduct', 0); both('upperarm_*.forward', 1.00); both('lowerarm_*.flex', 0.05); both('radius_*.pronate', -0.41); both('hand_*.flex', -1.5); }
-} else if (task === 1) { q.fill(0); pitch = 1.75; both('thigh_*.flex', 1.31); both('calf_*.flex', 1.67); both('foot_*.dorsiflex', -0.6); both('upperarm_*.abduct', 0); both('upperarm_*.forward', 1.00); both('lowerarm_*.flex', 0.05); both('radius_*.pronate', -0.41); both('hand_*.flex', -1.5); }
+  if (start === 'crouch') { crouch(0.4); pitch = 0.27 * (0.4 - 0.35) / 0.30; }
+  else if (start === 'squat') { crouch(0.85); pitch = 0.27; }
+  else if (start === 'sitting') {
+    q.fill(0); pitch = -0.22;
+    both('thigh_*.flex', 1.85); both('thigh_*.abduct', -0.24); both('thigh_*.twist', 0.20);
+    both('calf_*.flex', 1.25); both('foot_*.dorsiflex', 0.15);
+    q[J('spine_01.flex')] = 0.14; q[J('spine_02.flex')] = 0.12; q[J('spine_03.flex')] = 0.08;
+    both('upperarm_*.abduct', -1.10); both('upperarm_*.forward', -0.10);
+    both('lowerarm_*.flex', 0.25); both('radius_*.pronate', 0.25); both('hand_*.flex', -1.00);
+  } else if (start === 'prone') {
+    q.fill(0); pitch = 1.54;
+    both('thigh_*.twist', 0.18); both('thigh_*.abduct', -0.05);
+    both('calf_*.flex', 0.08); both('foot_*.dorsiflex', -0.40);
+    both('upperarm_*.abduct', -0.75); both('upperarm_*.forward', 0.45); both('upperarm_*.twist', -0.15);
+    both('lowerarm_*.flex', 1.35); both('radius_*.pronate', 0.45); both('hand_*.flex', -0.90);
+  } else if (start === 'back' || start === 'supine') {
+    q.fill(0); pitch = -1.52;
+    both('thigh_*.twist', 0.18); both('thigh_*.abduct', -0.08);
+    both('calf_*.flex', 0.20); both('foot_*.dorsiflex', -0.15);
+    both('clavicle_*.protract', 0.08);
+    both('upperarm_*.abduct', -1.25); both('upperarm_*.forward', -0.06); both('upperarm_*.twist', 0.12);
+    both('lowerarm_*.flex', 0.20); both('radius_*.pronate', 0.35); both('hand_*.flex', 0.0);
+  } else {
+    q.fill(0); pitch = 1.72; both('thigh_*.flex', 1.31); both('calf_*.flex', 1.67); both('foot_*.dorsiflex', -0.6); both('upperarm_*.abduct', 0); both('upperarm_*.forward', 1.20); both('lowerarm_*.flex', 0.05); both('radius_*.pronate', -0.41); both('hand_*.flex', -1.5);
+  }
+} else if (task === 1) { q.fill(0); pitch = 1.72; both('thigh_*.flex', 1.31); both('calf_*.flex', 1.67); both('foot_*.dorsiflex', -0.6); both('upperarm_*.abduct', 0); both('upperarm_*.forward', 1.20); both('lowerarm_*.flex', 0.05); both('radius_*.pronate', -0.41); both('hand_*.flex', -1.5); }
 const st = sim.createHumanState(body), ghost = sim.createHumanState(body);
 const TASK_POSE = HUMAN_TASK_NAMES.indexOf('pose');
 let lib = null, poseAt = 0, gap = Number(opt('--gap', 5)), chain = Number(opt('--chain', 0)), goal = null, deadline = 0;
@@ -142,7 +165,7 @@ for (let k = 0; k < steps; k++) {
     const dx = st.pos[0] - ghost.pos[0], dz = st.pos[2] - ghost.pos[2];
     for (let b = 0; b < L.NB; b++) { ghost.p_w[b * 3] += dx; ghost.p_w[b * 3 + 2] += dz; }
   }
-  if (taskName === 'crawl') cmd.pose = { q, up: [0, Math.cos(1.75), -Math.sin(1.75)], stepsLeft: 0 };   // the hands-and-knees posture, shown only
+  if (taskName === 'crawl') cmd.pose = { q, up: [0, Math.cos(1.72), -Math.sin(1.72)], stepsLeft: 0 };   // the hands-and-knees posture, shown only
   if (taskName === 'onefoot') cmd.pose = { q: liftCentre(cmd.lift) ?? Array.from(spec.ref), up: [0, 1, 0], stepsLeft: 50 };   // the end result, shown only
   if (goal) { cmd.pose = { q: goal.q, up: goal.up, stepsLeft: steps - k, vel: goal.vel }; placeGhost(); }
   packHumanObservation(spec, st, cmd, obs);
@@ -170,7 +193,8 @@ for (let k = 0; k < steps; k++) {
     e = excVec;
   } else {
     if (args.includes('--hold')) { target.set(q); } else
-    for (let j = 0; j < L.NJ; j++) target[j] = humanJointTarget(spec, j, Math.max(-1, Math.min(1, fa[j])), goal ? Array.from(goal.q, (g, i) => Math.max(-3, Math.min(3, g - st.q[i])) + st.q[i]) : null);
+    const centre = (goal ? Array.from(goal.q, (g, i) => Math.max(-3, Math.min(3, g - st.q[i])) + st.q[i]) : (taskName === 'crawl' ? q : null));
+    for (let j = 0; j < L.NJ; j++) target[j] = humanJointTarget(spec, j, Math.max(-1, Math.min(1, fa[j])), centre);
     e = stepHumanControlTeacher(teacher, st, target, { stiffness: humanStiffness(fa[spec.ACT_STIFF]) }, env);
   }
   if (taskName === 'walk') {
@@ -243,7 +267,7 @@ for (let k = 0; k < steps; k++) {
         riseStage = nextStage;
       }
     }
-    const sp = Math.hypot(st.comVelWorld[0], st.comVelWorld[2]), isUp = st.pos[1] > 0.10 + 0.9 * (body.standPelvisY * 0.97 - 0.10) && st.R_w[4] > 0.9;
+    const sp = Math.hypot(st.comVelWorld[0], st.comVelWorld[2]), isUp = st.pos[1] > 0.10 + 0.88 * (body.standPelvisY * 0.97 - 0.10) && st.R_w[4] > 0.9;
     const okRise = taskName !== 'rise' || (riseStage === 5 && (st.otherForce + st.palmForceL + st.palmForceR) < 0.05 * body.weight);
     if (isUp && sp < 0.35 && okRise) { stood.run++; if (stood.run === 25 && stood.at < 0) stood.at = k * 0.02; stood.held = Math.max(stood.held, stood.run); } else stood.run = 0;
     const segB = (nm) => body.segBody[body.json.segments.findIndex((x) => x.name === nm)], sup = ['foot_l', 'foot_r', 'ball_l', 'ball_r'].reduce((t, nm) => [t[0] + st.p_w[segB(nm) * 3] / 4, t[1] + st.p_w[segB(nm) * 3 + 2] / 4], [0, 0]);

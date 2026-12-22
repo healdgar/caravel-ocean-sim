@@ -62,7 +62,7 @@ export function humanGymWgsl(model, spec) {
   const ACT_IDX_WORK = EMOTE_POSE_ORDER.length;
   const ACT_IDX_SWORD = ACT_IDX_WORK + WORK_POSE_ORDER.length;
   const quadPose = new Float32Array(L.NJ);
-  for (const sd of ['l', 'r']) for (const [n, v] of [['thigh', 'flex', 1.31], ['calf', 'flex', 1.67], ['foot', 'dorsiflex', -0.6], ['upperarm', 'abduct', 0], ['upperarm', 'forward', 1.0], ['lowerarm', 'flex', 0.05], ['radius', 'pronate', -0.41], ['hand', 'flex', -1.5]].map(([a, b, c]) => [`${a}_${sd}.${b}`, c])) quadPose[J(n)] = v;
+  for (const sd of ['l', 'r']) for (const [n, v] of [['thigh', 'flex', 1.31], ['calf', 'flex', 1.67], ['foot', 'dorsiflex', -0.6], ['upperarm', 'abduct', 0], ['upperarm', 'forward', 1.20], ['lowerarm', 'flex', 0.05], ['radius', 'pronate', -0.41], ['hand', 'flex', -1.5]].map(([a, b, c]) => [`${a}_${sd}.${b}`, c])) quadPose[J(n)] = v;
   const rise = solveHumanRisePoses(model);
   const riseUpFlat = []; const riseH = []; const risePitchArr = [];
   for (let s = 1; s <= 4; s++) { riseUpFlat.push(...rise.stages[s].up); riseH.push(rise.stages[s].pelvisH); risePitchArr.push(rise.stages[s].pitch); }
@@ -160,6 +160,7 @@ fn randn(e: u32, k: u32) -> f32 {
   actorFwd(&x, &h1, &h2, &m1);
   actorFwd(&xM, &h1, &h2, &m2);
   let fresh = OBSRAW[e * RAW + OBS] > 0.5;
+  let crawlTask = OBSRAW[e * RAW + ${spec.O_TASK + 1}] > 0.5;
   let poseTask = OBSRAW[e * RAW + ${spec.O_TASK + 7}] > 0.5;
   let actionPoseTask = (OBSRAW[e * RAW + ${spec.O_TASK + 5}] > 0.5 || OBSRAW[e * RAW + ${spec.O_TASK + 6}] > 0.5)
     && (abs(OBSRAW[e * RAW + ${spec.O_POSEUP}]) + abs(OBSRAW[e * RAW + ${spec.O_POSEUP + 1}]) + abs(OBSRAW[e * RAW + ${spec.O_POSEUP + 2}]) > 0.1);
@@ -179,9 +180,9 @@ fn randn(e: u32, k: u32) -> f32 {
     C[e * CT + C_EXC + k] = clamp(0.01 + 0.99 * u * u, 0.01, 1.0);`
       : `if (k < NJ) {
       let f = clamp(fa, -1.0, 1.0);
-      // Action 0 is the standing posture, or the target pose in pose/action tasks (legs stay Q_REF on stand/walk actions so Stand R3 / Walk R6 balance transfers immediately!).
+      // Action 0 is the standing posture, or the target pose in pose/crawl/action tasks (stage-A exploration only; directMuscle mode deletes this branch completely).
       var centre = Q_REF[k];
-      if (poseTask || (actionPoseTask && P_UPPER[k] > 0.5)) { centre = clamp(OBSRAW[e * RAW + ${spec.O_Q} + k] + OBSRAW[e * RAW + ${spec.O_POSE} + k], Q_LO[k], Q_HI[k]); }
+      if (poseTask || crawlTask || (actionPoseTask && P_UPPER[k] > 0.5)) { centre = clamp(OBSRAW[e * RAW + ${spec.O_Q} + k] + OBSRAW[e * RAW + ${spec.O_POSE} + k], Q_LO[k], Q_HI[k]); }
       C[e * CT + C_EXC + k] = centre + select(f * (centre - Q_LO[k]), f * (Q_HI[k] - centre), f >= 0.0);
     } else {
       C[e * CT + C_STIFF] = clamp(1.0 + 0.75 * fa, 0.25, 1.75);
@@ -347,7 +348,7 @@ const J_ARM_FWD_L: i32 = ${J('upperarm_l.forward')}; const J_ARM_FWD_R: i32 = ${
 const J_ELBOW_L: i32 = ${J('lowerarm_l.flex')}; const J_ELBOW_R: i32 = ${J('lowerarm_r.flex')};
 const J_ANKLE_L: i32 = ${J('foot_l.dorsiflex')}; const J_ANKLE_R: i32 = ${J('foot_r.dorsiflex')};
 const J_HEAD_ALL = ${iArr(['neck_01.flex', 'neck_01.bend', 'neck_01.twist', 'neck_02.flex', 'neck_02.bend', 'neck_02.twist', 'head.flex', 'head.bend', 'head.twist'].map((n) => J(n)))};
-const LIFT_THIGH: f32 = 0.6; const LIFT_CALF: f32 = 1.0; const QUAD_PITCH: f32 = 1.75;
+const LIFT_THIGH: f32 = 0.6; const LIFT_CALF: f32 = 1.0; const QUAD_PITCH: f32 = 1.72;
 const OB_POSE: i32 = ${spec.O_POSE}; const OB_POSEUP: i32 = ${spec.O_POSEUP}; const OB_TIME: i32 = ${spec.O_TIME}; const POSE_STRIDE: i32 = ${POSE_STRIDE}; const PL_QUAT: i32 = ${spec.NJ}; const PL_QD: i32 = ${spec.NJ + 4}; const PL_V0: i32 = ${2 * spec.NJ + 4}; const PL_H: i32 = ${2 * spec.NJ + 10}; const PL_LEFT: i32 = ${2 * spec.NJ + 11}; const PL_ORDER: i32 = ${2 * spec.NJ + 12};
 const TEACH_ON = ${fArr(Float32Array.from(poseOn))};
 const Q_LO = ${fArr(spec.lo)};
@@ -366,7 +367,7 @@ const ACT_WORK0: i32 = ${ACT_IDX_WORK}; const ACT_SWORD0: i32 = ${ACT_IDX_SWORD}
 const ACT_BRACE_DECK: i32 = ${ACT_IDX_WORK + 0}; const ACT_BRACE_RAIL: i32 = ${ACT_IDX_WORK + 1}; const ACT_BRACE_MAST: i32 = ${ACT_IDX_WORK + 2};
 const ACT_CARRY: i32 = ${ACT_IDX_WORK + 3}; const ACT_HAUL_A: i32 = ${ACT_IDX_WORK + 4}; const ACT_HAUL_B: i32 = ${ACT_IDX_WORK + 5};
 const ACT_TILLER_P: i32 = ${ACT_IDX_WORK + 6}; const ACT_TILLER_S: i32 = ${ACT_IDX_WORK + 7};
-const EP_STEPS = array<f32, 8>(300.0, 300.0, 500.0, 400.0, 400.0, 400.0, 500.0, 150.0);
+const EP_STEPS = array<f32, 8>(300.0, 300.0, 500.0, 450.0, 400.0, 400.0, 500.0, 150.0);
 const WEIGHT: f32 = ${model.weight}; const THIGH_LEN: f32 = ${thighLen}; const STAND_Y: f32 = ${standY}; const STAND_HEAD: f32 = ${standHead}; const FLAT_BALL_DY: f32 = ${flatBallDy};
 const RISE_BALL_DOWN: f32 = ${rise.thresholds.ballDownMaxY}; const RISE_KNEE_DOWN: f32 = ${rise.thresholds.kneeDownMaxY};
 const RISE_TUCK_PELV: f32 = ${rise.thresholds.tuckPelvisMinY}; const RISE_TUCK_THORAX: f32 = ${rise.thresholds.tuckThoraxMinY};
@@ -579,10 +580,51 @@ fn poseQuadruped(s: i32) {
   setLR(s, ${pair('calf_*.flex')}, 1.67 + (rand() - 0.5) * 0.12);
   setLR(s, ${pair('foot_*.dorsiflex')}, -0.6);
   setLR(s, ${pair('upperarm_*.abduct')}, 0.0);
-  S[s + S_Q + ${J('upperarm_l.forward')}] = 1.00 + d; S[s + S_Q + ${J('upperarm_r.forward')}] = 1.00 - d;
+  S[s + S_Q + ${J('upperarm_l.forward')}] = 1.20 + 0.5 * d; S[s + S_Q + ${J('upperarm_r.forward')}] = 1.20 - 0.5 * d;
   setLR(s, ${pair('lowerarm_*.flex')}, 0.05);
   setLR(s, ${pair('radius_*.pronate')}, -0.41);
   setLR(s, ${pair('hand_*.flex')}, -1.5);
+}
+fn posePronePush(s: i32) {
+  for (var j = 0; j < NJ; j++) { S[s + S_Q + j] = 0.0; }
+  setLR(s, ${pair('thigh_*.twist')}, 0.18);
+  setLR(s, ${pair('thigh_*.abduct')}, -0.05);
+  setLR(s, ${pair('calf_*.flex')}, 0.08 + rand() * 0.12);
+  setLR(s, ${pair('foot_*.dorsiflex')}, -0.40);
+  setLR(s, ${pair('upperarm_*.abduct')}, -0.75 + (rand() - 0.5) * 0.16);
+  setLR(s, ${pair('upperarm_*.forward')}, 0.45 + (rand() - 0.5) * 0.16);
+  setLR(s, ${pair('upperarm_*.twist')}, -0.15);
+  setLR(s, ${pair('lowerarm_*.flex')}, 1.35 + (rand() - 0.5) * 0.20);
+  setLR(s, ${pair('radius_*.pronate')}, 0.45);
+  setLR(s, ${pair('hand_*.flex')}, -0.90);
+}
+fn poseSupine(s: i32) {
+  for (var j = 0; j < NJ; j++) { S[s + S_Q + j] = 0.0; }
+  setLR(s, ${pair('thigh_*.twist')}, 0.18);
+  setLR(s, ${pair('thigh_*.abduct')}, -0.08);
+  setLR(s, ${pair('calf_*.flex')}, 0.20 + rand() * 0.20);
+  setLR(s, ${pair('foot_*.dorsiflex')}, -0.15);
+  setLR(s, ${pair('clavicle_*.protract')}, 0.08);
+  setLR(s, ${pair('upperarm_*.abduct')}, -1.25 + (rand() - 0.5) * 0.16);
+  setLR(s, ${pair('upperarm_*.forward')}, -0.06 + (rand() - 0.5) * 0.14);
+  setLR(s, ${pair('upperarm_*.twist')}, 0.12);
+  setLR(s, ${pair('lowerarm_*.flex')}, 0.20 + rand() * 0.20);
+  setLR(s, ${pair('radius_*.pronate')}, 0.35);
+  setLR(s, ${pair('hand_*.flex')}, 0.0);
+}
+fn poseSitting(s: i32) {
+  for (var j = 0; j < NJ; j++) { S[s + S_Q + j] = 0.0; }
+  setLR(s, ${pair('thigh_*.flex')}, 1.85 + (rand() - 0.5) * 0.12);
+  setLR(s, ${pair('thigh_*.abduct')}, -0.24);
+  setLR(s, ${pair('thigh_*.twist')}, 0.20);
+  setLR(s, ${pair('calf_*.flex')}, 1.25 + (rand() - 0.5) * 0.16);
+  setLR(s, ${pair('foot_*.dorsiflex')}, 0.15);
+  S[s + S_Q + ${J('spine_01.flex')}] = 0.14; S[s + S_Q + ${J('spine_02.flex')}] = 0.12; S[s + S_Q + ${J('spine_03.flex')}] = 0.08;
+  setLR(s, ${pair('upperarm_*.abduct')}, -1.10);
+  setLR(s, ${pair('upperarm_*.forward')}, -0.10 + (rand() - 0.5) * 0.14);
+  setLR(s, ${pair('lowerarm_*.flex')}, 0.25 + rand() * 0.15);
+  setLR(s, ${pair('radius_*.pronate')}, 0.25);
+  setLR(s, ${pair('hand_*.flex')}, -1.00);
 }
 fn posePlank(s: i32) {
   for (var j = 0; j < NJ; j++) { S[s + S_Q + j] = 0.0; }
@@ -679,15 +721,33 @@ fn startEpisode(e: i32) {
       }
     }
   } else if (task == T_STANDUP) {
-    // Easiest first, then back toward the crawl. The crouch deepens gradually with the level (to a full squat at
-    // level 0.5) rather than switching to deep squats all at once: that switch, at level 0.33, took the policy
-    // from 82% to 0% twice, and the squat as posed had its weight 2-5 cm behind the ankles, about to tip backward.
-    // The trunk now leans forward with depth so the weight sits over the feet.
-    // Hands-and-knees starts come in a few at a time (none at level 0.67, just over half at level 1): brought in
-    // as half of all tries at once they took the policy from 75% to 0%, crouch starts included.
-    if (rand() < 0.55 * clamp((level - 0.67) / 0.33, 0.0, 1.0)) { poseQuadruped(s); pitch = QUAD_PITCH; }
-    else {
-      let depth = 0.15 + rand() * (0.45 + 0.40 * clamp(level / 0.5, 0.0, 1.0));
+    // Smooth reverse curriculum from standing down to every floor start (0=crouch, 1=sitting, 2=quadruped, 3=prone, 4=supine):
+    // L0.00..0.25: shallow->deep crouch + sitting ramps 0% -> 40%.
+    // L0.25..0.55: sitting + quadruped ramp in while crouch fades to deep squats.
+    // L0.55..1.00: prone (face-down flat palms) + supine (flat on back) ramp 0% -> 50% (25% each) alongside 25% sitting + 25% quadruped!
+    let pFloor = 0.50 * clamp((level - 0.52) / 0.38, 0.0, 1.0);
+    let pQuad = 0.25 * clamp((level - 0.22) / 0.30, 0.0, 1.0);
+    let pSit = mix(0.40 * clamp(level / 0.25, 0.0, 1.0), 0.25, clamp((level - 0.52) / 0.38, 0.0, 1.0));
+    let u = rand();
+    if (u < 0.5 * pFloor) {
+      EP[ep + E_STARTDIST] = 3.0;
+      posePronePush(s);
+      pitch = 1.54 + (rand() - 0.5) * 0.08; roll = (rand() - 0.5) * 0.12;
+    } else if (u < pFloor) {
+      EP[ep + E_STARTDIST] = 4.0;
+      poseSupine(s);
+      pitch = -1.52 + (rand() - 0.5) * 0.08; roll = (rand() - 0.5) * 0.16;
+    } else if (u < pFloor + pQuad) {
+      EP[ep + E_STARTDIST] = 2.0;
+      poseQuadruped(s);
+      pitch = QUAD_PITCH; roll = (rand() - 0.5) * 0.08;
+    } else if (u < pFloor + pQuad + pSit) {
+      EP[ep + E_STARTDIST] = 1.0;
+      poseSitting(s);
+      pitch = -0.22 + (rand() - 0.5) * 0.08; roll = (rand() - 0.5) * 0.08;
+    } else {
+      EP[ep + E_STARTDIST] = 0.0;
+      let depth = 0.12 + rand() * (0.45 + 0.43 * clamp(level / 0.45, 0.0, 1.0));
       poseCrouch(s, depth);
       pitch = 0.27 * clamp((depth - 0.35) / 0.30, 0.0, 1.0);
     }
@@ -1102,38 +1162,42 @@ fn criticAt(e: i32) -> f32 {
       } else { EP[ep + E_STOODSTEPS] = 0.0; }
     }
   } else if (task == T_STANDUP) {
-    let hh = clamp((headH - 0.15) / (STAND_HEAD - 0.15), 0.0, 1.0);
+    let hh = clamp((headH - 0.12) / (STAND_HEAD - 0.12), 0.0, 1.0);
     let ph = clamp((pelvisH - 0.10) / (STAND_Y * 0.97 - 0.10), 0.0, 1.0);
     let upr = clamp(up, 0.0, 1.0);
-    let isUp = ph > 0.9 && upr > 0.9;
-    // Paid for rising (head and hips) and for the feet carrying it as it rises. The trunk may be at any angle on
-    // the way up (owner: "Trunk doesn't necessarily have to be upright until the end"): upright counts only in the
-    // finished standing state below.
-    r = 0.35 * hh + 0.30 * ph + 0.15 * feet * ph;
-    // Weight over the feet all the way up (owner: reward keeping the centre of mass stable on the way up, which may
-    // mean leaning forward; it had been springing up and back with the trunk and neck arched to their limits):
-    // the centre of mass within about 8 cm of the middle of the feet, counted while the feet carry the body.
+    let uprAll = clamp((up + 0.15) / 1.15, 0.0, 1.0);
+    let isUp = ph > 0.88 && upr > 0.90;
+    let footShare = clamp(footF / (0.60 * WEIGHT), 0.0, 1.0);
     let support = 0.25 * (ob3(o + O_PW + B_FOOT_L * 3).xz + ob3(o + O_PW + B_FOOT_R * 3).xz + ob3(o + O_PW + B_BALL_L * 3).xz + ob3(o + O_PW + B_BALL_R * 3).xz);
     let off = length(ob3(o + O_COM).xz - support);
-    r += 0.30 * exp(-(off * off) / 0.0064) * clamp(footF / (0.6 * WEIGHT), 0.0, 1.0);
-    // The centre of mass lurching (over 0.3 m/s over the ground), and the spine and neck arched backward (more
-    // than about 10 degrees in all; bending forward is free), are charged.
+    let comBroad = exp(-(off * off) / 0.0256);
+    let comTight = exp(-(off * off) / 0.0064);
+    // Pure physical rising outcome from prone, supine (back), sitting, quadruped, or crouch:
+    // lift head & pelvis monotonically, push off flat palms while low (NEVER backs of hands!), load feet and
+    // bring COM over the feet (free to lean forward while rising!), then hold a calm quiet stand.
+    r = 0.40 * hh + 0.35 * ph
+      + 0.25 * uprAll * clamp((ph - 0.20) / 0.50, 0.0, 1.0)
+      + 0.20 * palms * (1.0 - ph)
+      + 0.25 * feet * ph
+      + (0.30 * comBroad + 0.35 * comTight) * footShare;
     var back = 0.0;
     for (var k = 0; k < 8; k++) { back += max(0.0, -O[o + O_Q + J_BACK[k]]); }
-    pen += 0.15 * clamp((spd - 0.3) / 0.5, 0.0, 1.0) + 0.30 * clamp((back - 0.17) / 0.5, 0.0, 1.0);
+    pen += select(0.0, 0.15 * clamp((spd - 0.3) / 0.5, 0.0, 1.0) + 0.30 * clamp((back - 0.20) / 0.5, 0.0, 1.0), upr > 0.70)
+      + 1.20 * min(1.0, backF / (0.05 * WEIGHT));
     if (isUp) {
       var se = 0.0; var sw = 0.0;
       for (var j = 0; j < NJ; j++) { let d = Q_STAND[j] - O[o + O_Q + j]; se += TEACH_ON[j] * d * d; sw += TEACH_ON[j]; }
-      r += (0.50 + 0.25 * exp(-4.0 * se / sw)) * exp(-3.0 * spd * spd) * exp(-(otherF + palmF) / (0.05 * WEIGHT));
+      r += (1.35 + 0.45 * exp(-4.0 * se / sw)) * exp(-3.0 * spd * spd) * exp(-(otherF + palmF) / (0.05 * WEIGHT));
     }
-    pen += 0.20 * qdN;
-    // Collapse termination after 0.5 s down so rollouts do not waste ticks lying prone on the floor.
-    let collapsed = headH < RISE_HEAD_FALL || thoraxH < RISE_THORAX_FALL;
+    pen += 0.15 * qdN;
+    // Allow prone/supine (3.6s) and sitting (2.0s) starts to push up / sit up from lying flat before collapse termination!
+    let grace = select(select(0.0, 100.0, EP[ep + E_STARTDIST] > 0.5), 180.0, EP[ep + E_STARTDIST] > 2.5);
+    let collapsed = EP[ep + E_STEP] >= grace && (headH < RISE_HEAD_FALL || thoraxH < RISE_THORAX_FALL);
     if (collapsed) { EP[ep + E_AIRL] += 1.0; } else { EP[ep + E_AIRL] = 0.0; }
     fell = EP[ep + E_AIRL] >= 25.0;
     if (isUp && spd < 0.35 && (otherF + palmF) < 0.05 * WEIGHT) {
       EP[ep + E_STOODSTEPS] += 1.0;
-      if (EP[ep + E_STOODSTEPS] == 25.0 && EP[ep + E_STOODAT] < 0.0) { EP[ep + E_STOODAT] = EP[ep + E_STEP]; }
+      if (EP[ep + E_STOODSTEPS] == 25.0 && EP[ep + E_STOODAT] < 0.0) { EP[ep + E_STOODAT] = EP[ep + E_STEP]; r += 6.0; }
     } else { EP[ep + E_STOODSTEPS] = 0.0; }
   } else if (task == T_POSE) {
     // Paid for resembling the goal pose: joint angles (the joints muscles can steer) and which way the pelvis faces.

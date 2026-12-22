@@ -112,18 +112,60 @@ function initEpisode(st, epIdx) {
     q[jThighL] = 1.31 - d; q[jThighR] = 1.31 + d;
     q[jCalfL] = 1.67 + (rand() - 0.5) * 0.1; q[jCalfR] = 1.67 + (rand() - 0.5) * 0.1;
     q[J('foot_l.dorsiflex')] = -0.6; q[J('foot_r.dorsiflex')] = -0.6;
-    q[jArmL] = 1.0 + d; q[jArmR] = 1.0 - d;
+    q[jArmL] = 1.20 + 0.5 * d; q[jArmR] = 1.20 - 0.5 * d;
     q[J('lowerarm_l.flex')] = 0.05; q[J('lowerarm_r.flex')] = 0.05;
     q[J('radius_l.pronate')] = -0.41; q[J('radius_r.pronate')] = -0.41;
     q[J('hand_l.flex')] = -1.5; q[J('hand_r.flex')] = -1.5;
-    sim.resetHumanState(st, { q, pitch: 1.75 + (rand() - 0.5) * 0.08, roll, yaw });
+    sim.resetHumanState(st, { q, pitch: 1.72 + (rand() - 0.5) * 0.08, roll, yaw });
     const fx = st.R_w[1], fz = st.R_w[7], fn = Math.hypot(fx, fz) || 1;
-    const ux = fx / fn, uz = fz / fn, gAng = (rand() - 0.5) * 0.7;
+    const ux = fx / fn, uz = fz / fn, gAng = (rand() - 0.5) * 1.1;
     const dx = ux * Math.cos(gAng) - uz * Math.sin(gAng), dz = ux * Math.sin(gAng) + uz * Math.cos(gAng);
     cmd.task = HUMAN_TASK.CRAWL;
-    cmd.speed = 0.35 + rand() * 0.25;
-    cmd.goalX = st.pos[0] + dx * 5; cmd.goalZ = st.pos[2] + dz * 5;
-    cmd.pose = { q: Float64Array.from(q), up: [0, Math.cos(1.75), -Math.sin(1.75)], stepsLeft: 0 };
+    cmd.speed = 0.25 + rand() * 0.30;
+    cmd.goalX = st.pos[0] + dx * 6; cmd.goalZ = st.pos[2] + dz * 6;
+    const qQuad = new Float64Array(L.NJ);
+    for (const sd of ['l', 'r']) {
+      qQuad[J(`thigh_${sd}.flex`)] = 1.31; qQuad[J(`calf_${sd}.flex`)] = 1.67; qQuad[J(`foot_${sd}.dorsiflex`)] = -0.6;
+      qQuad[J(`upperarm_${sd}.forward`)] = 1.20; qQuad[J(`lowerarm_${sd}.flex`)] = 0.05;
+      qQuad[J(`radius_${sd}.pronate`)] = -0.41; qQuad[J(`hand_${sd}.flex`)] = -1.5;
+    }
+    cmd.pose = { q: qQuad, up: [0, Math.cos(1.72), -Math.sin(1.72)], stepsLeft: 0 };
+  } else if (skill === 'standup') {
+    const both = (n, v) => { q[J(n.replace('*', 'l'))] = v; q[J(n.replace('*', 'r'))] = v; };
+    const kind = epIdx % 5; // 0: prone, 1: back/supine, 2: sitting, 3: quad, 4: deep squat
+    if (kind === 0) {
+      q.fill(0); pitch = 1.54 + (rand() - 0.5) * 0.08;
+      both('thigh_*.twist', 0.18); both('thigh_*.abduct', -0.05);
+      both('calf_*.flex', 0.08 + rand() * 0.12); both('foot_*.dorsiflex', -0.40);
+      both('upperarm_*.abduct', -0.75 + (rand() - 0.5) * 0.14); both('upperarm_*.forward', 0.45 + (rand() - 0.5) * 0.14); both('upperarm_*.twist', -0.15);
+      both('lowerarm_*.flex', 1.35 + (rand() - 0.5) * 0.18); both('radius_*.pronate', 0.45); both('hand_*.flex', -0.90);
+    } else if (kind === 1) {
+      q.fill(0); pitch = -1.52 + (rand() - 0.5) * 0.08;
+      both('thigh_*.twist', 0.18); both('thigh_*.abduct', -0.08);
+      both('calf_*.flex', 0.20 + rand() * 0.20); both('foot_*.dorsiflex', -0.15);
+      both('clavicle_*.protract', 0.08);
+      both('upperarm_*.abduct', -1.25 + (rand() - 0.5) * 0.14); both('upperarm_*.forward', -0.06 + (rand() - 0.5) * 0.12); both('upperarm_*.twist', 0.12);
+      both('lowerarm_*.flex', 0.20 + rand() * 0.18); both('radius_*.pronate', 0.35); both('hand_*.flex', 0.0);
+    } else if (kind === 2) {
+      q.fill(0); pitch = -0.22 + (rand() - 0.5) * 0.08;
+      both('thigh_*.flex', 1.85 + (rand() - 0.5) * 0.12); both('thigh_*.abduct', -0.24); both('thigh_*.twist', 0.20);
+      both('calf_*.flex', 1.25 + (rand() - 0.5) * 0.14); both('foot_*.dorsiflex', 0.15);
+      q[J('spine_01.flex')] = 0.14; q[J('spine_02.flex')] = 0.12; q[J('spine_03.flex')] = 0.08;
+      both('upperarm_*.abduct', -1.10); both('upperarm_*.forward', -0.10 + (rand() - 0.5) * 0.12);
+      both('lowerarm_*.flex', 0.25 + rand() * 0.14); both('radius_*.pronate', 0.25); both('hand_*.flex', -1.00);
+    } else if (kind === 3) {
+      q.fill(0); pitch = 1.72 + (rand() - 0.5) * 0.08;
+      both('thigh_*.flex', 1.31); both('calf_*.flex', 1.67); both('foot_*.dorsiflex', -0.6);
+      both('upperarm_*.forward', 1.20); both('lowerarm_*.flex', 0.05); both('radius_*.pronate', -0.41); both('hand_*.flex', -1.5);
+    } else {
+      const d = 0.35 + rand() * 0.55;
+      both('calf_*.flex', 0.10 + d * 1.95); both('thigh_*.flex', 0.05 + d * 1.75); both('foot_*.dorsiflex', Math.min(0.42, 0.05 + d * 0.45));
+      q[J('spine_01.flex')] = d * 0.12; q[J('spine_02.flex')] = d * 0.12; both('upperarm_*.forward', d * 0.9);
+      pitch = 0.27 * Math.max(0, Math.min(1, (d - 0.35) / 0.30));
+    }
+    sim.resetHumanState(st, { q, pitch, roll, yaw });
+    cmd.task = HUMAN_TASK.STANDUP;
+    cmd.pose = { q: Float64Array.from(body.anatomicalPose), up: [0, 1, 0], stepsLeft: 0 };
   } else if (isActionSkill) {
     const isCarry = skill === 'carry';
     cmd.task = isCarry ? HUMAN_TASK.WALK : HUMAN_TASK.STAND;
@@ -258,7 +300,8 @@ function collectRollouts(studentW = null, eps = nEpisodes, betaStudent = 0.0) {
         // Teacher target pose + stiffness
         evaluateHumanPolicy(poseSpec, obs, W_TEACH, actT);
         for (let i = 0; i < poseSpec.ACT; i++) faT[i] = 0.65 * Math.max(-1.15, Math.min(1.15, actT[i])) + 0.35 * (k === 0 ? 0 : faT[i]);
-        for (let j = 0; j < L.NJ; j++) target[j] = humanJointTarget(poseSpec, j, Math.max(-1, Math.min(1, faT[j])));
+        const centre = skill === 'crawl' ? meta.cmd.pose.q : null;
+        for (let j = 0; j < L.NJ; j++) target[j] = humanJointTarget(poseSpec, j, Math.max(-1, Math.min(1, faT[j])), centre);
         const stiff = humanStiffness(faT[poseSpec.ACT_STIFF]);
 
         if (!useStudent) {
@@ -292,7 +335,10 @@ function collectRollouts(studentW = null, eps = nEpisodes, betaStudent = 0.0) {
       totalTicks++;
 
       if (skill === 'crawl') {
-        if (st.pos[1] < 0.20) { fell = true; break; }
+        if (st.pos[1] < 0.24 || st.p_w[poseSpec.key.head * 3 + 1] < 0.20) { fell = true; break; }
+      } else if (skill === 'standup') {
+        // Allow floor starts (prone/supine/sitting) full episode to rise; only abort on NaN/blowup!
+        if (!Number.isFinite(st.pos[1]) || st.pos[1] < -1 || st.pos[1] > 4) { fell = true; break; }
       } else {
         const minY = skill === 'stand' ? 0.55 * body.standPelvisY : 0.60 * body.standPelvisY;
         if (st.pos[1] < minY || st.R_w[4] < 0.55) { fell = true; break; }
