@@ -1621,14 +1621,17 @@ ${RNG}
   }
   // Physical rail/mast contact, real bilateral hand loads (crate/rope/tiller/cutlass+buckler), & rolling sea deck!
   let oTask = i32(EP[ep + E_TASK]);
-  if (oTask == T_WALK && tp.taskMode == MODE_DEFAULT && EP[ep + E_LEVEL] < 0.40) {
-    // Gentle fading toddler-walker safety sling (0 N once level >= 0.40): zero horizontal drag, zero lift while
-    // upright above STAND_Y - 0.04 m, soft upward catch (<= 0.85 W, cannot hover) only if pelvis starts collapsing
-    // so pure 299-muscle PPO discovers alternating stepping cleanly before fading to 100% free walking at L0.40..1.00.
-    let sling = 2200.0 * (1.0 - EP[ep + E_LEVEL] / 0.40);
+  if (oTask == T_WALK && tp.taskMode == MODE_DEFAULT && EP[ep + E_LEVEL] < 0.45) {
+    // Gentle fading toddler-walker upright harness (0 N & 0 N*m once level >= 0.45): zero horizontal drag, zero yaw
+    // torque, soft upright pitch/roll leveling + vertical collapse catch (<= 0.85 W * str, cannot hover) so pure
+    // 299-muscle PPO discovers alternating leg swing & foot propulsion without plank-diving before weaning to 100%
+    // unsupported Earth-gravity walking across L0.45..1.00.
+    let str = 1.0 - EP[ep + E_LEVEL] / 0.45;
     let o = e * OU;
-    let drop = max(0.0, (STAND_Y - 0.04) - O[o + O_POS + 1]);
-    C[c + C_EXTF + 1] = clamp(sling * drop - 0.12 * sling * min(0.0, O[o + O_COMV + 1]), 0.0, 0.85 * WEIGHT);
+    let drop = max(0.0, (STAND_Y - 0.03) - O[o + O_POS + 1]);
+    C[c + C_EXTF + 1] = clamp(2600.0 * str * drop - 220.0 * str * min(0.0, O[o + O_COMV + 1]), 0.0, 0.85 * WEIGHT * str);
+    C[c + C_RAIL] = 3.0;
+    C[c + C_RAIL + 1] = str;
   }
   if (oTask == T_STAND && tp.taskMode == MODE_BRACE) {
     let sub = i32(EP[ep + E_SPEED] + 0.5);
