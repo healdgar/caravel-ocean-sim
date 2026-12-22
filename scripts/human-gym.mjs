@@ -27,7 +27,8 @@ const b64 = (f32) => { const u = new Uint8Array(f32.buffer, f32.byteOffset, f32.
 const unb64 = (s) => { const bin = atob(s), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new Float32Array(u.buffer); };
 
 export async function runHumanGym(cfg) {
-  const N = cfg.bodies, T = cfg.horizon, B = cfg.minibatch, EPOCHS = cfg.epochs, TARGET_KL = cfg.targetKl ?? 0.016;
+  const N = cfg.bodies, T = cfg.horizon, B = cfg.minibatch, EPOCHS = cfg.epochs;
+  const TARGET_KL = cfg.targetKl ?? (cfg.directMuscle ? 0.045 : 0.016);
   const device = await requestBipedPhysicsDevice();
   const gpuErrors = [];
   device.addEventListener('uncapturederror', (e) => { if (gpuErrors.length < 5) gpuErrors.push(String(e.error.message).slice(0, 800)); });
@@ -142,8 +143,8 @@ export async function runHumanGym(cfg) {
     // by the end the policy's own actions do the work (stand-up passed 90% with noise 0.31 and 0% without it).
     if (cfg.stdTo > 0) gym.hyper.maxLs = Math.log(cfg.maxStd + (cfg.stdTo - cfg.maxStd) * Math.min(1, upd / cfg.stdOver));
     let stop = false;
-    // After a fresh value network (a repaired checkpoint) the policy holds still while it learns to judge.
-    const heldLr = gym.hyper.lrA, hold = badCritic > 0 && upd <= 10;
+    // After a fresh value network (repaired checkpoint or BC-distilled muscle init) the policy holds still while the critic learns V(s).
+    const heldLr = gym.hyper.lrA, hold = (badCritic > 0 && upd <= 10) || (cfg.criticWarmup > 0 && upd <= cfg.criticWarmup);
     if (hold) gym.hyper.lrA = 0;
     for (let e = 0; e < EPOCHS && !stop && !cfg.evalOnly; e++) {   // --eval: mean actions, nothing learned
       for (let i = T * N - 1; i > 0; i--) { const j = Math.floor(rng.rand() * (i + 1)); const tmp = perm[i]; perm[i] = perm[j]; perm[j] = tmp; }
@@ -151,9 +152,9 @@ export async function runHumanGym(cfg) {
       const nMb = Math.floor(T * N / B);
       for (let mb = 0; mb < nMb; mb++) {
         const st = await gym.learn(mb * B, mb === nMb - 1);
-        if (st) {
+        if (st && !hold) {
           lastKl = st.kl;
-          if (lastKl > TARGET_KL * 2.0) { gym.hyper.lrA = Math.max(2e-5, gym.hyper.lrA * 0.7); stop = true; }
+          if (lastKl > TARGET_KL * 2.0) { gym.hyper.lrA = Math.max(5e-6, gym.hyper.lrA * 0.7); stop = true; }
           else if (lastKl < TARGET_KL * 0.5) gym.hyper.lrA = Math.min(cfg.lrMax, gym.hyper.lrA * 1.08);
           gym.hyper.lrC = Math.max(3 * gym.hyper.lrA, 5e-4);
         }

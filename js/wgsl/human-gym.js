@@ -172,7 +172,7 @@ fn randn(e: u32, k: u32) -> f32 {
     ACTS[slot * ACT + k] = a;
     lp -= 0.5 * noise * noise + ls + 0.9189385332;
     let ac = clamp(a, -1.15, 1.15);
-    let fa = 0.65 * ac + 0.35 * select(FA[e * 2 * ACT + k], ${spec.directMuscle ? 'ac' : '0.0'}, fresh);
+    let fa = ${spec.directMuscle ? 'ac' : '0.65 * ac + 0.35 * select(FA[e * 2 * ACT + k], 0.0, fresh)'};
     FA[e * 2 * ACT + k] = fa;
     ${spec.directMuscle
       ? `let u = clamp(0.5 * (fa + 1.0), 0.0, 1.0);

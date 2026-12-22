@@ -358,7 +358,7 @@ var<workgroup> wgM2: array<f32, ${spec.ACT}>;
   for (var k = lane; k < ACT; k += 64) {
     let mean = 0.5 * (wgM1[k] + ACT_MSGN[k] * wgM2[ACT_MIDX[k]]);
     let ac = clamp(mean, -1.15, 1.15);
-    let fa = 0.65 * ac + 0.35 * select(FA[e * ACT + k], ${spec.directMuscle ? 'ac' : '0.0'}, fresh);
+    let fa = ${spec.directMuscle ? 'ac' : '0.65 * ac + 0.35 * select(FA[e * ACT + k], 0.0, fresh)'};
     FA[e * ACT + k] = fa;
     ${spec.directMuscle
       ? `let u = clamp(0.5 * (fa + 1.0), 0.0, 1.0);

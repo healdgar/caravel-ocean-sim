@@ -116,6 +116,7 @@ function collectRollouts(studentW = null, eps = nEpisodes, betaStudent = 0.0) {
     faT.fill(0); faS.fill(0); teacher.exc.fill(sim.HB_ACT_MIN);
     const useStudent = studentW && (rand() < betaStudent);
     let fell = false;
+    const epObs = [], epTgt = [];
 
     for (let k = 0; k < maxSteps; k++) {
       if (meta.turnAt > 0 && k === meta.turnAt) {
@@ -141,7 +142,7 @@ function collectRollouts(studentW = null, eps = nEpisodes, betaStudent = 0.0) {
           sim.stepHumanSubstep(st, e, { ...env, dt: subDt });
         }
       } else {
-        // DAgger: query teacher on current state (zero-step lookahead), then step physics with pure-muscle student (C_MODE=0)!
+        // DAgger: query teacher on current state, then step physics with pure-muscle student (C_MODE=0, zero redundant filter lag)!
         if (k === 0) sim.stepHumanSubstep(st, null, { gravity: [0, 0, 0], dt: 1e-7 });
         const eLabel = muscleTeacherStep(teacher, st, target, { stiffness: stiff });
         eAvg.set(eLabel);
@@ -149,21 +150,24 @@ function collectRollouts(studentW = null, eps = nEpisodes, betaStudent = 0.0) {
         const excS = new Float32Array(L.NG);
         for (let g = 0; g < L.NG; g++) {
           const ac = Math.max(-1.15, Math.min(1.15, actS[g]));
-          faS[g] = 0.65 * ac + 0.35 * (k === 0 ? ac : faS[g]);
-          excS[g] = humanMuscleExcitation(faS[g]);
+          faS[g] = ac;
+          excS[g] = humanMuscleExcitation(ac);
         }
         sim.stepHumanControl(st, excS, env);
       }
 
       const tgtY = new Float32Array(L.NG);
       for (let g = 0; g < L.NG; g++) tgtY[g] = humanMuscleInverse(eAvg[g]);
-      obsAll.push(Float32Array.from(obs));
-      tgtAll.push(tgtY);
+      epObs.push(Float32Array.from(obs));
+      epTgt.push(tgtY);
       totalTicks++;
 
       const minY = skill === 'stand' ? 0.55 * body.standPelvisY : 0.60 * body.standPelvisY;
       if (st.pos[1] < minY || st.R_w[4] < 0.55) { fell = true; break; }
     }
+    // Trim the last 8 panic ticks before a fall so flailing max-excitation spikes don't poison BC!
+    const keep = fell ? Math.max(0, epObs.length - 8) : epObs.length;
+    for (let i = 0; i < keep; i++) { obsAll.push(epObs[i]); tgtAll.push(epTgt[i]); }
     if (!fell) survived++;
   }
   return { survived, eps, totalTicks };

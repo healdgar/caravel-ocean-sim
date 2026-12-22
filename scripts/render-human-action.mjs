@@ -310,7 +310,7 @@ for (let k = 0; k < steps; k++) {
   evaluateHumanPolicy(spec, obs, activeW, act);
   for (let j = 0; j < spec.ACT; j++) {
     const ac = Math.max(-1.15, Math.min(1.15, act[j]));
-    fa[j] = 0.65 * ac + 0.35 * (k === 0 && directMuscle ? ac : fa[j]);
+    fa[j] = directMuscle ? ac : (0.65 * ac + 0.35 * fa[j]);
   }
   if (directMuscle) {
     const excVec = new Float32Array(L.NG);

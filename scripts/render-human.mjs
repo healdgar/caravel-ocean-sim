@@ -149,7 +149,7 @@ for (let k = 0; k < steps; k++) {
   if (args.includes('--zero')) act.fill(0); else evaluateHumanPolicy(spec, obs, W, act);   // --zero: no policy, the pose teacher alone
   for (let j = 0; j < spec.ACT; j++) {
     const ac = Math.max(-1.15, Math.min(1.15, act[j]));
-    fa[j] = 0.65 * ac + 0.35 * (k === 0 && directMuscle ? ac : fa[j]);
+    fa[j] = directMuscle ? ac : (0.65 * ac + 0.35 * fa[j]);
   }
   if (args.includes('--pinned') && (k === 5 || k === 50 || k === 150)) { let p = 0, big = 0; for (let j = 0; j < spec.ACT; j++) { if (Math.abs(act[j]) > 0.97) p++; if (Math.abs(act[j]) > 0.8) big++; } console.log(`tick ${k}: ${p} of ${spec.ACT} action outputs pinned at their limit (|a| > 0.97), ${big} above 0.8`); }
   // One-foot task: the brace of the gym at --level (a hold on the pelvis that is gone at level 0.6).
