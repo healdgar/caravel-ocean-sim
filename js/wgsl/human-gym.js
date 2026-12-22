@@ -1361,11 +1361,11 @@ fn criticAt(e: i32) -> f32 {
         let airScale = mix(aNorm * aNorm * aNorm, aNorm * aNorm, runF) * clamp(1.0 - max(0.0, airSec - 0.62) / 0.25, 0.0, 1.0);
         let passRaw = clamp(footLead / passTarget, 0.0, 1.05);
         let passLen = passRaw * passRaw;
-        // Track fast-responding EMA of actual step separation (footLead at TD) in E_PREVP+7 (free in walk/run) to gate velR!
+        // Track running EMA of actual step separation (footLead at TD) in E_PREVP+7 (free in walk/run) to gate velR!
         if (!isCarry && alt > 0.5) {
           let pL = EP[ep + E_PREVP + 7];
           let cL = clamp(max(0.0, footLead), 0.0, 1.1);
-          EP[ep + E_PREVP + 7] = select(0.25 * pL + 0.75 * cL, cL, pL <= 0.001);
+          EP[ep + E_PREVP + 7] = select(0.65 * pL + 0.35 * cL, cL, pL <= 0.001);
         }
         // True world heel-first touchdown (zero dead zone from flat 0 cm up to +5 cm toe-up!) with straight front knee:
         let heelPitch = clamp((ballLp.y - footLp.y - FLAT_BALL_DY + 0.004) / 0.052, 0.0, 1.0);
@@ -1395,7 +1395,7 @@ fn criticAt(e: i32) -> f32 {
         if (!isCarry && alt > 0.5) {
           let pL = EP[ep + E_PREVP + 7];
           let cL = clamp(max(0.0, -footLead), 0.0, 1.1);
-          EP[ep + E_PREVP + 7] = select(0.25 * pL + 0.75 * cL, cL, pL <= 0.001);
+          EP[ep + E_PREVP + 7] = select(0.65 * pL + 0.35 * cL, cL, pL <= 0.001);
         }
         let heelPitch = clamp((ballRp.y - footRp.y - FLAT_BALL_DY + 0.004) / 0.052, 0.0, 1.0);
         let sk = max(0.0, calfR - 0.05);
@@ -1415,34 +1415,22 @@ fn criticAt(e: i32) -> f32 {
     // Natural heel-to-ball rocker & trailing hip extension: as the stance leg trails behind the pelvis, the hip
     // extends past vertical and the foot rocks smoothly up onto the flexed ball of the foot (lifting the heel
     // relative to the forefoot) before swinging forward like a pendulum.
-    let fRelL = dot((footLp - pos).xz, fdir);
-    let fRelR = dot((footRp - pos).xz, fdir);
-    let trailL = clamp((-fRelL - 0.14) / 0.28, 0.0, 1.0) * select(0.0, 1.0, footL);
-    let trailR = clamp((-fRelR - 0.14) / 0.28, 0.0, 1.0) * select(0.0, 1.0, footR);
-    let toePushL = clamp((FLAT_BALL_DY - (ballLp.y - footLp.y) - 0.010) / 0.050, 0.0, 1.0);
-    let toePushR = clamp((FLAT_BALL_DY - (ballRp.y - footRp.y) - 0.010) / 0.050, 0.0, 1.0);
-    let hipExtL = clamp((-O[o + O_Q + J_THIGH_L] - 0.02) / 0.26, 0.0, 1.0);
-    let hipExtR = clamp((-O[o + O_Q + J_THIGH_R] - 0.02) / 0.26, 0.0, 1.0);
-    // Dense late-swing straight-knee heel reach (starts at -6 cm where thigh passes vertical -> peaks at +28 cm ahead
-    // of pelvis) plus front-heel plant reach: gives continuous every-tick gradient inside PPO's horizon to swing the
-    // lower leg forward into an extended 60-70 cm heel-first stride instead of setting the foot down beneath the hips.
-    let fwdSwingL = select(0.0, clamp((fRelL + 0.06) / 0.34, 0.0, 1.0), !footL);
-    let fwdSwingR = select(0.0, clamp((fRelR + 0.06) / 0.34, 0.0, 1.0), !footR);
-    let extKneeL = exp(-5.0 * max(0.0, calfL - 0.06) * max(0.0, calfL - 0.06));
-    let extKneeR = exp(-5.0 * max(0.0, calfR - 0.06) * max(0.0, calfR - 0.06));
-    let heelPrepL = clamp((ballLp.y - footLp.y - FLAT_BALL_DY + 0.004) / 0.055, 0.0, 1.0);
-    let heelPrepR = clamp((ballRp.y - footRp.y - FLAT_BALL_DY + 0.004) / 0.055, 0.0, 1.0);
-    let plantL = select(0.0, clamp((fRelL - 0.04) / 0.24, 0.0, 1.0) * extKneeL * (0.35 + 0.65 * heelPrepL), footL);
-    let plantR = select(0.0, clamp((fRelR - 0.04) / 0.24, 0.0, 1.0) * extKneeR * (0.35 + 0.65 * heelPrepR), footR);
-    let toeRollR = (1.0 - runF) * (
-      0.42 * (trailL * toePushL + trailR * toePushR)
-      + 0.55 * (trailL * hipExtL + trailR * hipExtR)
-      + 0.75 * (fwdSwingL * (0.35 + 0.65 * extKneeL) * (0.30 + 0.70 * heelPrepL) + fwdSwingR * (0.35 + 0.65 * extKneeR) * (0.30 + 0.70 * heelPrepR))
-      + 0.75 * (plantL + plantR)
-    ) * moveFrac * taking;
-    // Soft inverted-pendulum heel plant (<= 1.38 W in casual walk) — penalize heavy heel stomping (> 1.38 W)!
+    let trailL = clamp((-dot((footLp - pos).xz, fdir) - 0.10) / 0.22, 0.0, 1.0) * select(0.0, 1.0, footL);
+    let trailR = clamp((-dot((footRp - pos).xz, fdir) - 0.10) / 0.22, 0.0, 1.0) * select(0.0, 1.0, footR);
+    let toePushL = clamp((FLAT_BALL_DY - (ballLp.y - footLp.y) - 0.010) / 0.045, 0.0, 1.0);
+    let toePushR = clamp((FLAT_BALL_DY - (ballRp.y - footRp.y) - 0.010) / 0.045, 0.0, 1.0);
+    let hipExtL = clamp((-O[o + O_Q + J_THIGH_L] - 0.04) / 0.22, 0.0, 1.0);
+    let hipExtR = clamp((-O[o + O_Q + J_THIGH_R] - 0.04) / 0.22, 0.0, 1.0);
+    // Dense late-swing heel-strike preparation (mirrors trailing ball-rocker): as the swinging foot reaches ahead
+    // of the pelvis, dorsiflex the ankle so the heel leads into a crisp heel-to-toe roll instead of flat-foot landing.
+    let fwdSwingL = select(0.0, clamp((dot((footLp - pos).xz, fdir) - 0.05) / 0.25, 0.0, 1.0), !footL);
+    let fwdSwingR = select(0.0, clamp((dot((footRp - pos).xz, fdir) - 0.05) / 0.25, 0.0, 1.0), !footR);
+    let heelPrepL = clamp((ballLp.y - footLp.y - FLAT_BALL_DY + 0.004) / 0.050, 0.0, 1.0);
+    let heelPrepR = clamp((ballRp.y - footRp.y - FLAT_BALL_DY + 0.004) / 0.050, 0.0, 1.0);
+    let toeRollR = (1.0 - runF) * (0.40 * (trailL * toePushL + trailR * toePushR) + 0.28 * (trailL * hipExtL + trailR * hipExtR) + 0.85 * (fwdSwingL * heelPrepL + fwdSwingR * heelPrepR)) * moveFrac * taking;
+    // Soft inverted-pendulum heel plant (<= 1.24 W in casual walk) — penalize heavy heel stomping (> 1.24 W)!
     let peakFootW = max(O[o + O_F], O[o + O_F + 1]) / WEIGHT;
-    let stompPen = (1.0 - runF) * 0.45 * clamp((peakFootW - 1.38) / 0.45, 0.0, 1.0);
+    let stompPen = (1.0 - runF) * 0.45 * clamp((peakFootW - 1.24) / 0.45, 0.0, 1.0);
     let limp = 0.35 * clamp((abs(EP[ep + E_PREVP + 1]) - 0.04) / 0.10, 0.0, 1.0)
       + select(0.30 * clamp((abs(EP[ep + E_PREVP + 6]) - 0.05) / 0.12, 0.0, 1.0), 0.0, isCarry);
     // True physical shoulder-centered per-arm counter-momentum (walk/run) OR steady two-handed crate cradle (carry).
