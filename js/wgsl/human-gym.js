@@ -1401,11 +1401,11 @@ fn criticAt(e: i32) -> f32 {
     let stompPen = (1.0 - runF) * 0.45 * clamp((peakFootW - 1.24) / 0.45, 0.0, 1.0);
     let limp = 0.35 * clamp((abs(EP[ep + E_PREVP + 1]) - 0.04) / 0.10, 0.0, 1.0)
       + select(0.30 * clamp((abs(EP[ep + E_PREVP + 6]) - 0.05) / 0.12, 0.0, 1.0), 0.0, isCarry);
-    // True physical torso-centered per-arm counter-momentum (walk/run) OR steady two-handed crate cradle (carry).
-    // Strict concavity of tanh(-hL*fHalf/d) + tanh(+hR*fHalf/d) using exact symmetric midfoot fHalf = 0.5*footLead
-    // eliminates both the -4 cm heel offset and the dead-zero clamp zone, creating a unique global maximum where
-    // each arm swings symmetrically ahead of and behind the hip (zero joint-angle pinning).
-    let hLRel = dot((handLp - pos).xz, fdir); let hRRel = dot((handRp - pos).xz, fdir);
+    // True physical shoulder-centered per-arm counter-momentum (walk/run) OR steady two-handed crate cradle (carry).
+    // Measuring each hand relative to its own shoulder (not the pelvis 8 cm further forward) eliminates the fake reward
+    // for throwing the shoulders/thorax backward behind the hips and centers the concave tanh pendulum symmetrically.
+    let shldrLp = ob3(o + O_PW + B_SHOULDER_L * 3); let shldrRp = ob3(o + O_PW + B_SHOULDER_R * 3);
+    let hLRel = dot((handLp - shldrLp).xz, fdir); let hRRel = dot((handRp - shldrRp).xz, fdir);
     let fHalf = 0.5 * footLead;
     let armDen = select(0.018, 0.028, isRun);
     let armAnti = 0.5 * (tanh(-hLRel * fHalf / armDen) + tanh(hRRel * fHalf / armDen)) * taking;
@@ -1429,18 +1429,23 @@ fn criticAt(e: i32) -> f32 {
     let headStab = exp(-2.5 * headSq);
     var back = 0.0;
     for (var k = 0; k < 8; k++) { back += max(0.0, -O[o + O_Q + J_BACK[k]]); }
-    let backEx = max(0.0, O[o + O_R + 5] - select(0.03, 0.10, isCarry));
-    let leanBack = 0.50 * backEx / (0.18 + backEx) + 0.60 * backEx;
-    // Strictly monotonic forward-pitch penalty (zero flat clamp plateau!) so casual walking stands tall (~2-6 deg
-    // natural pitch) instead of getting stuck in a 19 deg hunch; sprinting still leans athletically (~12-17 deg).
-    let maxFwdTilt = mix(0.10, 0.30, runF);
-    let fwdEx = max(0.0, -O[o + O_R + 5] - maxFwdTilt);
+    // Whole-body walking posture: natural slight forward lean (~2-7 deg, head 1.5..12 cm ahead of pelvis) is free so
+    // gait initiates by tipping gently forward off the ankles rather than tilting backward and flinging the hands forward;
+    // leaning the pelvis or upper torso/head backward behind the hips is penalized equally to excessive hunching.
+    let headFwd = dot((ob3(o + O_PW + B_HEAD * 3) - pos).xz, fdir);
+    let backPelv = max(0.0, O[o + O_R + 5] - select(0.0, 0.08, isCarry));
+    let backTrunk = select(max(0.0, 0.015 - headFwd), 0.0, isCarry);
+    let backEx = backPelv + 1.8 * backTrunk;
+    let leanBack = 1.40 * backEx / (0.16 + backEx) + 1.40 * backEx;
+    let maxFwdTilt = mix(0.14, 0.32, runF);
+    let maxHeadFwd = mix(0.12, 0.28, runF);
+    let fwdEx = max(0.0, -O[o + O_R + 5] - maxFwdTilt) + max(0.0, headFwd - maxHeadFwd);
     let leanFwd = 1.40 * fwdEx / (0.20 + fwdEx) + 1.20 * fwdEx;
     let rollPen = 0.45 * clamp((abs(O[o + O_R + 3]) - 0.04) / 0.16, 0.0, 1.0);
     let stanceKnee = select(select(0.0, max(0.0, calfR - 0.14), footR && !footL), max(0.0, calfL - 0.14), footL && !footR);
     let stanceAnk = select(select(0.0, max(0.0, -ankR - 0.22), footR && !footL), max(0.0, -ankL - 0.22), footL && !footR);
     let stanceR = (0.26 * exp(-6.0 * stanceKnee * stanceKnee) + 0.12 * (1.0 - runF) * exp(-5.0 * stanceAnk * stanceAnk)) * select(0.0, 1.0, footL != footR);
-    let svDen = select(0.45, max(0.45, 0.18 * speed), isRun);
+    let svDen = select(0.28, max(0.45, 0.18 * speed), isRun);
     let sv = (toward - speed) / svDen;
     let velR = (0.45 * clamp(toward / max(speed, 0.40), -0.3, 1.0) + 0.65 * exp(-sv * sv)) * clamp(facing, 0.0, 1.0) * taking;
     let uprWalk = select(upr, clamp((up + 0.06) / 1.06, 0.0, 1.0), isRun);
@@ -1461,7 +1466,7 @@ fn criticAt(e: i32) -> f32 {
     let metabW = select(1.20, 0.45, isRun);
     let fatW = select(0.08, 0.12, isRun);
     let mechWW = select(0.35, 0.12, isRun);
-    pen += 0.04 * qdN + 0.35 * clamp((back - 0.17) / 0.5, 0.0, 1.0) + metabW * metab + fatW * fatigue + mechWW * min(select(2.5, 4.0, isRun), mechW / WEIGHT);
+    pen += 0.04 * qdN + 0.45 * clamp((back - 0.06) / 0.35, 0.0, 1.0) + metabW * metab + fatW * fatigue + mechWW * min(select(2.5, 4.0, isRun), mechW / WEIGHT);
     EP[ep + E_METRIC] += clamp(toward / speed, -0.5, 1.3) * clamp(facing, 0.0, 1.0); EP[ep + E_METRICN] += 1.0;
   }
   EP[ep + E_STEP] += 1.0;
