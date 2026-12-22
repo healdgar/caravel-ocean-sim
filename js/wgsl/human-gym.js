@@ -1491,9 +1491,11 @@ fn criticAt(e: i32) -> f32 {
     let flightTerm = select(-select(0.0, 0.25, !footL && !footR), select(0.0, 0.65 * clamp((speed - 1.8) / 1.4, 0.0, 1.0), !footL && !footR), isRun);
     let armBonus = select(select(0.45, 0.50, isRun) * armAnti * moveFrac + elbowRunR * moveFrac, carryR, isCarry);
     // Zero pelvis-height reward during walking/running: allow natural compass-gait stride dip & vertical bounce!
+    // Gate standing-posture bonuses by (0.10 + 0.90 * moveFrac) so standing still pays almost nothing while
+    // steady-state walking (moveFrac = 1) keeps the exact full posture reward.
+    let walkPosture = (0.10 + 0.90 * moveFrac) * (0.25 * clamp(facing, -1.0, 1.0) + 0.34 * uprWalk * uprWalk + 0.22 * headStab);
     r = velR
-      + 0.25 * clamp(facing, -1.0, 1.0) + 0.34 * uprWalk * uprWalk
-      + 0.22 * headStab + armBonus + stanceR + stepR + toeRollR + flightTerm
+      + walkPosture + armBonus + stanceR + stepR + toeRollR + flightTerm
       - limp - leanBack - leanFwd - stompPen - rollPen - 0.35 * min(1.0, max(0.0, sideways - select(0.15, 0.24, isRun)) / 0.30)
       - min(0.3, (otherF + palmF) / WEIGHT);
     var metab = 0.0;
