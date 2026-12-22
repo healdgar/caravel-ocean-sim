@@ -817,26 +817,13 @@ fn startEpisode(e: i32) {
     pitch = (rand() - 0.5) * 0.04; roll = (rand() - 0.5) * 0.04;
     goalDist = 30.0; goalSpread = 0.15 + 1.40 * level;
     if (tp.taskMode == MODE_RUN) {
-      // Smooth walk->jog->run speed ramp starting right inside Gold Walk's comfort envelope (1.35..1.90 m/s at L0)
-      // up to full 1.65..5.25 m/s jog+fast-run at L1, bringing in rolling starts gradually above L0.15 so Gold Walk
-      // transitions cleanly without tick-0 spawn shock.
-      let spd = mix(1.35 + 0.55 * rand(), 1.65 + 3.60 * rand(), level);
+      // Smooth walk->jog->run speed ramp from clean upright accelerate starts (zero forced mid-stride spawn shock
+      // that capped L0.36 at 69% pass), climbing cleanly to 1.8..5.2 m/s jog+fast-run at L1.00.
+      let spd = mix(1.45 + 0.65 * rand(), 1.80 + 3.40 * rand(), level);
       EP[ep + E_SPEED] = spd;
       goalSpread = 0.12 + 1.05 * level;
-      let rollFrac = 0.55 * clamp((level - 0.15) / 0.35, 0.0, 1.0);
-      if (rand() < rollFrac) {
-        let sd = select(-1.0, 1.0, rand() < 0.5);
-        let sAmp = clamp((spd - 1.4) / 3.2, 0.2, 1.0);
-        S[s + S_V0 + 5] = 0.72 * spd;
-        S[s + S_Q + J_THIGH_L] += sd * 0.32 * sAmp; S[s + S_Q + J_THIGH_R] -= sd * 0.32 * sAmp;
-        S[s + S_Q + J_CALF_L] += max(0.0, sd) * 0.50 * sAmp; S[s + S_Q + J_CALF_R] += max(0.0, -sd) * 0.50 * sAmp;
-        S[s + S_Q + J_ELBOW_L] = mix(0.40, 1.40, sAmp); S[s + S_Q + J_ELBOW_R] = mix(0.40, 1.40, sAmp);
-        S[s + S_Q + J_ARM_FWD_L] -= sd * 0.30 * sAmp; S[s + S_Q + J_ARM_FWD_R] += sd * 0.30 * sAmp;
-        pitch = 0.05 + 0.08 * sAmp + (rand() - 0.5) * 0.04;
-      } else {
-        let sd = select(-1.0, 1.0, rand() < 0.5);
-        S[s + S_Q + J_THIGH_L] += sd * 0.04; S[s + S_Q + J_THIGH_R] -= sd * 0.04;
-      }
+      let sd = select(-1.0, 1.0, rand() < 0.5);
+      S[s + S_Q + J_THIGH_L] += sd * 0.04; S[s + S_Q + J_THIGH_R] -= sd * 0.04;
       EP[ep + E_PUSHMAX] = 65.0 * level; EP[ep + E_PUSHNEXT] = 90.0 + floor(rand() * 80.0);
     } else if (tp.taskMode == MODE_CARRY) {
       for (var j = 0; j < NJ; j++) { if (UPPER_JOINT[j] > 0.5) { S[s + S_Q + j] = ACT_Q[ACT_CARRY * NJ + j]; } }
@@ -1456,9 +1443,9 @@ fn criticAt(e: i32) -> f32 {
     let armDen = select(0.018, 0.028, isRun);
     let armAnti = 0.5 * (tanh(-hLRel * fHalf / armDen) + tanh(hRRel * fHalf / armDen)) * taking;
     let runPump = select(0.0, clamp((speed - 1.8) / 1.4, 0.0, 1.0), isRun);
-    let targetElb = mix(0.45, 1.55, runPump);
+    let targetElb = mix(0.45, 1.50, runPump);
     let elbL = O[o + O_Q + J_ELBOW_L] - targetElb; let elbR = O[o + O_Q + J_ELBOW_R] - targetElb;
-    let elbowRunR = runPump * 0.34 * 0.5 * (exp(-4.0 * elbL * elbL) + exp(-4.0 * elbR * elbR));
+    let elbowRunR = runPump * 0.55 * 0.5 * (exp(-3.5 * elbL * elbL) + exp(-3.5 * elbR * elbR));
     var carryR = 0.0;
     if (isCarry) {
       var cErr = 0.0; var cW = 0.0; var cArmErr = 0.0; var cArmW = 0.0;
@@ -1499,7 +1486,7 @@ fn criticAt(e: i32) -> f32 {
     let strideGate = select(0.25 + 0.75 * clamp(EP[ep + E_PREVP + 7] / passTarget, 0.0, 1.0), 1.0, isCarry);
     let velR = (0.45 * clamp(toward / max(speed, 0.40), -0.3, 1.0) + 0.65 * exp(-sv * sv)) * clamp(facing, 0.0, 1.0) * taking * strideGate;
     let uprWalk = select(upr, clamp((up + 0.06) / 1.06, 0.0, 1.0), isRun);
-    let flightTerm = select(-select(0.0, 0.25, !footL && !footR), select(0.0, 0.65 * clamp((speed - 1.8) / 1.4, 0.0, 1.0), !footL && !footR), isRun);
+    let flightTerm = select(-select(0.0, 0.25, !footL && !footR), select(0.0, 2.40 * clamp((speed - 1.9) / 1.1, 0.0, 1.0) * moveFrac, !footL && !footR), isRun);
     let armBonus = select(select(0.45, 0.50, isRun) * armAnti * moveFrac + elbowRunR * moveFrac, carryR, isCarry);
     // Zero pelvis-height reward during walking/running: allow natural compass-gait stride dip & vertical bounce!
     // Gate standing-posture bonuses by (0.10 + 0.90 * moveFrac) so standing still pays almost nothing while
