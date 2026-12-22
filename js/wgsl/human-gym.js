@@ -837,7 +837,23 @@ fn startEpisode(e: i32) {
       EP[ep + E_PREVP + 7] = 60.0 + 130.0 * level; // 6..19.4 kg real crate weight in hands!
       EP[ep + E_PUSHMAX] = 55.0 * level; EP[ep + E_PUSHNEXT] = 90.0 + floor(rand() * 80.0);
     } else {
-      EP[ep + E_SPEED] = 0.50 + rand() * (0.35 + 0.75 * level);
+      let spd = 0.50 + rand() * (0.35 + 0.75 * level);
+      EP[ep + E_SPEED] = spd;
+      // Break exact L/R mirror-symmetry deadlock for our mirror-symmetric policy: 50% gentle mid-stride walking
+      // starts (random lead leg, natural counter-swinging arms, 0.55*spd) + 50% standing starts with subtle L/R
+      // weight-shift cue so the policy learns both rhythmic stepping AND clean walk initiation from rest.
+      let sd = select(-1.0, 1.0, rand() < 0.5);
+      if (rand() < 0.50) {
+        S[s + S_V0 + 5] = 0.55 * spd;
+        S[s + S_Q + J_THIGH_L] += select(-0.16, 0.30, sd > 0.0);
+        S[s + S_Q + J_THIGH_R] += select(0.30, -0.16, sd > 0.0);
+        S[s + S_Q + J_CALF_L] += select(0.24, 0.10, sd > 0.0);
+        S[s + S_Q + J_CALF_R] += select(0.10, 0.24, sd > 0.0);
+        S[s + S_Q + J_ARM_FWD_L] -= sd * 0.20; S[s + S_Q + J_ARM_FWD_R] += sd * 0.20;
+        pitch = 0.05 + (rand() - 0.5) * 0.03;
+      } else {
+        roll += sd * 0.025;
+      }
       EP[ep + E_PUSHMAX] = 75.0 * level; EP[ep + E_PUSHNEXT] = 80.0 + floor(rand() * 80.0);
     }
   }
