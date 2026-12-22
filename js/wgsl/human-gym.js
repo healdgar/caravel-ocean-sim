@@ -1017,7 +1017,7 @@ fn criticAt(e: i32) -> f32 {
     // Down on the floor ends the try (travel paid in any face-down posture was earned by diving off the hands and
     // knees and lying there; the time is better spent on the first second, staying up).
     // ... but only once it has stayed down 0.8 s: a touch it pushes back up from is part of learning to stay up.
-    if (pelvisH < 0.22 || thoraxH < 0.16) { EP[ep + E_STOODSTEPS] += 1.0; } else { EP[ep + E_STOODSTEPS] = 0.0; }
+    if (pelvisH < 0.26 || thoraxH < 0.24 || headH < 0.22) { EP[ep + E_STOODSTEPS] += 1.0; } else { EP[ep + E_STOODSTEPS] = 0.0; }
     fell = EP[ep + E_STOODSTEPS] >= 40.0;
     pen += 0.05 * qdN;
     EP[ep + E_METRIC] += toward * select(0.0, 1.0, pelvisH > 0.28 && thoraxH > 0.28 && kneeLow > 0.5 && headH > thoraxH - 0.10 && heading > 0.7); EP[ep + E_METRICN] += 1.0;   // counted only head first
