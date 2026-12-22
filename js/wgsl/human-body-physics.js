@@ -752,7 +752,7 @@ fn substep(dt: f32, firstSub: bool) {
   let hfr = vec3f(C[eC + C_HANDFR], C[eC + C_HANDFR + 1], C[eC + C_HANDFR + 2]);
   if (dot(hfr, hfr) > 0.0) { let fb = rotWT(B_HAND_R, hfr); let po = eB + B_PAB + B_HAND_R * 6; X[po + 3] -= fb.x; X[po + 4] -= fb.y; X[po + 5] -= fb.z; }
   let rmode = C[eC + C_RAIL];
-  if (rmode > 0.5 && rmode < 2.5) {
+  if (rmode > 0.5) {
     let rx = C[eC + C_RAIL + 1]; let ry = C[eC + C_RAIL + 2]; let rz = C[eC + C_RAIL + 3];
     let rnx = C[eC + C_RAIL + 4]; let rnz = C[eC + C_RAIL + 5];
     let limbs = array<i32, 4>(B_HAND_L, B_HAND_R, B_ELBOW_L, B_ELBOW_R);
@@ -804,22 +804,6 @@ fn substep(dt: f32, firstSub: bool) {
         X[po + 3] -= fb.x; X[po + 4] -= fb.y; X[po + 5] -= fb.z;
       }
     }
-  } else if (rmode > 2.5) {
-    let str = C[eC + C_RAIL + 1];
-    let pUp = rotW(0, vec3f(0.0, 1.0, 0.0));
-    let pFwd = rotW(0, vec3f(0.0, 0.0, 1.0));
-    let fH = vec2f(pFwd.x, pFwd.z); let fLen = length(fH);
-    let fDir = select(vec2f(0.0, 1.0), fH / fLen, fLen > 1e-4);
-    // Natural ~4.5 deg forward-leaning upright target (matches Gold Stand / walking posture so the harness never
-    // yanks the torso backward into headFwd < 0), with a gentle 5 deg free deadzone before catching pitch/roll falls.
-    let tgtUp = normalize(vec3f(fDir.x * 0.08, 1.0, fDir.y * 0.08));
-    let wPelv = rotW(0, ld3(eB + B_V));
-    let errUp = cross(pUp, tgtUp);
-    let errMag = length(errUp);
-    let effErr = select(vec3f(0.0), errUp * max(0.0, errMag - 0.07) / errMag, errMag > 0.07);
-    let tauW = str * (650.0 * effErr - 55.0 * vec3f(wPelv.x, 0.0, wPelv.z));
-    let tauB = rotWT(0, tauW);
-    X[eB + B_PAB] -= tauB.x; X[eB + B_PAB + 1] -= tauB.y; X[eB + B_PAB + 2] -= tauB.z;
   }
   selfCollisions();
   collectContacts(dt);
