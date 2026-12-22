@@ -120,10 +120,12 @@ export async function runHumanGym(cfg) {
     steps += T * N; advStd = sum.advStd;
     for (let i = 0; i < N; i++) { const o = i * E.STAT_STRIDE; for (let k = 0; k < DEV_NUM_TASKS * E.STAT_FIELDS; k++) acc[k] += sum.stats[o + k]; }
     // Running observation normaliser (body state only; goal, speed and task inputs stay raw), kept left/right symmetric.
-    {
+    // Freeze once 5M samples are accumulated so a hard curriculum step or brief dip can never poison input scaling into a death spiral.
+    let normDirty = false;
+    if (obsCount < 5e6) {
       bSum.fill(0); bSq.fill(0);
       for (let i = 0; i < gym.statN; i++) { const o = i * E.OBSSTAT_STRIDE; for (let k = 0; k < DEV_OBS_GOAL; k++) { bSum[k] += sum.obsStat[o + k]; bSq[k] += sum.obsStat[o + DEV_OBS_GOAL + k]; } }
-      const nB = gym.statN * T, tot = Math.min(obsCount + nB, 5e6), oc = tot - nB;
+      const nB = gym.statN * T, tot = obsCount + nB, oc = obsCount;
       for (let k = 0; k < DEV_OBS_GOAL; k++) {
         const bm = bSum[k] / nB, bv = Math.max(0, bSq[k] / nB - bm * bm), d = bm - obsMean[k];
         obsVar[k] = (obsVar[k] * oc + bv * nB + d * d * (oc * nB / tot)) / tot;
@@ -136,6 +138,7 @@ export async function runHumanGym(cfg) {
         else if (mi > k) { const am = 0.5 * (obsMean[k] + ms * obsMean[mi]), av = 0.5 * (obsVar[k] + obsVar[mi]); obsMean[k] = am; obsMean[mi] = ms * am; obsVar[k] = av; obsVar[mi] = av; }
       }
       for (let k = 0; k < OBS; k++) { norm[k] = k < DEV_OBS_GOAL ? obsMean[k] : 0; norm[OBS + k] = k < DEV_OBS_GOAL ? 1 / Math.sqrt(obsVar[k] + 1e-4) : 1; }
+      normDirty = true;
     }
     const tl = performance.now();
     rollMs += tl - tr;
@@ -162,7 +165,7 @@ export async function runHumanGym(cfg) {
     }
     // The normaliser moves only after the learner has used this rollout's stored observations.
     if (hold) gym.hyper.lrA = heldLr;
-    gym.writeParamRange(0, norm);
+    if (normDirty) gym.writeParamRange(0, norm);
     learnMs += performance.now() - tl;
 
     const report = upd % cfg.reportEvery === 0 || upd === cfg.updates;

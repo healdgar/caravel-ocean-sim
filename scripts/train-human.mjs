@@ -58,17 +58,13 @@ if (str('--levels', null)) { cfg.levels = new Array(DEV_NUM_TASKS).fill(null); f
 // then lose a skill outright (stand-up went 85% -> 0% inside one run and its only checkpoint was the collapsed one).
 // Best = furthest along: each trained task's difficulty level plus its latest pass rate.
 let lastScore = -1, bestScore = -1;
-try { bestScore = JSON.parse(fs.readFileSync(ckptPath.replace(/ckpt\.json$/, 'best.json'), 'utf8')).score ?? -1; } catch { /* none yet */ }
-function saveCheckpoint(ck) {
-  const fullCk = DIRECT_MUSCLE ? { ...ck, directMuscle: true } : ck;
-  if (lastScore > bestScore) {
-    bestScore = lastScore;
-    fs.writeFileSync(ckptPath.replace(/ckpt\.json$/, 'best.json'), JSON.stringify({ ...fullCk, score: lastScore }));
-  }
-  fs.writeFileSync(ckptPath, JSON.stringify(fullCk));
+if (!args.includes('--fresh')) {
+  try { bestScore = JSON.parse(fs.readFileSync(ckptPath.replace(/ckpt\.json$/, 'best.json'), 'utf8')).score ?? -1; } catch { /* none yet */ }
+}
+function writeWeightsFile(outPath, ck) {
   const all = Buffer.from(ck.params, 'base64');
   const actor = all.subarray(0, DEV_WEIGHT_FLOATS * 4).toString('base64');
-  fs.writeFileSync(weightsPath, `// Copyright (c) 2026 Six Cailloux, LLC. MIT License; see LICENSE.
+  fs.writeFileSync(outPath, `// Copyright (c) 2026 Six Cailloux, LLC. MIT License; see LICENSE.
 // Motor policy weights for the musculoskeletal human body (js/human-policy.js), written by scripts/train-human.mjs
 // after ${ck.updates} updates. ${DEV_OBS_DIM} -> ${DEV_H1} tanh -> ${DEV_H2} tanh -> ${DEV_ACT_DIM} (${DEV_WEIGHT_FLOATS} floats${DIRECT_MUSCLE ? ', direct 299-muscle excitations C_MODE=0' : ''}).
 
@@ -92,6 +88,16 @@ function decodeDevWeights(b64) {
 export const HUMAN_MOTOR_DIRECT_MUSCLE = ${DIRECT_MUSCLE};
 export const HUMAN_MOTOR_WEIGHTS = decodeDevWeights(DEV_WEIGHTS_B64);
 `);
+}
+function saveCheckpoint(ck) {
+  const fullCk = DIRECT_MUSCLE ? { ...ck, directMuscle: true } : ck;
+  if (lastScore > bestScore) {
+    bestScore = lastScore;
+    fs.writeFileSync(ckptPath.replace(/ckpt\.json$/, 'best.json'), JSON.stringify({ ...fullCk, score: lastScore }));
+    writeWeightsFile(weightsPath.replace(/weights\.js$/, 'best-weights.js'), ck);
+  }
+  fs.writeFileSync(ckptPath, JSON.stringify(fullCk));
+  writeWeightsFile(weightsPath, ck);
 }
 
 const server = createDevServer();
