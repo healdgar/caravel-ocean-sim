@@ -317,16 +317,17 @@ fn sumRow(a: i32) -> f32 { var s = 0.0; let ao = a * Bn; for (var i = 0; i < Bn;
     else if (p < P_VB3) { g = dotRows(cDV, R_C + H1 + (p - P_VW3)); }
     else { g = sumRow(cDV); }
   }
-  ADAM[2 * TRAIN + w] = g;
+  let gs = select(0.0, clamp(g, -20.0, 20.0), abs(g) < 1e6);
+  ADAM[2 * TRAIN + w] = gs;
   if (gp.adamOn == 0u) { return; }
   let lr = select(gp.lrA, gp.lrC, critic);
   if (lr <= 0.0) { return; }
-  let m = 0.9 * ADAM[w] + 0.1 * g;
-  let v = 0.999 * ADAM[TRAIN + w] + 0.001 * g * g;
+  let m = 0.9 * ADAM[w] + 0.1 * gs;
+  let v = 0.999 * ADAM[TRAIN + w] + 0.001 * gs * gs;
   ADAM[w] = m; ADAM[TRAIN + w] = v;
   var np = P[p] - lr * (m / gp.b1c) / (sqrt(v / gp.b2c) + 1e-8);
   if (p >= P_LOGSTD && p < P_VW1) { np = clamp(np, gp.minLs, gp.maxLs); }
-  P[p] = np;
+  if (abs(np) < 1e4) { P[p] = np; }
 }
 `;
 
