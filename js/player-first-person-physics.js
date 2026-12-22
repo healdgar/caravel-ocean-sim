@@ -37,7 +37,12 @@ import {
   getBipedHeadEyeWorld,
   createDeckTorqueSamplers,
 } from './biped-torque-controller.js';
-import { getMusculoHeadEyeWorld } from './human-musculo-controller.js';
+import {
+  createMusculoController,
+  resetMusculoController,
+  stepMusculoController,
+  getMusculoHeadEyeWorld,
+} from './human-musculo-controller.js';
 import { bipedPelvisHeading, bipedSpinalCpgQ } from './biped-torque-policy.js';
 import { BIPED_BODY, BIPED_J } from './biped-torque-sim.js';
 
@@ -76,8 +81,9 @@ export function createPlayerDeckPhysics() {
     obs: new Float32Array(MOTOR_OBS_DIM),
     act: new Float32Array(MOTOR_ACT_DIM),
     eyeOffsetHull: [0, 0, 0],
-    torqueCtrl: createBipedTorqueController({ sex: 'male' }),
+    torqueCtrl: createMusculoController({ sex: 'male', allowDeck: true }),
     torquePlaced: false,
+    _placedBoatId: null,
     _torqueBlastForce: [0, 0, 0],
     _torqueBlastTimer: 0,
     _eyeScratch: { x: 0, y: 0, z: 0, upX: 0, upY: 1, upZ: 0, fwdX: 0, fwdY: 0, fwdZ: 1 },
@@ -100,11 +106,16 @@ export function resetPlayerDeckPhysics(st) {
   st.act.fill(0);
   st.eyeOffsetHull[0] = 0; st.eyeOffsetHull[1] = 0; st.eyeOffsetHull[2] = 0;
   st.torquePlaced = false;
+  st._placedBoatId = null;
   if (st._torqueBlastForce) { st._torqueBlastForce[0] = 0; st._torqueBlastForce[1] = 0; st._torqueBlastForce[2] = 0; }
   st._torqueBlastTimer = 0;
   if (st.torqueCtrl) {
     st.torqueCtrl.passive = false;
-    resetBipedTorqueController(st.torqueCtrl, { x: 0, z: 0, yaw: Math.PI, groundY: 0 });
+    if (st.torqueCtrl.isMusculo) {
+      resetMusculoController(st.torqueCtrl, { x: 0, z: 0, yaw: Math.PI, groundY: 0 });
+    } else {
+      resetBipedTorqueController(st.torqueCtrl, { x: 0, z: 0, yaw: Math.PI, groundY: 0 });
+    }
   }
   return st;
 }
@@ -231,16 +242,23 @@ export function stepPlayerDeckPhysics(st, boat, input = {}, rawDt = 1 / 60) {
     const samplers = createDeckTorqueSamplers(boat, { modelDeck, modelDeckWidth, vesselHull, vesselVerticalScale, masts, wetDeck });
     const vScale = vesselVerticalScale(boat);
     const curDeckY = modelDeck(boat, curZ, curX) * vScale;
-    if (!st.torquePlaced || (!tc.getUpActive && Math.hypot(tc.state.pos[0] - rx, tc.state.pos[2] - rz) > 2.8)) {
+    const boatChanged = st._placedBoatId !== (boat.modelId ?? 'nina');
+    if (!st.torquePlaced || boatChanged || (!tc.getUpActive && Math.hypot(tc.state.pos[0] - rx, tc.state.pos[2] - rz) > 2.8)) {
       const initSurf = samplers.sampleSurface(rx, rz);
-      initDeckTorqueStance(tc, { x: rx, z: rz, yaw: actorYaw, groundY: Number.isFinite(initSurf?.y) ? initSurf.y : curDeckY, surface: initSurf, gravity: inertial.gEffHull, seaSwell: 0.20 });
+      const initGy = Number.isFinite(initSurf?.y) ? initSurf.y : curDeckY;
+      if (tc.isMusculo) {
+        resetMusculoController(tc, { x: rx, z: rz, yaw: actorYaw, groundY: initGy, surface: initSurf });
+      } else {
+        initDeckTorqueStance(tc, { x: rx, z: rz, yaw: actorYaw, groundY: initGy, surface: initSurf, gravity: inertial.gEffHull, seaSwell: 0.20 });
+      }
       st.torquePlaced = true;
+      st._placedBoatId = boat.modelId ?? 'nina';
     }
     const mag = Math.hypot(fwdRaw, strRaw);
     const fwd = mag > 1 ? fwdRaw / mag : fwdRaw;
     const str = mag > 1 ? strRaw / mag : strRaw;
-    const baseMaxSpeed = Math.max(2.3, Math.min(3.8, (boat.length || 20) * 0.12));
-    const speedMps = baseMaxSpeed * (sprint ? 1.45 : 1.0);
+    const baseMaxSpeed = Math.max(1.25, Math.min(1.55, (boat.length || 20) * 0.075));
+    const speedMps = sprint ? 2.60 : baseMaxSpeed;
     const wantVx = (fwd * sy + str * cy) * speedMps;
     const wantVz = (-fwd * cy + str * sy) * speedMps;
     const wantSpd = Math.hypot(wantVx, wantVz);
@@ -250,7 +268,7 @@ export function stepPlayerDeckPhysics(st, boat, input = {}, rawDt = 1 / 60) {
       st._torqueBlastTimer = Math.max(0, st._torqueBlastTimer - dt);
       extForce = st._torqueBlastForce;
     }
-    stepBipedTorqueController(tc, {
+    const stepInput = {
       cmdSpeed: wantSpd,
       desiredHeading,
       gazeHeading: wantSpd > 0.08 ? desiredHeading : actorYaw,
@@ -260,7 +278,9 @@ export function stepPlayerDeckPhysics(st, boat, input = {}, rawDt = 1 / 60) {
       sampleSurface: samplers.sampleSurface,
       sampleObstacle: samplers.sampleObstacle,
       externalForcePelvis: extForce,
-    }, dt);
+    };
+    if (tc.isMusculo) stepMusculoController(tc, stepInput, dt);
+    else stepBipedTorqueController(tc, stepInput, dt);
 
     const tst = tc.state;
     // Sync hull deckWalk directly from real Featherstone floating-base pelvis position!
@@ -282,7 +302,9 @@ export function stepPlayerDeckPhysics(st, boat, input = {}, rawDt = 1 / 60) {
     st.stridePhase = tst.gaitPhase;
 
     // Extract real 3D skull eye displacement relative to standing nominal eye (rx, curDeckY + 1.66, rz)
-    const eyeW = getBipedHeadEyeWorld(tc, st._eyeScratch);
+    const eyeW = tc.isMusculo
+      ? getMusculoHeadEyeWorld(tc, st._eyeScratch)
+      : getBipedHeadEyeWorld(tc, st._eyeScratch);
     const nominalDeckY = modelDeck(boat, curZ, curX) * vScale;
     const nominalEyeY = nominalDeckY + 1.66;
     const rawOffX = eyeW.x - curX * scaleX;
@@ -296,9 +318,17 @@ export function stepPlayerDeckPhysics(st, boat, input = {}, rawDt = 1 / 60) {
     const uBalActor = hullVecToActorLocal(inertial.uBalanceHull, actorYaw);
     st.comX = fpClamp(tst.comWorld[0] - curX * scaleX, -0.25, 0.25);
     st.comZ = fpClamp(tst.comWorld[2] - curZ * scaleZ, -0.25, 0.25);
-    st.comDropY = Math.max(0, tc.model.standPelvisY - (tst.pos[1] - nominalDeckY));
-    st.trunkRoll = fpClamp(Math.asin(fpClamp(-tst.R_w[BIPED_BODY.THORAX * 9 + 1], -1, 1)), -0.6, 0.6);
-    st.trunkPitch = fpClamp(Math.asin(fpClamp(tst.R_w[BIPED_BODY.THORAX * 9 + 7], -1, 1)), -0.6, 0.6);
+    const standPelvY = tc.model?.standPelvisY ?? 0.9534;
+    st.comDropY = Math.max(0, standPelvY - (tst.pos[1] - nominalDeckY));
+    const thOff = BIPED_BODY.THORAX * 9;
+    if (tst.R_w.length > thOff + 7) {
+      st.trunkRoll = fpClamp(Math.asin(fpClamp(-tst.R_w[thOff + 1], -1, 1)), -0.6, 0.6);
+      st.trunkPitch = fpClamp(Math.asin(fpClamp(tst.R_w[thOff + 7], -1, 1)), -0.6, 0.6);
+    } else {
+      const headUpLocal = hullVecToActorLocal([eyeW.upX, eyeW.upY, eyeW.upZ], actorYaw);
+      st.trunkRoll = fpClamp(Math.asin(fpClamp(-headUpLocal[0], -1, 1)), -0.6, 0.6);
+      st.trunkPitch = fpClamp(Math.asin(fpClamp(headUpLocal[2], -1, 1)), -0.6, 0.6);
+    }
     st.exertion = fpClamp(0.14 + st.speed * 0.18 + Math.hypot(uBalActor[0], uBalActor[2]) * 0.65, 0.12, 1.5);
     st.blastFlinchY *= Math.exp(-dt * 7.5);
     st.blastRoll *= Math.exp(-dt * 8.5);

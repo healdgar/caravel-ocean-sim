@@ -10,7 +10,7 @@ import { calibrateHumanBody } from '../js/human-body-sim.js';
 import { humanPolicySpec } from '../js/human-policy.js';
 
 export const HUMAN_MOTOR_POLICY_SKILLS = Object.freeze([
-  'walk', 'stand', 'run', 'standup', 'onefoot', 'crawl', 'rise',
+  'walk', 'stand', 'run', 'stand-brake', 'standup', 'onefoot', 'crawl', 'rise',
   'brace', 'emote', 'carry', 'haul', 'tiller', 'sword',
 ]);
 

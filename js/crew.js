@@ -856,12 +856,13 @@ function stepPlayerCaptainOnDeck(s,boat,dt){
     s.x=tst.pos[0]/sx;
     s.z=tst.pos[2]/sz;
     const deckY=Number.isFinite(pc.y)?pc.y:crewDeckHeight(boat,s.z,s.x);
+    const groundYm=(pc.torqueCtrl.isMusculo&&Number.isFinite(pc.torqueCtrl.lastGroundY))?pc.torqueCtrl.lastGroundY:deckY*vScale;
     s.navigationY=deckY;
     s._cachedDeckY=deckY;
     s.yaw=bipedPelvisHeading(tst);
     s.walk=Math.min(1,Math.hypot(tst.comVelWorld[0],tst.comVelWorld[2])/1.4);
     s.visible=!s.obliterated&&!pc.firstPerson;
-    s.position.set([tst.pos[0],deckY*vScale+.028,tst.pos[2]]);
+    s.position.set([tst.pos[0],groundYm+.028,tst.pos[2]]);
     const sy=Math.sin(s.yaw/2),cy=Math.cos(s.yaw/2);
     s.rotation.set([0,sy,0,cy]);
     gltfTRS(s.transform,s.position,s.rotation,s.scale);

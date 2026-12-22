@@ -42,7 +42,11 @@ export async function runHumanGym(cfg) {
     const raw = new Float32Array(await (await fetch('/assets/mocap/human-pose-library.bin')).arrayBuffer());
     poseLib = packHumanPoseLibrary(meta, raw, spec.NJ, { subjects: cfg.poseSubjects }); poses = poseLib.data;
   }
-  const gym = createHumanGymGpu(device, model, spec, { count: N, horizon: T, minibatch: B, solverPasses: cfg.solverPasses, poses });
+  let kinRefs = null;
+  if (cfg.kinRefWeight > 0) {
+    kinRefs = await (await fetch('/assets/crew/human-body/kinematic-refs.json')).json();
+  }
+  const gym = createHumanGymGpu(device, model, spec, { count: N, horizon: T, minibatch: B, solverPasses: cfg.solverPasses, poses, kinRefs, kinRefWeight: cfg.kinRefWeight ?? 0 });
   const G = gym.layout, E = { STAT_FIELDS: gym.episode.STAT_FIELDS, STAT_STRIDE: gym.episode.STAT_STRIDE, OBSSTAT_STRIDE: gym.obsStatStride };
   const OBS = spec.OBS, H1 = spec.H1, H2 = spec.H2, ACT = spec.ACT, DEV_OBS_GOAL = spec.OBS_STATE;
   const DEV_OFF_MEAN = spec.P_MEAN, DEV_OFF_INVSTD = spec.P_INVSTD, DEV_OFF_W1 = spec.P_W1, DEV_OFF_W2 = spec.P_W2, DEV_OFF_W3 = spec.P_W3;

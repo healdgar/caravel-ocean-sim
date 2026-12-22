@@ -314,10 +314,18 @@ function createHumanMusculoRuntime(device, shader, crewSolverPromise) {
   // Async non-blocking initialization: load body JSON + packed policies + compile WebGPU pipelines.
   (async () => {
     try {
+      const localMuscDir = ['assets', 'crew', 'human-body'].join('/');
+      const fetchMusc = async (url, localName) => {
+        const res = await fetch(url).catch(() => null);
+        if (res?.ok) return res;
+        const localUrl = `${localMuscDir}/${localName}`;
+        if (localUrl === url) return res || { ok: false, status: 0 };
+        return fetch(localUrl);
+      };
       const [bodyRes, manRes, binRes] = await Promise.all([
-        fetch(MUSC_BODY_ASSET),
-        fetch(MUSC_POLICY_MANIFEST_ASSET),
-        fetch(MUSC_POLICY_BIN_ASSET),
+        fetchMusc(MUSC_BODY_ASSET, 'body-male.json'),
+        fetchMusc(MUSC_POLICY_MANIFEST_ASSET, 'motor-policies.json'),
+        fetchMusc(MUSC_POLICY_BIN_ASSET, 'motor-policies.bin'),
       ]);
       if (!bodyRes.ok || !manRes.ok || !binRes.ok) {
         throw new Error(`musculo assets HTTP ${bodyRes.status}/${manRes.status}/${binRes.status}`);

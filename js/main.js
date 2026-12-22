@@ -166,7 +166,7 @@ import { createCrewSolver } from './crew-solve.js';
 import { getHumanMusculoRuntime } from './human-musculo-gpu.js';
 import { createMusculoController, resetMusculoController, stepMusculoController, setGlobalMusculoRuntime, setGlobalMusculoMode } from './human-musculo-controller.js';
 import { bipedPelvisHeading } from './biped-torque-policy.js';
-import { createMateFigure, mateDoing, stepMateFigure, firstMateBonuses, formatFirstMateBonuses, syncMateFigureAppearance } from './first-mate.js';
+import { createMateFigure, disposeMateFigure, mateDoing, stepMateFigure, firstMateBonuses, formatFirstMateBonuses, syncMateFigureAppearance } from './first-mate.js';
 import { portFolkCulture } from './indigenous-dress.js';
 import { mateAbout, mateCandidateAccount, mateCandidateLine, mateCounsel, mateReply, mateTopics } from './mate-counsel.js';
 import { WALKER_WORDS, bridgeSurfaceAt, townSolids } from './town-streets.js';
@@ -2998,6 +2998,10 @@ async function main() {
           return;
         }
       } else {
+        if (!simPaused) {
+          const deckWet = Math.min(1, (P.rain || 0) * 0.85 + Math.max(0, (P.swellHs || 0) - 0.8) * 0.18);
+          stepPlayerDeckPhysics(playerDeckPhys, boat, { fwd: 0, str: 0, viewYaw: captainPreview.lockedViewYaw, viewPitch: 0, sprint: false, wetDeck: deckWet }, dt);
+        }
         syncPlayerCaptain();
         placeCaptainPreviewCamera?.(false);
         return;
@@ -5931,7 +5935,7 @@ async function main() {
       get eye(){return {x:cam.x,y:cam.y,z:cam.z,yaw:cam.yaw,pitch:cam.pitch,roll:cam.roll||0};},
       get locomotion(){const l=ashore.loco,lm=ashore.landMotion;return {speed:l.speed,vy:l.vy,grounded:l.grounded,runBlend:l.runBlend,walkWeight:l.walkWeight,airborne:lm?.airborne??0,landSquash:l.landSquash,leanForward:l.leanForward,bankRoll:l.bankRoll,slopePitch:l.slopePitch,slopeRoll:l.slopeRoll};},
       get deckPhysics(){return {vx:playerDeckPhys.vx,vz:playerDeckPhys.vz,speed:playerDeckPhys.speed,camRollRad:playerDeckPhys.camRollRad,eyeOffsetHull:[...playerDeckPhys.eyeOffsetHull],comX:playerDeckPhys.comX,comZ:playerDeckPhys.comZ,comDropY:playerDeckPhys.comDropY,trunkRoll:playerDeckPhys.trunkRoll,trunkPitch:playerDeckPhys.trunkPitch,pelvisShiftY:playerDeckPhys.act[1],neckRoll:playerDeckPhys.act[16],gEffHull:playerDeckPhys.lastInertial?[...playerDeckPhys.lastInertial.gEffHull]:null};},
-      get torque(){const c=ashore.on?captainTorqueCtrl:playerDeckPhys.torqueCtrl;const s=c.state;return {mode:ashore.on?'ashore':'deck',musculo:Boolean(c.isMusculo&&c.ready),skill:c.activeSkill??'biped',skills:Object.keys(musculoRuntime?.skills??{}),passive:Boolean(c.passive),fallen:Boolean(s.fallen),pelvisX:s.pos[0],pelvisY:s.pos[1],pelvisZ:s.pos[2],groundY:c.lastGroundY,clearance:s.pos[1]-c.lastGroundY,headHeight:s.headHeight,speed:Math.hypot(s.comVelWorld[0],s.comVelWorld[2]),vx:s.comVelWorld[0],vy:s.comVelWorld[1],vz:s.comVelWorld[2],yaw:bipedPelvisHeading(s),upY:s.R_w[4],footContactL:s.footContactL,footContactR:s.footContactR,footForceL:s.footForceL,footForceR:s.footForceR,nonFootForce:s.nonFootContactForce,slopeRoll:c.lastSlopeRoll,slopePitch:c.lastSlopePitch,stage:c.rightingState?.stage??-1,cmdSpeed:c.cmdSpeed,energyUsedJ:s.energyUsedJ};},
+      get torque(){const c=ashore.on?captainTorqueCtrl:playerDeckPhys.torqueCtrl;const s=c.state;return {mode:ashore.on?'ashore':'deck',musculo:Boolean(c.isMusculo&&c.ready),slot:c.slot??-1,activeActors:musculoRuntime?.activeCount?.()??0,skill:c.activeSkill??'biped',skills:Object.keys(musculoRuntime?.skills??{}),passive:Boolean(c.passive),fallen:Boolean(s.fallen),pelvisX:s.pos[0],pelvisY:s.pos[1],pelvisZ:s.pos[2],groundY:c.lastGroundY,clearance:s.pos[1]-c.lastGroundY,headHeight:s.headHeight,speed:Math.hypot(s.comVelWorld[0],s.comVelWorld[2]),vx:s.comVelWorld[0],vy:s.comVelWorld[1],vz:s.comVelWorld[2],yaw:bipedPelvisHeading(s),upY:s.R_w[4],footContactL:s.footContactL,footContactR:s.footContactR,footForceL:s.footForceL,footForceR:s.footForceR,nonFootForce:s.nonFootContactForce,slopeRoll:c.lastSlopeRoll,slopePitch:c.lastSlopePitch,stage:c.isMusculo?c.riseStage:(c.rightingState?.stage??-1),cmdSpeed:c.cmdSpeed,energyUsedJ:s.energyUsedJ};},
       setMusculoMode:(mode='auto')=>setGlobalMusculoMode(mode),
       debugMusculoPose:(poseArr)=>{const c=ashore.on?captainTorqueCtrl:playerDeckPhys.torqueCtrl;return musculoRuntime?.setDebugPose?.(c.slot,poseArr)??false;},
       setAction:(opts=null)=>{captainTorqueCtrl._liveAction=opts&&typeof opts==='object'?{...opts}:null;return captainTorqueCtrl._liveAction;},
@@ -10544,13 +10548,14 @@ async function main() {
   },1500);
   // The captain (and recruited first mate, if signed on) ashore: rendered through the GPU crew continuum whenever walking a town.
   function tendMate(dt){
-    if(!mateSoldiers){if(mateAshore){mateAshore=null;}return;}
+    if(!mateSoldiers){if(mateAshore){disposeMateFigure(mateAshore);mateAshore=null;}return;}
     const on=ashore.on&&Boolean(terrain);
     if(!on&&!mateAshore)return;
     const wantedMateId=firstMate?.id??null;
     const currentMateId=mateAshore?.person?.id??null;
     if(!mateAshore||currentMateId!==wantedMateId){
-      if(!on){mateAshore=null;mateSoldiers.setPort(null);return;}
+      if(mateAshore){disposeMateFigure(mateAshore);mateAshore=null;}
+      if(!on){mateSoldiers.setPort(null);return;}
       const shipCap=vessels[0]?.crew?.state?.crew?.find(s=>s.role==='Captain'||s.roles?.includes('captain'))??null;
       mateAshore=createMateFigure(firstMate??null,shipCap);
       if(captainProfile)syncMateFigureAppearance(mateAshore,captainProfile,gameDateMs());

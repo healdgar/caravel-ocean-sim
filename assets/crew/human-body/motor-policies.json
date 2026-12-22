@@ -7,8 +7,8 @@
   "h2": 256,
   "act": 105,
   "weightFloats": 185655,
-  "totalFloats": 2563089,
-  "count": 13,
+  "totalFloats": 2748744,
+  "count": 14,
   "slotOffsets": [
     0,
     235513,
@@ -22,12 +22,14 @@
     1820469,
     2006124,
     2191779,
-    2377434
+    2377434,
+    2563089
   ],
   "slotDirectMuscle": [
     1,
     1,
     1,
+    0,
     0,
     0,
     0,
@@ -43,15 +45,16 @@
     "walk": 0,
     "stand": 1,
     "run": 2,
-    "standup": 3,
-    "onefoot": 4,
-    "crawl": 5,
-    "rise": 6,
-    "brace": 7,
-    "emote": 8,
-    "carry": 9,
-    "haul": 10,
-    "tiller": 11,
-    "sword": 12
+    "stand-brake": 3,
+    "standup": 4,
+    "onefoot": 5,
+    "crawl": 6,
+    "rise": 7,
+    "brace": 8,
+    "emote": 9,
+    "carry": 10,
+    "haul": 11,
+    "tiller": 12,
+    "sword": 13
   }
 }

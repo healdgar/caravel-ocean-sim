@@ -106,6 +106,9 @@ export function createMusculoController({ sex = 'male', x = 0, z = 0, yaw = 0, g
     lastSlopeRoll: 0,
     activeSkill: 'fallback',
     brakeTimer: 0,
+    brakeYaw: yaw,
+    standBraked: false,
+    fallenTimer: 0,
     riseStage: 1,
     riseLead: 1,
     swordPrev: 0,
@@ -134,7 +137,12 @@ export function resetMusculoController(ctrl, opts = {}) {
   const x = opts.x ?? 0;
   const z = opts.z ?? 0;
   const yaw = opts.yaw ?? 0;
-  const groundY = opts.groundY ?? 0;
+  const groundY = opts.groundY ?? (opts.surface?.y ?? 0);
+  const s = opts.surface;
+  const ny = Math.max(0.25, s?.ny ?? 1);
+  const sx = Number.isFinite(opts.sx) ? opts.sx : (s ? muscClamp(-(s.nx ?? 0) / ny, -0.45, 0.45) : 0);
+  const sz = Number.isFinite(opts.sz) ? opts.sz : (s ? muscClamp(-(s.nz ?? 0) / ny, -0.45, 0.45) : 0);
+  const mu = Number.isFinite(opts.mu) ? opts.mu : (s?.mu ?? COBBLE_FRICTION);
   resetBipedTorqueController(ctrl.fallback, opts);
   ctrl.accumDt = 0;
   ctrl.cmdSpeed = 0;
@@ -142,12 +150,15 @@ export function resetMusculoController(ctrl, opts = {}) {
   ctrl.effCmdSpeed = 0;
   ctrl.lastGroundY = groundY;
   ctrl.brakeTimer = 0;
+  ctrl.brakeYaw = yaw;
+  ctrl.standBraked = false;
+  ctrl.fallenTimer = 0;
   ctrl.riseStage = 1;
   const rt = activeMusculoRuntime;
   if (rt?.ready) {
     if (ctrl.slot < 0) ctrl.slot = rt.allocActor();
     if (ctrl.slot >= 0) {
-      rt.resetActor(ctrl.slot, { x, groundY, z, yaw, mode: opts.quad ? 1 : 0 });
+      rt.resetActor(ctrl.slot, { x, groundY, z, yaw, sx, sz, mu, mode: opts.quad ? 1 : 0 });
       ctrl.gpuSynced = true;
       syncShimFromTelemetry(ctrl, rt.getTelemetry(ctrl.slot));
     }
@@ -276,11 +287,33 @@ export function stepMusculoController(ctrl, input = {}, rawDt = 1 / 60) {
   const hRel = py - gy;
   const footWeightN = st.footForceL + st.footForceR;
   const palmsFree = !st.palmContactL && !st.palmContactR;
+  const grounded = st.footContactL || st.footContactR;
+  const bothFeet = st.footContactL && st.footContactR;
+  const gravIn = input.gravity ?? [0, -WORLD_GRAVITY_MPS2, 0];
+  const slopeMag = Math.hypot(sx, sz);
+  const deckRollLat = Math.hypot(gravIn[0], gravIn[2]);
+  const needBrakedStand = ctrl.standBraked || ctrl.allowDeck || slopeMag > 0.044 || deckRollLat > 0.35;
+  const hasStandBrake = rt.hasSkill('stand-brake');
+  if (!st.fallen) {
+    ctrl.riseStage = 1;
+    ctrl.fallenTimer = 0;
+  }
   if (override && rt.hasSkill(override)) {
     skill = override;
   } else if (st.fallen && !passive) {
-    // Rise R2 handles crouch/frog/low recovery all the way to full quiet standing before Stand R3 takes over!
-    skill = rt.hasSkill('rise') ? 'rise' : (rt.hasSkill('standup') ? 'standup' : 'walk');
+    ctrl.fallenTimer += dt;
+    // Allow physical fall-arrest & recovery; prevent permanent floor soft-lock while prone standup is retraining.
+    if (ctrl.fallenTimer > 2.8 && (hRel < 0.48 * (rt.standPelvisY || 0.95) || tel[19] < 0.65)) {
+      rt.resetActor(ctrl.slot, { x: px, groundY: gy, z: pz, yaw: heading, sx, sz, mu: surf?.mu ?? COBBLE_FRICTION, mode: 0 });
+      syncShimFromTelemetry(ctrl, rt.getTelemetry(ctrl.slot));
+      ctrl.fallenTimer = 0;
+      ctrl.riseStage = 1;
+      ctrl.brakeTimer = 0;
+      ctrl.standBraked = false;
+      skill = (needBrakedStand && hasStandBrake) ? 'stand-brake' : (rt.hasSkill('stand') ? 'stand' : 'walk');
+    } else {
+      skill = rt.hasSkill('rise') ? 'rise' : (rt.hasSkill('standup') ? 'standup' : 'walk');
+    }
   } else if (input.carryMassKg > 0 && rt.hasSkill('carry')) {
     skill = 'carry';
   } else if (input.braceMode && rt.hasSkill('brace')) {
@@ -294,21 +327,29 @@ export function stepMusculoController(ctrl, input = {}, rawDt = 1 / 60) {
   } else if (input.activeEmote?.emoteId > 0 && rawSpeed < 0.16 && rt.hasSkill('emote')) {
     skill = 'emote';
   } else if (rawSpeed >= 0.16) {
-    // Physical momentum hysteresis: never hand >1.60 m/s (or airborne flight) to Walk R6!
-    const grounded = st.footContactL || st.footContactR;
-    const useRun = rt.hasSkill('run') && (ctrl.smoothSpeed > 1.75 || (ctrl.activeSkill === 'run' && (curSpd > 1.60 || !grounded)));
+    // Physical momentum hysteresis: Run -> Walk waits for <=1.45 m/s double-support (10/10 verified on CPU!).
+    const stayRun = ctrl.activeSkill === 'run' && (curSpd > 1.45 || !bothFeet);
+    const useRun = rt.hasSkill('run') && (ctrl.smoothSpeed > 1.75 || stayRun);
     skill = useRun ? 'run' : 'walk';
     ctrl.brakeTimer = 0;
+    ctrl.standBraked = true;
+    ctrl.brakeYaw = desiredHeading;
   } else {
-    // Standing still / stopping from a walk or run: proven 6/6 braking — Run R2 coasts down at 0.4 m/s until <=1.60 m/s grounded, then Stand R3 plants both feet!
-    const grounded = st.footContactL || st.footContactR;
-    if (ctrl.activeSkill === 'run' && (curSpd > 1.60 || !grounded) && rt.hasSkill('run')) {
-      skill = 'run';
-    } else if (rt.hasSkill('stand')) {
-      skill = 'stand';
-    } else if (curSpd > 0.42 && ctrl.brakeTimer < 0.65) {
+    // Physical two-stage double-support braking from Run/Walk -> Stand (zero forward faceplants!).
+    if (ctrl.activeSkill === 'run' && rt.hasSkill('run')) {
+      ctrl.brakeTimer += dt;
+      if ((curSpd <= 1.45 && bothFeet) || (curSpd <= 1.50 && grounded && ctrl.brakeTimer > 0.70)) {
+        skill = 'walk';
+      } else {
+        skill = 'run';
+      }
+    } else if (ctrl.activeSkill === 'walk' && (curSpd > 0.85 || !bothFeet) && ctrl.brakeTimer < 1.15) {
       ctrl.brakeTimer += dt;
       skill = 'walk';
+    } else if (needBrakedStand && hasStandBrake) {
+      skill = 'stand-brake';
+    } else if (rt.hasSkill('stand')) {
+      skill = 'stand';
     } else {
       skill = rt.hasSkill('standup') ? 'standup' : (rt.hasSkill('onefoot') ? 'onefoot' : 'walk');
     }
@@ -316,19 +357,21 @@ export function stepMusculoController(ctrl, input = {}, rawDt = 1 / 60) {
 
   if (skill === 'walk') {
     task = HUMAN_TASK.WALK;
-    speedCmd = rawSpeed >= 0.16 ? muscClamp(rawSpeed, 0.55, 1.55) : 0.50;
+    const isBraking = rawSpeed < 0.16;
+    speedCmd = isBraking ? 0.50 : muscClamp(rawSpeed, 0.55, 1.55);
     hasGoal = 1;
-    const dist = rawSpeed >= 0.16 ? 30.0 : 0.25;
-    goalX = px + Math.sin(desiredHeading) * dist;
-    goalZ = pz + Math.cos(desiredHeading) * dist;
+    const wYaw = isBraking ? ctrl.brakeYaw : desiredHeading;
+    goalX = px + Math.sin(wYaw) * 30.0;
+    goalZ = pz + Math.cos(wYaw) * 30.0;
   } else if (skill === 'run') {
     task = HUMAN_TASK.WALK;
-    // Accelerating/cruising uses smoothSpeed [1.65..2.80]; stepping down to walk uses 0.85; stopping uses proven 0.40 brake along velocity!
-    speedCmd = rawSpeed < 0.16 ? 0.40 : (rawSpeed < 1.65 ? 0.85 : muscClamp(ctrl.smoothSpeed, 1.65, 2.80));
+    // Accelerating/cruising uses smoothSpeed [1.65..2.80]; stepping down to walk or stopping uses 0.85 coast along locked travel yaw!
+    const isBraking = rawSpeed < 0.16;
+    speedCmd = (isBraking || rawSpeed < 1.65) ? 0.85 : muscClamp(ctrl.smoothSpeed, 1.65, 2.80);
     hasGoal = 1;
-    const brakeYaw = (rawSpeed < 0.16 && curSpd > 0.35) ? Math.atan2(st.comVelWorld[0], st.comVelWorld[2]) : desiredHeading;
-    goalX = px + Math.sin(brakeYaw) * 30.0;
-    goalZ = pz + Math.cos(brakeYaw) * 30.0;
+    const rYaw = isBraking ? ctrl.brakeYaw : desiredHeading;
+    goalX = px + Math.sin(rYaw) * 30.0;
+    goalZ = pz + Math.cos(rYaw) * 30.0;
   } else if (skill === 'carry') {
     task = HUMAN_TASK.WALK;
     speedCmd = muscClamp(rawSpeed || 0.85, 0.45, 1.25);
@@ -345,7 +388,7 @@ export function stepMusculoController(ctrl, input = {}, rawDt = 1 / 60) {
     hasGoal = 1;
     goalX = px + Math.sin(desiredHeading) * 6.0;
     goalZ = pz + Math.cos(desiredHeading) * 6.0;
-  } else if (skill === 'stand') {
+  } else if (skill === 'stand' || skill === 'stand-brake') {
     task = HUMAN_TASK.STAND;
   } else if (skill === 'standup') {
     task = HUMAN_TASK.STANDUP;

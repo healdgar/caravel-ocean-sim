@@ -259,7 +259,15 @@ var<workgroup> wgM2: array<f32, ${actMax}>;
     let pos = vec3f(O[o + O_POS], O[o + O_POS + 1], O[o + O_POS + 2]);
     let groundAt = floorD + sx * pos.x + sz * pos.z;
     wgRaw[0] = clamp((pos.y - groundAt) - 0.5, -1.0, 1.0);
-    wgRaw[1] = O[o + O_R + 3]; wgRaw[2] = O[o + O_R + 4]; wgRaw[3] = O[o + O_R + 5];
+    // Real human vestibular inner ear: sense gravito-inertial vertical normalize(-g) in the pelvis frame.
+    // Bit-for-bit identical to (O_R+3, O_R+4, O_R+5) on flat land (g = [0, -9.80665, 0]), and enables genuine
+    // sea-legs counter-leaning on rolling ship decks instead of standing perpendicular to tilted planks!
+    let gVec = vec3f(CMD[cm + ${MUSC_CMD.GRAV_X}], CMD[cm + ${MUSC_CMD.GRAV_Y}], CMD[cm + ${MUSC_CMD.GRAV_Z}]);
+    let gLen = length(gVec);
+    let gUp = select(vec3f(0.0, 1.0, 0.0), -gVec / gLen, gLen > 1e-3);
+    wgRaw[1] = O[o + O_R] * gUp.x + O[o + O_R + 3] * gUp.y + O[o + O_R + 6] * gUp.z;
+    wgRaw[2] = O[o + O_R + 1] * gUp.x + O[o + O_R + 4] * gUp.y + O[o + O_R + 7] * gUp.z;
+    wgRaw[3] = O[o + O_R + 2] * gUp.x + O[o + O_R + 5] * gUp.y + O[o + O_R + 8] * gUp.z;
     for (var k = 0; k < 3; k++) {
       wgRaw[4 + k] = clamp(O[o + O_V0 + 3 + k] / 3.0, -2.5, 2.5);
       wgRaw[7 + k] = clamp(O[o + O_V0 + k] / 4.0, -2.5, 2.5);
@@ -454,7 +462,10 @@ fn rowMat3ToQuat(off: i32) -> vec4f {
   }
   let t0 = e * TEL_STRIDE;
   let floorY = CMD[cm + ${MUSC_CMD.FLOOR_D}] + CMD[cm + ${MUSC_CMD.SX}] * pos.x + CMD[cm + ${MUSC_CMD.SZ}] * pos.z;
-  let upY = O[o + O_R + 4];
+  let gVec = vec3f(CMD[cm + ${MUSC_CMD.GRAV_X}], CMD[cm + ${MUSC_CMD.GRAV_Y}], CMD[cm + ${MUSC_CMD.GRAV_Z}]);
+  let gLen = length(gVec);
+  let gUp = select(vec3f(0.0, 1.0, 0.0), -gVec / gLen, gLen > 1e-3);
+  let upY = O[o + O_R + 1] * gUp.x + O[o + O_R + 4] * gUp.y + O[o + O_R + 7] * gUp.z;
   let yaw = atan2(O[o + O_R + 2], O[o + O_R + 8]);
   let hp = eB + B_PW + B_HEAD * 3;
   let hr = eB + B_RW + B_HEAD * 9;

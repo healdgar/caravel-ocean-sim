@@ -6,8 +6,8 @@
 import { createHumanBodyGpu } from './human-body-gpu.js';
 import { humanGymWgsl } from './wgsl/human-gym.js';
 
-export function createHumanGymGpu(device, model, spec, { count, horizon, minibatch, statBodies = 1024, solverPasses = 4, poses = null }) {
-  const W = humanGymWgsl(model, spec);
+export function createHumanGymGpu(device, model, spec, { count, horizon, minibatch, statBodies = 1024, solverPasses = 4, poses = null, kinRefs = null, kinRefWeight = 0 }) {
+  const W = humanGymWgsl(model, spec, { kinRefs, kinRefWeight });
   const N = count, T = horizon, B = minibatch, G = W.G, L = W.L, E = W.E;
   const OBSSTAT_STRIDE = G.OBS_STATE * 2;
   const statN = Math.min(N, statBodies);

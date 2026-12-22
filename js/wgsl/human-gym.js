@@ -29,7 +29,7 @@ export function humanGymLayout(model, spec) {
   return { OBS, H1, H2, ACT, NJ: spec.NJ, RAW, P_LOGSTD, P_VW1, P_VB1, P_VW2, P_VB2, P_VW3, P_VB3, P_TOTAL, TRAIN0, TRAIN, AR, R_X, R_A0, R_C, R_GLS, R_KL, R_CLIP, ROWS, OBS_STATE: spec.OBS_STATE };
 }
 
-export function humanGymWgsl(model, spec) {
+export function humanGymWgsl(model, spec, { kinRefs = null, kinRefWeight = 0 } = {}) {
   const G = humanGymLayout(model, spec), L = humanBodyGpuLayout(model);
   // Episode record: the fixed fields, then the goal pose (joint angles, up in the goal pelvis's frame).
   const E = { ...HEP, GOALQ: HEP.STRIDE, GOALUP: HEP.STRIDE + spec.NJ, GOALH: HEP.STRIDE + spec.NJ + 3, H0: HEP.STRIDE + spec.NJ + 4, UP0: HEP.STRIDE + spec.NJ + 5, GOALV: HEP.STRIDE + spec.NJ + 6, PREVP: HEP.STRIDE + spec.NJ + 9, STRIDE: HEP.STRIDE + spec.NJ + 17 };   // PREVP: crawl, where hands and knees were a tick ago (x, z each)
@@ -63,6 +63,28 @@ export function humanGymWgsl(model, spec) {
   const ACT_IDX_SWORD = ACT_IDX_WORK + WORK_POSE_ORDER.length;
   const quadPose = new Float32Array(L.NJ);
   for (const sd of ['l', 'r']) for (const [n, v] of [['thigh', 'flex', 1.31], ['calf', 'flex', 1.67], ['foot', 'dorsiflex', -0.6], ['upperarm', 'abduct', 0], ['upperarm', 'forward', 1.20], ['lowerarm', 'flex', 0.05], ['radius', 'pronate', -0.41], ['hand', 'flex', -1.5]].map(([a, b, c]) => [`${a}_${sd}.${b}`, c])) quadPose[J(n)] = v;
+  // Optional soft manifold-projection kinematic gait prior from the game's existing Walk/Run GLB skeletons
+  // (assets/crew/human-body/kinematic-refs.json; pure training-time style reward, zero runtime pinning!).
+  const KIN_JOINT_NAMES = [
+    'thigh_l.flex', 'thigh_l.abduct', 'thigh_l.twist', 'calf_l.flex', 'foot_l.dorsiflex', 'upperarm_l.forward', 'upperarm_l.abduct', 'lowerarm_l.flex',
+    'thigh_r.flex', 'thigh_r.abduct', 'thigh_r.twist', 'calf_r.flex', 'foot_r.dorsiflex', 'upperarm_r.forward', 'upperarm_r.abduct', 'lowerarm_r.flex',
+  ];
+  const kinJoints = KIN_JOINT_NAMES.map((n) => J(n));
+  const kinPhases = kinRefs?.clips?.walk?.phases ?? 32;
+  const kinRefW = (kinRefs?.clips?.walk && kinRefs?.clips?.run && kinRefWeight > 0) ? Number(kinRefWeight) : 0;
+  const packKinTable = (clip) => {
+    const out = new Float32Array(kinPhases * kinJoints.length);
+    if (!clip?.q) return out;
+    for (let p = 0; p < kinPhases; p++) {
+      const fr = clip.q[p % clip.q.length];
+      for (let k = 0; k < kinJoints.length; k++) out[p * kinJoints.length + k] = fr[kinJoints[k]] ?? 0;
+    }
+    return out;
+  };
+  const kinWalkFlat = packKinTable(kinRefs?.clips?.walk);
+  const kinRunFlat = packKinTable(kinRefs?.clips?.run);
+  const kinWalkLead = Float32Array.from({ length: kinPhases }, (_, p) => kinRefs?.clips?.walk?.footLead?.[p] ?? 0);
+  const kinRunLead = Float32Array.from({ length: kinPhases }, (_, p) => kinRefs?.clips?.run?.footLead?.[p] ?? 0);
   const rise = solveHumanRisePoses(model);
   const riseUpFlat = []; const riseH = []; const risePitchArr = [];
   for (let s = 1; s <= 4; s++) { riseUpFlat.push(...rise.stages[s].up); riseH.push(rise.stages[s].pelvisH); risePitchArr.push(rise.stages[s].pitch); }
@@ -380,6 +402,14 @@ const B_TIP_L: i32 = ${segBody('middle_03_l')}; const B_TIP_R: i32 = ${segBody('
 const B_HAND_L: i32 = ${segBody('hand_l')}; const B_HAND_R: i32 = ${segBody('hand_r')};
 const B_FOOT_L: i32 = ${segBody('foot_l')}; const B_FOOT_R: i32 = ${segBody('foot_r')}; const B_KNEE_L: i32 = ${segBody('calf_l')}; const B_KNEE_R: i32 = ${segBody('calf_r')};
 const B_ELBOW_L: i32 = ${segBody('lowerarm_l')}; const B_ELBOW_R: i32 = ${segBody('lowerarm_r')}; const B_SHOULDER_L: i32 = ${segBody('upperarm_l')}; const B_SHOULDER_R: i32 = ${segBody('upperarm_r')};
+const KIN_REF_W: f32 = ${kinRefW.toFixed(4)};
+const KIN_PHASES: i32 = ${kinPhases};
+const KIN_NJ: i32 = ${kinJoints.length};
+const KIN_J = ${iArr(kinJoints)};
+const KIN_WALK_Q = ${fArr(kinWalkFlat)};
+const KIN_RUN_Q = ${fArr(kinRunFlat)};
+const KIN_WALK_LEAD = ${fArr(kinWalkLead)};
+const KIN_RUN_LEAD = ${fArr(kinRunLead)};
 struct TP {
   count: u32, tick: u32, seed: u32, T: u32,
   rewardScale: f32, statN: f32, gamma: f32, lambda: f32,
@@ -472,11 +502,35 @@ fn liftGoal(j: i32, lift: f32) -> f32 {
   return Q_STAND[j];
 }
 fn ob3(o: i32) -> vec3f { return vec3f(O[o], O[o + 1], O[o + 2]); }
-// Observation of body e from its output record, identical to packHumanObservation (js/human-policy.js).
+fn episodeSlope(ep: i32) -> vec2f {
+  let oTask = i32(EP[ep + E_TASK]);
+  if (oTask == T_STAND) {
+    if (tp.taskMode == MODE_BRACE) {
+      let ang = EP[ep + E_STEP] * EP[ep + E_PREVP + 3] + EP[ep + E_PREVP + 4];
+      return vec2f(sin(ang) * EP[ep + E_PREVP + 5], cos(ang * 0.73) * EP[ep + E_PREVP + 6]);
+    }
+    if (tp.taskMode == MODE_HAUL) {
+      let ang = EP[ep + E_STEP] * EP[ep + E_PREVP + 3] + EP[ep + E_PREVP + 4];
+      return vec2f(sin(ang) * EP[ep + E_PREVP + 5], 0.0);
+    }
+    if (tp.taskMode == MODE_TILLER || tp.taskMode == MODE_SWORD) {
+      let ang = EP[ep + E_STEP] * EP[ep + E_PREVP + 4] + EP[ep + E_PREVP + 5];
+      return vec2f(sin(ang) * EP[ep + E_PREVP + 6], 0.0);
+    }
+    if (tp.taskMode == MODE_DEFAULT) {
+      let ang = EP[ep + E_STEP] * EP[ep + E_PREVP + 3] + EP[ep + E_PREVP + 4];
+      return vec2f(EP[ep + E_PREVP] + sin(ang) * EP[ep + E_PREVP + 5], EP[ep + E_PREVP + 1] + cos(ang * 0.73) * EP[ep + E_PREVP + 6]);
+    }
+  }
+  return vec2f(0.0, 0.0);
+}
+// Observation of body e from its output record, matching packHumanObservation + live runtime ground-relative height.
 fn packObs(e: i32, x: ptr<function, array<f32, ${G.OBS}>>) {
   let o = e * OU; let ep = e * E_STRIDE;
   let pos = ob3(o + O_POS);
-  (*x)[0] = clamp(pos.y - 0.5, -1.0, 1.0);
+  let sl = episodeSlope(ep);
+  let groundAt = sl.x * pos.x + sl.y * pos.z;
+  (*x)[0] = clamp((pos.y - groundAt) - 0.5, -1.0, 1.0);
   (*x)[1] = O[o + O_R + 3]; (*x)[2] = O[o + O_R + 4]; (*x)[3] = O[o + O_R + 5];
   for (var k = 0; k < 3; k++) { (*x)[4 + k] = clamp(O[o + O_V0 + 3 + k] / 3.0, -2.5, 2.5); (*x)[7 + k] = clamp(O[o + O_V0 + k] / 4.0, -2.5, 2.5); }
   for (var j = 0; j < NJ; j++) { (*x)[OB_Q + j] = JOINT_SEEN[j] * clamp(O[o + O_Q + j], -3.0, 3.0); (*x)[OB_QD + j] = JOINT_SEEN[j] * clamp(O[o + O_QD + j] / 12.0, -2.5, 2.5); }
@@ -721,27 +775,50 @@ fn startEpisode(e: i32) {
       }
     }
   } else if (task == T_STANDUP) {
-    // Smooth reverse curriculum from standing down to every floor start (0=crouch, 1=sitting, 2=quadruped, 3=prone, 4=supine):
-    // L0.00..0.25: shallow->deep crouch + sitting ramps 0% -> 40%.
-    // L0.25..0.55: sitting + quadruped ramp in while crouch fades to deep squats.
-    // L0.55..1.00: prone (face-down flat palms) + supine (flat on back) ramp 0% -> 50% (25% each) alongside 25% sitting + 25% quadruped!
-    let pFloor = 0.50 * clamp((level - 0.52) / 0.38, 0.0, 1.0);
-    let pQuad = 0.25 * clamp((level - 0.22) / 0.30, 0.0, 1.0);
-    let pSit = mix(0.40 * clamp(level / 0.25, 0.0, 1.0), 0.25, clamp((level - 0.52) / 0.38, 0.0, 1.0));
+    // Smooth reverse curriculum from standing down to every floor start + mid-fall arm-arrest starts:
+    // (0=crouch, 1=sitting, 2=quadruped, 3=prone, 4=supine, 5=mid-fall arrest with free arms!)
+    let pFall = 0.20 * clamp((level - 0.30) / 0.35, 0.0, 1.0);
+    let pFloor = 0.42 * clamp((level - 0.50) / 0.40, 0.0, 1.0);
+    let pQuad = 0.22 * clamp((level - 0.20) / 0.30, 0.0, 1.0);
+    let pSit = mix(0.36 * clamp(level / 0.25, 0.0, 1.0), 0.16, clamp((level - 0.50) / 0.40, 0.0, 1.0));
     let u = rand();
-    if (u < 0.5 * pFloor) {
+    if (u < pFall) {
+      // Mid-fall start: body tipping forward/sideways/backward with realistic momentum and arms FREE at sides
+      // so the policy learns the natural human parachute reflex (reaching palms forward to cushion the fall,
+      // protecting head/face, then pushing right back up to standing!).
+      EP[ep + E_STARTDIST] = 5.0;
+      poseCrouch(s, 0.04 + rand() * 0.14);
+      let fDir = rand();
+      if (fDir < 0.65) {
+        pitch = 0.62 + rand() * 0.56;
+        roll = (rand() - 0.5) * 0.24;
+        S[s + S_V0 + 5] = 0.45 + rand() * 0.65;
+        S[s + S_V0 + 0] = 1.2 + rand() * 1.1; // forward pitch rate
+      } else if (fDir < 0.85) {
+        pitch = -0.58 - rand() * 0.42;
+        roll = (rand() - 0.5) * 0.24;
+        S[s + S_V0 + 5] = -(0.35 + rand() * 0.45);
+        S[s + S_V0 + 0] = -(1.0 + rand() * 0.9);
+      } else {
+        let sgn = select(-1.0, 1.0, rand() < 0.5);
+        pitch = 0.25 + rand() * 0.35;
+        roll = sgn * (0.58 + rand() * 0.42);
+        S[s + S_V0 + 3] = sgn * (0.40 + rand() * 0.55);
+        S[s + S_V0 + 2] = -sgn * (1.1 + rand() * 0.9);
+      }
+    } else if (u < pFall + 0.5 * pFloor) {
       EP[ep + E_STARTDIST] = 3.0;
       posePronePush(s);
       pitch = 1.54 + (rand() - 0.5) * 0.08; roll = (rand() - 0.5) * 0.12;
-    } else if (u < pFloor) {
+    } else if (u < pFall + pFloor) {
       EP[ep + E_STARTDIST] = 4.0;
       poseSupine(s);
       pitch = -1.52 + (rand() - 0.5) * 0.08; roll = (rand() - 0.5) * 0.16;
-    } else if (u < pFloor + pQuad) {
+    } else if (u < pFall + pFloor + pQuad) {
       EP[ep + E_STARTDIST] = 2.0;
       poseQuadruped(s);
       pitch = QUAD_PITCH; roll = (rand() - 0.5) * 0.08;
-    } else if (u < pFloor + pQuad + pSit) {
+    } else if (u < pFall + pFloor + pQuad + pSit) {
       EP[ep + E_STARTDIST] = 1.0;
       poseSitting(s);
       pitch = -0.22 + (rand() - 0.5) * 0.08; roll = (rand() - 0.5) * 0.08;
@@ -870,6 +947,18 @@ fn startEpisode(e: i32) {
         S[s + S_Q + J_ARM_FWD_L] -= sd * 0.18 * level; S[s + S_Q + J_ARM_FWD_R] += sd * 0.18 * level;
         pitch += 0.05 * level;
       }
+      // Static Lisbon hill slopes (±7 deg) + rolling ship deck swells (±11 deg roll, ±5 deg pitch) at higher levels
+      // so one pure 299-muscle standing policy stays planted on hills, quays, rolling decks, and walk-to-stop braking!
+      if (level > 0.25 && rand() < 0.35 * clamp((level - 0.25) / 0.45, 0.0, 1.0)) {
+        let sAmp = 0.125 * level; // up to ~7.1 deg hill slope
+        EP[ep + E_PREVP] = (rand() - 0.5) * 2.0 * sAmp;
+        EP[ep + E_PREVP + 1] = (rand() - 0.5) * 2.0 * sAmp;
+      } else if (level > 0.35 && rand() < 0.30 * clamp((level - 0.35) / 0.45, 0.0, 1.0)) {
+        EP[ep + E_PREVP + 3] = 0.018 + rand() * 0.022; // sea wave rad/tick (~0.14..0.32 Hz)
+        EP[ep + E_PREVP + 4] = rand() * 6.283;
+        EP[ep + E_PREVP + 5] = 0.19 * level; // up to ±11 deg ship roll
+        EP[ep + E_PREVP + 6] = 0.09 * level; // up to ±5 deg ship pitch
+      }
       EP[ep + E_PUSHMAX] = 20.0 + 160.0 * level; EP[ep + E_PUSHNEXT] = 50.0 + floor(rand() * 60.0);
     }
   } else {
@@ -952,9 +1041,11 @@ fn criticAt(e: i32) -> f32 {
   rs = pcg(pcg(tp.seed ^ (tp.tick * 0x9E3779B9u)) ^ (gid.x * 0x85EBCA6Bu + 0x27D4EB2Fu));
   let task = i32(EP[ep + E_TASK]);
   let pos = ob3(o + O_POS);
+  let sl = episodeSlope(ep);
+  let groundAt = sl.x * pos.x + sl.y * pos.z;
   let up = O[o + O_R + 4]; let faceDown = -O[o + O_R + 5];
-  let pelvisH = pos.y;
-  let thoraxH = O[o + O_PW + B_THORAX * 3 + 1]; let headH = O[o + O_PW + B_HEAD * 3 + 1];
+  let pelvisH = pos.y - groundAt;
+  let thoraxH = O[o + O_PW + B_THORAX * 3 + 1] - groundAt; let headH = O[o + O_PW + B_HEAD * 3 + 1] - groundAt;
   let cv = ob3(o + O_COMV);
   let spd = length(cv.xz);
   let footF = O[o + O_F] + O[o + O_F + 1]; let palmF = O[o + O_F + 2] + O[o + O_F + 3];
@@ -1179,25 +1270,31 @@ fn criticAt(e: i32) -> f32 {
     let off = length(ob3(o + O_COM).xz - support);
     let comBroad = exp(-(off * off) / 0.0256);
     let comTight = exp(-(off * off) / 0.0064);
-    // Pure physical rising outcome from prone, supine (back), sitting, quadruped, or crouch:
-    // lift head & pelvis monotonically, push off flat palms while low (NEVER backs of hands!), load feet and
-    // bring COM over the feet (free to lean forward while rising!), then hold a calm quiet stand.
+    // Pure physical fall-arrest & floor-to-standing outcome (zero arm pinning!):
+    // - During mid-fall starts (startDist=5.0), strongly penalize smashing face/head/chest into the floor and reward
+    //   reaching flat palms forward-downward to cushion impact (human parachute reflex!), then pushing up to standing.
+    // - From prone, supine, sitting, quadruped, or crouch: lift head & pelvis monotonically, push off flat palms
+    //   while low (NEVER backs of hands!), bring COM over loaded feet, and settle into quiet standing.
+    let isMidFall = EP[ep + E_STARTDIST] > 4.5;
+    let faceSafe = select(1.0, 0.15, headH < 0.25);
+    let headImpactPen = select(0.0, 2.20 * clamp((0.28 - headH) / 0.14, 0.0, 1.0) + 1.10 * clamp((0.26 - thoraxH) / 0.12, 0.0, 1.0) * clamp(otherF / (0.15 * WEIGHT), 0.0, 1.0), isMidFall);
+    let catchBonus = select(0.20, 0.55, isMidFall) * palms * (1.0 - ph) * faceSafe;
     r = 0.40 * hh + 0.35 * ph
       + 0.25 * uprAll * clamp((ph - 0.20) / 0.50, 0.0, 1.0)
-      + 0.20 * palms * (1.0 - ph)
+      + catchBonus
       + 0.25 * feet * ph
       + (0.30 * comBroad + 0.35 * comTight) * footShare;
     var back = 0.0;
     for (var k = 0; k < 8; k++) { back += max(0.0, -O[o + O_Q + J_BACK[k]]); }
     pen += select(0.0, 0.15 * clamp((spd - 0.3) / 0.5, 0.0, 1.0) + 0.30 * clamp((back - 0.20) / 0.5, 0.0, 1.0), upr > 0.70)
-      + 1.20 * min(1.0, backF / (0.05 * WEIGHT));
+      + 1.20 * min(1.0, backF / (0.05 * WEIGHT)) + headImpactPen;
     if (isUp) {
       var se = 0.0; var sw = 0.0;
       for (var j = 0; j < NJ; j++) { let d = Q_STAND[j] - O[o + O_Q + j]; se += TEACH_ON[j] * d * d; sw += TEACH_ON[j]; }
       r += (1.35 + 0.45 * exp(-4.0 * se / sw)) * exp(-3.0 * spd * spd) * exp(-(otherF + palmF) / (0.05 * WEIGHT));
     }
     pen += 0.15 * qdN;
-    // Allow prone/supine (3.6s) and sitting (2.0s) starts to push up / sit up from lying flat before collapse termination!
+    // Allow prone/supine/mid-fall (3.6s) and sitting (2.0s) starts to catch + push up cleanly before collapse timeout!
     let grace = select(select(0.0, 100.0, EP[ep + E_STARTDIST] > 0.5), 180.0, EP[ep + E_STARTDIST] > 2.5);
     let collapsed = EP[ep + E_STEP] >= grace && (headH < RISE_HEAD_FALL || thoraxH < RISE_THORAX_FALL);
     if (collapsed) { EP[ep + E_AIRL] += 1.0; } else { EP[ep + E_AIRL] = 0.0; }
@@ -1568,9 +1665,28 @@ fn criticAt(e: i32) -> f32 {
     // Zero pelvis-height reward during walking/running: allow natural compass-gait stride dip & vertical bounce!
     // Gate standing-posture bonuses by (0.10 + 0.90 * moveFrac) so standing still pays almost nothing while
     // steady-state walking (moveFrac = 1) keeps the exact full posture reward.
+    // Optional soft manifold-projection style bonus from the game's existing kinematic Walk/Run skeletons:
+    // matches the nearest cyclic phase on the 32-frame gait loop (zero fixed clock, zero forced cadence, zero runtime pins!).
+    var kinRefR = 0.0;
+    if (KIN_REF_W > 0.0 && !isCarry) {
+      var bestE = 1e9;
+      for (var p = 0; p < KIN_PHASES; p++) {
+        let leadRef = select(KIN_WALK_LEAD[p], KIN_RUN_LEAD[p], isRun);
+        if (abs(footLead) > 0.08 && footLead * leadRef < -0.02) { continue; }
+        var seK = 0.0;
+        let base = p * KIN_NJ;
+        for (var k = 0; k < KIN_NJ; k++) {
+          let qRef = select(KIN_WALK_Q[base + k], KIN_RUN_Q[base + k], isRun);
+          let d = O[o + O_Q + KIN_J[k]] - qRef;
+          seK += d * d;
+        }
+        bestE = min(bestE, seK / f32(KIN_NJ));
+      }
+      kinRefR = KIN_REF_W * exp(-3.0 * bestE) * moveFrac * taking;
+    }
     let walkPosture = (0.35 + 0.65 * moveFrac) * (0.25 * clamp(facing, -1.0, 1.0) + 0.34 * uprWalk * uprWalk + 0.22 * headStab);
     r = velR
-      + walkPosture + armBonus + stanceR + stepR + toeRollR + flightTerm
+      + walkPosture + armBonus + kinRefR + stanceR + stepR + toeRollR + flightTerm
       - limp - leanBack - leanFwd - stompPen - rollPen - 0.35 * min(1.0, max(0.0, sideways - select(0.15, 0.24, isRun)) / 0.30)
       - min(0.3, (otherF + palmF) / WEIGHT);
     var metab = 0.0;
@@ -1680,11 +1796,10 @@ ${RNG}
   }
   // Physical rail/mast contact, real bilateral hand loads (crate/rope/tiller/cutlass+buckler), & rolling sea deck!
   let oTask = i32(EP[ep + E_TASK]);
+  let epSl = episodeSlope(ep);
+  C[c + C_SLOPE] = epSl.x; C[c + C_SLOPE + 1] = epSl.y;
   if (oTask == T_STAND && tp.taskMode == MODE_BRACE) {
     let sub = i32(EP[ep + E_SPEED] + 0.5);
-    let ang = EP[ep + E_STEP] * EP[ep + E_PREVP + 3] + EP[ep + E_PREVP + 4];
-    C[c + C_SLOPE] = sin(ang) * EP[ep + E_PREVP + 5];
-    C[c + C_SLOPE + 1] = cos(ang * 0.73) * EP[ep + E_PREVP + 6];
     if (sub >= 1) {
       C[c + C_RAIL] = f32(sub);
       C[c + C_RAIL + 1] = EP[ep + E_GOALX]; C[c + C_RAIL + 2] = EP[ep + E_PREVP + 2]; C[c + C_RAIL + 3] = EP[ep + E_GOALZ];
@@ -1694,8 +1809,6 @@ ${RNG}
     let halfLoad = -0.5 * EP[ep + E_PREVP + 7];
     C[c + C_HANDFL + 1] = halfLoad; C[c + C_HANDFR + 1] = halfLoad;
   } else if (oTask == T_STAND && tp.taskMode == MODE_HAUL) {
-    let ang = EP[ep + E_STEP] * EP[ep + E_PREVP + 3] + EP[ep + E_PREVP + 4];
-    C[c + C_SLOPE] = sin(ang) * EP[ep + E_PREVP + 5];
     let ux = EP[ep + E_PREVP]; let uz = EP[ep + E_PREVP + 1];
     let tension = EP[ep + E_PREVP + 2];
     let rDir = normalize(vec3f(ux, 0.35, uz));
@@ -1704,15 +1817,11 @@ ${RNG}
     C[c + C_HANDFL] = rDir.x * tension * wL; C[c + C_HANDFL + 1] = rDir.y * tension * wL; C[c + C_HANDFL + 2] = rDir.z * tension * wL;
     C[c + C_HANDFR] = rDir.x * tension * wR; C[c + C_HANDFR + 1] = rDir.y * tension * wR; C[c + C_HANDFR + 2] = rDir.z * tension * wR;
   } else if (oTask == T_STAND && tp.taskMode == MODE_TILLER) {
-    let ang = EP[ep + E_STEP] * EP[ep + E_PREVP + 4] + EP[ep + E_PREVP + 5];
-    C[c + C_SLOPE] = sin(ang) * EP[ep + E_PREVP + 6];
     let fLat = -EP[ep + E_PREVP] * EP[ep + E_PREVP + 3] * 0.5;
     let lx = EP[ep + E_PREVP + 1]; let lz = EP[ep + E_PREVP + 2];
     C[c + C_HANDFL] = lx * fLat; C[c + C_HANDFL + 2] = lz * fLat;
     C[c + C_HANDFR] = lx * fLat; C[c + C_HANDFR + 2] = lz * fLat;
   } else if (oTask == T_STAND && tp.taskMode == MODE_SWORD) {
-    let ang = EP[ep + E_STEP] * EP[ep + E_PREVP + 4] + EP[ep + E_PREVP + 5];
-    C[c + C_SLOPE] = sin(ang) * EP[ep + E_PREVP + 6];
     // Real 1.0 kg naval cutlass in right hand + 0.8 kg buckler in left hand!
     C[c + C_HANDFR + 1] = -10.0;
     C[c + C_HANDFL + 1] = -8.0;

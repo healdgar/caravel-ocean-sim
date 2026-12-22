@@ -11,7 +11,7 @@ import { crewAdvanceWalk } from './crew-motion.js';
 import { gltfTRS } from './gltf.js';
 import { CAPTAIN_DEFAULT_EPOCH_MS, PLAYER_CAPTAIN_FACE_IDENTITY, applyCaptainProfileToActor, birthDateForAge } from './captain-profile.js';
 import { createAshoreTorqueSamplers } from './biped-torque-controller.js';
-import { createMusculoController, resetMusculoController, stepMusculoController } from './human-musculo-controller.js';
+import { createMusculoController, resetMusculoController, releaseMusculoController, stepMusculoController } from './human-musculo-controller.js';
 import { bipedPelvisHeading } from './biped-torque-policy.js';
 
 // A seaman's coat and breeches, in linear colour.
@@ -63,11 +63,17 @@ export function createMateFigure(person = null, shipCaptain = null) {
     garrisonEnlist(captainFigure, { id: 1, name, sex: captainFigure.sex === 'male' ? 'm' : 'f' });
     Object.assign(captainFigure, { name, role, stationKind, faceIdentity, birthDateMs, compMask });
   }
-  captainFigure.torqueCtrl = createMusculoController({ sex: captainFigure.sex === 'female' ? 'female' : 'male' });
+  captainFigure.torqueCtrl = null;
   const port = { instances: [{ prefabId: 'first-mate' }], center: { x: 0, z: 0 } };
   const garrison = { port, origin: [0, 0, 0], soldiers: figure ? [figure, captainFigure] : [captainFigure], byBuilding: new Map(), units: [], time: 0, dateMs: null, watch: null };
   port.garrison = garrison;
   return { person: person ?? null, figure, captainFigure, garrison, port };
+}
+
+/** Releases the First Mate's live GPU musculoskeletal slot when tearing down or recreating the ashore party. */
+export function disposeMateFigure(mate) {
+  if (!mate) return;
+  if (mate.figure?.torqueCtrl?.isMusculo) releaseMusculoController(mate.figure.torqueCtrl);
 }
 
 /** Updates the ashore Captain figure's live diploid genome, sex, age, coat dye, and groom mask in place. */
@@ -181,7 +187,7 @@ export function stepMateFigure(mate, dt, { ashore, captain, ground, open, firstP
     s._torqueSamplers = createAshoreTorqueSamplers(ground, open);
   }
   const prevMx = s.torqueCtrl.state.pos[0], prevMz = s.torqueCtrl.state.pos[2];
-  const desiredSpd = !s.going ? 0 : (away > 4.8 ? 3.5 : 1.75);
+  const desiredSpd = !s.going ? 0 : (away > 5.0 ? 2.55 : (away > 3.2 ? 1.45 : 1.05));
   const desiredHeading = away > 0.1 ? Math.atan2(dx, dz) : s.yaw;
   stepMusculoController(s.torqueCtrl, {
     cmdSpeed: desiredSpd,

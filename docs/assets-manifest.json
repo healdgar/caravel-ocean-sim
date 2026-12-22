@@ -800,19 +800,14 @@
     "sha256": "b06cdfa61d5b2c873f511e3063f77cbb206760200d8a3bd8e3132c16320864f0"
   },
   "assets/crew/human-body/motor-policies.json": {
-    "url": "assets/crew/human-body/motor-policies.ad7247bcc98b4274.json",
-    "bytes": 722,
-    "sha256": "ad7247bcc98b42742290d053c6f39d39eec4fd128c1f74ed7f1c63e3a354d931"
+    "url": "assets/crew/human-body/motor-policies.c0286e57fda6b167.json",
+    "bytes": 765,
+    "sha256": "c0286e57fda6b167e007f42a3c71c6c55735ff575e64ce82157e9381ae9d472c"
   },
   "assets/crew/human-body/motor-policies.bin": {
-    "url": "assets/crew/human-body/motor-policies.fe4ffafa5ab49685.bin",
-    "bytes": 10252356,
-    "sha256": "fe4ffafa5ab49685114499968e96de084953cbe0a08ddb20865a00f21b2d1531"
-  },
-  "assets/world/hyg-stars.bin": {
-    "url": "assets/world/hyg-stars.e648341c03cb753b.bin",
-    "bytes": 42975,
-    "sha256": "e648341c03cb753b6db4f013e3bed98c8540d7f834a095a851305540c3e3868b"
+    "url": "assets/crew/human-body/motor-policies.bb6f2b47c14cef52.bin",
+    "bytes": 10994976,
+    "sha256": "bb6f2b47c14cef52a707818135e6405f669b7b8a2b259dc91b7e5697a93c5f2b"
   },
   "assets/props/cleat.glb": {
     "url": "assets/props/cleat.43180ec2b333ce1b.glb",
@@ -959,136 +954,6 @@
     "bytes": 60272,
     "sha256": "180103e74048273b314ee7f046d2bc78ac8b4ee6a4732e03d521f0a7330dc1e8"
   },
-  "assets/animal-continuum/manifest.json": {
-    "url": "assets/animal-continuum/manifest.742c6e797ee400f6.json",
-    "bytes": 37223,
-    "sha256": "742c6e797ee400f61195f627b2fb0c938a0ec2a41064ede5589f388ad7d487e8"
-  },
-  "assets/animal-continuum/atlas.bin.gz": {
-    "url": "assets/animal-continuum/atlas.bin.3cf1fd337d9a4417.gz",
-    "bytes": 3370013,
-    "sha256": "3cf1fd337d9a4417d862626efc7e830c2448e352b6187fe88bf0bb84ad93e3d0"
-  },
-  "assets/animal-continuum/livestock-sheep.jpg": {
-    "url": "assets/animal-continuum/livestock-sheep.a2f2963d3dfdba6b.jpg",
-    "bytes": 172269,
-    "sha256": "a2f2963d3dfdba6bb29590129620bc9a14686fa60ab3982e607078fc49772535"
-  },
-  "assets/animal-continuum/livestock-cattle.jpg": {
-    "url": "assets/animal-continuum/livestock-cattle.890de974cf42ebfb.jpg",
-    "bytes": 183250,
-    "sha256": "890de974cf42ebfb6eb383234fe9b8dc47bf554c7fe0f0c025ad40f052b9fdd5"
-  },
-  "assets/animal-continuum/livestock-swine.jpg": {
-    "url": "assets/animal-continuum/livestock-swine.65ec84bd60cbb69a.jpg",
-    "bytes": 239648,
-    "sha256": "65ec84bd60cbb69ae2e47c840bed3196440c7b970a49a806b19118f606c7ec5e"
-  },
-  "assets/animal-continuum/livestock-horse.jpg": {
-    "url": "assets/animal-continuum/livestock-horse.bf41ce4fd06ee6dc.jpg",
-    "bytes": 221905,
-    "sha256": "bf41ce4fd06ee6dce2fe9f83bc75be655a24690f19b0751cef6f0c026a6e0306"
-  },
-  "assets/wildlife/game/wildlife-deer.jpg": {
-    "url": "assets/wildlife/game/wildlife-deer.b7203c1a1fb42e96.jpg",
-    "bytes": 252839,
-    "sha256": "b7203c1a1fb42e96ce4acb196dac124fb298d4ac60b5dd382a37397f0e4a20b3"
-  },
-  "assets/wildlife/game/wildlife-rabbit.jpg": {
-    "url": "assets/wildlife/game/wildlife-rabbit.6e679cc2abb9c487.jpg",
-    "bytes": 327404,
-    "sha256": "6e679cc2abb9c48773ea5f56f164b08aa40d2e6e1f32140a9de0242fd5ed655a"
-  },
-  "assets/wildlife/game/wildlife-pigeon.jpg": {
-    "url": "assets/wildlife/game/wildlife-pigeon.b9eeefda7a85b276.jpg",
-    "bytes": 187624,
-    "sha256": "b9eeefda7a85b2763428836c3c33872476ce25645f169f940bedda63c2857ffe"
-  },
-  "assets/wildlife/game/wildlife-gull.jpg": {
-    "url": "assets/wildlife/game/wildlife-gull.6248086955a459e0.jpg",
-    "bytes": 156428,
-    "sha256": "6248086955a459e09f1c31a3ac5d46d6efcf1c9dbd3f597e22a6c5f1f7d742e8"
-  },
-  "assets/animal-continuum/livestock-tack.jpg": {
-    "url": "assets/animal-continuum/livestock-tack.3c6d12f71f5f581d.jpg",
-    "bytes": 197442,
-    "sha256": "3c6d12f71f5f581df22a109ea9ad8d9d2fa412729ccb79e340c841ac5c0c1556"
-  },
-  "assets/animal-continuum/vehicle-plow.jpg": {
-    "url": "assets/animal-continuum/vehicle-plow.80b57e66e38179fd.jpg",
-    "bytes": 107669,
-    "sha256": "80b57e66e38179fda7fc40edf871be7eb50770b931128c8cae6fbdf14ab31202"
-  },
-  "assets/animal-continuum/livestock-sheep-detail.webp": {
-    "url": "assets/animal-continuum/livestock-sheep-detail.e2abf26beac2c439.webp",
-    "bytes": 441676,
-    "sha256": "e2abf26beac2c4397e28e4670822b6a2940cebca668140f56ffe16899e1bf2a7"
-  },
-  "assets/animal-continuum/livestock-cattle-detail.webp": {
-    "url": "assets/animal-continuum/livestock-cattle-detail.bb393a6e2ca0e930.webp",
-    "bytes": 461706,
-    "sha256": "bb393a6e2ca0e930b7da87ba12169f38eec2227dfe6d8d6467afe4c06c633d7c"
-  },
-  "assets/animal-continuum/livestock-swine-detail.webp": {
-    "url": "assets/animal-continuum/livestock-swine-detail.126b915ac8fbe470.webp",
-    "bytes": 663292,
-    "sha256": "126b915ac8fbe4704dc2b31ea398dea7cf504c693e542dd47665a2055298efd9"
-  },
-  "assets/animal-continuum/livestock-horse-detail.webp": {
-    "url": "assets/animal-continuum/livestock-horse-detail.1f13ada9309c9d3d.webp",
-    "bytes": 597016,
-    "sha256": "1f13ada9309c9d3d15117855db327d0dacf16e4b9ae4653ca9b6244cc216c126"
-  },
-  "assets/wildlife/game/wildlife-deer-detail.webp": {
-    "url": "assets/wildlife/game/wildlife-deer-detail.7ced79ed185e8eab.webp",
-    "bytes": 680204,
-    "sha256": "7ced79ed185e8eab8a450fadbfc18a6534b4cb45f909fd17a91551d65135bcdd"
-  },
-  "assets/wildlife/game/wildlife-rabbit-detail.webp": {
-    "url": "assets/wildlife/game/wildlife-rabbit-detail.f2a178bac0a7a5cd.webp",
-    "bytes": 703912,
-    "sha256": "f2a178bac0a7a5cd113c768d19ac9d779112fe89f4107495f578ed03c6d05f0e"
-  },
-  "assets/wildlife/game/wildlife-pigeon-detail.webp": {
-    "url": "assets/wildlife/game/wildlife-pigeon-detail.98343dbbf8431dfb.webp",
-    "bytes": 515404,
-    "sha256": "98343dbbf8431dfb3857b5c9a2404bda20ec533e7322485156a7114dbfc6a753"
-  },
-  "assets/wildlife/game/wildlife-gull-detail.webp": {
-    "url": "assets/wildlife/game/wildlife-gull-detail.8adc9ad9fc3faa06.webp",
-    "bytes": 392950,
-    "sha256": "8adc9ad9fc3faa061195c42d6387e1580537a231938113525c867eeee4fdeab6"
-  },
-  "assets/animal-continuum/livestock-tack-detail.webp": {
-    "url": "assets/animal-continuum/livestock-tack-detail.2ca72c07ac953001.webp",
-    "bytes": 337630,
-    "sha256": "2ca72c07ac953001ac3c923ec0902de2d0752444992bed96e63b94becbb02cf8"
-  },
-  "assets/animal-continuum/vehicle-plow-detail.webp": {
-    "url": "assets/animal-continuum/vehicle-plow-detail.0f43828d5fa76270.webp",
-    "bytes": 161668,
-    "sha256": "0f43828d5fa76270c78404b97babf41794ca609aaf31066b11c69cc7c0139082"
-  },
-  "assets/animal-continuum/sea-dolphin.jpg": {
-    "url": "assets/animal-continuum/sea-dolphin.8ab824f91db399da.jpg",
-    "bytes": 140993,
-    "sha256": "8ab824f91db399dac594d0f2f645e731eebbda9fb8f90670e75e0bffbc2b6d10"
-  },
-  "assets/animal-continuum/sea-dolphin-detail.webp": {
-    "url": "assets/animal-continuum/sea-dolphin-detail.8d991ff249d81b75.webp",
-    "bytes": 323528,
-    "sha256": "8d991ff249d81b75dcfeeb47346a246e770562625ff517b4fb5f45d4011224da"
-  },
-  "assets/animal-continuum/sea-shark.jpg": {
-    "url": "assets/animal-continuum/sea-shark.505c15136e44cbb5.jpg",
-    "bytes": 192575,
-    "sha256": "505c15136e44cbb581694a8a49ed6e98d5d4067ca114558b1679e8021bccc59b"
-  },
-  "assets/animal-continuum/sea-shark-detail.webp": {
-    "url": "assets/animal-continuum/sea-shark-detail.b8a2d9ae13857031.webp",
-    "bytes": 483716,
-    "sha256": "b8a2d9ae138570310fa39f572ac164f7582f6d740aaf87c9c9b75743e9148641"
-  },
   "assets/audio/wind-steady.mp3": {
     "url": "assets/audio/wind-steady.e5c687baf7da295c.mp3",
     "bytes": 270254,
@@ -1148,106 +1013,6 @@
     "url": "assets/audio/gull-near.a2a807fee4338ec1.mp3",
     "bytes": 17019,
     "sha256": "a2a807fee4338ec1e14880d9af500273f984fc070feb9f588db20970dc44d291"
-  },
-  "assets/audio/gunnery/cannon-report.mp3": {
-    "url": "assets/audio/gunnery/cannon-report.75b03dc1d4689af7.mp3",
-    "bytes": 5044,
-    "sha256": "75b03dc1d4689af7533e84238efedda54cafe4963f3f7f448e3ee59787881cc4"
-  },
-  "assets/audio/gunnery/cannon-recoil.mp3": {
-    "url": "assets/audio/gunnery/cannon-recoil.d504489b6fe3c23f.mp3",
-    "bytes": 15609,
-    "sha256": "d504489b6fe3c23ff1bb5af346cb1f46f0cb63f52abe49d47931bc2ab1630e7e"
-  },
-  "assets/audio/gunnery/cannon-rammer.mp3": {
-    "url": "assets/audio/gunnery/cannon-rammer.bbac76125111fa0b.mp3",
-    "bytes": 6487,
-    "sha256": "bbac76125111fa0bfd91552e0e2c0d5108cf4699d70703373d2c359fee99cc04"
-  },
-  "assets/audio/gunnery/cannon-run-out.mp3": {
-    "url": "assets/audio/gunnery/cannon-run-out.a4e8d1c2b1e66213.mp3",
-    "bytes": 11776,
-    "sha256": "a4e8d1c2b1e66213faa38abdda6b4f415f795a8c861d85fef2f20a531d62a896"
-  },
-  "assets/audio/gunnery/captain-guns-prepare.mp3": {
-    "url": "assets/audio/gunnery/captain-guns-prepare.6eb3161e6f07ce7b.mp3",
-    "bytes": 29109,
-    "sha256": "6eb3161e6f07ce7b907c05add098b39703c6efd4d53e441ceb3c15ad428dd8ea"
-  },
-  "assets/audio/gunnery/captain-guns-fire-port.mp3": {
-    "url": "assets/audio/gunnery/captain-guns-fire-port.dbd4af9af06d901c.mp3",
-    "bytes": 20062,
-    "sha256": "dbd4af9af06d901c3acd2591111b46bbecbaeecf3b8820b65bf1edf43b374e48"
-  },
-  "assets/audio/gunnery/captain-guns-fire-starboard.mp3": {
-    "url": "assets/audio/gunnery/captain-guns-fire-starboard.49b766e3398acc14.mp3",
-    "bytes": 20414,
-    "sha256": "49b766e3398acc14737a4eafed0e7ec2bf2ed9aac21a26de1c575583bb385a04"
-  },
-  "assets/audio/gunnery/captain-guns-lay-port-depress.mp3": {
-    "url": "assets/audio/gunnery/captain-guns-lay-port-depress.f4fbce11ef8541b2.mp3",
-    "bytes": 55781,
-    "sha256": "f4fbce11ef8541b226b5a67d9f01f09ac9385320657e62dbb3ed40ca135c121f"
-  },
-  "assets/audio/gunnery/captain-guns-lay-port-point-blank.mp3": {
-    "url": "assets/audio/gunnery/captain-guns-lay-port-point-blank.161fb14b4b47f2f2.mp3",
-    "bytes": 49634,
-    "sha256": "161fb14b4b47f2f2fffea4fe72192a1dfa94ff7ddd7452eb962b119f27d09b7c"
-  },
-  "assets/audio/gunnery/captain-guns-lay-port-elev-2.mp3": {
-    "url": "assets/audio/gunnery/captain-guns-lay-port-elev-2.7f7e65d831966321.mp3",
-    "bytes": 57235,
-    "sha256": "7f7e65d831966321f37b3957b493b275347309970203b7510bb65b4bb5bed3f6"
-  },
-  "assets/audio/gunnery/captain-guns-lay-port-elev-5.mp3": {
-    "url": "assets/audio/gunnery/captain-guns-lay-port-elev-5.ad430fa1758d38d8.mp3",
-    "bytes": 52018,
-    "sha256": "ad430fa1758d38d85c37ce823c0b160f769dc0f41c3b613d8aa792378ca28a4a"
-  },
-  "assets/audio/gunnery/captain-guns-lay-port-elev-8.mp3": {
-    "url": "assets/audio/gunnery/captain-guns-lay-port-elev-8.93dacaa938f6fc0c.mp3",
-    "bytes": 47659,
-    "sha256": "93dacaa938f6fc0cffe194cb6f8ef56a769cd50622aa374743f54802b6a720be"
-  },
-  "assets/audio/gunnery/captain-guns-lay-starboard-depress.mp3": {
-    "url": "assets/audio/gunnery/captain-guns-lay-starboard-depress.a7e7f1380c096bbe.mp3",
-    "bytes": 52129,
-    "sha256": "a7e7f1380c096bbef3fe2b4e54edd2673dd10484e8eccc52b0525eb5d9024d15"
-  },
-  "assets/audio/gunnery/captain-guns-lay-starboard-point-blank.mp3": {
-    "url": "assets/audio/gunnery/captain-guns-lay-starboard-point-blank.d3b297461cc79d7c.mp3",
-    "bytes": 59163,
-    "sha256": "d3b297461cc79d7c19bf3b2ebc13dfa60f501e12e4f0785a3ba459eb1413e071"
-  },
-  "assets/audio/gunnery/captain-guns-lay-starboard-elev-2.mp3": {
-    "url": "assets/audio/gunnery/captain-guns-lay-starboard-elev-2.1e6c3c0449f80d7d.mp3",
-    "bytes": 51673,
-    "sha256": "1e6c3c0449f80d7dbe6f66a372f4402ae84c533a839f83e739ec57f4e5d8690b"
-  },
-  "assets/audio/gunnery/captain-guns-lay-starboard-elev-5.mp3": {
-    "url": "assets/audio/gunnery/captain-guns-lay-starboard-elev-5.4e0182f21ae14494.mp3",
-    "bytes": 52743,
-    "sha256": "4e0182f21ae1449441b40d8287c2b71086ce261b828af6d05ed76597d147da61"
-  },
-  "assets/audio/gunnery/captain-guns-lay-starboard-elev-8.mp3": {
-    "url": "assets/audio/gunnery/captain-guns-lay-starboard-elev-8.ecc09a0de4d8b52f.mp3",
-    "bytes": 47775,
-    "sha256": "ecc09a0de4d8b52f3757dbdb9f9a5abeb6b732bd0e3cf8c76c1e5d4191b6ea08"
-  },
-  "assets/audio/gunnery/captain-guns-give-fire.mp3": {
-    "url": "assets/audio/gunnery/captain-guns-give-fire.6a8a9caa705da5d1.mp3",
-    "bytes": 20011,
-    "sha256": "6a8a9caa705da5d19db3090dfee017d6b4a3205408406a7bff8bd31e492b7eb6"
-  },
-  "assets/audio/gunnery/captain-guns-cease.mp3": {
-    "url": "assets/audio/gunnery/captain-guns-cease.0a8b8a4c82ddcc74.mp3",
-    "bytes": 19845,
-    "sha256": "0a8b8a4c82ddcc74aaddf5f1f95a6c8543c584cc1d4437c769d6ae1eef351916"
-  },
-  "assets/audio/gunnery/crew-guns-ready.mp3": {
-    "url": "assets/audio/gunnery/crew-guns-ready.80d34d7d222a5ab2.mp3",
-    "bytes": 17842,
-    "sha256": "80d34d7d222a5ab206874dbe821bc78e36d8c1f5b14408d69dcf220cb6e986b0"
   },
   "assets/audio/world/scream-male.mp3": {
     "url": "assets/audio/world/scream-male.42cbb0dd3121143d.mp3",
@@ -1389,25 +1154,285 @@
     "bytes": 29244,
     "sha256": "71b1f14d8f6c2de294d83e61a681d0dff0b2cac677d2809fd75754fcb7b722b2"
   },
-  "assets/crew/skeleton-continuum/manifest.json": {
-    "url": "assets/crew/skeleton-continuum/manifest.bd9db6ec9bb3a8c2.json",
-    "bytes": 97775,
-    "sha256": "bd9db6ec9bb3a8c2e764b55f2b2a3466c98d562108030d3cab87915cf01decfd"
+  "assets/audio/gunnery/cannon-report.mp3": {
+    "url": "assets/audio/gunnery/cannon-report.75b03dc1d4689af7.mp3",
+    "bytes": 5044,
+    "sha256": "75b03dc1d4689af7533e84238efedda54cafe4963f3f7f448e3ee59787881cc4"
   },
-  "assets/crew/skeleton-continuum/atlas.bin.gz": {
-    "url": "assets/crew/skeleton-continuum/atlas.bin.f104220200be272c.gz",
-    "bytes": 1274644,
-    "sha256": "f104220200be272c34138e90718ace90b9c0c0dfe9c3ccce56935f165dbdc73c"
+  "assets/audio/gunnery/cannon-recoil.mp3": {
+    "url": "assets/audio/gunnery/cannon-recoil.d504489b6fe3c23f.mp3",
+    "bytes": 15609,
+    "sha256": "d504489b6fe3c23ff1bb5af346cb1f46f0cb63f52abe49d47931bc2ab1630e7e"
   },
-  "assets/crew/skeleton-continuum/bone-albedo.jpg": {
-    "url": "assets/crew/skeleton-continuum/bone-albedo.a709288b8e0d7a97.jpg",
-    "bytes": 267189,
-    "sha256": "a709288b8e0d7a97b420f349699b0b42b674e3d17252adba6a47b0099a699bc8"
+  "assets/audio/gunnery/cannon-rammer.mp3": {
+    "url": "assets/audio/gunnery/cannon-rammer.bbac76125111fa0b.mp3",
+    "bytes": 6487,
+    "sha256": "bbac76125111fa0bfd91552e0e2c0d5108cf4699d70703373d2c359fee99cc04"
   },
-  "assets/crew/skeleton-continuum/bone-detail.webp": {
-    "url": "assets/crew/skeleton-continuum/bone-detail.3ffda158f969cc3f.webp",
-    "bytes": 599212,
-    "sha256": "3ffda158f969cc3f37b4de01afa03f5c60538bd96959aded04c2aa1c18f50142"
+  "assets/audio/gunnery/cannon-run-out.mp3": {
+    "url": "assets/audio/gunnery/cannon-run-out.a4e8d1c2b1e66213.mp3",
+    "bytes": 11776,
+    "sha256": "a4e8d1c2b1e66213faa38abdda6b4f415f795a8c861d85fef2f20a531d62a896"
+  },
+  "assets/audio/gunnery/captain-guns-prepare.mp3": {
+    "url": "assets/audio/gunnery/captain-guns-prepare.6eb3161e6f07ce7b.mp3",
+    "bytes": 29109,
+    "sha256": "6eb3161e6f07ce7b907c05add098b39703c6efd4d53e441ceb3c15ad428dd8ea"
+  },
+  "assets/audio/gunnery/captain-guns-fire-port.mp3": {
+    "url": "assets/audio/gunnery/captain-guns-fire-port.dbd4af9af06d901c.mp3",
+    "bytes": 20062,
+    "sha256": "dbd4af9af06d901c3acd2591111b46bbecbaeecf3b8820b65bf1edf43b374e48"
+  },
+  "assets/audio/gunnery/captain-guns-fire-starboard.mp3": {
+    "url": "assets/audio/gunnery/captain-guns-fire-starboard.49b766e3398acc14.mp3",
+    "bytes": 20414,
+    "sha256": "49b766e3398acc14737a4eafed0e7ec2bf2ed9aac21a26de1c575583bb385a04"
+  },
+  "assets/audio/gunnery/captain-guns-lay-port-depress.mp3": {
+    "url": "assets/audio/gunnery/captain-guns-lay-port-depress.f4fbce11ef8541b2.mp3",
+    "bytes": 55781,
+    "sha256": "f4fbce11ef8541b226b5a67d9f01f09ac9385320657e62dbb3ed40ca135c121f"
+  },
+  "assets/audio/gunnery/captain-guns-lay-port-point-blank.mp3": {
+    "url": "assets/audio/gunnery/captain-guns-lay-port-point-blank.161fb14b4b47f2f2.mp3",
+    "bytes": 49634,
+    "sha256": "161fb14b4b47f2f2fffea4fe72192a1dfa94ff7ddd7452eb962b119f27d09b7c"
+  },
+  "assets/audio/gunnery/captain-guns-lay-port-elev-2.mp3": {
+    "url": "assets/audio/gunnery/captain-guns-lay-port-elev-2.7f7e65d831966321.mp3",
+    "bytes": 57235,
+    "sha256": "7f7e65d831966321f37b3957b493b275347309970203b7510bb65b4bb5bed3f6"
+  },
+  "assets/audio/gunnery/captain-guns-lay-port-elev-5.mp3": {
+    "url": "assets/audio/gunnery/captain-guns-lay-port-elev-5.ad430fa1758d38d8.mp3",
+    "bytes": 52018,
+    "sha256": "ad430fa1758d38d85c37ce823c0b160f769dc0f41c3b613d8aa792378ca28a4a"
+  },
+  "assets/audio/gunnery/captain-guns-lay-port-elev-8.mp3": {
+    "url": "assets/audio/gunnery/captain-guns-lay-port-elev-8.93dacaa938f6fc0c.mp3",
+    "bytes": 47659,
+    "sha256": "93dacaa938f6fc0cffe194cb6f8ef56a769cd50622aa374743f54802b6a720be"
+  },
+  "assets/audio/gunnery/captain-guns-lay-starboard-depress.mp3": {
+    "url": "assets/audio/gunnery/captain-guns-lay-starboard-depress.a7e7f1380c096bbe.mp3",
+    "bytes": 52129,
+    "sha256": "a7e7f1380c096bbef3fe2b4e54edd2673dd10484e8eccc52b0525eb5d9024d15"
+  },
+  "assets/audio/gunnery/captain-guns-lay-starboard-point-blank.mp3": {
+    "url": "assets/audio/gunnery/captain-guns-lay-starboard-point-blank.d3b297461cc79d7c.mp3",
+    "bytes": 59163,
+    "sha256": "d3b297461cc79d7c19bf3b2ebc13dfa60f501e12e4f0785a3ba459eb1413e071"
+  },
+  "assets/audio/gunnery/captain-guns-lay-starboard-elev-2.mp3": {
+    "url": "assets/audio/gunnery/captain-guns-lay-starboard-elev-2.1e6c3c0449f80d7d.mp3",
+    "bytes": 51673,
+    "sha256": "1e6c3c0449f80d7dbe6f66a372f4402ae84c533a839f83e739ec57f4e5d8690b"
+  },
+  "assets/audio/gunnery/captain-guns-lay-starboard-elev-5.mp3": {
+    "url": "assets/audio/gunnery/captain-guns-lay-starboard-elev-5.4e0182f21ae14494.mp3",
+    "bytes": 52743,
+    "sha256": "4e0182f21ae1449441b40d8287c2b71086ce261b828af6d05ed76597d147da61"
+  },
+  "assets/audio/gunnery/captain-guns-lay-starboard-elev-8.mp3": {
+    "url": "assets/audio/gunnery/captain-guns-lay-starboard-elev-8.ecc09a0de4d8b52f.mp3",
+    "bytes": 47775,
+    "sha256": "ecc09a0de4d8b52f3757dbdb9f9a5abeb6b732bd0e3cf8c76c1e5d4191b6ea08"
+  },
+  "assets/audio/gunnery/captain-guns-give-fire.mp3": {
+    "url": "assets/audio/gunnery/captain-guns-give-fire.6a8a9caa705da5d1.mp3",
+    "bytes": 20011,
+    "sha256": "6a8a9caa705da5d19db3090dfee017d6b4a3205408406a7bff8bd31e492b7eb6"
+  },
+  "assets/audio/gunnery/captain-guns-cease.mp3": {
+    "url": "assets/audio/gunnery/captain-guns-cease.0a8b8a4c82ddcc74.mp3",
+    "bytes": 19845,
+    "sha256": "0a8b8a4c82ddcc74aaddf5f1f95a6c8543c584cc1d4437c769d6ae1eef351916"
+  },
+  "assets/audio/gunnery/crew-guns-ready.mp3": {
+    "url": "assets/audio/gunnery/crew-guns-ready.80d34d7d222a5ab2.mp3",
+    "bytes": 17842,
+    "sha256": "80d34d7d222a5ab206874dbe821bc78e36d8c1f5b14408d69dcf220cb6e986b0"
+  },
+  "assets/vineyard-continuum/manifest.json": {
+    "url": "assets/vineyard-continuum/manifest.e03b2cf3eb671583.json",
+    "bytes": 82956,
+    "sha256": "e03b2cf3eb6715836246e289ea7e0ed386c8299e1839519cf88260d13b1146d3"
+  },
+  "assets/vineyard-continuum/atlas.bin.gz": {
+    "url": "assets/vineyard-continuum/atlas.bin.37577351ea2abfca.gz",
+    "bytes": 13839570,
+    "sha256": "37577351ea2abfca44b61d73ca6661f984ac25d3d821a9350bb4b2b4017ea378"
+  },
+  "assets/vineyard-continuum/bark-albedo.webp": {
+    "url": "assets/vineyard-continuum/bark-albedo.84f8e46f28305386.webp",
+    "bytes": 1072360,
+    "sha256": "84f8e46f2830538676a3dd86f88e8756c756101be67309dc430c06a1516f0e06"
+  },
+  "assets/vineyard-continuum/bark-detail.webp": {
+    "url": "assets/vineyard-continuum/bark-detail.6bb8cbd9f1127303.webp",
+    "bytes": 2613816,
+    "sha256": "6bb8cbd9f11273036ca59d8b04343aaabb3b3cdfb6939ad60f63829271fbbd41"
+  },
+  "assets/vineyard-continuum/leaf-albedo.png": {
+    "url": "assets/vineyard-continuum/leaf-albedo.f95c09184e5f59b6.png",
+    "bytes": 337653,
+    "sha256": "f95c09184e5f59b6dd0bb12b3cf1d833944714f4ca7780177745a69d0bb559ec"
+  },
+  "assets/vineyard-continuum/leaf-detail.png": {
+    "url": "assets/vineyard-continuum/leaf-detail.bfe6f458176a9f02.png",
+    "bytes": 335464,
+    "sha256": "bfe6f458176a9f02b6e3761e72756d9cc374eec18350d33049ee791dee95bd36"
+  },
+  "assets/mobile-continuum/vineyard/manifest.json": {
+    "url": "assets/mobile-continuum/vineyard/manifest.e508e766a5ff73d5.json",
+    "bytes": 109125,
+    "sha256": "e508e766a5ff73d5b226e0e0db735176948dac7d4712c53eee29d70dceea9a28"
+  },
+  "assets/mobile-continuum/vineyard/atlas.bin.gz": {
+    "url": "assets/mobile-continuum/vineyard/atlas.bin.6dbc80e87080d909.gz",
+    "bytes": 3931274,
+    "sha256": "6dbc80e87080d90991e04c0e482619b9e2ac5b532fd2f54630572cac38edf01e"
+  },
+  "assets/world/hyg-stars.bin": {
+    "url": "assets/world/hyg-stars.e648341c03cb753b.bin",
+    "bytes": 42975,
+    "sha256": "e648341c03cb753b6db4f013e3bed98c8540d7f834a095a851305540c3e3868b"
+  },
+  "assets/animal-continuum/manifest.json": {
+    "url": "assets/animal-continuum/manifest.742c6e797ee400f6.json",
+    "bytes": 37223,
+    "sha256": "742c6e797ee400f61195f627b2fb0c938a0ec2a41064ede5589f388ad7d487e8"
+  },
+  "assets/animal-continuum/atlas.bin.gz": {
+    "url": "assets/animal-continuum/atlas.bin.3cf1fd337d9a4417.gz",
+    "bytes": 3370013,
+    "sha256": "3cf1fd337d9a4417d862626efc7e830c2448e352b6187fe88bf0bb84ad93e3d0"
+  },
+  "assets/animal-continuum/livestock-sheep.jpg": {
+    "url": "assets/animal-continuum/livestock-sheep.a2f2963d3dfdba6b.jpg",
+    "bytes": 172269,
+    "sha256": "a2f2963d3dfdba6bb29590129620bc9a14686fa60ab3982e607078fc49772535"
+  },
+  "assets/animal-continuum/livestock-cattle.jpg": {
+    "url": "assets/animal-continuum/livestock-cattle.890de974cf42ebfb.jpg",
+    "bytes": 183250,
+    "sha256": "890de974cf42ebfb6eb383234fe9b8dc47bf554c7fe0f0c025ad40f052b9fdd5"
+  },
+  "assets/animal-continuum/livestock-swine.jpg": {
+    "url": "assets/animal-continuum/livestock-swine.65ec84bd60cbb69a.jpg",
+    "bytes": 239648,
+    "sha256": "65ec84bd60cbb69ae2e47c840bed3196440c7b970a49a806b19118f606c7ec5e"
+  },
+  "assets/animal-continuum/livestock-horse.jpg": {
+    "url": "assets/animal-continuum/livestock-horse.bf41ce4fd06ee6dc.jpg",
+    "bytes": 221905,
+    "sha256": "bf41ce4fd06ee6dce2fe9f83bc75be655a24690f19b0751cef6f0c026a6e0306"
+  },
+  "assets/wildlife/game/wildlife-deer.jpg": {
+    "url": "assets/wildlife/game/wildlife-deer.b7203c1a1fb42e96.jpg",
+    "bytes": 252839,
+    "sha256": "b7203c1a1fb42e96ce4acb196dac124fb298d4ac60b5dd382a37397f0e4a20b3"
+  },
+  "assets/wildlife/game/wildlife-rabbit.jpg": {
+    "url": "assets/wildlife/game/wildlife-rabbit.6e679cc2abb9c487.jpg",
+    "bytes": 327404,
+    "sha256": "6e679cc2abb9c48773ea5f56f164b08aa40d2e6e1f32140a9de0242fd5ed655a"
+  },
+  "assets/wildlife/game/wildlife-pigeon.jpg": {
+    "url": "assets/wildlife/game/wildlife-pigeon.b9eeefda7a85b276.jpg",
+    "bytes": 187624,
+    "sha256": "b9eeefda7a85b2763428836c3c33872476ce25645f169f940bedda63c2857ffe"
+  },
+  "assets/wildlife/game/wildlife-gull.jpg": {
+    "url": "assets/wildlife/game/wildlife-gull.6248086955a459e0.jpg",
+    "bytes": 156428,
+    "sha256": "6248086955a459e09f1c31a3ac5d46d6efcf1c9dbd3f597e22a6c5f1f7d742e8"
+  },
+  "assets/animal-continuum/livestock-tack.jpg": {
+    "url": "assets/animal-continuum/livestock-tack.3c6d12f71f5f581d.jpg",
+    "bytes": 197442,
+    "sha256": "3c6d12f71f5f581df22a109ea9ad8d9d2fa412729ccb79e340c841ac5c0c1556"
+  },
+  "assets/animal-continuum/vehicle-plow.jpg": {
+    "url": "assets/animal-continuum/vehicle-plow.80b57e66e38179fd.jpg",
+    "bytes": 107669,
+    "sha256": "80b57e66e38179fda7fc40edf871be7eb50770b931128c8cae6fbdf14ab31202"
+  },
+  "assets/animal-continuum/livestock-sheep-detail.webp": {
+    "url": "assets/animal-continuum/livestock-sheep-detail.e2abf26beac2c439.webp",
+    "bytes": 441676,
+    "sha256": "e2abf26beac2c4397e28e4670822b6a2940cebca668140f56ffe16899e1bf2a7"
+  },
+  "assets/animal-continuum/livestock-cattle-detail.webp": {
+    "url": "assets/animal-continuum/livestock-cattle-detail.bb393a6e2ca0e930.webp",
+    "bytes": 461706,
+    "sha256": "bb393a6e2ca0e930b7da87ba12169f38eec2227dfe6d8d6467afe4c06c633d7c"
+  },
+  "assets/animal-continuum/livestock-swine-detail.webp": {
+    "url": "assets/animal-continuum/livestock-swine-detail.126b915ac8fbe470.webp",
+    "bytes": 663292,
+    "sha256": "126b915ac8fbe4704dc2b31ea398dea7cf504c693e542dd47665a2055298efd9"
+  },
+  "assets/animal-continuum/livestock-horse-detail.webp": {
+    "url": "assets/animal-continuum/livestock-horse-detail.1f13ada9309c9d3d.webp",
+    "bytes": 597016,
+    "sha256": "1f13ada9309c9d3d15117855db327d0dacf16e4b9ae4653ca9b6244cc216c126"
+  },
+  "assets/wildlife/game/wildlife-deer-detail.webp": {
+    "url": "assets/wildlife/game/wildlife-deer-detail.7ced79ed185e8eab.webp",
+    "bytes": 680204,
+    "sha256": "7ced79ed185e8eab8a450fadbfc18a6534b4cb45f909fd17a91551d65135bcdd"
+  },
+  "assets/wildlife/game/wildlife-rabbit-detail.webp": {
+    "url": "assets/wildlife/game/wildlife-rabbit-detail.f2a178bac0a7a5cd.webp",
+    "bytes": 703912,
+    "sha256": "f2a178bac0a7a5cd113c768d19ac9d779112fe89f4107495f578ed03c6d05f0e"
+  },
+  "assets/wildlife/game/wildlife-pigeon-detail.webp": {
+    "url": "assets/wildlife/game/wildlife-pigeon-detail.98343dbbf8431dfb.webp",
+    "bytes": 515404,
+    "sha256": "98343dbbf8431dfb3857b5c9a2404bda20ec533e7322485156a7114dbfc6a753"
+  },
+  "assets/wildlife/game/wildlife-gull-detail.webp": {
+    "url": "assets/wildlife/game/wildlife-gull-detail.8adc9ad9fc3faa06.webp",
+    "bytes": 392950,
+    "sha256": "8adc9ad9fc3faa061195c42d6387e1580537a231938113525c867eeee4fdeab6"
+  },
+  "assets/animal-continuum/livestock-tack-detail.webp": {
+    "url": "assets/animal-continuum/livestock-tack-detail.2ca72c07ac953001.webp",
+    "bytes": 337630,
+    "sha256": "2ca72c07ac953001ac3c923ec0902de2d0752444992bed96e63b94becbb02cf8"
+  },
+  "assets/animal-continuum/vehicle-plow-detail.webp": {
+    "url": "assets/animal-continuum/vehicle-plow-detail.0f43828d5fa76270.webp",
+    "bytes": 161668,
+    "sha256": "0f43828d5fa76270c78404b97babf41794ca609aaf31066b11c69cc7c0139082"
+  },
+  "assets/animal-continuum/sea-dolphin.jpg": {
+    "url": "assets/animal-continuum/sea-dolphin.8ab824f91db399da.jpg",
+    "bytes": 140993,
+    "sha256": "8ab824f91db399dac594d0f2f645e731eebbda9fb8f90670e75e0bffbc2b6d10"
+  },
+  "assets/animal-continuum/sea-dolphin-detail.webp": {
+    "url": "assets/animal-continuum/sea-dolphin-detail.8d991ff249d81b75.webp",
+    "bytes": 323528,
+    "sha256": "8d991ff249d81b75dcfeeb47346a246e770562625ff517b4fb5f45d4011224da"
+  },
+  "assets/animal-continuum/sea-shark.jpg": {
+    "url": "assets/animal-continuum/sea-shark.505c15136e44cbb5.jpg",
+    "bytes": 192575,
+    "sha256": "505c15136e44cbb581694a8a49ed6e98d5d4067ca114558b1679e8021bccc59b"
+  },
+  "assets/animal-continuum/sea-shark-detail.webp": {
+    "url": "assets/animal-continuum/sea-shark-detail.b8a2d9ae13857031.webp",
+    "bytes": 483716,
+    "sha256": "b8a2d9ae138570310fa39f572ac164f7582f6d740aaf87c9c9b75743e9148641"
+  },
+  "assets/wildlife/whale.glb": {
+    "url": "assets/wildlife/whale.af1b3d2448efbc0f.glb",
+    "bytes": 8319500,
+    "sha256": "af1b3d2448efbc0f67673f46494c890aa901a4728ac627c3d2d55e3b00fe43f3"
   },
   "assets/crew/continuum/sailor-male/manifest.json": {
     "url": "assets/crew/continuum/sailor-male/manifest.c3d085de8394e13b.json",
@@ -2134,335 +2159,30 @@
     "bytes": 4347822,
     "sha256": "3079b19a8b06fb10e27362fabe78c538bf593fc1898ab473ec33995d9e55eda5"
   },
-  "assets/vineyard-continuum/manifest.json": {
-    "url": "assets/vineyard-continuum/manifest.e03b2cf3eb671583.json",
-    "bytes": 82956,
-    "sha256": "e03b2cf3eb6715836246e289ea7e0ed386c8299e1839519cf88260d13b1146d3"
+  "assets/crew/skeleton-continuum/manifest.json": {
+    "url": "assets/crew/skeleton-continuum/manifest.bd9db6ec9bb3a8c2.json",
+    "bytes": 97775,
+    "sha256": "bd9db6ec9bb3a8c2e764b55f2b2a3466c98d562108030d3cab87915cf01decfd"
   },
-  "assets/vineyard-continuum/atlas.bin.gz": {
-    "url": "assets/vineyard-continuum/atlas.bin.37577351ea2abfca.gz",
-    "bytes": 13839570,
-    "sha256": "37577351ea2abfca44b61d73ca6661f984ac25d3d821a9350bb4b2b4017ea378"
+  "assets/crew/skeleton-continuum/atlas.bin.gz": {
+    "url": "assets/crew/skeleton-continuum/atlas.bin.f104220200be272c.gz",
+    "bytes": 1274644,
+    "sha256": "f104220200be272c34138e90718ace90b9c0c0dfe9c3ccce56935f165dbdc73c"
   },
-  "assets/vineyard-continuum/bark-albedo.webp": {
-    "url": "assets/vineyard-continuum/bark-albedo.84f8e46f28305386.webp",
-    "bytes": 1072360,
-    "sha256": "84f8e46f2830538676a3dd86f88e8756c756101be67309dc430c06a1516f0e06"
+  "assets/crew/skeleton-continuum/bone-albedo.jpg": {
+    "url": "assets/crew/skeleton-continuum/bone-albedo.a709288b8e0d7a97.jpg",
+    "bytes": 267189,
+    "sha256": "a709288b8e0d7a97b420f349699b0b42b674e3d17252adba6a47b0099a699bc8"
   },
-  "assets/vineyard-continuum/bark-detail.webp": {
-    "url": "assets/vineyard-continuum/bark-detail.6bb8cbd9f1127303.webp",
-    "bytes": 2613816,
-    "sha256": "6bb8cbd9f11273036ca59d8b04343aaabb3b3cdfb6939ad60f63829271fbbd41"
-  },
-  "assets/vineyard-continuum/leaf-albedo.png": {
-    "url": "assets/vineyard-continuum/leaf-albedo.f95c09184e5f59b6.png",
-    "bytes": 337653,
-    "sha256": "f95c09184e5f59b6dd0bb12b3cf1d833944714f4ca7780177745a69d0bb559ec"
-  },
-  "assets/vineyard-continuum/leaf-detail.png": {
-    "url": "assets/vineyard-continuum/leaf-detail.bfe6f458176a9f02.png",
-    "bytes": 335464,
-    "sha256": "bfe6f458176a9f02b6e3761e72756d9cc374eec18350d33049ee791dee95bd36"
-  },
-  "assets/mobile-continuum/vineyard/manifest.json": {
-    "url": "assets/mobile-continuum/vineyard/manifest.e508e766a5ff73d5.json",
-    "bytes": 109125,
-    "sha256": "e508e766a5ff73d5b226e0e0db735176948dac7d4712c53eee29d70dceea9a28"
-  },
-  "assets/mobile-continuum/vineyard/atlas.bin.gz": {
-    "url": "assets/mobile-continuum/vineyard/atlas.bin.6dbc80e87080d909.gz",
-    "bytes": 3931274,
-    "sha256": "6dbc80e87080d90991e04c0e482619b9e2ac5b532fd2f54630572cac38edf01e"
-  },
-  "assets/wildlife/whale.glb": {
-    "url": "assets/wildlife/whale.af1b3d2448efbc0f.glb",
-    "bytes": 8319500,
-    "sha256": "af1b3d2448efbc0f67673f46494c890aa901a4728ac627c3d2d55e3b00fe43f3"
-  },
-  "assets/neural-pbr/neural-pbr-latents.bin.gz": {
-    "url": "assets/neural-pbr/neural-pbr-latents.bin.deda697d44bac595.gz",
-    "bytes": 456603,
-    "sha256": "deda697d44bac59572b69a6b9440a9903d1dca47216825be248fc4f7f98fa666"
+  "assets/crew/skeleton-continuum/bone-detail.webp": {
+    "url": "assets/crew/skeleton-continuum/bone-detail.3ffda158f969cc3f.webp",
+    "bytes": 599212,
+    "sha256": "3ffda158f969cc3f37b4de01afa03f5c60538bd96959aded04c2aa1c18f50142"
   },
   "assets/neural-pbr/neural-light-weights.bin": {
     "url": "assets/neural-pbr/neural-light-weights.38fcb4df7f809366.bin",
     "bytes": 12480,
     "sha256": "38fcb4df7f8093660e345a928a12d827a78e277bc116b41f873ece511d2ad3b8"
-  },
-  "assets/ships/continuum/trade-cog-underway/manifest.json": {
-    "url": "assets/ships/continuum/trade-cog-underway/manifest.315eb172d453b2f7.json",
-    "bytes": 3213,
-    "sha256": "315eb172d453b2f7cb05d0bd9ddf8bd4b5d2eba61709cffad29bbc7d23dbdd1a"
-  },
-  "assets/ships/continuum/trade-cog-underway/body.bin.gz": {
-    "url": "assets/ships/continuum/trade-cog-underway/body.bin.f24fa4f86152d1c7.gz",
-    "bytes": 1107485,
-    "sha256": "f24fa4f86152d1c733634f3051e3ee3b387d61277bce2815acb76f702f59cc64"
-  },
-  "assets/ships/continuum/trade-cog-underway/vertices.bin.gz": {
-    "url": "assets/ships/continuum/trade-cog-underway/vertices.bin.6f0a62053681c3a7.gz",
-    "bytes": 742276,
-    "sha256": "6f0a62053681c3a7a61cadad8ae7eb3b6f6d45acf12c5a7206be069026dbdc1c"
-  },
-  "assets/ships/continuum/trade-cog-underway/shards.bin.gz": {
-    "url": "assets/ships/continuum/trade-cog-underway/shards.bin.3053c03721fd06c8.gz",
-    "bytes": 5628,
-    "sha256": "3053c03721fd06c842bcbc96706ebfcdc304ae19ca66d6680e1de76a7e69d17d"
-  },
-  "assets/ships/continuum/trade-cog-anchored/manifest.json": {
-    "url": "assets/ships/continuum/trade-cog-anchored/manifest.289856141a83c65d.json",
-    "bytes": 3154,
-    "sha256": "289856141a83c65df01ab9ce7d459b853a064a266994f94bd842c8f465ad7f09"
-  },
-  "assets/ships/continuum/trade-cog-anchored/body.bin.gz": {
-    "url": "assets/ships/continuum/trade-cog-anchored/body.bin.fed5f2d16065078b.gz",
-    "bytes": 1036626,
-    "sha256": "fed5f2d16065078b8b07765908c7bfa006c083554ec5d153ae2a6a7581bc3b9e"
-  },
-  "assets/ships/continuum/trade-cog-anchored/vertices.bin.gz": {
-    "url": "assets/ships/continuum/trade-cog-anchored/vertices.bin.12bc1a0d9a422922.gz",
-    "bytes": 695381,
-    "sha256": "12bc1a0d9a422922c2a4c160aeb2fe48f5688f812380d3a506d7a5ca1c3512db"
-  },
-  "assets/ships/continuum/trade-cog-anchored/shards.bin.gz": {
-    "url": "assets/ships/continuum/trade-cog-anchored/shards.bin.99b79dba5681285f.gz",
-    "bytes": 5581,
-    "sha256": "99b79dba5681285f0c2298d2762ae62579dc9405a8ee3a79914120a039bb076c"
-  },
-  "assets/ships/continuum/trade-carrack-underway/manifest.json": {
-    "url": "assets/ships/continuum/trade-carrack-underway/manifest.a45c97c7bd2fdffb.json",
-    "bytes": 3228,
-    "sha256": "a45c97c7bd2fdffbc7bc986d0f4ca964e6563955bffd9f66fefad417931eab7a"
-  },
-  "assets/ships/continuum/trade-carrack-underway/body.bin.gz": {
-    "url": "assets/ships/continuum/trade-carrack-underway/body.bin.3f82504b87097b95.gz",
-    "bytes": 1244085,
-    "sha256": "3f82504b87097b95ab68e6f085e94b87ba57a2be07376147054677b57d9cb6c0"
-  },
-  "assets/ships/continuum/trade-carrack-underway/vertices.bin.gz": {
-    "url": "assets/ships/continuum/trade-carrack-underway/vertices.bin.384ec53d0c040d66.gz",
-    "bytes": 825100,
-    "sha256": "384ec53d0c040d662141b07d1ce0c21f96853fbdc47e2f10cb51a2e354c2d1bb"
-  },
-  "assets/ships/continuum/trade-carrack-underway/shards.bin.gz": {
-    "url": "assets/ships/continuum/trade-carrack-underway/shards.bin.a06d3fbf7bc6d8de.gz",
-    "bytes": 5960,
-    "sha256": "a06d3fbf7bc6d8defcfb4bdd6a7d3a8b1f56c9f7ceab2ee5c2a5945e79f6ea2c"
-  },
-  "assets/ships/continuum/trade-carrack-anchored/manifest.json": {
-    "url": "assets/ships/continuum/trade-carrack-anchored/manifest.17025cb2f204b9db.json",
-    "bytes": 3166,
-    "sha256": "17025cb2f204b9db540aa144a4e7b62695fcf6174d746dc69516541581ee4db7"
-  },
-  "assets/ships/continuum/trade-carrack-anchored/body.bin.gz": {
-    "url": "assets/ships/continuum/trade-carrack-anchored/body.bin.0f3130ad574faf4d.gz",
-    "bytes": 1132343,
-    "sha256": "0f3130ad574faf4d50b41a0013dd1ca71d98f64346d5111f9d5b72194193956c"
-  },
-  "assets/ships/continuum/trade-carrack-anchored/vertices.bin.gz": {
-    "url": "assets/ships/continuum/trade-carrack-anchored/vertices.bin.453f75dc8c942e79.gz",
-    "bytes": 748870,
-    "sha256": "453f75dc8c942e795318a51fdad9ff99cdf8f3765b936270343df58f9785a63d"
-  },
-  "assets/ships/continuum/trade-carrack-anchored/shards.bin.gz": {
-    "url": "assets/ships/continuum/trade-carrack-anchored/shards.bin.5d31f41c969ffde5.gz",
-    "bytes": 5898,
-    "sha256": "5d31f41c969ffde5812ab75280b647976cde1a5f135e45a877aae0a5e25e6cfb"
-  },
-  "assets/ships/continuum/trade-river-barge/manifest.json": {
-    "url": "assets/ships/continuum/trade-river-barge/manifest.53665be2f4faa0d8.json",
-    "bytes": 2941,
-    "sha256": "53665be2f4faa0d838674a8f435b88cfed9d1b6adb409bd3d3ac677bf3cac7a9"
-  },
-  "assets/ships/continuum/trade-river-barge/body.bin.gz": {
-    "url": "assets/ships/continuum/trade-river-barge/body.bin.84dd2bf5399e8bc6.gz",
-    "bytes": 684810,
-    "sha256": "84dd2bf5399e8bc6d43f740ae1453b48a73c31e3427da55c253b115f547d8671"
-  },
-  "assets/ships/continuum/trade-river-barge/vertices.bin.gz": {
-    "url": "assets/ships/continuum/trade-river-barge/vertices.bin.e85acd8df916608b.gz",
-    "bytes": 397707,
-    "sha256": "e85acd8df916608b80c3f88755995a130493f27571fc0fc944d4eea4bb934acc"
-  },
-  "assets/ships/continuum/trade-river-barge/shards.bin.gz": {
-    "url": "assets/ships/continuum/trade-river-barge/shards.bin.0ab0be0c3438eace.gz",
-    "bytes": 2026,
-    "sha256": "0ab0be0c3438eacef552cd528aa9d7e2c6ea220a97edd18af9ba9cefc16aa047"
-  },
-  "assets/ships/continuum/trade-lateen-caravel/manifest.json": {
-    "url": "assets/ships/continuum/trade-lateen-caravel/manifest.747334e68ff842ac.json",
-    "bytes": 3242,
-    "sha256": "747334e68ff842accd3df06cf514dfa33d0acf5a12b73583dae534502240937c"
-  },
-  "assets/ships/continuum/trade-lateen-caravel/body.bin.gz": {
-    "url": "assets/ships/continuum/trade-lateen-caravel/body.bin.cea2f246aded2248.gz",
-    "bytes": 1417434,
-    "sha256": "cea2f246aded224807eac1355d01e8951719b271571f389f252025fb9715d3fd"
-  },
-  "assets/ships/continuum/trade-lateen-caravel/vertices.bin.gz": {
-    "url": "assets/ships/continuum/trade-lateen-caravel/vertices.bin.70d52e8b3957fd2e.gz",
-    "bytes": 864399,
-    "sha256": "70d52e8b3957fd2ee7c7fb804a6300805cb899c2bf4b29e2987b33dfa62151b3"
-  },
-  "assets/ships/continuum/trade-lateen-caravel/shards.bin.gz": {
-    "url": "assets/ships/continuum/trade-lateen-caravel/shards.bin.b26746850a4fd9ff.gz",
-    "bytes": 7505,
-    "sha256": "b26746850a4fd9ff8324503e7de994fa4afaddf2da51324488d90f226be41c86"
-  },
-  "assets/ships/continuum/trade-harbor-barque/manifest.json": {
-    "url": "assets/ships/continuum/trade-harbor-barque/manifest.b0b5cb0f6951f5a6.json",
-    "bytes": 3209,
-    "sha256": "b0b5cb0f6951f5a65c8be54912388761445b8b4f304eb4345c2392cc239980eb"
-  },
-  "assets/ships/continuum/trade-harbor-barque/body.bin.gz": {
-    "url": "assets/ships/continuum/trade-harbor-barque/body.bin.ef4f9603112c056f.gz",
-    "bytes": 1000690,
-    "sha256": "ef4f9603112c056f982bd75b1c9d52f175e102892b59b71c4ea44dce6b631b17"
-  },
-  "assets/ships/continuum/trade-harbor-barque/vertices.bin.gz": {
-    "url": "assets/ships/continuum/trade-harbor-barque/vertices.bin.8c7bc147beca8012.gz",
-    "bytes": 621656,
-    "sha256": "8c7bc147beca80128fd7ccb9cc9f4c1a93f78b92a1f56de8314baa088731c808"
-  },
-  "assets/ships/continuum/trade-harbor-barque/shards.bin.gz": {
-    "url": "assets/ships/continuum/trade-harbor-barque/shards.bin.bb0c701cf629b8be.gz",
-    "bytes": 7088,
-    "sha256": "bb0c701cf629b8bebce14da4559b14badb2cbf70ff7bb8258ee024e5fad7b8dd"
-  },
-  "assets/ships/continuum/player-victory/manifest.json": {
-    "url": "assets/ships/continuum/player-victory/manifest.9aaaaeecf640fac8.json",
-    "bytes": 3003,
-    "sha256": "9aaaaeecf640fac85375cc38205c39ced26a3e9511ada2326a4a75a788792430"
-  },
-  "assets/ships/continuum/player-victory/body.bin.gz": {
-    "url": "assets/ships/continuum/player-victory/body.bin.5c85b7717c0b113a.gz",
-    "bytes": 1783047,
-    "sha256": "5c85b7717c0b113af35281c693cccae0485d29924deb2d174babd3a1e6aadb8d"
-  },
-  "assets/ships/continuum/player-victory/corners.bin.gz": {
-    "url": "assets/ships/continuum/player-victory/corners.bin.17281e43360c13b3.gz",
-    "bytes": 357195,
-    "sha256": "17281e43360c13b38160d37b4a3d241f3ea468aec161ca814445bd6b148a74fe"
-  },
-  "assets/ships/continuum/player-nina/manifest.json": {
-    "url": "assets/ships/continuum/player-nina/manifest.ae5ea00698978e0e.json",
-    "bytes": 2935,
-    "sha256": "ae5ea00698978e0ee20088b080d3904481dee24f01cd29e30fa338be2f06d6be"
-  },
-  "assets/ships/continuum/player-nina/body.bin.gz": {
-    "url": "assets/ships/continuum/player-nina/body.bin.be2493d0ab34f5cd.gz",
-    "bytes": 1360503,
-    "sha256": "be2493d0ab34f5cdcdf645f06d1158a83bafd49cce7de50500c695964354f184"
-  },
-  "assets/ships/continuum/player-nina/corners.bin.gz": {
-    "url": "assets/ships/continuum/player-nina/corners.bin.e64dcb005f9ba36c.gz",
-    "bytes": 260974,
-    "sha256": "e64dcb005f9ba36c851fd1b8cd130ea4d23185eb701693bfbb7bca552384e0d3"
-  },
-  "assets/ships/continuum/player-pinta/manifest.json": {
-    "url": "assets/ships/continuum/player-pinta/manifest.b234ec0f8b6b57f2.json",
-    "bytes": 2911,
-    "sha256": "b234ec0f8b6b57f2bad4eba2eaf5621aa7ccdcdd7c6d47c2e45219112aef8a2b"
-  },
-  "assets/ships/continuum/player-pinta/body.bin.gz": {
-    "url": "assets/ships/continuum/player-pinta/body.bin.b9fb1af804c8cb2a.gz",
-    "bytes": 1058517,
-    "sha256": "b9fb1af804c8cb2ae0948b98b5f9a767d08afd56825dee57024c29d2c0b5dd5b"
-  },
-  "assets/ships/continuum/player-pinta/corners.bin.gz": {
-    "url": "assets/ships/continuum/player-pinta/corners.bin.81dfcb93307707e0.gz",
-    "bytes": 189338,
-    "sha256": "81dfcb93307707e0036dc4fe2b1248f82f82660e05aff7de3a089c25f441df69"
-  },
-  "assets/ships/continuum/player-santa-maria/manifest.json": {
-    "url": "assets/ships/continuum/player-santa-maria/manifest.06be4b0b0d63e05e.json",
-    "bytes": 2940,
-    "sha256": "06be4b0b0d63e05ea2ebbb4ae0913c8190dfbe2385d8e3ed6d6c1506f3f8c117"
-  },
-  "assets/ships/continuum/player-santa-maria/body.bin.gz": {
-    "url": "assets/ships/continuum/player-santa-maria/body.bin.acf41ba8f5a523e5.gz",
-    "bytes": 1188793,
-    "sha256": "acf41ba8f5a523e5e221b1d6443759a7f1fc1fc5a79505c471e3320ba1495a34"
-  },
-  "assets/ships/continuum/player-santa-maria/corners.bin.gz": {
-    "url": "assets/ships/continuum/player-santa-maria/corners.bin.d8da5f16907bab6b.gz",
-    "bytes": 221673,
-    "sha256": "d8da5f16907bab6b2dde2bcf7b99dc5222c2f36a22c0ea82fdc5ff42bd363452"
-  },
-  "assets/ships/continuum/player-oseberg/manifest.json": {
-    "url": "assets/ships/continuum/player-oseberg/manifest.778cd0d4d6aa2d17.json",
-    "bytes": 2735,
-    "sha256": "778cd0d4d6aa2d175d5572eede8dc5df745588876c49db9d9e29b5facf518f0e"
-  },
-  "assets/ships/continuum/player-oseberg/body.bin.gz": {
-    "url": "assets/ships/continuum/player-oseberg/body.bin.b70c20f1599e23ac.gz",
-    "bytes": 1253904,
-    "sha256": "b70c20f1599e23ac82825b65af7b1f62cf6682fbeae68afb2511f5fb4a6454ef"
-  },
-  "assets/ships/continuum/player-oseberg/corners.bin.gz": {
-    "url": "assets/ships/continuum/player-oseberg/corners.bin.303b7d956903e496.gz",
-    "bytes": 203373,
-    "sha256": "303b7d956903e4966ca36fde40fdc33eb34cfe49b5f5b215ddf7028ca5d787ae"
-  },
-  "assets/ships/continuum/player-lusoria/manifest.json": {
-    "url": "assets/ships/continuum/player-lusoria/manifest.3af32fcf21341a64.json",
-    "bytes": 2734,
-    "sha256": "3af32fcf21341a641db256cf9e0254b6a8c6c47e1b6abc0c61383a03eec575f1"
-  },
-  "assets/ships/continuum/player-lusoria/body.bin.gz": {
-    "url": "assets/ships/continuum/player-lusoria/body.bin.b052a19b6b6f143c.gz",
-    "bytes": 738628,
-    "sha256": "b052a19b6b6f143cb531ad3ef5cffc74cde2737cf0bb2e4c2cca9873b2c35fe7"
-  },
-  "assets/ships/continuum/player-lusoria/corners.bin.gz": {
-    "url": "assets/ships/continuum/player-lusoria/corners.bin.0e1e1a7986e682a5.gz",
-    "bytes": 110905,
-    "sha256": "0e1e1a7986e682a5907f8a72f1205a7a571d93cb31315287098ccae939a23bcf"
-  },
-  "assets/ships/continuum/player-taino-canoe/manifest.json": {
-    "url": "assets/ships/continuum/player-taino-canoe/manifest.edfe57acdb4ffb43.json",
-    "bytes": 2304,
-    "sha256": "edfe57acdb4ffb43193acc04c7653760f32f722e4eb96764a4b496f89b847886"
-  },
-  "assets/ships/continuum/player-taino-canoe/body.bin.gz": {
-    "url": "assets/ships/continuum/player-taino-canoe/body.bin.56fd7769a615e336.gz",
-    "bytes": 637394,
-    "sha256": "56fd7769a615e336f3cd39fd5ef4fe72c87da344e3394ac07d55895a82772227"
-  },
-  "assets/ships/continuum/player-taino-canoe/corners.bin.gz": {
-    "url": "assets/ships/continuum/player-taino-canoe/corners.bin.c72a6105e13fa546.gz",
-    "bytes": 89087,
-    "sha256": "c72a6105e13fa546711328879200a641ed6d21497f5d70bf31d8fe124b26005a"
-  },
-  "assets/ships/continuum/player-flying-cloud/manifest.json": {
-    "url": "assets/ships/continuum/player-flying-cloud/manifest.6eeb8917b4b701c2.json",
-    "bytes": 2915,
-    "sha256": "6eeb8917b4b701c2ebc0e0f78babeeaedfd723df1d3eb490f1ab2c687a678a71"
-  },
-  "assets/ships/continuum/player-flying-cloud/body.bin.gz": {
-    "url": "assets/ships/continuum/player-flying-cloud/body.bin.01a9db52100d9304.gz",
-    "bytes": 1657031,
-    "sha256": "01a9db52100d930493efaeaa687abfd3ad72d1498aec2efb8578fe88fb4172b5"
-  },
-  "assets/ships/continuum/player-flying-cloud/corners.bin.gz": {
-    "url": "assets/ships/continuum/player-flying-cloud/corners.bin.13d9b060295ec7b0.gz",
-    "bytes": 306115,
-    "sha256": "13d9b060295ec7b01b0383150f38f8f729536b417ddb3933af80e9f1ffbf88af"
-  },
-  "assets/ships/continuum/player-gipsy-moth-iv/manifest.json": {
-    "url": "assets/ships/continuum/player-gipsy-moth-iv/manifest.1c753ec1f067fbae.json",
-    "bytes": 2815,
-    "sha256": "1c753ec1f067fbae85083c96f88b4b3e0c440cfce2abc4a5a86fd8e8e707d86e"
-  },
-  "assets/ships/continuum/player-gipsy-moth-iv/body.bin.gz": {
-    "url": "assets/ships/continuum/player-gipsy-moth-iv/body.bin.97150dbcf132136f.gz",
-    "bytes": 602594,
-    "sha256": "97150dbcf132136ffbe374f03753f545cb1c46c41acac83136e8861e58e55b6d"
-  },
-  "assets/ships/continuum/player-gipsy-moth-iv/corners.bin.gz": {
-    "url": "assets/ships/continuum/player-gipsy-moth-iv/corners.bin.7713d7bf93768fa7.gz",
-    "bytes": 93575,
-    "sha256": "7713d7bf93768fa788e6ec698a293493693b205a19c2fe6f8b1d485cf6abcfd8"
   },
   "assets/world/saba/wells-bay/manifest.json": {
     "url": "assets/world/saba/wells-bay/manifest.ea96929e0544074f.json",
@@ -3799,6 +3519,16 @@
     "bytes": 68550,
     "sha256": "40250fb88f9c43af3049ff419bbf636ab5f088afc3126de2d675b93fdd4f7313"
   },
+  "assets/boulder-continuum/manifest.json": {
+    "url": "assets/boulder-continuum/manifest.7fb39ef1c70f292d.json",
+    "bytes": 7747,
+    "sha256": "7fb39ef1c70f292df7df8ebc30d39fce4328d23c22fdc4e530feb7710990f233"
+  },
+  "assets/boulder-continuum/atlas.bin.gz": {
+    "url": "assets/boulder-continuum/atlas.bin.18286b367ad3cadd.gz",
+    "bytes": 120303,
+    "sha256": "18286b367ad3caddc6e08e553b7ba863225c0e550068dfd5ecda899cbbd1a9da"
+  },
   "assets/coastal-rock/coastal-rock-albedo.webp": {
     "url": "assets/coastal-rock/coastal-rock-albedo.04ad1daad7bbf989.webp",
     "bytes": 953180,
@@ -3854,15 +3584,10 @@
     "bytes": 1814958,
     "sha256": "b1901b6585a49b498923efc97a2b48bb4892fd5b7199f3be9bfc379fde020a67"
   },
-  "assets/boulder-continuum/manifest.json": {
-    "url": "assets/boulder-continuum/manifest.7fb39ef1c70f292d.json",
-    "bytes": 7747,
-    "sha256": "7fb39ef1c70f292df7df8ebc30d39fce4328d23c22fdc4e530feb7710990f233"
-  },
-  "assets/boulder-continuum/atlas.bin.gz": {
-    "url": "assets/boulder-continuum/atlas.bin.18286b367ad3cadd.gz",
-    "bytes": 120303,
-    "sha256": "18286b367ad3caddc6e08e553b7ba863225c0e550068dfd5ecda899cbbd1a9da"
+  "assets/neural-pbr/neural-pbr-latents.bin.gz": {
+    "url": "assets/neural-pbr/neural-pbr-latents.bin.deda697d44bac595.gz",
+    "bytes": 456603,
+    "sha256": "deda697d44bac59572b69a6b9440a9903d1dca47216825be248fc4f7f98fa666"
   },
   "assets/board/game.js": {
     "url": "assets/board/game.225aeb85112bd8be.js",
@@ -3889,6 +3614,286 @@
     "bytes": 2712995,
     "sha256": "63ec4debc2ee1cd3c8ca9c81a5981de7da8c4182377561d7dd35a12d5925606d"
   },
+  "assets/ships/continuum/trade-cog-underway/manifest.json": {
+    "url": "assets/ships/continuum/trade-cog-underway/manifest.315eb172d453b2f7.json",
+    "bytes": 3213,
+    "sha256": "315eb172d453b2f7cb05d0bd9ddf8bd4b5d2eba61709cffad29bbc7d23dbdd1a"
+  },
+  "assets/ships/continuum/trade-cog-underway/body.bin.gz": {
+    "url": "assets/ships/continuum/trade-cog-underway/body.bin.f24fa4f86152d1c7.gz",
+    "bytes": 1107485,
+    "sha256": "f24fa4f86152d1c733634f3051e3ee3b387d61277bce2815acb76f702f59cc64"
+  },
+  "assets/ships/continuum/trade-cog-underway/vertices.bin.gz": {
+    "url": "assets/ships/continuum/trade-cog-underway/vertices.bin.6f0a62053681c3a7.gz",
+    "bytes": 742276,
+    "sha256": "6f0a62053681c3a7a61cadad8ae7eb3b6f6d45acf12c5a7206be069026dbdc1c"
+  },
+  "assets/ships/continuum/trade-cog-underway/shards.bin.gz": {
+    "url": "assets/ships/continuum/trade-cog-underway/shards.bin.3053c03721fd06c8.gz",
+    "bytes": 5628,
+    "sha256": "3053c03721fd06c842bcbc96706ebfcdc304ae19ca66d6680e1de76a7e69d17d"
+  },
+  "assets/ships/continuum/trade-cog-anchored/manifest.json": {
+    "url": "assets/ships/continuum/trade-cog-anchored/manifest.289856141a83c65d.json",
+    "bytes": 3154,
+    "sha256": "289856141a83c65df01ab9ce7d459b853a064a266994f94bd842c8f465ad7f09"
+  },
+  "assets/ships/continuum/trade-cog-anchored/body.bin.gz": {
+    "url": "assets/ships/continuum/trade-cog-anchored/body.bin.fed5f2d16065078b.gz",
+    "bytes": 1036626,
+    "sha256": "fed5f2d16065078b8b07765908c7bfa006c083554ec5d153ae2a6a7581bc3b9e"
+  },
+  "assets/ships/continuum/trade-cog-anchored/vertices.bin.gz": {
+    "url": "assets/ships/continuum/trade-cog-anchored/vertices.bin.12bc1a0d9a422922.gz",
+    "bytes": 695381,
+    "sha256": "12bc1a0d9a422922c2a4c160aeb2fe48f5688f812380d3a506d7a5ca1c3512db"
+  },
+  "assets/ships/continuum/trade-cog-anchored/shards.bin.gz": {
+    "url": "assets/ships/continuum/trade-cog-anchored/shards.bin.99b79dba5681285f.gz",
+    "bytes": 5581,
+    "sha256": "99b79dba5681285f0c2298d2762ae62579dc9405a8ee3a79914120a039bb076c"
+  },
+  "assets/ships/continuum/trade-carrack-underway/manifest.json": {
+    "url": "assets/ships/continuum/trade-carrack-underway/manifest.a45c97c7bd2fdffb.json",
+    "bytes": 3228,
+    "sha256": "a45c97c7bd2fdffbc7bc986d0f4ca964e6563955bffd9f66fefad417931eab7a"
+  },
+  "assets/ships/continuum/trade-carrack-underway/body.bin.gz": {
+    "url": "assets/ships/continuum/trade-carrack-underway/body.bin.3f82504b87097b95.gz",
+    "bytes": 1244085,
+    "sha256": "3f82504b87097b95ab68e6f085e94b87ba57a2be07376147054677b57d9cb6c0"
+  },
+  "assets/ships/continuum/trade-carrack-underway/vertices.bin.gz": {
+    "url": "assets/ships/continuum/trade-carrack-underway/vertices.bin.384ec53d0c040d66.gz",
+    "bytes": 825100,
+    "sha256": "384ec53d0c040d662141b07d1ce0c21f96853fbdc47e2f10cb51a2e354c2d1bb"
+  },
+  "assets/ships/continuum/trade-carrack-underway/shards.bin.gz": {
+    "url": "assets/ships/continuum/trade-carrack-underway/shards.bin.a06d3fbf7bc6d8de.gz",
+    "bytes": 5960,
+    "sha256": "a06d3fbf7bc6d8defcfb4bdd6a7d3a8b1f56c9f7ceab2ee5c2a5945e79f6ea2c"
+  },
+  "assets/ships/continuum/trade-carrack-anchored/manifest.json": {
+    "url": "assets/ships/continuum/trade-carrack-anchored/manifest.17025cb2f204b9db.json",
+    "bytes": 3166,
+    "sha256": "17025cb2f204b9db540aa144a4e7b62695fcf6174d746dc69516541581ee4db7"
+  },
+  "assets/ships/continuum/trade-carrack-anchored/body.bin.gz": {
+    "url": "assets/ships/continuum/trade-carrack-anchored/body.bin.0f3130ad574faf4d.gz",
+    "bytes": 1132343,
+    "sha256": "0f3130ad574faf4d50b41a0013dd1ca71d98f64346d5111f9d5b72194193956c"
+  },
+  "assets/ships/continuum/trade-carrack-anchored/vertices.bin.gz": {
+    "url": "assets/ships/continuum/trade-carrack-anchored/vertices.bin.453f75dc8c942e79.gz",
+    "bytes": 748870,
+    "sha256": "453f75dc8c942e795318a51fdad9ff99cdf8f3765b936270343df58f9785a63d"
+  },
+  "assets/ships/continuum/trade-carrack-anchored/shards.bin.gz": {
+    "url": "assets/ships/continuum/trade-carrack-anchored/shards.bin.5d31f41c969ffde5.gz",
+    "bytes": 5898,
+    "sha256": "5d31f41c969ffde5812ab75280b647976cde1a5f135e45a877aae0a5e25e6cfb"
+  },
+  "assets/ships/continuum/trade-river-barge/manifest.json": {
+    "url": "assets/ships/continuum/trade-river-barge/manifest.53665be2f4faa0d8.json",
+    "bytes": 2941,
+    "sha256": "53665be2f4faa0d838674a8f435b88cfed9d1b6adb409bd3d3ac677bf3cac7a9"
+  },
+  "assets/ships/continuum/trade-river-barge/body.bin.gz": {
+    "url": "assets/ships/continuum/trade-river-barge/body.bin.84dd2bf5399e8bc6.gz",
+    "bytes": 684810,
+    "sha256": "84dd2bf5399e8bc6d43f740ae1453b48a73c31e3427da55c253b115f547d8671"
+  },
+  "assets/ships/continuum/trade-river-barge/vertices.bin.gz": {
+    "url": "assets/ships/continuum/trade-river-barge/vertices.bin.e85acd8df916608b.gz",
+    "bytes": 397707,
+    "sha256": "e85acd8df916608b80c3f88755995a130493f27571fc0fc944d4eea4bb934acc"
+  },
+  "assets/ships/continuum/trade-river-barge/shards.bin.gz": {
+    "url": "assets/ships/continuum/trade-river-barge/shards.bin.0ab0be0c3438eace.gz",
+    "bytes": 2026,
+    "sha256": "0ab0be0c3438eacef552cd528aa9d7e2c6ea220a97edd18af9ba9cefc16aa047"
+  },
+  "assets/ships/continuum/trade-lateen-caravel/manifest.json": {
+    "url": "assets/ships/continuum/trade-lateen-caravel/manifest.747334e68ff842ac.json",
+    "bytes": 3242,
+    "sha256": "747334e68ff842accd3df06cf514dfa33d0acf5a12b73583dae534502240937c"
+  },
+  "assets/ships/continuum/trade-lateen-caravel/body.bin.gz": {
+    "url": "assets/ships/continuum/trade-lateen-caravel/body.bin.cea2f246aded2248.gz",
+    "bytes": 1417434,
+    "sha256": "cea2f246aded224807eac1355d01e8951719b271571f389f252025fb9715d3fd"
+  },
+  "assets/ships/continuum/trade-lateen-caravel/vertices.bin.gz": {
+    "url": "assets/ships/continuum/trade-lateen-caravel/vertices.bin.70d52e8b3957fd2e.gz",
+    "bytes": 864399,
+    "sha256": "70d52e8b3957fd2ee7c7fb804a6300805cb899c2bf4b29e2987b33dfa62151b3"
+  },
+  "assets/ships/continuum/trade-lateen-caravel/shards.bin.gz": {
+    "url": "assets/ships/continuum/trade-lateen-caravel/shards.bin.b26746850a4fd9ff.gz",
+    "bytes": 7505,
+    "sha256": "b26746850a4fd9ff8324503e7de994fa4afaddf2da51324488d90f226be41c86"
+  },
+  "assets/ships/continuum/trade-harbor-barque/manifest.json": {
+    "url": "assets/ships/continuum/trade-harbor-barque/manifest.b0b5cb0f6951f5a6.json",
+    "bytes": 3209,
+    "sha256": "b0b5cb0f6951f5a65c8be54912388761445b8b4f304eb4345c2392cc239980eb"
+  },
+  "assets/ships/continuum/trade-harbor-barque/body.bin.gz": {
+    "url": "assets/ships/continuum/trade-harbor-barque/body.bin.ef4f9603112c056f.gz",
+    "bytes": 1000690,
+    "sha256": "ef4f9603112c056f982bd75b1c9d52f175e102892b59b71c4ea44dce6b631b17"
+  },
+  "assets/ships/continuum/trade-harbor-barque/vertices.bin.gz": {
+    "url": "assets/ships/continuum/trade-harbor-barque/vertices.bin.8c7bc147beca8012.gz",
+    "bytes": 621656,
+    "sha256": "8c7bc147beca80128fd7ccb9cc9f4c1a93f78b92a1f56de8314baa088731c808"
+  },
+  "assets/ships/continuum/trade-harbor-barque/shards.bin.gz": {
+    "url": "assets/ships/continuum/trade-harbor-barque/shards.bin.bb0c701cf629b8be.gz",
+    "bytes": 7088,
+    "sha256": "bb0c701cf629b8bebce14da4559b14badb2cbf70ff7bb8258ee024e5fad7b8dd"
+  },
+  "assets/ships/continuum/player-victory/manifest.json": {
+    "url": "assets/ships/continuum/player-victory/manifest.9aaaaeecf640fac8.json",
+    "bytes": 3003,
+    "sha256": "9aaaaeecf640fac85375cc38205c39ced26a3e9511ada2326a4a75a788792430"
+  },
+  "assets/ships/continuum/player-victory/body.bin.gz": {
+    "url": "assets/ships/continuum/player-victory/body.bin.5c85b7717c0b113a.gz",
+    "bytes": 1783047,
+    "sha256": "5c85b7717c0b113af35281c693cccae0485d29924deb2d174babd3a1e6aadb8d"
+  },
+  "assets/ships/continuum/player-victory/corners.bin.gz": {
+    "url": "assets/ships/continuum/player-victory/corners.bin.17281e43360c13b3.gz",
+    "bytes": 357195,
+    "sha256": "17281e43360c13b38160d37b4a3d241f3ea468aec161ca814445bd6b148a74fe"
+  },
+  "assets/ships/continuum/player-nina/manifest.json": {
+    "url": "assets/ships/continuum/player-nina/manifest.ae5ea00698978e0e.json",
+    "bytes": 2935,
+    "sha256": "ae5ea00698978e0ee20088b080d3904481dee24f01cd29e30fa338be2f06d6be"
+  },
+  "assets/ships/continuum/player-nina/body.bin.gz": {
+    "url": "assets/ships/continuum/player-nina/body.bin.be2493d0ab34f5cd.gz",
+    "bytes": 1360503,
+    "sha256": "be2493d0ab34f5cdcdf645f06d1158a83bafd49cce7de50500c695964354f184"
+  },
+  "assets/ships/continuum/player-nina/corners.bin.gz": {
+    "url": "assets/ships/continuum/player-nina/corners.bin.e64dcb005f9ba36c.gz",
+    "bytes": 260974,
+    "sha256": "e64dcb005f9ba36c851fd1b8cd130ea4d23185eb701693bfbb7bca552384e0d3"
+  },
+  "assets/ships/continuum/player-pinta/manifest.json": {
+    "url": "assets/ships/continuum/player-pinta/manifest.b234ec0f8b6b57f2.json",
+    "bytes": 2911,
+    "sha256": "b234ec0f8b6b57f2bad4eba2eaf5621aa7ccdcdd7c6d47c2e45219112aef8a2b"
+  },
+  "assets/ships/continuum/player-pinta/body.bin.gz": {
+    "url": "assets/ships/continuum/player-pinta/body.bin.b9fb1af804c8cb2a.gz",
+    "bytes": 1058517,
+    "sha256": "b9fb1af804c8cb2ae0948b98b5f9a767d08afd56825dee57024c29d2c0b5dd5b"
+  },
+  "assets/ships/continuum/player-pinta/corners.bin.gz": {
+    "url": "assets/ships/continuum/player-pinta/corners.bin.81dfcb93307707e0.gz",
+    "bytes": 189338,
+    "sha256": "81dfcb93307707e0036dc4fe2b1248f82f82660e05aff7de3a089c25f441df69"
+  },
+  "assets/ships/continuum/player-santa-maria/manifest.json": {
+    "url": "assets/ships/continuum/player-santa-maria/manifest.06be4b0b0d63e05e.json",
+    "bytes": 2940,
+    "sha256": "06be4b0b0d63e05ea2ebbb4ae0913c8190dfbe2385d8e3ed6d6c1506f3f8c117"
+  },
+  "assets/ships/continuum/player-santa-maria/body.bin.gz": {
+    "url": "assets/ships/continuum/player-santa-maria/body.bin.acf41ba8f5a523e5.gz",
+    "bytes": 1188793,
+    "sha256": "acf41ba8f5a523e5e221b1d6443759a7f1fc1fc5a79505c471e3320ba1495a34"
+  },
+  "assets/ships/continuum/player-santa-maria/corners.bin.gz": {
+    "url": "assets/ships/continuum/player-santa-maria/corners.bin.d8da5f16907bab6b.gz",
+    "bytes": 221673,
+    "sha256": "d8da5f16907bab6b2dde2bcf7b99dc5222c2f36a22c0ea82fdc5ff42bd363452"
+  },
+  "assets/ships/continuum/player-oseberg/manifest.json": {
+    "url": "assets/ships/continuum/player-oseberg/manifest.778cd0d4d6aa2d17.json",
+    "bytes": 2735,
+    "sha256": "778cd0d4d6aa2d175d5572eede8dc5df745588876c49db9d9e29b5facf518f0e"
+  },
+  "assets/ships/continuum/player-oseberg/body.bin.gz": {
+    "url": "assets/ships/continuum/player-oseberg/body.bin.b70c20f1599e23ac.gz",
+    "bytes": 1253904,
+    "sha256": "b70c20f1599e23ac82825b65af7b1f62cf6682fbeae68afb2511f5fb4a6454ef"
+  },
+  "assets/ships/continuum/player-oseberg/corners.bin.gz": {
+    "url": "assets/ships/continuum/player-oseberg/corners.bin.303b7d956903e496.gz",
+    "bytes": 203373,
+    "sha256": "303b7d956903e4966ca36fde40fdc33eb34cfe49b5f5b215ddf7028ca5d787ae"
+  },
+  "assets/ships/continuum/player-lusoria/manifest.json": {
+    "url": "assets/ships/continuum/player-lusoria/manifest.3af32fcf21341a64.json",
+    "bytes": 2734,
+    "sha256": "3af32fcf21341a641db256cf9e0254b6a8c6c47e1b6abc0c61383a03eec575f1"
+  },
+  "assets/ships/continuum/player-lusoria/body.bin.gz": {
+    "url": "assets/ships/continuum/player-lusoria/body.bin.b052a19b6b6f143c.gz",
+    "bytes": 738628,
+    "sha256": "b052a19b6b6f143cb531ad3ef5cffc74cde2737cf0bb2e4c2cca9873b2c35fe7"
+  },
+  "assets/ships/continuum/player-lusoria/corners.bin.gz": {
+    "url": "assets/ships/continuum/player-lusoria/corners.bin.0e1e1a7986e682a5.gz",
+    "bytes": 110905,
+    "sha256": "0e1e1a7986e682a5907f8a72f1205a7a571d93cb31315287098ccae939a23bcf"
+  },
+  "assets/ships/continuum/player-taino-canoe/manifest.json": {
+    "url": "assets/ships/continuum/player-taino-canoe/manifest.edfe57acdb4ffb43.json",
+    "bytes": 2304,
+    "sha256": "edfe57acdb4ffb43193acc04c7653760f32f722e4eb96764a4b496f89b847886"
+  },
+  "assets/ships/continuum/player-taino-canoe/body.bin.gz": {
+    "url": "assets/ships/continuum/player-taino-canoe/body.bin.56fd7769a615e336.gz",
+    "bytes": 637394,
+    "sha256": "56fd7769a615e336f3cd39fd5ef4fe72c87da344e3394ac07d55895a82772227"
+  },
+  "assets/ships/continuum/player-taino-canoe/corners.bin.gz": {
+    "url": "assets/ships/continuum/player-taino-canoe/corners.bin.c72a6105e13fa546.gz",
+    "bytes": 89087,
+    "sha256": "c72a6105e13fa546711328879200a641ed6d21497f5d70bf31d8fe124b26005a"
+  },
+  "assets/ships/continuum/player-flying-cloud/manifest.json": {
+    "url": "assets/ships/continuum/player-flying-cloud/manifest.6eeb8917b4b701c2.json",
+    "bytes": 2915,
+    "sha256": "6eeb8917b4b701c2ebc0e0f78babeeaedfd723df1d3eb490f1ab2c687a678a71"
+  },
+  "assets/ships/continuum/player-flying-cloud/body.bin.gz": {
+    "url": "assets/ships/continuum/player-flying-cloud/body.bin.01a9db52100d9304.gz",
+    "bytes": 1657031,
+    "sha256": "01a9db52100d930493efaeaa687abfd3ad72d1498aec2efb8578fe88fb4172b5"
+  },
+  "assets/ships/continuum/player-flying-cloud/corners.bin.gz": {
+    "url": "assets/ships/continuum/player-flying-cloud/corners.bin.13d9b060295ec7b0.gz",
+    "bytes": 306115,
+    "sha256": "13d9b060295ec7b01b0383150f38f8f729536b417ddb3933af80e9f1ffbf88af"
+  },
+  "assets/ships/continuum/player-gipsy-moth-iv/manifest.json": {
+    "url": "assets/ships/continuum/player-gipsy-moth-iv/manifest.1c753ec1f067fbae.json",
+    "bytes": 2815,
+    "sha256": "1c753ec1f067fbae85083c96f88b4b3e0c440cfce2abc4a5a86fd8e8e707d86e"
+  },
+  "assets/ships/continuum/player-gipsy-moth-iv/body.bin.gz": {
+    "url": "assets/ships/continuum/player-gipsy-moth-iv/body.bin.97150dbcf132136f.gz",
+    "bytes": 602594,
+    "sha256": "97150dbcf132136ffbe374f03753f545cb1c46c41acac83136e8861e58e55b6d"
+  },
+  "assets/ships/continuum/player-gipsy-moth-iv/corners.bin.gz": {
+    "url": "assets/ships/continuum/player-gipsy-moth-iv/corners.bin.7713d7bf93768fa7.gz",
+    "bytes": 93575,
+    "sha256": "7713d7bf93768fa788e6ec698a293493693b205a19c2fe6f8b1d485cf6abcfd8"
+  },
+  "assets/continuum/bake-worker.js": {
+    "url": "assets/continuum/bake-worker.40444c7e7faf4aa1.js",
+    "bytes": 178598,
+    "sha256": "40444c7e7faf4aa1382cbc64703d33e8b14d78fead266c35110d4cad1d56101c"
+  },
   "assets/city-continuum/manifest.json": {
     "url": "assets/city-continuum/manifest.9b669439623f73b7.json",
     "bytes": 853450,
@@ -3909,10 +3914,15 @@
     "bytes": 13804867,
     "sha256": "73daa89a528522d730998cbe0d5d710ef20453031b38a44c2854a8d26adafbb2"
   },
-  "assets/continuum/bake-worker.js": {
-    "url": "assets/continuum/bake-worker.40444c7e7faf4aa1.js",
-    "bytes": 178598,
-    "sha256": "40444c7e7faf4aa1382cbc64703d33e8b14d78fead266c35110d4cad1d56101c"
+  "assets/botanical-flora/manifest.json": {
+    "url": "assets/botanical-flora/manifest.b1bbcb54f87f54b8.json",
+    "bytes": 8296,
+    "sha256": "b1bbcb54f87f54b8788060096175a8a705b2f5a7dbea7327416c3ad7b46a8d46"
+  },
+  "assets/botanical-flora/atlas.bin.gz": {
+    "url": "assets/botanical-flora/atlas.bin.171389c6792724a3.gz",
+    "bytes": 212750,
+    "sha256": "171389c6792724a3e98ddcd68158aa2520359d5bb62b4c383742fa060c282c47"
   },
   "assets/forest-scenery/saba/continuum/manifest.json": {
     "url": "assets/forest-scenery/saba/continuum/manifest.96bc7f6f5a0275b6.json",
@@ -3983,15 +3993,5 @@
     "url": "assets/mobile-continuum/northern-forest/atlas.bin.f4a43bfdcc5d7360.gz",
     "bytes": 21016820,
     "sha256": "f4a43bfdcc5d7360f2a145464bd7ee77e87c8c09f802791a5389839b01c7916c"
-  },
-  "assets/botanical-flora/manifest.json": {
-    "url": "assets/botanical-flora/manifest.b1bbcb54f87f54b8.json",
-    "bytes": 8296,
-    "sha256": "b1bbcb54f87f54b8788060096175a8a705b2f5a7dbea7327416c3ad7b46a8d46"
-  },
-  "assets/botanical-flora/atlas.bin.gz": {
-    "url": "assets/botanical-flora/atlas.bin.171389c6792724a3.gz",
-    "bytes": 212750,
-    "sha256": "171389c6792724a3e98ddcd68158aa2520359d5bb62b4c383742fa060c282c47"
   }
 }
