@@ -1480,13 +1480,13 @@ fn criticAt(e: i32) -> f32 {
     let rollPen = 0.45 * clamp((abs(O[o + O_R + 3]) - 0.04) / 0.16, 0.0, 1.0);
     let stanceKnee = select(select(0.0, max(0.0, calfR - 0.14), footR && !footL), max(0.0, calfL - 0.14), footL && !footR);
     let stanceAnk = select(select(0.0, max(0.0, -ankR - 0.22), footR && !footL), max(0.0, -ankL - 0.22), footL && !footR);
-    let stanceR = (0.26 * exp(-6.0 * stanceKnee * stanceKnee) + 0.12 * (1.0 - runF) * exp(-5.0 * stanceAnk * stanceAnk)) * select(0.0, 1.0, footL != footR);
+    let stanceR = (1.0 - runF) * (0.26 * exp(-6.0 * stanceKnee * stanceKnee) + 0.12 * exp(-5.0 * stanceAnk * stanceAnk)) * select(0.0, 1.0, footL != footR);
     let svDen = select(0.28, max(0.45, 0.18 * speed), isRun);
     let sv = (toward - speed) / svDen;
     let strideGate = select(0.25 + 0.75 * clamp(EP[ep + E_PREVP + 7] / passTarget, 0.0, 1.0), 1.0, isCarry);
-    let velR = (0.45 * clamp(toward / max(speed, 0.40), -0.3, 1.0) + 0.65 * exp(-sv * sv)) * clamp(facing, 0.0, 1.0) * taking * strideGate;
+    let velR = select(1.0, 2.2, isRun) * (0.45 * clamp(toward / max(speed, 0.40), -0.3, 1.0) + 0.65 * exp(-sv * sv)) * clamp(facing, 0.0, 1.0) * taking * strideGate;
     let uprWalk = select(upr, clamp((up + 0.06) / 1.06, 0.0, 1.0), isRun);
-    let flightTerm = select(-select(0.0, 0.25, !footL && !footR), select(0.0, 2.40 * clamp((speed - 1.9) / 1.1, 0.0, 1.0) * moveFrac, !footL && !footR), isRun);
+    let flightTerm = select(-select(0.0, 0.25, !footL && !footR), select(0.0, 3.00 * clamp((speed - 1.9) / 1.0, 0.0, 1.0) * moveFrac, !footL && !footR), isRun);
     let armBonus = select(select(0.45, 0.50, isRun) * armAnti * moveFrac + elbowRunR * moveFrac, carryR, isCarry);
     // Zero pelvis-height reward during walking/running: allow natural compass-gait stride dip & vertical bounce!
     // Gate standing-posture bonuses by (0.10 + 0.90 * moveFrac) so standing still pays almost nothing while
