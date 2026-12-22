@@ -20,12 +20,15 @@ import {
   HUMAN_TASK, HUMAN_TASK_NAMES,
 } from '../js/human-policy.js';
 import { humanGymLayout } from '../js/wgsl/human-gym.js';
+import { buildHumanActionPoses } from '../js/human-action-poses.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
 const opt = (f, d) => { const h = args.find((a) => a.startsWith(f + '=')); return h ? h.split('=')[1] : d; };
 const skill = args.find((a) => !a.startsWith('--')) || 'walk';
-const teacherPath = path.resolve(ROOT, opt('--teacher', `js/models/human-motor-${skill}-weights.js`));
+const ACTION_SKILLS = new Set(['brace', 'emote', 'carry', 'haul', 'tiller', 'sword']);
+const isActionSkill = ACTION_SKILLS.has(skill);
+const teacherPath = path.resolve(ROOT, opt('--teacher', isActionSkill ? (skill === 'carry' ? 'js/models/human-motor-walk-muscle-weights.js' : 'js/models/human-motor-stand-muscle-weights.js') : `js/models/human-motor-${skill}-weights.js`));
 const outCkpt = path.resolve(ROOT, opt('--out-ckpt', `js/models/.human-motor-${skill}-muscle-init.ckpt.json`));
 const outWeights = opt('--out-weights', null) ? path.resolve(ROOT, opt('--out-weights')) : null;
 const nEpisodes = Number(opt('--episodes', 28));
@@ -39,7 +42,20 @@ const poseSpec = humanPolicySpec(body, { directMuscle: false });
 const muscleSpec = humanPolicySpec(body, { directMuscle: true });
 const G = humanGymLayout(body, muscleSpec);
 const L = body.layout;
-const { HUMAN_MOTOR_WEIGHTS: W_TEACH } = await import(`${pathToFileURL(teacherPath).href}?t=${Date.now()}`);
+const wMod = await import(`${pathToFileURL(teacherPath).href}?t=${Date.now()}`);
+const W_TEACH = wMod.HUMAN_MOTOR_WEIGHTS;
+const teacherIsMuscle = !!wMod.HUMAN_MOTOR_DIRECT_MUSCLE || W_TEACH.length === muscleSpec.WEIGHTS;
+const actionPack = isActionSkill ? buildHumanActionPoses(body) : null;
+// Arm/shoulder-only muscle groups (for hybrid action-skill distillation: pure-muscle legs/trunk + analytical arm pose teacher!)
+const isArmGroup = new Uint8Array(L.NG);
+for (let m = 0; m < L.NM; m++) {
+  const src = body.json.muscles[body.lines[m].source];
+  if (src.ligament) continue;
+  const segNames = src.points.map((p) => body.json.segments[p.seg].name);
+  const touchesArm = segNames.some((n) => /^(clavicle|upperarm|lowerarm|radius|hand|thumb|index|middle|ring|pinky)_/.test(n));
+  const touchesLegPelv = segNames.some((n) => /^(pelvis|thigh|calf|foot|ball)_/.test(n));
+  if (touchesArm && !touchesLegPelv) isArmGroup[body.lines[m].group] = 1;
+}
 
 let rngS = 20261221 >>> 0;
 const rand = () => { rngS = (rngS + 0x6D2B79F5) >>> 0; let t = rngS; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
@@ -108,6 +124,42 @@ function initEpisode(st, epIdx) {
     cmd.speed = 0.35 + rand() * 0.25;
     cmd.goalX = st.pos[0] + dx * 5; cmd.goalZ = st.pos[2] + dz * 5;
     cmd.pose = { q: Float64Array.from(q), up: [0, Math.cos(1.75), -Math.sin(1.75)], stepsLeft: 0 };
+  } else if (isActionSkill) {
+    const isCarry = skill === 'carry';
+    cmd.task = isCarry ? HUMAN_TASK.WALK : HUMAN_TASK.STAND;
+    cmd.speed = isCarry ? (0.55 + rand() * 0.65) : 0;
+    let poseA = actionPack.work[0], poseB = poseA, freq = 0, helm = 0;
+    if (skill === 'brace') {
+      const sub = epIdx % 3;
+      cmd.speed = sub;
+      poseA = poseB = actionPack.work[sub];
+    } else if (skill === 'emote') {
+      const ePairs = [[0, 1, 0.16], [2, 3, 0.14], [4, 4, 0], [5, 5, 0], [6, 7, 0.18], [8, 8, 0], [9, 9, 0], [10, 10, 0], [11, 11, 0], [12, 12, 0]];
+      const [a, b, f] = ePairs[epIdx % ePairs.length];
+      poseA = actionPack.emotes[a]; poseB = actionPack.emotes[b]; freq = f;
+    } else if (skill === 'carry') {
+      poseA = poseB = actionPack.work[3];
+    } else if (skill === 'haul') {
+      poseA = actionPack.work[4]; poseB = actionPack.work[5]; freq = 0.095;
+    } else if (skill === 'tiller') {
+      helm = (epIdx % 2 === 0 ? 1 : -1) * (0.35 + 0.65 * rand());
+      poseA = actionPack.work[6]; poseB = actionPack.work[7];
+    } else if (skill === 'sword') {
+      const swIdx = epIdx % actionPack.sword.length;
+      poseA = actionPack.sword[0]; poseB = actionPack.sword[swIdx]; freq = swIdx === 0 ? 0 : 0.09;
+    }
+    // Start half-blended into the action posture (matching human-gym.js startEpisode!)
+    const upperRe = /^(spine|neck|head|clavicle|upperarm|lowerarm|radius|hand|thumb|index|middle|ring|pinky)_/;
+    for (let j = 0; j < L.NJ; j++) {
+      if (upperRe.test(body.joints[j].name)) q[j] = 0.5 * q[j] + 0.5 * poseA.q[j];
+    }
+    sim.resetHumanState(st, { q, pitch: (rand() - 0.5) * 0.04, roll: (rand() - 0.5) * 0.04, yaw });
+    if (isCarry) {
+      const fx = st.R_w[2], fz = st.R_w[8], fn = Math.hypot(fx, fz) || 1;
+      cmd.goalX = st.pos[0] + (fx / fn) * 30; cmd.goalZ = st.pos[2] + (fz / fn) * 30;
+    }
+    sim.kinematics(st);
+    return { cmd, pushAt, pushF, turnAt, turnAng, action: { poseA, poseB, freq, helm, qStart: Float64Array.from(q), x0: st.pos[0], z0: st.pos[2] } };
   } else {
     throw new Error(`distill-human-muscle.mjs: unsupported skill "${skill}" yet`);
   }
@@ -121,7 +173,9 @@ const tgtAll = [];
 function collectRollouts(studentW = null, eps = nEpisodes, betaStudent = 0.0) {
   const st = sim.createHumanState(body);
   const obs = new Float32Array(poseSpec.OBS);
+  const obsBase = new Float32Array(poseSpec.OBS);
   const actT = new Float32Array(poseSpec.ACT), faT = new Float32Array(poseSpec.ACT);
+  const actM = new Float32Array(muscleSpec.ACT);
   const actS = new Float32Array(muscleSpec.ACT), faS = new Float32Array(muscleSpec.ACT);
   const target = new Float64Array(L.NJ);
   const eAvg = new Float32Array(L.NG);
@@ -143,35 +197,92 @@ function collectRollouts(studentW = null, eps = nEpisodes, betaStudent = 0.0) {
         meta.cmd.goalX = st.pos[0] + (ux * ca - uz * sa) * 30;
         meta.cmd.goalZ = st.pos[2] + (ux * sa + uz * ca) * 30;
       }
+      if (meta.action) {
+        const A = meta.action;
+        let blend = 0;
+        if (skill === 'tiller') blend = 0.5 + 0.5 * A.helm;
+        else if (A.freq > 0) blend = 0.5 - 0.5 * Math.cos(k * A.freq);
+        const tgtQ = new Float64Array(L.NJ);
+        for (let j = 0; j < L.NJ; j++) tgtQ[j] = A.poseA.q[j] * (1 - blend) + A.poseB.q[j] * blend;
+        const up = [
+          A.poseA.up[0] * (1 - blend) + A.poseB.up[0] * blend,
+          A.poseA.up[1] * (1 - blend) + A.poseB.up[1] * blend,
+          A.poseA.up[2] * (1 - blend) + A.poseB.up[2] * blend,
+        ];
+        const un = Math.hypot(up[0], up[1], up[2]) || 1;
+        meta.cmd.pose = { q: tgtQ, up: [up[0] / un, up[1] / un, up[2] / un], stepsLeft: 0 };
+        const ramp = Math.min(1, (k + 1) / 20);
+        for (let j = 0; j < L.NJ; j++) target[j] = A.qStart[j] * (1 - ramp) + tgtQ[j] * ramp;
+      }
       packHumanObservation(poseSpec, st, meta.cmd, obs);
-      // Teacher target pose + stiffness
-      evaluateHumanPolicy(poseSpec, obs, W_TEACH, actT);
-      for (let i = 0; i < poseSpec.ACT; i++) faT[i] = 0.65 * Math.max(-1.15, Math.min(1.15, actT[i])) + 0.35 * (k === 0 ? 0 : faT[i]);
-      for (let j = 0; j < L.NJ; j++) target[j] = humanJointTarget(poseSpec, j, Math.max(-1, Math.min(1, faT[j])));
-      const stiff = humanStiffness(faT[poseSpec.ACT_STIFF]);
       const env = { maxIter: 4, ...(meta.pushAt >= 0 && k >= meta.pushAt && k < meta.pushAt + 12 ? { externalForcePelvis: meta.pushF } : {}) };
-
-      if (!useStudent) {
-        // Step with pose teacher and record average 4-substep muscle excitations!
-        eAvg.fill(0);
-        for (let s = 0; s < nSub; s++) {
-          const e = muscleTeacherStep(teacher, st, target, { stiffness: stiff });
-          for (let g = 0; g < L.NG; g++) eAvg[g] += e[g] / nSub;
-          sim.stepHumanSubstep(st, e, { ...env, dt: subDt });
+      if (isActionSkill && teacherIsMuscle) {
+        // Hybrid teacher: pure-muscle legs/trunk from stand/walk-muscle + analytical arm excitations for the target action pose!
+        const baseCmd = skill === 'carry'
+          ? { task: HUMAN_TASK.WALK, goalX: meta.cmd.goalX, goalZ: meta.cmd.goalZ, speed: meta.cmd.speed, pose: null }
+          : { task: HUMAN_TASK.STAND, goalX: null, goalZ: null, speed: 0, pose: null };
+        packHumanObservation(muscleSpec, st, baseCmd, obsBase);
+        evaluateHumanPolicy(muscleSpec, obsBase, W_TEACH, actM);
+        if (!useStudent) {
+          // Gentle pelvis steadying ONLY during Round 1 teacher rollout (zero assist during student eval/DAgger & PPO!).
+          const holdEnv = skill === 'carry' ? env : {
+            ...env,
+            externalForcePelvis: [
+              -220 * (st.pos[0] - meta.action.x0) - 35 * st.comVelWorld[0],
+              Math.max(0, 350 * (body.standPelvisY - st.pos[1]) - 40 * st.comVelWorld[1]),
+              -220 * (st.pos[2] - meta.action.z0) - 35 * st.comVelWorld[2],
+            ],
+          };
+          eAvg.fill(0);
+          for (let s = 0; s < nSub; s++) {
+            const eArm = muscleTeacherStep(teacher, st, target, { stiffness: 0.9 });
+            const eMix = new Float32Array(L.NG);
+            for (let g = 0; g < L.NG; g++) {
+              eMix[g] = isArmGroup[g] ? eArm[g] : humanMuscleExcitation(Math.max(-1.15, Math.min(1.15, actM[g])));
+              eAvg[g] += eMix[g] / nSub;
+            }
+            sim.stepHumanSubstep(st, eMix, { ...holdEnv, dt: subDt });
+          }
+        } else {
+          if (k === 0) sim.stepHumanSubstep(st, null, { gravity: [0, 0, 0], dt: 1e-7 });
+          const eArm = muscleTeacherStep(teacher, st, target, { stiffness: 0.9 });
+          for (let g = 0; g < L.NG; g++) {
+            eAvg[g] = isArmGroup[g] ? eArm[g] : humanMuscleExcitation(Math.max(-1.15, Math.min(1.15, actM[g])));
+          }
+          evaluateHumanPolicy(muscleSpec, obs, studentW, actS);
+          const excS = new Float32Array(L.NG);
+          for (let g = 0; g < L.NG; g++) excS[g] = humanMuscleExcitation(Math.max(-1.15, Math.min(1.15, actS[g])));
+          sim.stepHumanControl(st, excS, env);
         }
       } else {
-        // DAgger: query teacher on current state, then step physics with pure-muscle student (C_MODE=0, zero redundant filter lag)!
-        if (k === 0) sim.stepHumanSubstep(st, null, { gravity: [0, 0, 0], dt: 1e-7 });
-        const eLabel = muscleTeacherStep(teacher, st, target, { stiffness: stiff });
-        eAvg.set(eLabel);
-        evaluateHumanPolicy(muscleSpec, obs, studentW, actS);
-        const excS = new Float32Array(L.NG);
-        for (let g = 0; g < L.NG; g++) {
-          const ac = Math.max(-1.15, Math.min(1.15, actS[g]));
-          faS[g] = ac;
-          excS[g] = humanMuscleExcitation(ac);
+        // Teacher target pose + stiffness
+        evaluateHumanPolicy(poseSpec, obs, W_TEACH, actT);
+        for (let i = 0; i < poseSpec.ACT; i++) faT[i] = 0.65 * Math.max(-1.15, Math.min(1.15, actT[i])) + 0.35 * (k === 0 ? 0 : faT[i]);
+        for (let j = 0; j < L.NJ; j++) target[j] = humanJointTarget(poseSpec, j, Math.max(-1, Math.min(1, faT[j])));
+        const stiff = humanStiffness(faT[poseSpec.ACT_STIFF]);
+
+        if (!useStudent) {
+          // Step with pose teacher and record average 4-substep muscle excitations!
+          eAvg.fill(0);
+          for (let s = 0; s < nSub; s++) {
+            const e = muscleTeacherStep(teacher, st, target, { stiffness: stiff });
+            for (let g = 0; g < L.NG; g++) eAvg[g] += e[g] / nSub;
+            sim.stepHumanSubstep(st, e, { ...env, dt: subDt });
+          }
+        } else {
+          // DAgger: query teacher on current state, then step physics with pure-muscle student (C_MODE=0, zero redundant filter lag)!
+          if (k === 0) sim.stepHumanSubstep(st, null, { gravity: [0, 0, 0], dt: 1e-7 });
+          const eLabel = muscleTeacherStep(teacher, st, target, { stiffness: stiff });
+          eAvg.set(eLabel);
+          evaluateHumanPolicy(muscleSpec, obs, studentW, actS);
+          const excS = new Float32Array(L.NG);
+          for (let g = 0; g < L.NG; g++) {
+            const ac = Math.max(-1.15, Math.min(1.15, actS[g]));
+            faS[g] = ac;
+            excS[g] = humanMuscleExcitation(ac);
+          }
+          sim.stepHumanControl(st, excS, env);
         }
-        sim.stepHumanControl(st, excS, env);
       }
 
       const tgtY = new Float32Array(L.NG);
