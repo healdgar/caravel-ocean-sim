@@ -949,7 +949,15 @@ fn criticAt(e: i32) -> f32 {
     let kneeL = ob3(o + O_PW + B_KNEE_L * 3); let kneeR = ob3(o + O_PW + B_KNEE_R * 3);
     let kneeLow = clamp(1.0 - (max(kneeL.y, kneeR.y) - 0.12) / 0.15, 0.0, 1.0);
     let headUp = clamp((headH - thoraxH + 0.05) / 0.15, 0.0, 1.0);
-    let posture = max(0.0, rH) * max(0.0, tH) * exp(-lv * lv) * kneeLow * (0.5 + 0.5 * headUp);
+    let hx = vec2f(O[o + O_R + 1], O[o + O_R + 7]); let hn = length(hx);
+    let heading = clamp(dot(hx, gdir) / max(hn, 1e-4), 0.0, 1.0);
+    let hdir = hx / max(hn, 1e-4);
+    // Keep hands under or ahead of the shoulders (mirroring knee tuck under the hips) so the torso never rides past
+    // planted hands and faceplants at t = 2.5 s.
+    let hShL = dot((ob3(o + O_PW + B_HAND_L * 3) - ob3(o + O_PW + B_SHOULDER_L * 3)).xz, hdir);
+    let hShR = dot((ob3(o + O_PW + B_HAND_R * 3) - ob3(o + O_PW + B_SHOULDER_R * 3)).xz, hdir);
+    let handUnder = 0.5 * (clamp((hShL + 0.10) / 0.18, 0.0, 1.0) + clamp((hShR + 0.10) / 0.18, 0.0, 1.0));
+    let posture = max(0.0, rH) * max(0.0, tH) * exp(-lv * lv) * kneeLow * (0.5 + 0.5 * headUp) * (0.35 + 0.65 * handUnder);
     let dHv = ob3(o + O_PW + B_HAND_L * 3) - ob3(o + O_PW + B_HAND_R * 3); let dKv = kneeL - kneeR;
     let diag = clamp(-dot(dHv.xz, gdir) * dot(dKv.xz, gdir) / 0.02, 0.0, 1.0);
     // Paid for the end results: being up on hands and knees with the trunk level, and travelling toward the goal
@@ -971,10 +979,7 @@ fn criticAt(e: i32) -> f32 {
     // Knees kept under the hips rather than a leg trailing out behind.
     let kL = length((kneeL - pos).xz); let kR = length((kneeR - pos).xz);
     let tuck = 0.5 * (clamp(1.0 - (kL - 0.22) / 0.20, 0.0, 1.0) + clamp(1.0 - (kR - 0.22) / 0.20, 0.0, 1.0));
-    // Head end pointing where it is going (the pelvis's long axis, on the ground plane, against the goal direction).
-    let hx = vec2f(O[o + O_R + 1], O[o + O_R + 7]); let hn = length(hx);
-    let heading = clamp(dot(hx, gdir) / max(hn, 1e-4), 0.0, 1.0);
-    let hdir = hx / max(hn, 1e-4);
+    // Head end pointing where it is going (hx/heading/hdir computed above).
     // Travel counts head first only, and only while facing the goal: to reach a goal off to one side it has to turn
     // toward it and then go (paid for closing on the goal by any route, it sometimes went sideways like a crab).
     let ahead = dot(cv.xz, hdir); let sideways = abs(cv.x * hdir.y - cv.z * hdir.x);
