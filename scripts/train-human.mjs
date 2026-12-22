@@ -19,8 +19,6 @@ import { humanPolicySpec, HUMAN_NUM_TASKS as DEV_NUM_TASKS, HUMAN_TASK_NAMES as 
 import { HUMAN_GYM_MODES } from '../js/wgsl/human-gym.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SPEC = humanPolicySpec(calibrateHumanBody(buildHumanBody(JSON.parse(fs.readFileSync(path.join(ROOT, 'assets/crew/human-body/body-male.json'), 'utf8')))));
-const DEV_WEIGHT_FLOATS = SPEC.WEIGHTS, DEV_OBS_DIM = SPEC.OBS, DEV_H1 = SPEC.H1, DEV_H2 = SPEC.H2, DEV_ACT_DIM = SPEC.ACT;
 const args = process.argv.slice(2);
 const num = (f, d) => { const h = args.find((a) => a.startsWith(f + '=')); return h ? Number(h.split('=')[1]) : d; };
 const str = (f, d) => { const h = args.find((a) => a.startsWith(f + '=')); return h ? h.split('=')[1] : d; };
@@ -43,13 +41,16 @@ if (str('--tasks', null)) {
 }
 let resume = !args.includes('--fresh') && fs.existsSync(ckptPath) ? JSON.parse(fs.readFileSync(ckptPath, 'utf8')) : null;
 if (!resume && str('--from', null)) { resume = JSON.parse(fs.readFileSync(path.resolve(ROOT, str('--from')), 'utf8')); resume.levels = resume.levels.map(() => 0); resume.updates = 0; }
+const DIRECT_MUSCLE = args.includes('--muscle') || !!resume?.directMuscle;
+const SPEC = humanPolicySpec(calibrateHumanBody(buildHumanBody(JSON.parse(fs.readFileSync(path.join(ROOT, 'assets/crew/human-body/body-male.json'), 'utf8')))), { directMuscle: DIRECT_MUSCLE });
+const DEV_WEIGHT_FLOATS = SPEC.WEIGHTS, DEV_OBS_DIM = SPEC.OBS, DEV_H1 = SPEC.H1, DEV_H2 = SPEC.H2, DEV_ACT_DIM = SPEC.ACT;
 const MODE_NAME = str('--mode', 'default');
 const TASK_MODE = HUMAN_GYM_MODES[MODE_NAME] ?? Number(MODE_NAME) ?? 0;
 const cfg = {
   bodies: num('--bodies', 4096), horizon: num('--horizon', 32), minibatch: num('--minibatch', 16384), epochs: num('--epochs', 2), solverPasses: num('--solver-passes', 4),
   updates: num('--updates', 200), lr: num('--lr', 3e-4), lrMax: num('--lr-max', 1e-3), entCoef: num('--ent', 0.0005),
   stdTo: num('--std-to', 0), stdOver: num('--std-over', 200), evalOnly: args.includes('--eval'), targetKl: num('--kl', 0.016), levelMin: num('--level-min', 0), poseSubjects: str('--pose-subjects', null)?.split(',').map(Number) ?? null, initStd: num('--std', 0.35), maxStd: num('--max-std', 0.6), resetStd: num('--reset-std', 0), seed: num('--seed', 20261218),
-  profile: args.includes('--profile'), reportEvery: num('--report', 5), saveEvery: num('--save', 25), taskWeights, resume, levels: null, taskMode: TASK_MODE,
+  profile: args.includes('--profile'), reportEvery: num('--report', 5), saveEvery: num('--save', 25), taskWeights, resume, levels: null, taskMode: TASK_MODE, directMuscle: DIRECT_MUSCLE,
 };
 if (str('--levels', null)) { cfg.levels = new Array(DEV_NUM_TASKS).fill(null); for (const part of str('--levels').split(',')) { const [n, v] = part.split(':'); cfg.levels[DEV_TASK_NAMES.indexOf(n)] = Number(v); } }
 
@@ -59,16 +60,17 @@ if (str('--levels', null)) { cfg.levels = new Array(DEV_NUM_TASKS).fill(null); f
 let lastScore = -1, bestScore = -1;
 try { bestScore = JSON.parse(fs.readFileSync(ckptPath.replace(/ckpt\.json$/, 'best.json'), 'utf8')).score ?? -1; } catch { /* none yet */ }
 function saveCheckpoint(ck) {
+  const fullCk = DIRECT_MUSCLE ? { ...ck, directMuscle: true } : ck;
   if (lastScore > bestScore) {
     bestScore = lastScore;
-    fs.writeFileSync(ckptPath.replace(/ckpt\.json$/, 'best.json'), JSON.stringify({ ...ck, score: lastScore }));
+    fs.writeFileSync(ckptPath.replace(/ckpt\.json$/, 'best.json'), JSON.stringify({ ...fullCk, score: lastScore }));
   }
-  fs.writeFileSync(ckptPath, JSON.stringify(ck));
+  fs.writeFileSync(ckptPath, JSON.stringify(fullCk));
   const all = Buffer.from(ck.params, 'base64');
   const actor = all.subarray(0, DEV_WEIGHT_FLOATS * 4).toString('base64');
   fs.writeFileSync(weightsPath, `// Copyright (c) 2026 Six Cailloux, LLC. MIT License; see LICENSE.
 // Motor policy weights for the musculoskeletal human body (js/human-policy.js), written by scripts/train-human.mjs
-// after ${ck.updates} updates. ${DEV_OBS_DIM} -> ${DEV_H1} tanh -> ${DEV_H2} tanh -> ${DEV_ACT_DIM} (${DEV_WEIGHT_FLOATS} floats).
+// after ${ck.updates} updates. ${DEV_OBS_DIM} -> ${DEV_H1} tanh -> ${DEV_H2} tanh -> ${DEV_ACT_DIM} (${DEV_WEIGHT_FLOATS} floats${DIRECT_MUSCLE ? ', direct 299-muscle excitations C_MODE=0' : ''}).
 
 const DEV_WEIGHTS_B64 = '${actor}';
 
@@ -87,6 +89,7 @@ function decodeDevWeights(b64) {
   return new Float32Array(copy.buffer);
 }
 
+export const HUMAN_MOTOR_DIRECT_MUSCLE = ${DIRECT_MUSCLE};
 export const HUMAN_MOTOR_WEIGHTS = decodeDevWeights(DEV_WEIGHTS_B64);
 `);
 }

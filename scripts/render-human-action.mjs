@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildHumanBody, HB_LS, HB_PS, HB_CS } from '../js/human-body.js';
 import * as sim from '../js/human-body-sim.js';
 import { createMuscleTeacher, stepHumanControlTeacher } from '../js/human-muscle-teacher.js';
-import { humanPolicySpec, packHumanObservation, evaluateHumanPolicy, humanJointTarget, humanStiffness, HUMAN_TASK } from '../js/human-policy.js';
+import { humanPolicySpec, packHumanObservation, evaluateHumanPolicy, humanJointTarget, humanStiffness, humanMuscleExcitation, HUMAN_TASK } from '../js/human-policy.js';
 import { buildHumanActionPoses } from '../js/human-action-poses.js';
 import { solveHumanRisePoses, humanRiseWaypoint, advanceHumanRiseStage, RISE_STAGE_NAMES } from '../js/human-rise-poses.js';
 
@@ -21,7 +21,7 @@ const mode = args.find((a) => !a.startsWith('--')) || 'brace';
 const seconds = Number(opt('--seconds', 8));
 const outBase = path.resolve(ROOT, opt('--out', `captures/human_action_${mode}`));
 const body = sim.calibrateHumanBody(buildHumanBody(JSON.parse(fs.readFileSync(path.join(ROOT, 'assets/crew/human-body/body-male.json'), 'utf8'))));
-const teacher = createMuscleTeacher(body), spec = humanPolicySpec(body), L = body.layout, M = body.data;
+const teacher = createMuscleTeacher(body), L = body.layout, M = body.data;
 const actionPack = buildHumanActionPoses(body);
 const upperMask = Float32Array.from(body.joints, (j, idx) => (M[L.M_TEACH + idx * 3] > 0 && !/^(ball|hand)_/.test(j.name) && /^(spine|neck|head|clavicle|upperarm|lowerarm|radius|hand)_/.test(j.name) ? 1 : 0));
 const loadW = async (p) => (await import(`${pathToFileURL(path.resolve(ROOT, p)).href}?t=${Date.now()}`)).HUMAN_MOTOR_WEIGHTS;
@@ -29,6 +29,9 @@ const W = mode === 'rise_chain' ? null : await loadW(opt('--weights', `js/models
 const W_RISE = mode === 'rise_chain' ? await loadW(opt('--rise-weights', 'js/models/human-motor-rise-weights.js')) : null;
 const W_STANDUP = mode === 'rise_chain' ? await loadW(opt('--standup-weights', 'js/models/human-motor-standup-weights.js')) : null;
 const W_STAND = mode === 'rise_chain' ? await loadW(opt('--stand-weights', 'js/models/human-motor-stand-weights.js')) : null;
+const sampleW = W ?? W_STAND;
+const directMuscle = sampleW.length === humanPolicySpec(body, { directMuscle: true }).WEIGHTS;
+const spec = humanPolicySpec(body, { directMuscle });
 
 const seg = (n) => body.segBody[body.json.segments.findIndex((s) => s.name === n)];
 const bHandL = seg('hand_l'), bHandR = seg('hand_r'), bHead = seg('head');
@@ -305,10 +308,19 @@ for (let k = 0; k < steps; k++) {
 
   packHumanObservation(spec, st, cmd, obs);
   evaluateHumanPolicy(spec, obs, activeW, act);
-  for (let j = 0; j < spec.ACT; j++) fa[j] = 0.65 * Math.max(-1.15, Math.min(1.15, act[j])) + 0.35 * fa[j];
-  const useActionGoal = mode !== 'rise_chain' && Boolean(cmd.pose);
-  for (let j = 0; j < L.NJ; j++) target[j] = humanJointTarget(spec, j, Math.max(-1, Math.min(1, fa[j])), (useActionGoal && upperMask[j] > 0.5) ? cmd.pose.q : null);
-  stepHumanControlTeacher(teacher, st, target, { stiffness: humanStiffness(fa[spec.ACT_STIFF]) }, env);
+  for (let j = 0; j < spec.ACT; j++) {
+    const ac = Math.max(-1.15, Math.min(1.15, act[j]));
+    fa[j] = 0.65 * ac + 0.35 * (k === 0 && directMuscle ? ac : fa[j]);
+  }
+  if (directMuscle) {
+    const excVec = new Float32Array(L.NG);
+    for (let g = 0; g < L.NG; g++) excVec[g] = humanMuscleExcitation(fa[g]);
+    sim.stepHumanControl(st, excVec, env);
+  } else {
+    const useActionGoal = mode !== 'rise_chain' && Boolean(cmd.pose);
+    for (let j = 0; j < L.NJ; j++) target[j] = humanJointTarget(spec, j, Math.max(-1, Math.min(1, fa[j])), (useActionGoal && upperMask[j] > 0.5) ? cmd.pose.q : null);
+    stepHumanControlTeacher(teacher, st, target, { stiffness: humanStiffness(fa[spec.ACT_STIFF]) }, env);
+  }
 
   const spd = Math.hypot(st.comVelWorld[0], st.comVelWorld[2]);
   maxSpd = Math.max(maxSpd, spd);

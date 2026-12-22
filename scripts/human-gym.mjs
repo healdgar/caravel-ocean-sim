@@ -32,8 +32,8 @@ export async function runHumanGym(cfg) {
   const gpuErrors = [];
   device.addEventListener('uncapturederror', (e) => { if (gpuErrors.length < 5) gpuErrors.push(String(e.error.message).slice(0, 800)); });
   const model = calibrateHumanBody(buildHumanBody(await (await fetch('/assets/crew/human-body/body-male.json')).json()));
-  createMuscleTeacher(model); // installs the pose teacher's joint gains in the body table the GPU reads
-  const spec = humanPolicySpec(model);
+  createMuscleTeacher(model); // installs the pose teacher's joint gains (used for TEACH_CAP normalization; skipped in physics when directMuscle=true)
+  const spec = humanPolicySpec(model, { directMuscle: !!cfg.directMuscle });
   // Human pose library (scripts/build-human-pose-library.mjs), with how many later poses each clip still holds.
   let poses = null, poseLib = null;
   if (cfg.taskWeights[DEV_TASK_NAMES.indexOf('pose')] > 0) {
@@ -80,6 +80,7 @@ export async function runHumanGym(cfg) {
     const fill = (off, rows, cols, scale) => { const s = scale / Math.sqrt(cols); for (let i = 0; i < rows * cols; i++) P[off + i] = rng.randn() * s; };
     for (let i = 0; i < OBS; i++) { P[DEV_OFF_MEAN + i] = 0; P[DEV_OFF_INVSTD + i] = 1; }
     fill(DEV_OFF_W1, H1, OBS, 1.0); fill(DEV_OFF_W2, H2, H1, 1.0); fill(DEV_OFF_W3, ACT, H2, 0.02);
+    if (cfg.directMuscle) for (let k = 0; k < ACT; k++) P[spec.P_B3 + k] = -0.7;
     for (let k = 0; k < ACT; k++) P[G.P_LOGSTD + k] = Math.log(cfg.initStd);
     fill(G.P_VW1, H1, OBS, 1.0); fill(G.P_VW2, H2, H1, 1.0); fill(G.P_VW3, 1, H2, 0.2);
   }

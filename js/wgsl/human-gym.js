@@ -171,9 +171,13 @@ fn randn(e: u32, k: u32) -> f32 {
     let a = mean + exp(ls) * noise;
     ACTS[slot * ACT + k] = a;
     lp -= 0.5 * noise * noise + ls + 0.9189385332;
-    let fa = 0.65 * clamp(a, -1.15, 1.15) + 0.35 * select(FA[e * 2 * ACT + k], 0.0, fresh);
+    let ac = clamp(a, -1.15, 1.15);
+    let fa = 0.65 * ac + 0.35 * select(FA[e * 2 * ACT + k], ${spec.directMuscle ? 'ac' : '0.0'}, fresh);
     FA[e * 2 * ACT + k] = fa;
-    if (k < NJ) {
+    ${spec.directMuscle
+      ? `let u = clamp(0.5 * (fa + 1.0), 0.0, 1.0);
+    C[e * CT + C_EXC + k] = clamp(0.01 + 0.99 * u * u, 0.01, 1.0);`
+      : `if (k < NJ) {
       let f = clamp(fa, -1.0, 1.0);
       // Action 0 is the standing posture, or the target pose in pose/action tasks (legs stay Q_REF on stand/walk actions so Stand R3 / Walk R6 balance transfers immediately!).
       var centre = Q_REF[k];
@@ -181,9 +185,9 @@ fn randn(e: u32, k: u32) -> f32 {
       C[e * CT + C_EXC + k] = centre + select(f * (centre - Q_LO[k]), f * (Q_HI[k] - centre), f >= 0.0);
     } else {
       C[e * CT + C_STIFF] = clamp(1.0 + 0.75 * fa, 0.25, 1.75);
-    }
+    }`}
   }
-  C[e * CT + C_MODE] = 1.0;
+  C[e * CT + C_MODE] = ${spec.directMuscle ? '0.0' : '1.0'};
   LOGPVAL[slot * 2] = lp;
 }
 `;
@@ -872,7 +876,7 @@ fn startEpisode(e: i32) {
   } else if (task == T_STAND && tp.taskMode == MODE_TILLER) {
     EP[ep + E_PREVP + 1] = lat.x; EP[ep + E_PREVP + 2] = lat.y;
   }
-  for (var k = 0; k < ACT; k++) { FA[e * 2 * ACT + ACT + k] = 0.0; }
+  for (var k = 0; k < ACT; k++) { FA[e * 2 * ACT + ACT + k] = ${spec.directMuscle ? '-0.8' : '0.0'}; }
 }
 fn criticAt(e: i32) -> f32 {
   var x: array<f32, ${G.OBS}>; var xm: array<f32, ${G.OBS}>;
@@ -909,14 +913,13 @@ fn criticAt(e: i32) -> f32 {
   }
   for (var k = 0; k < ACT; k++) {
     let d = FA[e * 2 * ACT + k] - FA[e * 2 * ACT + ACT + k];
-    let w = select(1.0, JOINT_SEEN[min(k, NJ - 1)], k < NJ);
+    let w = ${spec.directMuscle ? '1.0' : 'select(1.0, JOINT_SEEN[min(k, NJ - 1)], k < NJ)'};
     rate += w * d * d;
     FA[e * 2 * ACT + ACT + k] = FA[e * 2 * ACT + k];
   }
-  effort /= f32(NJ); legN /= 14.0; qdN /= f32(NJ); qdBody /= max(nSeen, 1.0); rate /= (max(nSeen, 1.0) + 1.0);
-  let stiff = clamp(1.0 + 0.75 * FA[e * 2 * ACT + NJ], 0.25, 1.75);
-  // Common costs: muscle effort, minimum-jerk command smoothness over real body DOFs (not diluted by 48 unseen
-  // fingers), joints pressed into their end stops, stiffness, and weight on the backs of the hands.
+  effort /= f32(NJ); legN /= 14.0; qdN /= f32(NJ); qdBody /= max(nSeen, 1.0); rate /= ${spec.directMuscle ? 'f32(ACT)' : '(max(nSeen, 1.0) + 1.0)'};
+  let stiff = ${spec.directMuscle ? '0.0' : 'clamp(1.0 + 0.75 * FA[e * 2 * ACT + NJ], 0.25, 1.75)'};
+  // Common costs: muscle effort, minimum-jerk command smoothness, joints pressed into their end stops, and weight on backs of hands.
   var pen = 0.25 * effort + 1.10 * rate + 2.0 * min(1.0, limN) + 0.01 * stiff + 0.5 * min(1.0, backF / (0.08 * WEIGHT));
   var toward = 0.0; var dist = 1.0;
   var gdir = vec2f(0.0, 1.0);

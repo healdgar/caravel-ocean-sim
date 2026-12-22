@@ -8,16 +8,16 @@ export const HUMAN_TASK_NAMES = Object.freeze(['drag', 'crawl', 'rise', 'standup
 export const HUMAN_NUM_TASKS = 8;
 export const HUMAN_H1 = 256, HUMAN_H2 = 256;
 
-/** Dimensions, offsets and mirror maps of the policy for a given body. */
-export function humanPolicySpec(model) {
+/** Dimensions, offsets and mirror maps of the policy for a given body.
+ *  When directMuscle is true, the policy outputs all NG (299) raw muscle excitations directly (C_MODE = 0:
+ *  zero pose-teacher PD springs, zero artificial dampers, zero global stiffness knob). */
+export function humanPolicySpec(model, { directMuscle = false } = {}) {
   const NJ = model.layout.NJ, NG = model.layout.NG;
   const O_Q = 10, O_QD = O_Q + NJ, O_F = O_QD + NJ, O_KEY = O_F + 6, O_GOAL = O_KEY + 15, O_SPEED = O_GOAL + 3, O_TASK = O_SPEED + 1;
-  // The policy chooses a target angle for every joint and one stiffness; the pose teacher (js/human-muscle-teacher.js)
-  // turns that into muscle excitations. Exploring in poses moves limbs; exploring muscle by muscle only twitches them.
   // Goal pose (task POSE: get from a start pose to an end pose taken from human motion): per joint, goal angle minus
   // present angle; where up points in the goal pelvis's frame; time left. All zero in the other tasks.
   const O_POSE = O_TASK + HUMAN_NUM_TASKS, O_POSEUP = O_POSE + NJ, O_TIME = O_POSEUP + 3;
-  const OBS = O_TIME + 1, ACT = NJ + 1, ACT_STIFF = NJ, H1 = HUMAN_H1, H2 = HUMAN_H2;
+  const OBS = O_TIME + 1, ACT = directMuscle ? NG : NJ + 1, ACT_STIFF = directMuscle ? -1 : NJ, H1 = HUMAN_H1, H2 = HUMAN_H2;
   const obsMirror = new Int32Array(OBS), obsSign = new Float32Array(OBS).fill(1);
   for (let i = 0; i < OBS; i++) obsMirror[i] = i;
   obsSign[1] = -1; obsSign[4] = -1; obsSign[8] = -1; obsSign[9] = -1;
@@ -30,8 +30,12 @@ export function humanPolicySpec(model) {
   for (let k = 0; k < 3; k++) { obsMirror[O_KEY + k] = O_KEY + 3 + k; obsMirror[O_KEY + 3 + k] = O_KEY + k; obsMirror[O_KEY + 6 + k] = O_KEY + 9 + k; obsMirror[O_KEY + 9 + k] = O_KEY + 6 + k; }
   for (const k of [O_KEY, O_KEY + 3, O_KEY + 6, O_KEY + 9, O_KEY + 12, O_GOAL, O_POSEUP]) obsSign[k] = -1;
   const actMirror = new Int32Array(ACT), actSign = new Float32Array(ACT).fill(1);
-  for (let j = 0; j < NJ; j++) { actMirror[j] = model.jointMirror[j]; actSign[j] = model.jointMirrorSign[j]; }
-  actMirror[ACT_STIFF] = ACT_STIFF;
+  if (directMuscle) {
+    for (let g = 0; g < NG; g++) actMirror[g] = model.groupMirror[g];
+  } else {
+    for (let j = 0; j < NJ; j++) { actMirror[j] = model.jointMirror[j]; actSign[j] = model.jointMirrorSign[j]; }
+    actMirror[ACT_STIFF] = ACT_STIFF;
+  }
   // Action 0 means the standing posture; +1 and -1 reach the ends of the joint's range.
   const ref = Float32Array.from(model.anatomicalPose), lo = Float32Array.from(model.joints, (j) => j.min), hi = Float32Array.from(model.joints, (j) => j.max);
   for (let j = 0; j < NJ; j++) ref[j] = Math.max(lo[j], Math.min(hi[j], ref[j]));
@@ -42,7 +46,7 @@ export function humanPolicySpec(model) {
   const jointSeen = Float32Array.from(model.joints, (j) => (/^(index|middle|ring|pinky|thumb)_/.test(j.name) ? 0 : 1));
   const seg = (n) => model.segBody[model.json.segments.findIndex((s) => s.name === n)];
   const key = { footL: seg('foot_l'), footR: seg('foot_r'), handL: seg('hand_l'), handR: seg('hand_r'), head: seg('head') };
-  return { jointSeen, OBS, ACT, ACT_STIFF, actSign, ref, lo, hi, H1, H2, NJ, NG, O_Q, O_QD, O_F, O_KEY, O_GOAL, O_SPEED, O_TASK, O_POSE, O_POSEUP, O_TIME, OBS_STATE: O_GOAL, obsMirror, obsSign, actMirror, P_MEAN, P_INVSTD, P_W1, P_B1, P_W2, P_B2, P_W3, P_B3, WEIGHTS, key };
+  return { directMuscle, jointSeen, OBS, ACT, ACT_STIFF, actSign, ref, lo, hi, H1, H2, NJ, NG, O_Q, O_QD, O_F, O_KEY, O_GOAL, O_SPEED, O_TASK, O_POSE, O_POSEUP, O_TIME, OBS_STATE: O_GOAL, obsMirror, obsSign, actMirror, P_MEAN, P_INVSTD, P_W1, P_B1, P_W2, P_B2, P_W3, P_B3, WEIGHTS, key };
 }
 
 const cl = (x, lo, hi) => (x < lo ? lo : (x > hi ? hi : x));
@@ -86,12 +90,17 @@ export function packHumanObservation(spec, st, cmd, out = new Float32Array(spec.
 /** Hip and knee flexion of the lifted leg in the end pose the one-foot task shows (rad). */
 export const HUMAN_LIFT_POSE = Object.freeze({ thigh: 0.6, calf: 1.0 });
 export function humanJointTarget(spec, j, a, goal = null) { const ref = goal ? cl(goal[j], spec.lo[j], spec.hi[j]) : spec.ref[j]; return ref + (a >= 0 ? a * (spec.hi[j] - ref) : a * (ref - spec.lo[j])); }
-/** Filtered stiffness action to the scale on the teacher's joint springs. */
+/** Filtered stiffness action to the scale on the teacher's joint springs (pose-teacher mode only). */
 export function humanStiffness(a) { return cl(1 + 0.75 * a, 0.25, 1.75); }
+/** Direct-muscle mode: map filtered action in [-1, 1] smoothly to muscle excitation in [0.01, 1.0].
+ *  Squared curve gives full precision in the 0.01..0.25 postural/gait tone band while still reaching 1.0 cleanly. */
+export function humanMuscleExcitation(fa) { const u = cl(0.5 * (fa + 1), 0, 1); return cl(0.01 + 0.99 * u * u, 0.01, 1); }
+/** Exact inverse of humanMuscleExcitation for behavioral-cloning distillation from teacher muscle excitations. */
+export function humanMuscleInverse(e) { return cl(2 * Math.sqrt(cl((e - 0.01) / 0.99, 0, 1)) - 1, -0.995, 0.995); }
 
 /** Mean action for a raw observation: exactly symmetric average of the network on the observation and its mirror. */
 export function evaluateHumanPolicy(spec, obs, w, out, scratch = null) {
-  const s = scratch ?? (evaluateHumanPolicy.s ??= { n: new Float32Array(spec.OBS), m: new Float32Array(spec.OBS), h1: new Float32Array(spec.H1), h2: new Float32Array(spec.H2), a: new Float32Array(spec.ACT), b: new Float32Array(spec.ACT) });
+  const s = scratch ?? (evaluateHumanPolicy.s?.a.length === spec.ACT ? evaluateHumanPolicy.s : (evaluateHumanPolicy.s = { n: new Float32Array(spec.OBS), m: new Float32Array(spec.OBS), h1: new Float32Array(spec.H1), h2: new Float32Array(spec.H2), a: new Float32Array(spec.ACT), b: new Float32Array(spec.ACT) }));
   for (let i = 0; i < spec.OBS; i++) s.n[i] = cl((obs[i] - w[spec.P_MEAN + i]) * w[spec.P_INVSTD + i], -5, 5);
   for (let i = 0; i < spec.OBS; i++) s.m[i] = s.n[spec.obsMirror[i]] * spec.obsSign[i];
   const fwd = (x, o) => {

@@ -324,9 +324,9 @@ function createHumanMusculoRuntime(device, shader, crewSolverPromise) {
       }
       const [bodyJson, manJson, binBuf] = await Promise.all([bodyRes.json(), manRes.json(), binRes.arrayBuffer()]);
       model = calibrateHumanBody(buildHumanBody(bodyJson));
-      // Populate M_TEACH in model.data before uploading to GPU!
+      // Populate M_TEACH in model.data before uploading to GPU (skipped by physics shader when directMuscle=true)!
       createMuscleTeacher(model);
-      spec = humanPolicySpec(model);
+      spec = humanPolicySpec(model, { directMuscle: !!manJson.directMuscle });
       layout = humanBodyGpuLayout(model);
       manifest = manJson;
       skills = { ...(manJson.skills || {}) };

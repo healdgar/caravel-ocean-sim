@@ -357,9 +357,13 @@ var<workgroup> wgM2: array<f32, ${spec.ACT}>;
   let ptMix = clamp(CMD[cm + ${MUSC_CMD.POSE_T}], 0.0, 1.0);
   for (var k = lane; k < ACT; k += 64) {
     let mean = 0.5 * (wgM1[k] + ACT_MSGN[k] * wgM2[ACT_MIDX[k]]);
-    let fa = 0.65 * clamp(mean, -1.15, 1.15) + 0.35 * select(FA[e * ACT + k], 0.0, fresh);
+    let ac = clamp(mean, -1.15, 1.15);
+    let fa = 0.65 * ac + 0.35 * select(FA[e * ACT + k], ${spec.directMuscle ? 'ac' : '0.0'}, fresh);
     FA[e * ACT + k] = fa;
-    if (k < NJ) {
+    ${spec.directMuscle
+      ? `let u = clamp(0.5 * (fa + 1.0), 0.0, 1.0);
+    C[c0 + C_EXC + k] = clamp(0.01 + 0.99 * u * u, 0.01, 1.0);`
+      : `if (k < NJ) {
       let f = clamp(fa, -1.0, 1.0);
       var centre = Q_REF[k];
       if (actionPoseTask && UPPER_JOINT[k] > 0.5) {
@@ -368,9 +372,9 @@ var<workgroup> wgM2: array<f32, ${spec.ACT}>;
       C[c0 + C_EXC + k] = centre + select(f * (centre - Q_LO[k]), f * (Q_HI[k] - centre), f >= 0.0);
     } else {
       C[c0 + C_STIFF] = clamp(1.0 + 0.75 * fa, 0.25, 1.75);
-    }
+    }`}
   }
-  if (lane == 0) { C[c0 + C_MODE] = 1.0; }
+  if (lane == 0) { C[c0 + C_MODE] = ${spec.directMuscle ? '0.0' : '1.0'}; }
 }
 `;
 
