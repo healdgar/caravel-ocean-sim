@@ -1010,8 +1010,9 @@ fn criticAt(e: i32) -> f32 {
     // 12 cm or more ahead on average. (The charge alone moved a fast, stable hobble one centimetre in 120 updates.)
     let taking = 1.0 - 0.75 * max(min(1.0, abs(EP[ep + E_AIRL]) / 0.12), 0.6 * min(1.0, abs(EP[ep + E_AIRR]) / 0.12));
     let bothUp = select(0.0, 0.3, !palmL && !palmR) * posture;
-    r = 0.4 * like * face + 0.5 * posture * face * (0.6 + 0.4 * tuck) + 0.15 * flat * posture * face + 0.30 * heading * posture * face + stride - bothUp - oneSided
-      + 2.0 * clamp(ahead / speed, -0.3, 1.0) * face * posture * heading * heading * (1.0 + 0.10 * palms) * taking * (1.0 - 0.6 * together)
+    let moveC = clamp(ahead / max(speed, 0.2), 0.0, 1.0);
+    r = (0.12 * like + (0.25 + 0.35 * moveC) * posture * (0.6 + 0.4 * tuck) + 0.18 * flat * posture + 0.25 * heading * posture) * face + 0.80 * stride - bothUp - oneSided
+      + 3.20 * clamp(ahead / speed, -0.3, 1.0) * face * posture * heading * heading * (1.0 + 0.10 * palms) * taking * (1.0 - 0.6 * together)
       - 0.4 * min(1.0, max(0.0, sideways - 0.15) / 0.25) * posture;   // some sideways drift is free while it works out how to move
     // Down on the floor ends the try (travel paid in any face-down posture was earned by diving off the hands and
     // knees and lying there; the time is better spent on the first second, staying up).
