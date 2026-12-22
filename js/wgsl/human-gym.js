@@ -1241,9 +1241,14 @@ fn criticAt(e: i32) -> f32 {
       }
       let gup = actUpAt(tgt);
       let upDot = clamp(O[o + O_R + 3] * gup.x + O[o + O_R + 4] * gup.y + O[o + O_R + 5] * gup.z, 0.0, 1.0);
-      let poseAll = exp(-8.0 * seAll / max(swAll, 1.0));
-      let poseUp = exp(-10.0 * seUp / max(swUp, 1.0));
-      let poseArm = exp(-10.0 * seArm / max(swArm, 1.0));
+      let eAll = seAll / max(swAll, 1.0);
+      let eUp = seUp / max(swUp, 1.0);
+      let eArm = seArm / max(swArm, 1.0);
+      // Multi-scale pose matching: broad basin (exp(-1.5*e)) gives strong gradient in direct-muscle mode even when
+      // arms start hanging at the sides, while sharp peak (exp(-10*e)) still locks in crisp final action poses.
+      let poseAll = 0.45 * exp(-1.5 * eAll) + 0.55 * exp(-8.0 * eAll);
+      let poseUp = 0.45 * exp(-1.5 * eUp) + 0.55 * exp(-10.0 * eUp);
+      let poseArm = 0.45 * exp(-1.5 * eArm) + 0.55 * exp(-10.0 * eArm);
       var extra = 0.0;
       if (tp.taskMode == MODE_BRACE) {
         let sub = i32(EP[ep + E_SPEED] + 0.5);
@@ -1425,7 +1430,10 @@ fn criticAt(e: i32) -> f32 {
         cErr += UPPER_JOINT[j] * d2; cW += UPPER_JOINT[j];
         cArmErr += ARM_JOINT[j] * d2; cArmW += ARM_JOINT[j];
       }
-      carryR = 1.25 * exp(-10.0 * cArmErr / max(cArmW, 1.0)) + 0.55 * exp(-8.0 * cErr / max(cW, 1.0));
+      let ceArm = cArmErr / max(cArmW, 1.0);
+      let ceUp = cErr / max(cW, 1.0);
+      carryR = 1.60 * (0.45 * exp(-1.5 * ceArm) + 0.55 * exp(-10.0 * ceArm))
+        + 0.65 * (0.45 * exp(-1.5 * ceUp) + 0.55 * exp(-8.0 * ceUp));
     }
     var headSq = 0.0;
     for (var k = 0; k < 9; k++) { let v = O[o + O_Q + J_HEAD_ALL[k]]; headSq += v * v; }
