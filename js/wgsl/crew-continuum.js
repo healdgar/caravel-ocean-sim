@@ -221,10 +221,12 @@ fn crewPivotRotXZ(pivot:vec3f,rx:f32,rz:f32,dropY:f32)->mat4x4f {
     let hasHeld=(heldPacked&63u)>0u;
     let heldAttach=(heldPacked>>6u)&3u;
     let workClip=u32(max(0.0,round(at.blend.w)));
-    // Integer part of trousers.w encodes live GPU finger grasp (0=relaxed, 1=right fist, 2=two-hand fist/cradle, 3=left fist);
-    // fragment shaders read fract(trousers.w)/0.42 for scorch so zero visual interference!
+    // Bits 0..2 of integer trousers.w encode live GPU finger grasp (0..3) or military drill (4..7);
+    // bits 3..5 encode regional woven textile trim (0=plain European, 1=Ottoman/Maghreb sash+kaftan, 2=Swahili/African kanga,
+    // 3=Indian/Malay batik+zari, 4=East Asian silk obi+lapel, 5=Venetian brocade); fract(trousers.w)/0.42 is scorch!
     let graspCode=select(select(0.0,2.0,workClip==4u),select(select(1.0,2.0,heldAttach==1u),3.0,heldAttach==2u),hasHeld);
-    actors[slot]=CrewActor(at.transform,vec4f(shirt,wound*0.45),vec4f(look.trousers.rgb,graspCode+scorch*0.42),vec4f(look.skin.rgb,floor(look.skin.w)+bandage),
+    let weaveCode=floor(clamp(look.trousers.w,0.0,7.0))*8.0;
+    actors[slot]=CrewActor(at.transform,vec4f(shirt,wound*0.45),vec4f(look.trousers.rgb,weaveCode+graspCode+scorch*0.42),vec4f(look.skin.rgb,floor(look.skin.w)+bandage),
       vec4f(look.hair.rgb,f32(at.who.w)+fract(look.hair.w)),look.face);
     let ageWord=((at.who.z>>8u)&127u)<<${CREW_CONTINUUM_AGE_SHIFT}u;
     orders[person]=(at.who.z&3u)|ageWord|((at.who.x+1u)<<${CREW_CONTINUUM_IDENTITY_SHIFT}u);
@@ -913,7 +915,7 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
         }
       }
       let emAct0=emId0>0u&&emInt0>0.001;
-      let rawDrill0=u32(floor(max(0.0,actor.trousers.w)));
+      let rawDrill0=u32(floor(max(0.0,actor.trousers.w)))&7u;
       let drillCode0=select(0u,rawDrill0,rawDrill0>=4u&&rawDrill0<=7u&&!severed&&!isMounted0);
       let emFlair0=select(0.0,1.0,(emFlags0&1u)!=0u||female0);
       let emUsesLegs0=emAct0&&(emId0==2u||emId0==3u||emId0==4u||emId0==7u||emId0==8u);
@@ -932,10 +934,15 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
       crewStandAxes[1]=vec4f(fwdW,0.0);
       let rNeck=crewStandRig[${CREW_RIG_REST_OFFSET + CREW_SLOT.neck_01}u].xyz;
       let rHead=crewStandRig[${CREW_RIG_REST_OFFSET + CREW_SLOT.head}u].xyz;
+      let rPelv=crewStandRig[${CREW_RIG_REST_OFFSET + CREW_SLOT.pelvis}u].xyz;
       crewStandHeadM=crewStandJoints[slot*${N}u+${CREW_SLOT.head}u];
       let pNeck=crewStandTurn((T*(crewStandJoints[slot*${N}u+${CREW_SLOT.neck_01}u]*vec4f(rNeck,1.0))).xyz-T[3].xyz)*over0;
       let pHead=crewStandTurn((T*(crewStandHeadM*vec4f(rHead,1.0))).xyz-T[3].xyz)*over0;
-      crewStandAxes[2]=vec4f(pNeck,0.0);
+      let pPelvL=(crewStandJoints[slot*${N}u+${CREW_SLOT.pelvis}u]*vec4f(rPelv,1.0)).xyz;
+      let pHeadL=(crewStandHeadM*vec4f(rHead,1.0)).xyz;
+      // Live GPU-measured dynamic pose slack (musculoskeletal falls, crawls, crouches, lunges, overhead reaches — AGENTS.md Rule 3).
+      let dynPoseSlack=clamp(length(pPelvL-rPelv)+max(0.0,length(pHeadL-rHead)-0.32),0.0,1.35);
+      crewStandAxes[2]=vec4f(pNeck,dynPoseSlack);
       let camW=${ground ? 'F.camPos.xyz' : 'crewStandFace.cam.xyz'};
       let timeNow=${ground ? 'F.camPos.w' : 'crewStandFace.cam.w'};
       crewStandGest[3].z=timeNow;
@@ -1317,7 +1324,7 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
   }
   workgroupBarrier();
   let at=person*${CREW_CONTINUUM_POSE_VEC4S}u;
-  let slack=crewStandRig[0].y+${ground ? '0.06' : '0.02'}+select(0.0,${CREW_CONTINUUM_SEVERED_SLACK.toFixed(2)},severed)+select(0.0,0.38,crewStandGest[3].x>0.5)+select(0.0,0.48,crewStandEmoteU.z>0u)+select(0.0,0.34,crewStandEmoteU.w>=4u);
+  let slack=crewStandRig[0].y+${ground ? '0.06' : '0.02'}+crewStandAxes[2].w+select(0.0,${CREW_CONTINUUM_SEVERED_SLACK.toFixed(2)},severed)+select(0.0,0.38,crewStandGest[3].x>0.5)+select(0.0,0.48,crewStandEmoteU.z>0u)+select(0.0,0.34,crewStandEmoteU.w>=4u);
   if(!gone){
     if(lane<HUMAN_PHENOTYPE_VEC4S){
       skinnedPoses[at+1u+${N}u*4u+lane]=crewStandPheno[lane];
@@ -1513,7 +1520,7 @@ fn crewStandTurn(p:vec3f)->vec3f { return crewStandHull.right.xyz*p.x+crewStandH
             let rankH=select(relH%4u,relH-16u+1u,isThumbH);
             if(rankH>0u){
               let relaxBase=0.14+0.055*f32(max(digitH,2u)-2u)+0.015*sin(bioB0.z+f32(digitH)*0.55+sgnH);
-              let holdGrasp=u32(floor(max(0.0,crewStandActors[slot].trousers.w)));
+              let holdGrasp=u32(floor(max(0.0,crewStandActors[slot].trousers.w)))&7u;
               let handHolds=(holdGrasp==2u)||(holdGrasp==1u&&!isLHand)||(holdGrasp==3u&&isLHand);
               let gestPoseId=u32(clamp(floor(select(crewStandGest[1].y,crewStandGest[1].x,isLHand)+0.5),0.0,9.0));
               let emPoseId=crewEmoteHandPose(emId,sgnH,emFlair);
@@ -1884,6 +1891,63 @@ fn crewContinuumRegionWorn(region:u32,picture:vec3f,actor:CrewActor,childSh:f32)
   }
   return vec4f(picture,select(0.0,1.0,region==3u));
 }
+// Subtle regional 1550s woven textile bands, waist sashes, crossed lapels & brocade hems encoded in bits 3..5 of trousers.w.
+fn crewRegionalTextileWeave(rgb:vec3f,region:u32,actor:CrewActor,bodyPos:vec3f)->vec3f {
+  let weave=(u32(floor(max(0.0,actor.trousers.w)))>>3u)&7u;
+  if(weave==0u||(region!=1u&&region!=2u)){return rgb;}
+  let ax=abs(bodyPos.x);
+  let y=bodyPos.y;
+  let z=bodyPos.z;
+  let goldTrim=vec3f(0.56,0.40,0.11);
+  let crimsonSash=vec3f(0.46,0.06,0.07);
+  let indigoTrim=vec3f(0.08,0.16,0.34);
+  let ivoryTrim=vec3f(0.66,0.62,0.52);
+  var outCol=rgb;
+  if(weave==1u){
+    // Ottoman / Maghrebi / Hormuzi: woven striped cummerbund waist sash + gold-braided front kaftan plastron.
+    let sashEnv=smoothstep(0.92,0.95,y)*(1.0-smoothstep(1.04,1.07,y));
+    let sashStripe=0.5+0.5*sin(y*190.0+bodyPos.x*22.0);
+    let sashCol=mix(crimsonSash,goldTrim,smoothstep(0.55,0.85,sashStripe));
+    outCol=mix(outCol,sashCol,sashEnv*0.86);
+    if(region==1u&&z>0.04){
+      let plastron=(1.0-smoothstep(0.018,0.036,ax))*smoothstep(1.04,1.08,y)*(1.0-smoothstep(1.42,1.46,y));
+      let braidEdge=smoothstep(0.012,0.022,ax)*(1.0-smoothstep(0.024,0.034,ax))*plastron;
+      outCol=mix(outCol,goldTrim,braidEdge*0.72);
+    }
+  }else if(weave==2u){
+    // Swahili & West African: geometric kanga / strip-cloth woven border bands across tunic & skirt hems.
+    let hemBand=smoothstep(0.62,0.65,y)*(1.0-smoothstep(0.78,0.81,y))+smoothstep(0.95,0.97,y)*(1.0-smoothstep(1.01,1.03,y));
+    let geom=step(0.0,sin(bodyPos.x*120.0+bodyPos.z*120.0)*sin(y*140.0));
+    let bandCol=mix(indigoTrim,mix(ivoryTrim,goldTrim,geom),0.55);
+    outCol=mix(outCol,bandCol,clamp(hemBand,0.0,1.0)*0.72);
+    let warpStripe=smoothstep(0.65,0.95,0.5+0.5*cos(bodyPos.x*165.0+bodyPos.z*95.0));
+    outCol*=mix(1.0,0.86,warpStripe*0.35);
+  }else if(weave==3u){
+    // Indian & Malay: diagonal ikat/batik weave modulation + metallic zari saffron-gold hem & shoulder border.
+    let ikat=0.5+0.5*sin((bodyPos.x+bodyPos.z)*135.0+y*135.0)*cos((bodyPos.x-bodyPos.z)*135.0-y*135.0);
+    outCol*=mix(0.88,1.08,ikat*0.55);
+    let zariBand=smoothstep(0.93,0.95,y)*(1.0-smoothstep(0.99,1.01,y))+smoothstep(0.64,0.66,y)*(1.0-smoothstep(0.70,0.72,y));
+    outCol=mix(outCol,goldTrim,clamp(zariBand,0.0,1.0)*0.78);
+  }else if(weave==4u){
+    // Ming China & Sengoku/Nanban Japan: wide contrasting silk obi sash + crossed diagonal Y-collar lapel (erishime/jiaoling).
+    let obiEnv=smoothstep(0.90,0.93,y)*(1.0-smoothstep(1.08,1.11,y));
+    let obiCol=mix(crimsonSash,goldTrim,smoothstep(0.45,0.75,0.5+0.5*sin(y*110.0)*cos(bodyPos.x*90.0)));
+    outCol=mix(outCol,obiCol,obiEnv*0.88);
+    if(region==1u&&z>0.03&&y>1.14&&y<1.47){
+      let dCross=abs((bodyPos.x+0.015)-(1.44-y)*0.38);
+      let dCross2=abs((bodyPos.x-0.015)+(1.44-y)*0.38);
+      let lapel=1.0-smoothstep(0.014,0.028,min(dCross,dCross2));
+      outCol=mix(outCol,ivoryTrim,lapel*0.76);
+    }
+  }else if(weave==5u){
+    // Venetian Renaissance: subtle diamond velvet damask sheen + gold piping along collar & waist.
+    let damask=0.5+0.5*cos(bodyPos.x*150.0)*cos(y*150.0);
+    outCol*=mix(0.92,1.12,smoothstep(0.35,0.85,damask));
+    let trimEnv=smoothstep(0.97,0.99,y)*(1.0-smoothstep(1.01,1.03,y));
+    outCol=mix(outCol,goldTrim,trimEnv*0.60);
+  }
+  return outCol;
+}
 fn crewContinuumWorn(region:u32,picture:vec3f,actor:CrewActor,bodyPos:vec3f,scalpMode:f32,childSh:f32,recess:f32)->vec4f {
   let female=actor.skin.w>0.5&&actor.skin.w<1.5;
   let indigenous=actor.face.w>1.5;
@@ -1896,6 +1960,9 @@ fn crewContinuumWorn(region:u32,picture:vec3f,actor:CrewActor,bodyPos:vec3f,scal
     // A dressed body (.tripo/1550-hd/fit-regions) wears each region by its label alone (crewContinuumRegionWorn): the
     // labels are drawn whole from the picture by scripts/crew_regions.py, so no place on the body overrules them.
     var baseOut=crewContinuumRegionWorn(region,picture,actor,childSh);
+    if(region==1u||region==2u){
+      baseOut=vec4f(crewRegionalTextileWeave(baseOut.rgb,region,actor,bodyPos),baseOut.w);
+    }
     // Subtle healthy rosy-peach malar warmth on plump pediatric buccal cheeks (luminance-proportional across all skin tones).
     let headMetrics=crewWear[10u];
     let has3DEyesW=headMetrics.w< -0.5;

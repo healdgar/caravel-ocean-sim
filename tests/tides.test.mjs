@@ -82,7 +82,7 @@ test('overrides and astronomical arguments behave deterministically and match GP
   const mid = evaluateTide(45.36, -63.81, Date.parse('2026-06-15T12:00:00Z'), 'mid');
   assert.ok(lo.heightM < -5.0 && hi.heightM > 5.0 && Math.abs(mid.heightM) < 1e-6);
   assert.equal(FRAME_TIDE, 144);
-  assert.equal(CELESTIAL_FRAME_BYTES, 592);
+  assert.equal(CELESTIAL_FRAME_BYTES, 608);
   const specialized = withCelestialFrame(FRAME_WGSL + '\n' + TIDE_STATE_STUB);
   assert.match(specialized, /fn seaLevel\(\)->f32\{return F\.tide\.x;\}/);
   assert.match(specialized, /fn tideState\(\)->vec4f\{return F\.tide;\}/);

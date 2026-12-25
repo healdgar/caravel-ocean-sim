@@ -855,6 +855,27 @@ const CITY_TYPE_NAMED = {
     ].map(Object.freeze)),
   })),
   AQUEDUCT: cityFamily('AQUEDUCT', builtSpec('acueducto_de_piedra', 'Acueducto de sillería (stone aqueduct, a span of arches)', 32, 6.5, 13.2, 4.5, 11, 0.8, false)),
+  // Regional global architectural landmarks (Mediterranean/Ottoman, Swahili/Hormuzi, Venetian, Indo-Portuguese, East Asian).
+  MOSQUE_MINARET: cityFamily('MOSQUE_MINARET', builtSpec('ottoman_domed_mosque', 'Ottoman & Swahili Domed Mosque with Minaret', 22, 24, 28, 4.0, 12, 0, false)),
+  CARAVANSERAI: cityFamily('CARAVANSERAI', builtSpec('med_oriental_caravanserai', 'Courtyard Caravanserai & Coral-Rag Fondaco', 24, 24, 10.5, 4.0, 12, 0, false)),
+  VENETIAN_PALAZZO: cityFamily('VENETIAN_PALAZZO', builtSpec('venetian_palazzo_loggia', 'Palazzo Veneziano (Venetian Waterfront Loggia)', 20, 16, 15.5, 4.5, 12, 2.2, true)),
+  INDO_PORTUGUESE_BASILICA: cityFamily('INDO_PORTUGUESE_BASILICA', builtSpec('indo_portuguese_basilica', 'Basílica Indo-Portuguesa (Goa · Malaca · Macau)', 22, 30, 18.5, 4.0, 12, 3.0, false)),
+  JAPANESE_MACHIYA_KEEP: cityFamily('JAPANESE_MACHIYA_KEEP', builtSpec('japanese_tenshu_machiya', 'Japanese Tenshu & Machiya Pavilion (Nagasaki)', 18, 18, 17.5, 4.0, 10, 2.4, false)),
+  // Regional vernacular residential townhouses for authentic global non-Iberian streetscapes.
+  ISLAMIC_COURTYARD_HOUSE: cityFamily('ISLAMIC_COURTYARD_HOUSE', builtSpec('islamic_courtyard_house', 'Dar / Coral-Rag Courtyard House (Maghreb · Ottoman · Swahili)', 10, 10, 8.2, 4.0, 12, 0, false)),
+  ISLAMIC_BADGIR_HOUSE: cityFamily('ISLAMIC_BADGIR_HOUSE', builtSpec('islamic_badgir_house', 'Badgir Wind-Catcher Merchant House (Hormuz · Alexandria · Swahili)', 10, 10, 11.4, 4.0, 12, 0, false)),
+  VENETIAN_TOWNHOUSE: cityFamily('VENETIAN_TOWNHOUSE', builtSpec('venetian_townhouse', 'Casa Veneziana (Venetian Ochre Townhouse)', 9, 11, 12.6, 4.0, 12, 1.8, false)),
+  MONSOON_VERANDA_HOUSE: cityFamily('MONSOON_VERANDA_HOUSE', builtSpec('monsoon_veranda_house', 'Sobrado de Varanda (Goa · Calicut · Malaca · Macau)', 10, 11, 8.6, 4.0, 12, 2.2, false)),
+  MACHIYA_TOWNHOUSE: cityFamily('MACHIYA_TOWNHOUSE', builtSpec('machiya_townhouse', 'Machiya Townhouse (Nagasaki · East Asia)', 8.5, 11, 8.4, 4.0, 10, 2.1, false)),
+  // Ancient Egyptian Old Kingdom monuments & Nile valley architecture (Giza · 2550 BCE).
+  GIZA_PYRAMID_KHUFU: cityFamily('GIZA_PYRAMID_KHUFU', builtSpec('giza_pyramid_khufu', 'Great Pyramid of Khufu (Giza · 2550 BCE)', 230.3, 230.3, 146.6, 16.0, 11, 0, false)),
+  GIZA_PYRAMID_KHAFRE: cityFamily('GIZA_PYRAMID_KHAFRE', builtSpec('giza_pyramid_khafre', 'Pyramid of Khafre (Giza · 2550 BCE)', 215.2, 215.2, 143.5, 16.0, 11, 0, false)),
+  GIZA_PYRAMID_MENKAURE: cityFamily('GIZA_PYRAMID_MENKAURE', builtSpec('giza_pyramid_menkaure', 'Pyramid of Menkaure (Giza · 2550 BCE)', 108.5, 108.5, 65.5, 14.0, 11, 0, false)),
+  GIZA_QUEEN_PYRAMID: cityFamily('GIZA_QUEEN_PYRAMID', builtSpec('giza_queen_pyramid', 'Queen’s Satellite Pyramid (Giza · 2550 BCE)', 46.0, 46.0, 29.5, 10.0, 11, 0, false)),
+  GIZA_SPHINX: cityFamily('GIZA_SPHINX', builtSpec('giza_sphinx', 'Great Sphinx of Giza (2550 BCE)', 25.2, 66.0, 23.0, 10.0, 11, 0, false)),
+  EGYPTIAN_VALLEY_TEMPLE: cityFamily('EGYPTIAN_VALLEY_TEMPLE', builtSpec('egyptian_valley_temple', 'Egyptian Pylon & Valley Temple (Giza · 2550 BCE)', 44.0, 36.0, 16.0, 6.5, 11, 0, false)),
+  EGYPTIAN_OBELISK: cityFamily('EGYPTIAN_OBELISK', builtSpec('egyptian_obelisk', 'Egyptian Granite Obelisk with Electrum Tip', 4.4, 4.4, 22.0, 6.5, 11, 0, false)),
+  EGYPTIAN_MUDBRICK_HOUSE: cityFamily('EGYPTIAN_MUDBRICK_HOUSE', builtSpec('egyptian_mudbrick_house', 'Ancient Egyptian Nile Mudbrick Courtyard House', 10.0, 10.0, 6.2, 6.5, 12, 0, false)),
 };
 // Whatever else Castle and Commons' model builds (js/old-world-works.js), each family by its name there: WINDMILL to
 // RUBBLE, then the native houses BARK_LONGHOUSE to SWEAT_LODGE, stand on footings; FENCE_RAIL and after (to PALISADE)
@@ -942,12 +963,21 @@ export function cityTypeGroundSolids(typeId) {
   const hw = (T.width || 0) * 0.5;
   const hd = (T.length || 0) * 0.5;
   let shapes;
-  let topY = Math.max(T.height || 3.5, 3.0);
+  let topY = Math.max(T.height || 3.5, (T.height || 3.5) + (T.roofPitch || 0), 3.0);
   if (fam === 'GATE') {
     const h = CITY_GATE.span * 0.5, t = CITY_GATE.thick * 0.5, pw = 1.1;
     shapes = [
       Object.freeze({ kind: 'box', minX: -h, maxX: -h + pw, minZ: -t, maxZ: t }),
       Object.freeze({ kind: 'box', minX: h - pw, maxX: h, minZ: -t, maxZ: t }),
+    ];
+  } else if (fam === 'CARAVANSERAI') {
+    // Open-courtyard merchant han: four solid perimeter wings with an open north iwan gateway & central fountain court.
+    shapes = [
+      Object.freeze({ kind: 'box', minX: -12.0, maxX: -2.8, minZ: -12.0, maxZ: -7.4 }),
+      Object.freeze({ kind: 'box', minX: 2.8, maxX: 12.0, minZ: -12.0, maxZ: -7.4 }),
+      Object.freeze({ kind: 'box', minX: -12.0, maxX: 12.0, minZ: 7.4, maxZ: 12.0 }),
+      Object.freeze({ kind: 'box', minX: -12.0, maxX: -7.4, minZ: -7.4, maxZ: 7.4 }),
+      Object.freeze({ kind: 'box', minX: 7.4, maxX: 12.0, minZ: -7.4, maxZ: 7.4 }),
     ];
   } else if (fam === 'FENCE_RAIL') {
     shapes = [Object.freeze({ kind: 'box', minX: -0.12, maxX: 0.12, minZ: -hd, maxZ: hd })];
@@ -1159,6 +1189,22 @@ const CITY_TARGETS = Object.freeze({
   CAREENING_SHED: { prefabId: 'city_careening_shed', label: 'Careening shed' }, CUSTOMHOUSE: { prefabId: 'city_customhouse', label: 'Customhouse' },
   ARSENAL: { prefabId: 'city_arsenal', label: 'Arsenal' }, WAREHOUSE: { prefabId: 'city_warehouse', label: 'Royal storehouses' },
   LONJA: { prefabId: 'city_exchange', label: 'Exchange' }, JERONIMOS: { prefabId: 'city_monastery', label: 'Monastery' }, TORRE_BELEM: { prefabId: 'city_gun_tower', label: 'Gun tower' }, AQUEDUCT: { prefabId: 'city_aqueduct', label: 'Aqueduct' },
+  MOSQUE_MINARET: { prefabId: 'city_mosque', label: 'Mosque and minaret' }, CARAVANSERAI: { prefabId: 'city_caravanserai', label: 'Caravanserai' },
+  VENETIAN_PALAZZO: { prefabId: 'city_palazzo', label: 'Venetian palazzo' }, INDO_PORTUGUESE_BASILICA: { prefabId: 'city_church', label: 'Indo-Portuguese basilica' },
+  JAPANESE_MACHIYA_KEEP: { prefabId: 'city_keep', label: 'Timber pavilion keep' },
+  ISLAMIC_COURTYARD_HOUSE: { prefabId: 'city_courtyard_house', label: 'Courtyard house' },
+  ISLAMIC_BADGIR_HOUSE: { prefabId: 'city_badgir_house', label: 'Wind-catcher merchant house' },
+  VENETIAN_TOWNHOUSE: { prefabId: 'city_venetian_house', label: 'Venetian townhouse' },
+  MONSOON_VERANDA_HOUSE: { prefabId: 'city_monsoon_house', label: 'Monsoon veranda house' },
+  MACHIYA_TOWNHOUSE: { prefabId: 'city_machiya_house', label: 'Machiya townhouse' },
+  GIZA_PYRAMID_KHUFU: { prefabId: 'city_pyramid_khufu', label: 'Great Pyramid of Khufu' },
+  GIZA_PYRAMID_KHAFRE: { prefabId: 'city_pyramid_khafre', label: 'Pyramid of Khafre' },
+  GIZA_PYRAMID_MENKAURE: { prefabId: 'city_pyramid_menkaure', label: 'Pyramid of Menkaure' },
+  GIZA_QUEEN_PYRAMID: { prefabId: 'city_queen_pyramid', label: 'Queen’s Pyramid' },
+  GIZA_SPHINX: { prefabId: 'city_sphinx', label: 'Great Sphinx of Giza' },
+  EGYPTIAN_VALLEY_TEMPLE: { prefabId: 'city_egyptian_temple', label: 'Egyptian Valley Temple' },
+  EGYPTIAN_OBELISK: { prefabId: 'city_obelisk', label: 'Egyptian Obelisk' },
+  EGYPTIAN_MUDBRICK_HOUSE: { prefabId: 'city_mudbrick_house', label: 'Nile mudbrick house' },
   ...NATIVE_WORKS_TARGETS,
 });
 for (const family of cityFamilies) if (!CITY_TARGETS[family.key]) throw Error(`The city's ${family.key} is no target the guns know`);

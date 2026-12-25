@@ -199,7 +199,7 @@ export function evaluateMateCandidate(soul, card = null, { era = null, firstMate
       summary: 'settled ashore',
       declineReason: 'Settled trade & frail health',
       declineLine: `${familyHook}, when I am neither stout of health nor bred to the sea? No, ${capAddress} — ask along the waterfront for a boatman, fisher, or carpenter.`,
-      vettingLine: `I keep my trade ashore here in ${portName}; an Atlantic watch would break me before Madeira.`,
+      vettingLine: `I keep my trade ashore here in ${portName}; a blue-water watch would break me before we cleared the headland.`,
       termsLine: '',
     };
   }
@@ -780,21 +780,66 @@ export function describePortLandmark({
   works = null,
   marketRumors = [],
   news = [],
+  year = null,
+  region = null,
+  indigenous = false,
 } = {}) {
   const name = sanitizeCardProse(ref?.name || '');
   const kind = sanitizeCardProse(ref?.kind || '');
   const tag = `${kind} ${ref?.prefabId || ''} ${name}`.toLowerCase();
   const topRumor = Array.isArray(marketRumors) && marketRumors.length ? marketRumors[0] : null;
   const latestNews = (Array.isArray(news) ? news : []).filter((n) => n?.text).at(-1) ?? null;
+  const displayYear = Number.isFinite(year ?? region?.year) ? Math.round(year ?? region.year) : 1550;
+  const lon = Number(region?.longitude);
+  const lat = Number(region?.latitude);
+  const seaName = Number.isFinite(lon)
+    ? (lon > 95 ? 'China Sea' : lon > 35 ? 'Indian Ocean' : (lon > -5 && lat >= 30 && lat <= 46) ? 'Mediterranean' : lon < -75 && lat < 16 ? 'Pacific' : (lon < -58 && lat >= 8 && lat <= 27) ? 'Caribbean' : 'Atlantic')
+    : 'Atlantic';
+  const threatLabel = seaName === 'Indian Ocean' || seaName === 'China Sea'
+    ? 'armed monsoon traders and sea-raiders'
+    : seaName === 'Caribbean' || seaName === 'Pacific'
+      ? 'privateers and rival squadrons'
+      : 'Barbary corsairs and rival sails';
+
+  if (indigenous || /longhouse|wetu|bohio|caney|maloca|palisade|sweat|charnel|canoe/.test(tag)) {
+    if (/palisade|redoubt|battery|wall|fort/.test(tag)) {
+      return {
+        category: 'defence',
+        title: name || kind || 'Timber Palisade & Watch',
+        text: `Split-log palisade and watch earthwork defending ${portName}’s approaches from coastal raiders.`,
+        discoveredRumors: [],
+        openMarket: false,
+        openYard: false,
+      };
+    }
+    if (/canoe|landing|weir|wharf|pier/.test(tag)) {
+      return {
+        category: 'quay',
+        title: name || kind || 'Canoe Landing & Fish Weirs',
+        text: `Sheltered foreshore canoe landing at ${portName}, lined with dugouts, paddles, and woven tidal fish weirs.`,
+        discoveredRumors: [],
+        openMarket: true,
+        openYard: false,
+      };
+    }
+    return {
+      category: 'town',
+      title: name || kind || `${portName} Dwelling`,
+      text: `Timber, bark, and thatch dwelling of ${portName} in ${displayYear}, built for communal households and seasonal fishing along the shore.`,
+      discoveredRumors: [],
+      openMarket: false,
+      openYard: false,
+    };
+  }
 
   if (/wall|tower|bastion|fort|citadel|castle|keep|watch|rampart|barbican|battery/.test(tag)) {
     const newsBit = latestNews
       ? ` The wardens repeat the quay’s latest word: ${sanitizeCardProse(latestNews.text)}`
-      : ` From the parapet, lookouts keep glass on the river bar for returning caravels and Barbary corsairs.`;
+      : ` From the parapet, lookouts keep glass on the approaches for returning ships and ${threatLabel}.`;
     return {
       category: 'defence',
       title: name || kind || 'Harbour Wall Tower',
-      text: `Dressed limestone curtain masonry guarding ${portName}’s seaward approaches, pierced for demi-culverins and watch-bells.${newsBit}`,
+      text: `Dressed stone curtain masonry guarding ${portName}’s seaward approaches, pierced for demi-culverins and watch-bells.${newsBit}`,
       discoveredRumors: [],
       openMarket: false,
       openYard: false,
@@ -806,7 +851,7 @@ export function describePortLandmark({
       : '';
     const rumorBit = topRumor
       ? ` Factors chalk fresh rates on slate: ${topRumor.destPortName} is paying ${topRumor.multiplier ?? (topRumor.destSell / Math.max(1, topRumor.localBuy)).toFixed(1)}× for ${topRumor.goodName} (+${topRumor.spread}/t).`
-      : ` Weigh-masters and factors bargain here daily over salt fish, wine, olive oil, and cloth for outward passages.`;
+      : ` Weigh-masters and factors bargain here daily over salt fish, wine, spice, and cloth for outward passages.`;
     return {
       category: 'market',
       title: name || kind || 'Harbour Market',
@@ -821,7 +866,7 @@ export function describePortLandmark({
     return {
       category: 'yard',
       title: name || kind || 'Shipyard & Slipway',
-      text: `${yardName} along the tide-line of ${portName} — oak ribs, pitch cauldrons, and hemp cordage ready for hull refits, bronze ordnance, and new caravel commissions.`,
+      text: `${yardName} along the tide-line of ${portName} — seasoned ribs, pitch cauldrons, and hemp cordage ready for hull refits, bronze ordnance, and new commissions.`,
       discoveredRumors: [],
       openMarket: false,
       openYard: true,
@@ -830,11 +875,11 @@ export function describePortLandmark({
   if (/quay|wharf|pier|jetty|crane|landing|harbour|harbor/.test(tag)) {
     const rumorBit = topRumor
       ? ` Stevedores loading lighters say ${topRumor.destPortName} is hungry for ${topRumor.goodName} (${topRumor.hintTag}).`
-      : ` Harbour pilots and lightermen gather along the stone bollards at every slack tide.`;
+      : ` Harbour pilots and lightermen gather along the bollards at every slack tide.`;
     return {
       category: 'quay',
       title: name || kind || 'Waterfront Quay',
-      text: `Broad dressed-stone lading quay of ${portName}, where caravels warp alongside to discharge casks and sign fresh hands.${rumorBit}`,
+      text: `Broad lading quay of ${portName}, where vessels warp alongside to discharge casks and sign fresh hands.${rumorBit}`,
       discoveredRumors: topRumor ? [topRumor] : [],
       openMarket: true,
       openYard: false,
@@ -844,7 +889,7 @@ export function describePortLandmark({
     return {
       category: 'church',
       title: name || kind || 'Parish Church',
-      text: `Whitewashed sanctuary of ${portName}, its stone nave hung with painted ex-voto caravels gifted by crews who survived Atlantic gales. Its bells mark the watches across the anchorage.`,
+      text: `Whitewashed sanctuary of ${portName}, its stone nave hung with painted ex-voto vessels gifted by crews who survived ${seaName} gales. Its bells mark the watches across the anchorage.`,
       discoveredRumors: [],
       openMarket: false,
       openYard: false,
@@ -854,7 +899,7 @@ export function describePortLandmark({
     return {
       category: 'civic',
       title: name || kind || 'Town Gate',
-      text: `Stone-arched passage linking ${portName}’s waterfront wards with the upper town; muleteers and ox-carts pay their toll here hauling wine, grain, and timber down to the waiting ships.`,
+      text: `Stone-arched passage linking ${portName}’s waterfront wards with the upper town; carters and porters pay their toll here hauling provisions, timber, and cargoes down to the waiting ships.`,
       discoveredRumors: [],
       openMarket: false,
       openYard: false,
@@ -862,12 +907,12 @@ export function describePortLandmark({
   }
   if (/tavern|inn|alehouse|taberna|posada/.test(tag)) {
     const rumorBit = topRumor
-      ? ` Over jugs of red wine, coasting masters whisper that ${topRumor.destPortName} pays ${topRumor.multiplier ?? (topRumor.destSell / Math.max(1, topRumor.localBuy)).toFixed(1)}× for ${topRumor.goodName}.`
+      ? ` Over jugs of wine, coasting masters whisper that ${topRumor.destPortName} pays ${topRumor.multiplier ?? (topRumor.destSell / Math.max(1, topRumor.localBuy)).toFixed(1)}× for ${topRumor.goodName}.`
       : ` Sailors, pilots, and watermen trade port gossip and look for berths here between voyages.`;
     return {
       category: 'tavern',
       title: name || kind || 'Waterside Tavern',
-      text: `A timber-beamed sailors’ house smelling of salt cod, resin, and lamp oil.${rumorBit}`,
+      text: `A timber-beamed sailors’ house smelling of salt fish, resin, and lamp oil.${rumorBit}`,
       discoveredRumors: topRumor ? [topRumor] : [],
       openMarket: false,
       openYard: false,
@@ -879,7 +924,7 @@ export function describePortLandmark({
   return {
     category: 'town',
     title: name || kind || `${portName} Quarter`,
-    text: `Limestone and red-tile townhouse of 1550 ${portName}, shutters tilted against the Atlantic glare while merchants and artisans ply their craft below.${rumorBit}`,
+    text: `Townhouse of ${displayYear} ${portName}, shutters tilted against the ${seaName} glare while merchants and artisans ply their craft below.${rumorBit}`,
     discoveredRumors: topRumor ? [topRumor] : [],
     openMarket: false,
     openYard: false,

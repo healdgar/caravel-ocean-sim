@@ -4,6 +4,7 @@ import {createAdditionalShipMesh} from './additional-ships.js';
 import {createRowingShipMesh} from './rowing-ships.js';
 import {createLaterSailShipMesh} from './later-sail-ships.js';
 import {createRigGPUData} from './rig-gpu-data.js';
+import {ADDITIONAL_DESIGNS} from './models/additional.js';
 import {ROWING_DESIGNS} from './models/rowing.js';
 import {LATER_SAIL_DESIGNS} from './models/later-sail.js';
 import { requirePlayableShipModel } from './ship-models.js';
@@ -26,7 +27,8 @@ export function createShipAssetCache() {
       if (!assets.has(key)) {
         if (!sharedShipAssets.has(key)) {
           // Do not let a planned rig accidentally reuse Niña's mesh or animation.
-          const builders={nina:createCaravelMesh,victory:createVictoryMesh,pinta:options=>createAdditionalShipMesh('pinta',options),'santa-maria':options=>createAdditionalShipMesh('santa-maria',options)};
+          const builders={nina:createCaravelMesh,victory:createVictoryMesh};
+          for(const id of Object.keys(ADDITIONAL_DESIGNS))builders[id]=options=>createAdditionalShipMesh(id,options);
           for(const id of Object.keys(ROWING_DESIGNS))builders[id]=options=>createRowingShipMesh(id,options);
           for(const id of Object.keys(LATER_SAIL_DESIGNS))builders[id]=options=>createLaterSailShipMesh(id,options);
           if (!builders[model.id]) throw new Error(`No mesh builder for ready ship model ${model.id}`);

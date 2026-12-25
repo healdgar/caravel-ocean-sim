@@ -92,31 +92,40 @@ export function steerFollower(state,boat,leader,dt,windSpeed,windDirection,neigh
     state.status='Sunk (wreck)';
     return state;
   }
+  const stepDt=Number.isFinite(dt)?clamp(dt,0,.25):0.016;
+  const furlStep=Math.max(0.016,stepDt)*0.16;
+  const furlSailsGradually=()=>{
+    for(const key of SAIL_KEYS){
+      const cur=Number(boat[key]);
+      boat[key]=Number.isFinite(cur)?Math.max(0,cur-furlStep):0;
+    }
+  };
   if(boat.boardingActive||(boat.mooringRestraint??0)>0.08){
     boat.rudder=0;
     boat.rudderTarget=0;
-    for(const key of SAIL_KEYS)boat[key]=0;
+    furlSailsGradually();
     state.status='Grappled alongside';
     return state;
   }
   if(boat.anchorDeployed&&state.faction!=='enemy'){
     boat.rudder=0;
     boat.rudderTarget=0;
-    for(const key of SAIL_KEYS)boat[key]=0;
+    furlSailsGradually();
     state.status='At anchor';
     return state;
   }
   if(boat.disarmedPrize){
     boat.rudder=0;
     boat.rudderTarget=0;
-    for(const key of SAIL_KEYS)boat[key]=0;
+    furlSailsGradually();
     state.status='Plundered prize (adrift)';
     return state;
   }
   if(boat.damage?.surrendered){
     boat.colors='surrender';
     boat.rudder=0;
-    for(const key of SAIL_KEYS)boat[key]=0;
+    boat.rudderTarget=0;
+    furlSailsGradually();
     state.status='Struck colors (Surrendered 🏳️)';
     return state;
   }

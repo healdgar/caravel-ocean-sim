@@ -74,23 +74,32 @@ export const CAIRN_MATERIAL_TO_KIND = Object.freeze({
   light_gray_stone: { kind: 11, shade: 0.91 },
   dark_stone: { kind: 11, shade: 0.72 },
   quoin: { kind: 11, shade: 0.85 },
+  lead_dome: { kind: 11, shade: 1.78 },
+  iznik_tile: { kind: 11, shade: 2.88 },
+  istrian_marble: { kind: 11, shade: 3.92 },
+  ishigaki_stone: { kind: 11, shade: 4.74 },
   stucco: { kind: 12, shade: 0.92 },
   whitewash: { kind: 12, shade: 0.96 },
   plaster: { kind: 12, shade: 0.90 },
   cream_stucco: { kind: 12, shade: 0.94 },
   ochre_stucco: { kind: 12, shade: 0.86 },
+  venetian_plaster: { kind: 12, shade: 1.88 },
+  namako_kabe: { kind: 12, shade: 2.86 },
   white_plastic: { kind: 12, shade: 0.95 },
   terracotta: { kind: 13, shade: 0.90 },
   tile: { kind: 13, shade: 0.92 },
   roof_tile: { kind: 13, shade: 0.91 },
+  kawara_tile: { kind: 13, shade: 1.72 },
   brick: { kind: 13, shade: 0.82 },
   red_brick: { kind: 13, shade: 0.80 },
   recess: { kind: 14, shade: 0.22 },
   opening: { kind: 14, shade: 0.20 },
+  window: { kind: 14, shade: 0.68 },
   iron: { kind: 18, shade: 0.80 },
   cast_iron: { kind: 18, shade: 0.80 },
   ordnance: { kind: 18, shade: 0.80 },
   bronze: { kind: 18, shade: 0.76 },
+  gilded_bronze: { kind: 18, shade: 1.86 },
   thatch: { kind: 15, shade: 0.88 },
   reed: { kind: 15, shade: 0.90 },
   palm_thatch: { kind: 15, shade: 0.88 },
@@ -337,6 +346,11 @@ export function emitCairnVoxelGrid(blocks, { toWorld, pushQuad, damageRegions = 
   }
 
   let emittedFaces = 0;
+  const subMul = (s, m) => {
+    const sub = Math.floor(s);
+    if (sub <= 0) return Math.min(1, Math.max(0.05, s * m));
+    return sub + Math.min(0.98, Math.max(0.15, (s - sub) * m));
+  };
   for (const vox of grid.values()) {
     const { x, y, z, material } = vox;
     const { kind, shade } = resolveCairnMaterial(material);
@@ -345,17 +359,17 @@ export function emitCairnVoxelGrid(blocks, { toWorld, pushQuad, damageRegions = 
     const z0 = oz + (z - 0.5) * cellSize, z1 = oz + (z + 0.5) * cellSize;
     // -Z face
     if (!grid.has(keyOf(x, y, z - 1))) {
-      pushQuad(toWorld(x0, y0, z0), toWorld(x1, y0, z0), toWorld(x1, y1, z0), toWorld(x0, y1, z0), kind, shade * 0.94);
+      pushQuad(toWorld(x0, y0, z0), toWorld(x1, y0, z0), toWorld(x1, y1, z0), toWorld(x0, y1, z0), kind, subMul(shade, 0.94));
       emittedFaces++;
     }
     // +Z face
     if (!grid.has(keyOf(x, y, z + 1))) {
-      pushQuad(toWorld(x1, y0, z1), toWorld(x0, y0, z1), toWorld(x0, y1, z1), toWorld(x1, y1, z1), kind, shade * 0.96);
+      pushQuad(toWorld(x1, y0, z1), toWorld(x0, y0, z1), toWorld(x0, y1, z1), toWorld(x1, y1, z1), kind, subMul(shade, 0.96));
       emittedFaces++;
     }
     // -X face
     if (!grid.has(keyOf(x - 1, y, z))) {
-      pushQuad(toWorld(x0, y0, z1), toWorld(x0, y0, z0), toWorld(x0, y1, z0), toWorld(x0, y1, z1), kind, shade * 0.88);
+      pushQuad(toWorld(x0, y0, z1), toWorld(x0, y0, z0), toWorld(x0, y1, z0), toWorld(x0, y1, z1), kind, subMul(shade, 0.88));
       emittedFaces++;
     }
     // +X face
@@ -365,12 +379,12 @@ export function emitCairnVoxelGrid(blocks, { toWorld, pushQuad, damageRegions = 
     }
     // +Y top face
     if (!grid.has(keyOf(x, y + 1, z))) {
-      pushQuad(toWorld(x0, y1, z0), toWorld(x1, y1, z0), toWorld(x1, y1, z1), toWorld(x0, y1, z1), kind, Math.min(1, shade * 1.06));
+      pushQuad(toWorld(x0, y1, z0), toWorld(x1, y1, z0), toWorld(x1, y1, z1), toWorld(x0, y1, z1), kind, subMul(shade, 1.06));
       emittedFaces++;
     }
     // -Y bottom face
     if (!grid.has(keyOf(x, y - 1, z))) {
-      pushQuad(toWorld(x0, y0, z1), toWorld(x1, y0, z1), toWorld(x1, y0, z0), toWorld(x0, y0, z0), kind, shade * 0.72);
+      pushQuad(toWorld(x0, y0, z1), toWorld(x1, y0, z1), toWorld(x1, y0, z0), toWorld(x0, y0, z0), kind, subMul(shade, 0.72));
       emittedFaces++;
     }
   }
@@ -734,8 +748,13 @@ export function emitCairnScene(sceneSpec, helpers) {
           emitBox(archToWorld, 0, outerCheekW, ySpring, yCrownTop, -th * 0.5, th * 0.5, kind, shade);
           emitBox(archToWorld, span - outerCheekW, span, ySpring, yCrownTop, -th * 0.5, th * 0.5, kind, shade);
         }
+        const subShade = (sh, mul) => {
+          const sub = Math.floor(sh);
+          if (sub <= 0) return Math.min(1, Math.max(0.05, sh * mul));
+          return sub + Math.min(0.98, Math.max(0.15, (sh - sub) * mul));
+        };
         // Top cornice lintel above the arch extrados
-        emitBox(archToWorld, 0, span, yCrownTop, yArchTop, -th * 0.52, th * 0.52, kind, shade * 0.96);
+        emitBox(archToWorld, 0, span, yCrownTop, yArchTop, -th * 0.52, th * 0.52, kind, subShade(shade, 0.96));
         // Dark barrel-vaulted portal recess (kind 14) when arch is a doorway/window portal rather than an open-through arcade
         if (!prim.openThrough) {
           emitBox(
@@ -752,6 +771,9 @@ export function emitCairnScene(sceneSpec, helpers) {
         }
         // Solid stone spandrels + radial stone voussoirs
         const segs = Math.max(5, Math.round(resolveNumeric(prim.voussoirs, 7)));
+        const voussoirMat = prim.voussoirMaterial ? resolveCairnMaterial(prim.voussoirMaterial, 11, 0.90) : null;
+        const vKind = voussoirMat ? voussoirMat.kind : (kind === 11 ? kind : 11);
+        const vBaseShade = voussoirMat ? voussoirMat.shade : (kind === 11 ? shade : 0.90);
         for (let i = 0; i < segs; i++) {
           const a0 = (i / segs) * Math.PI;
           const a1 = ((i + 1) / segs) * Math.PI;
@@ -759,7 +781,8 @@ export function emitCairnScene(sceneSpec, helpers) {
           const xIn1 = sMid - Math.cos(a1) * radius, yIn1 = ySpring + Math.sin(a1) * radius;
           const xOut0 = sMid - Math.cos(a0) * rOuter, yOut0 = ySpring + Math.sin(a0) * rOuter;
           const xOut1 = sMid - Math.cos(a1) * rOuter, yOut1 = ySpring + Math.sin(a1) * rOuter;
-          const vShade = i === Math.floor(segs / 2) ? Math.min(1, shade * 1.05) : shade * (i % 2 === 0 ? 0.94 : 0.88);
+          const vShade = i === Math.floor(segs / 2) ? subShade(vBaseShade, 1.05) : subShade(vBaseShade, i % 2 === 0 ? 0.95 : 0.86);
+          const spShade = subShade(shade, 0.93);
           // Solid spandrel quad between outer voussoir curve and top lintel (eliminates triangular holes above arch curve)
           pushQuad(
             archToWorld(xOut0, yOut0, -th * 0.5),
@@ -767,7 +790,7 @@ export function emitCairnScene(sceneSpec, helpers) {
             archToWorld(xOut1, yCrownTop, -th * 0.5),
             archToWorld(xOut0, yCrownTop, -th * 0.5),
             kind,
-            shade * 0.93
+            spShade
           );
           pushQuad(
             archToWorld(xOut1, yOut1, th * 0.5),
@@ -775,7 +798,7 @@ export function emitCairnScene(sceneSpec, helpers) {
             archToWorld(xOut0, yCrownTop, th * 0.5),
             archToWorld(xOut1, yCrownTop, th * 0.5),
             kind,
-            shade * 0.93
+            spShade
           );
           // Front, back, soffit, and extrados voussoir faces
           pushQuad(
@@ -783,7 +806,7 @@ export function emitCairnScene(sceneSpec, helpers) {
             archToWorld(xIn1, yIn1, -th * 0.54),
             archToWorld(xOut1, yOut1, -th * 0.54),
             archToWorld(xOut0, yOut0, -th * 0.54),
-            11,
+            vKind,
             vShade
           );
           pushQuad(
@@ -791,7 +814,7 @@ export function emitCairnScene(sceneSpec, helpers) {
             archToWorld(xIn0, yIn0, th * 0.54),
             archToWorld(xOut0, yOut0, th * 0.54),
             archToWorld(xOut1, yOut1, th * 0.54),
-            11,
+            vKind,
             vShade
           );
           pushQuad(
@@ -799,16 +822,16 @@ export function emitCairnScene(sceneSpec, helpers) {
             archToWorld(xIn1, yIn1, th * 0.54),
             archToWorld(xIn1, yIn1, -th * 0.54),
             archToWorld(xIn0, yIn0, -th * 0.54),
-            11,
-            vShade * 0.78
+            vKind,
+            subShade(vShade, 0.78)
           );
           pushQuad(
             archToWorld(xOut1, yOut1, th * 0.54),
             archToWorld(xOut0, yOut0, th * 0.54),
             archToWorld(xOut0, yOut0, -th * 0.54),
             archToWorld(xOut1, yOut1, -th * 0.54),
-            11,
-            vShade * 0.98
+            vKind,
+            subShade(vShade, 0.98)
           );
         }
         return;
@@ -824,22 +847,29 @@ export function emitCairnScene(sceneSpec, helpers) {
         const overhang = resolveNumeric(prim.overhang, pType === 'pyramid' ? 0.18 : 0.38);
         const hipRatio = pType === 'pyramid' ? 0.49 : prim.style === 'gable' ? 0 : resolveNumeric(prim.hipRatio, 0.25);
         const wallKind = resolveCairnMaterial(prim.wallMaterial ?? 'stucco', 12, 0.90).kind;
-        emitRoof(primToWorld, x0, x1, yEave, yEave + h, z0, z1, overhang, hipRatio, wallKind, kind);
+        emitRoof(primToWorld, x0, x1, yEave, yEave + h, z0, z1, overhang, hipRatio, wallKind, kind, shade);
         return;
       }
 
       if (pType === 'dome') {
+        const domeSubShade = (sh, mul) => {
+          const sub = Math.floor(sh);
+          if (sub <= 0) return Math.min(1, Math.max(0.05, sh * mul));
+          return sub + Math.min(0.98, Math.max(0.15, (sh - sub) * mul));
+        };
         const base = resolvePosition(prim.base ?? prim.position ?? prim.center, [0, 0, 0]);
         const r = Math.max(0.8, resolveNumeric(prim.radius, 3.0));
         const h = Math.max(0.8, resolveNumeric(prim.height, r * 0.95));
         const rings = Math.max(4, Math.min(8, Math.round(resolveNumeric(prim.rings, 5))));
         const segs = Math.max(8, Math.min(18, Math.round(resolveNumeric(prim.segments, 12))));
+        const drumMat = prim.drumMaterial ? resolveCairnMaterial(prim.drumMaterial, 11, 0.86) : { kind: 11, shade: 0.86 };
+        const ribMat = prim.ribMaterial ? resolveCairnMaterial(prim.ribMaterial, 11, 0.90) : (Math.floor(shade) === 1 && kind === 11 ? { kind: 11, shade: 1.92 } : { kind: 11, shade: 0.90 });
         // Octagonal / cylindrical drum plinth with base & top cornices and arched drum windows
         const drumH = resolveNumeric(prim.drumHeight, 0);
         let yStart = base[1];
         if (drumH > 0.1) {
           emitCylinder(primToWorld, base[0], base[2], yStart, yStart + 0.24, r * 1.07, r * 1.05, segs, 11, 0.90, true);
-          emitCylinder(primToWorld, base[0], base[2], yStart, yStart + drumH, r * 1.02, r, segs, 11, 0.86, true);
+          emitCylinder(primToWorld, base[0], base[2], yStart, yStart + drumH, r * 1.02, r, segs, drumMat.kind, drumMat.shade, true);
           emitCylinder(primToWorld, base[0], base[2], yStart + drumH - 0.22, yStart + drumH + 0.04, r * 1.05, r * 1.06, segs, 11, 0.92, true);
           if (drumH >= 1.2 && r >= 1.6) {
             const wy0 = yStart + 0.34;
@@ -850,7 +880,7 @@ export function emitCairnScene(sceneSpec, helpers) {
               const deg = (aMid * 180) / Math.PI;
               const facetWorld = composeToWorld(primToWorld, [base[0], 0, base[2]], [0, deg, 0], [1, 1, 1]);
               const rFace = r * Math.cos(Math.PI / segs);
-              emitBox(facetWorld, -winHalfW, winHalfW, wy0, wy1, rFace - 0.06, rFace + 0.05, 14, 0.44);
+              emitBox(facetWorld, -winHalfW, winHalfW, wy0, wy1, rFace - 0.06, rFace + 0.05, 14, 0.68);
               emitBox(facetWorld, -winHalfW - 0.10, winHalfW + 0.10, wy1, wy1 + 0.14, rFace - 0.06, rFace + 0.09, 11, 0.92, true);
             }
           }
@@ -865,8 +895,8 @@ export function emitCairnScene(sceneSpec, helpers) {
           const r1 = Math.max(0.08, Math.cos(t1) * r);
           const y0 = yStart + Math.sin(t0) * h;
           const y1 = yStart + Math.sin(t1) * h;
-          emitCylinder(primToWorld, base[0], base[2], y0, y1, r0, r1, segs, kind, shade * (0.94 + 0.06 * (ring / rings)), ring === rings - 1, ring === 0);
-          // Raised Pedra Lioz stone meridian ribs along each dome gore
+          emitCylinder(primToWorld, base[0], base[2], y0, y1, r0, r1, segs, kind, domeSubShade(shade, 0.94 + 0.06 * (ring / rings)), ring === rings - 1, ring === 0);
+          // Raised stone / standing-seam lead meridian ribs along each dome gore
           if (r >= 1.5 && typeof pushQuad === 'function') {
             const ribOut = Math.min(0.11, r * 0.028);
             const ribW = Math.min(0.10, r * 0.026);
@@ -879,7 +909,7 @@ export function emitCairnScene(sceneSpec, helpers) {
               const p0R = primToWorld(base[0] + ca * rr0 + tx, y0, base[2] + sa * rr0 + tz);
               const p1R = primToWorld(base[0] + ca * rr1 + tx * 0.7, y1, base[2] + sa * rr1 + tz * 0.7);
               const p1L = primToWorld(base[0] + ca * rr1 - tx * 0.7, y1, base[2] + sa * rr1 - tz * 0.7);
-              pushQuad(p0L, p0R, p1R, p1L, 11, 0.90);
+              pushQuad(p0L, p0R, p1R, p1L, ribMat.kind, ribMat.shade);
             }
           }
         }
@@ -2388,6 +2418,713 @@ export const CAIRN_ARCHITECTURAL_TEMPLATES = {
         to: [15.6, 13.1, 1.25],
         material: 'ashlar',
       },
+    ],
+  },
+  // Ottoman / Maghrebi / Swahili domed Friday mosque with Iznik tile frieze, marble-columned revak portico,
+  // clerestory-windowed pewter-lead main dome, 4 corner domes, gilded alem finials & fluted pencil minaret
+  ottoman_domed_mosque: {
+    schemaVersion: '0.4',
+    name: 'Ottoman & Swahili Domed Mosque with Minaret',
+    width: 22,
+    length: 24,
+    height: 28,
+    foundationDepth: 4.0,
+    materialKind: 12,
+    roofPitch: 0,
+    waterfront: false,
+    primitives: [
+      { primitive: 'box', partGroup: 'foundation_plinth', from: [-11.2, -4.0, -12.2], to: [11.2, 0.55, 12.2], material: 'ashlar' },
+      { primitive: 'stairs', partGroup: 'portico_steps', from: [0, 0.0, -11.9], to: [0, 0.55, -9.9], width: 6.8, parapet: false, material: 'istrian_marble' },
+      // Prayer hall cube in sunlit limestone stucco with corner quoins, Iznik glazed tile frieze & carved cornices
+      { primitive: 'box', partGroup: 'prayer_hall_walls', from: [-8.6, 0.55, -4.5], to: [8.6, 9.5, 10.2], material: 'cream_stucco' },
+      { primitive: 'box', partGroup: 'hall_plinth_band', from: [-8.82, 0.55, -4.72], to: [8.82, 1.35, 10.42], material: 'ashlar' },
+      { primitive: 'box', partGroup: 'hall_stringcourse', from: [-8.82, 5.15, -4.72], to: [8.82, 5.58, 10.42], material: 'istrian_marble' },
+      // Luminous turquoise-cobalt Iznik glazed ceramic tile frieze wrapping the upper prayer hall entablature
+      { primitive: 'box', partGroup: 'hall_iznik_frieze', from: [-8.68, 8.35, -4.58], to: [8.68, 9.35, 10.28], material: 'iznik_tile' },
+      { primitive: 'box', partGroup: 'hall_cornice', from: [-9.02, 9.35, -4.92], to: [9.02, 10.15, 10.62], material: 'istrian_marble' },
+      // Mihrab apse projection with glazed side lancets & fluted leaded semi-dome
+      { primitive: 'box', partGroup: 'mihrab_apse', from: [-3.2, 0.55, 10.1], to: [3.2, 7.6, 11.5], material: 'limestone' },
+      { primitive: 'box', partGroup: 'mihrab_iznik', from: [-2.6, 6.4, 10.1], to: [2.6, 7.4, 11.58], material: 'iznik_tile' },
+      { primitive: 'box', partGroup: 'mihrab_win_l', from: [-2.0, 2.2, 11.46], to: [-0.8, 4.6, 11.60], material: 'window' },
+      { primitive: 'box', partGroup: 'mihrab_win_r', from: [0.8, 2.2, 11.46], to: [2.0, 4.6, 11.60], material: 'window' },
+      { primitive: 'dome', partGroup: 'mihrab_semidome', base: [0, 7.6, 9.8], radius: 2.15, height: 1.9, rings: 5, segments: 12, material: 'lead_dome' },
+      // Real glazed arched prayer-hall casement windows with Istrian stone hoods & sills (west, east & south facades)
+      { primitive: 'box', partGroup: 'hall_win_w1', from: [-8.70, 2.1, -1.6], to: [-8.54, 4.45, 0.2], material: 'window' },
+      { primitive: 'box', partGroup: 'hall_hood_w1', from: [-8.84, 4.45, -1.78], to: [-8.54, 4.72, 0.38], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'hall_win_w2', from: [-8.70, 2.1, 2.2], to: [-8.54, 4.45, 4.0], material: 'window' },
+      { primitive: 'box', partGroup: 'hall_hood_w2', from: [-8.84, 4.45, 2.02], to: [-8.54, 4.72, 4.18], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'hall_win_w3', from: [-8.70, 2.1, 6.0], to: [-8.54, 4.45, 7.8], material: 'window' },
+      { primitive: 'box', partGroup: 'hall_hood_w3', from: [-8.84, 4.45, 5.82], to: [-8.54, 4.72, 7.98], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'hall_win_e1', from: [8.54, 2.1, -1.6], to: [8.70, 4.45, 0.2], material: 'window' },
+      { primitive: 'box', partGroup: 'hall_hood_e1', from: [8.54, 4.45, -1.78], to: [8.84, 4.72, 0.38], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'hall_win_e2', from: [8.54, 2.1, 2.2], to: [8.70, 4.45, 4.0], material: 'window' },
+      { primitive: 'box', partGroup: 'hall_hood_e2', from: [8.54, 4.45, 2.02], to: [8.84, 4.72, 4.18], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'hall_win_e3', from: [8.54, 2.1, 6.0], to: [8.70, 4.45, 7.8], material: 'window' },
+      { primitive: 'box', partGroup: 'hall_hood_e3', from: [8.54, 4.45, 5.82], to: [8.84, 4.72, 7.98], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'hall_upper_w1', from: [-8.70, 6.05, -0.8], to: [-8.54, 7.85, 0.8], material: 'window' },
+      { primitive: 'box', partGroup: 'hall_upper_w2', from: [-8.70, 6.05, 2.4], to: [-8.54, 7.85, 4.0], material: 'window' },
+      { primitive: 'box', partGroup: 'hall_upper_w3', from: [-8.70, 6.05, 5.6], to: [-8.54, 7.85, 7.2], material: 'window' },
+      { primitive: 'box', partGroup: 'hall_upper_e1', from: [8.54, 6.05, -0.8], to: [8.70, 7.85, 0.8], material: 'window' },
+      { primitive: 'box', partGroup: 'hall_upper_e2', from: [8.54, 6.05, 2.4], to: [8.70, 7.85, 4.0], material: 'window' },
+      { primitive: 'box', partGroup: 'hall_upper_e3', from: [8.54, 6.05, 5.6], to: [8.70, 7.85, 7.2], material: 'window' },
+      // Central fluted pewter-lead hemispherical dome over pierced clerestory drum + 4 corner domes + gilded bronze alem
+      { primitive: 'dome', partGroup: 'central_dome', base: [0, 10.1, 3.1], radius: 6.25, height: 5.5, drumHeight: 2.6, rings: 8, segments: 18, material: 'lead_dome', drumMaterial: 'istrian_marble', lantern: false },
+      { primitive: 'cylinder', partGroup: 'dome_alem_orb1', base: [0, 18.0, 3.1], radiusBottom: 0.36, radiusTop: 0.36, height: 0.42, segments: 10, material: 'gilded_bronze' },
+      { primitive: 'cone', partGroup: 'dome_finial', base: [0, 18.4, 3.1], radiusBottom: 0.22, radiusTop: 0.04, height: 1.85, segments: 8, material: 'gilded_bronze' },
+      { primitive: 'dome', partGroup: 'corner_dome_nw', base: [-5.8, 10.1, -2.0], radius: 2.15, height: 1.85, drumHeight: 0.55, rings: 5, segments: 12, material: 'lead_dome' },
+      { primitive: 'dome', partGroup: 'corner_dome_ne', base: [5.8, 10.1, -2.0], radius: 2.15, height: 1.85, drumHeight: 0.55, rings: 5, segments: 12, material: 'lead_dome' },
+      { primitive: 'dome', partGroup: 'corner_dome_sw', base: [-5.8, 10.1, 8.2], radius: 2.15, height: 1.85, drumHeight: 0.55, rings: 5, segments: 12, material: 'lead_dome' },
+      { primitive: 'dome', partGroup: 'corner_dome_se', base: [5.8, 10.1, 8.2], radius: 2.15, height: 1.85, drumHeight: 0.55, rings: 5, segments: 12, material: 'lead_dome' },
+      // Triple-arched entrance revak portico with slender Istrian marble columns, Iznik-framed portal & 3 leaded domes
+      { primitive: 'arch', partGroup: 'portico_arch_l', from: [-8.4, 0.55, -9.2], to: [-2.8, 0.55, -9.2], height: 5.3, thickness: 0.78, voussoirs: 9, openThrough: true, material: 'istrian_marble' },
+      { primitive: 'arch', partGroup: 'portico_arch_c', from: [-2.8, 0.55, -9.2], to: [2.8, 0.55, -9.2], height: 5.7, thickness: 0.78, voussoirs: 11, openThrough: true, material: 'istrian_marble' },
+      { primitive: 'arch', partGroup: 'portico_arch_r', from: [2.8, 0.55, -9.2], to: [8.4, 0.55, -9.2], height: 5.3, thickness: 0.78, voussoirs: 9, openThrough: true, material: 'istrian_marble' },
+      // Portico flanking marble columns & Iznik-tiled muqarnas main portal surround with studded cedar doors
+      { primitive: 'cylinder', partGroup: 'portico_col_1', base: [-2.8, 0.55, -9.2], radiusBottom: 0.36, radiusTop: 0.32, height: 3.4, segments: 12, material: 'istrian_marble' },
+      { primitive: 'cylinder', partGroup: 'portico_col_2', base: [2.8, 0.55, -9.2], radiusBottom: 0.36, radiusTop: 0.32, height: 3.4, segments: 12, material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'main_portal_surround', from: [-2.35, 0.55, -4.78], to: [2.35, 5.1, -4.44], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'main_portal_iznik', from: [-2.05, 3.8, -4.84], to: [2.05, 4.82, -4.55], material: 'iznik_tile' },
+      { primitive: 'box', partGroup: 'main_portal_doors', from: [-1.45, 0.55, -4.85], to: [1.45, 3.85, -4.50], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'portico_win_l', from: [-6.4, 1.9, -4.64], to: [-4.6, 4.1, -4.46], material: 'window' },
+      { primitive: 'box', partGroup: 'portico_win_r', from: [4.6, 1.9, -4.64], to: [6.4, 4.1, -4.46], material: 'window' },
+      { primitive: 'box', partGroup: 'portico_deck', from: [-8.65, 5.75, -9.72], to: [8.65, 6.38, -4.4], material: 'istrian_marble' },
+      { primitive: 'dome', partGroup: 'portico_dome_l', base: [-5.6, 6.35, -7.0], radius: 2.05, height: 1.55, rings: 5, segments: 12, material: 'lead_dome' },
+      { primitive: 'dome', partGroup: 'portico_dome_c', base: [0, 6.35, -7.0], radius: 2.25, height: 1.75, rings: 5, segments: 12, material: 'lead_dome' },
+      { primitive: 'dome', partGroup: 'portico_dome_r', base: [5.6, 6.35, -7.0], radius: 2.05, height: 1.55, rings: 5, segments: 12, material: 'lead_dome' },
+      { primitive: 'cone', partGroup: 'portico_alem_c', base: [0, 8.05, -7.0], radiusBottom: 0.12, radiusTop: 0.03, height: 0.78, segments: 6, material: 'gilded_bronze' },
+      // Slender 12-sided Ottoman pencil minaret with chamfered transition, Iznik tile collar, carved şerefe & tall lead spire
+      { primitive: 'box', partGroup: 'minaret_base', from: [8.2, 0.55, -6.2], to: [11.0, 6.4, -3.4], material: 'ashlar' },
+      { primitive: 'box', partGroup: 'minaret_transition', from: [8.35, 6.4, -6.05], to: [10.85, 7.6, -3.55], material: 'istrian_marble', topInset: 0.25 },
+      { primitive: 'cylinder', partGroup: 'minaret_shaft', base: [9.6, 7.55, -4.8], radiusBottom: 1.15, radiusTop: 0.90, height: 13.6, segments: 14, material: 'istrian_marble' },
+      { primitive: 'cylinder', partGroup: 'minaret_iznik_band', base: [9.6, 11.4, -4.8], radiusBottom: 1.13, radiusTop: 1.11, height: 0.72, segments: 14, material: 'iznik_tile' },
+      { primitive: 'cylinder', partGroup: 'minaret_serefe_corbel', base: [9.6, 17.4, -4.8], radiusBottom: 0.98, radiusTop: 1.56, height: 0.95, segments: 14, material: 'istrian_marble' },
+      { primitive: 'cylinder', partGroup: 'minaret_parapet', base: [9.6, 18.35, -4.8], radiusBottom: 1.58, radiusTop: 1.58, height: 0.98, segments: 14, material: 'iznik_tile' },
+      { primitive: 'cylinder', partGroup: 'minaret_parapet_cap', base: [9.6, 19.33, -4.8], radiusBottom: 1.62, radiusTop: 1.62, height: 0.18, segments: 14, material: 'istrian_marble' },
+      { primitive: 'cone', partGroup: 'minaret_spire', base: [9.6, 21.1, -4.8], radiusBottom: 0.94, radiusTop: 0.05, height: 6.4, segments: 14, material: 'lead_dome' },
+      { primitive: 'cylinder', partGroup: 'minaret_alem_orb', base: [9.6, 27.35, -4.8], radiusBottom: 0.20, radiusTop: 0.20, height: 0.24, segments: 8, material: 'gilded_bronze' },
+      { primitive: 'cone', partGroup: 'minaret_alem', base: [9.6, 27.55, -4.8], radiusBottom: 0.14, radiusTop: 0.03, height: 1.05, segments: 8, material: 'gilded_bronze' },
+    ],
+  },
+  // Fortified Mediterranean / Hormuzi / Swahili arched courtyard caravanserai & merchant han with Iznik pishtaq,
+  // two-storey courtyard cloister arcades, domed shadirvan fountain pavilion & physical merchant bazaar goods
+  med_oriental_caravanserai: {
+    schemaVersion: '0.4',
+    name: 'Courtyard Caravanserai & Coral-Rag Fondaco',
+    width: 24,
+    length: 24,
+    height: 10.5,
+    foundationDepth: 4.0,
+    materialKind: 12,
+    roofPitch: 0,
+    waterfront: false,
+    primitives: [
+      { primitive: 'box', partGroup: 'foundation_plinth', from: [-12.2, -4.0, -12.2], to: [12.2, 0.45, 12.2], material: 'ashlar' },
+      // Courtyard cobble paving & central octagonal shadirvan fountain with turquoise-tiled water basin & domed canopy
+      { primitive: 'box', partGroup: 'courtyard_floor', from: [-7.6, 0.45, -7.6], to: [7.6, 0.65, 7.6], material: 'cobble' },
+      { primitive: 'cylinder', partGroup: 'court_fountain_basin', base: [0, 0.65, 0], radiusBottom: 2.2, radiusTop: 2.3, height: 0.92, segments: 8, material: 'istrian_marble' },
+      { primitive: 'cylinder', partGroup: 'court_fountain_water', base: [0, 1.48, 0], radiusBottom: 1.85, radiusTop: 1.85, height: 0.12, segments: 8, material: 'iznik_tile' },
+      { primitive: 'cylinder', partGroup: 'court_fountain_pedestal', base: [0, 1.55, 0], radiusBottom: 0.48, radiusTop: 0.34, height: 1.35, segments: 8, material: 'istrian_marble' },
+      { primitive: 'cylinder', partGroup: 'fountain_col_1', base: [-1.85, 0.65, -1.85], radiusBottom: 0.16, radiusTop: 0.14, height: 3.1, segments: 8, material: 'istrian_marble' },
+      { primitive: 'cylinder', partGroup: 'fountain_col_2', base: [1.85, 0.65, -1.85], radiusBottom: 0.16, radiusTop: 0.14, height: 3.1, segments: 8, material: 'istrian_marble' },
+      { primitive: 'cylinder', partGroup: 'fountain_col_3', base: [-1.85, 0.65, 1.85], radiusBottom: 0.16, radiusTop: 0.14, height: 3.1, segments: 8, material: 'istrian_marble' },
+      { primitive: 'cylinder', partGroup: 'fountain_col_4', base: [1.85, 0.65, 1.85], radiusBottom: 0.16, radiusTop: 0.14, height: 3.1, segments: 8, material: 'istrian_marble' },
+      { primitive: 'dome', partGroup: 'fountain_canopy', base: [0, 3.72, 0], radius: 2.65, height: 1.45, rings: 5, segments: 10, material: 'lead_dome' },
+      { primitive: 'cone', partGroup: 'fountain_finial', base: [0, 5.15, 0], radiusBottom: 0.12, radiusTop: 0.03, height: 0.68, segments: 6, material: 'gilded_bronze' },
+      // Physical furnished merchant goods inside the open courtyard (spice crates, terracotta amphorae, rolled carpets & benches)
+      { primitive: 'box', partGroup: 'court_crates_w1', from: [-6.4, 0.65, -2.8], to: [-5.1, 1.65, -1.6], material: 'oak' },
+      { primitive: 'box', partGroup: 'court_crates_w2', from: [-6.3, 1.65, -2.6], to: [-5.3, 2.42, -1.8], material: 'timber' },
+      { primitive: 'box', partGroup: 'court_carpets_w', from: [-6.4, 0.65, 1.4], to: [-5.0, 1.38, 3.4], material: 'venetian_plaster' },
+      { primitive: 'cylinder', partGroup: 'court_amphora_e1', base: [5.7, 0.65, -2.4], radiusBottom: 0.28, radiusTop: 0.34, height: 0.95, segments: 8, material: 'terracotta' },
+      { primitive: 'cylinder', partGroup: 'court_amphora_e2', base: [6.3, 0.65, -1.7], radiusBottom: 0.26, radiusTop: 0.32, height: 0.88, segments: 8, material: 'terracotta' },
+      { primitive: 'box', partGroup: 'court_crates_e', from: [5.1, 0.65, 1.6], to: [6.4, 1.55, 3.1], material: 'oak' },
+      { primitive: 'box', partGroup: 'court_bench_s1', from: [-3.8, 0.65, 5.6], to: [-1.4, 1.22, 6.3], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'court_bench_s2', from: [1.4, 0.65, 5.6], to: [3.8, 1.22, 6.3], material: 'istrian_marble' },
+      // Four perimeter two-storey limestone/coral-rag wings enclosing the open merchant court
+      { primitive: 'box', partGroup: 'wing_north_l', from: [-11.8, 0.45, -11.8], to: [-2.8, 8.2, -7.4], material: 'cream_stucco' },
+      { primitive: 'box', partGroup: 'wing_north_r', from: [2.8, 0.45, -11.8], to: [11.8, 8.2, -7.4], material: 'cream_stucco' },
+      { primitive: 'box', partGroup: 'wing_south', from: [-11.8, 0.45, 7.4], to: [11.8, 8.2, 11.8], material: 'cream_stucco' },
+      { primitive: 'box', partGroup: 'wing_west', from: [-11.8, 0.45, -7.4], to: [-7.4, 8.2, 7.4], material: 'cream_stucco' },
+      { primitive: 'box', partGroup: 'wing_east', from: [7.4, 0.45, -7.4], to: [11.8, 8.2, 7.4], material: 'cream_stucco' },
+      // Inner courtyard ground-floor arched merchant cloister arcades & upper cedar veranda galleries
+      { primitive: 'arch', partGroup: 'court_arch_s1', from: [-7.2, 0.65, 7.15], to: [-2.4, 0.65, 7.15], height: 3.6, thickness: 0.65, voussoirs: 7, openThrough: false, material: 'limestone' },
+      { primitive: 'arch', partGroup: 'court_arch_s2', from: [-2.4, 0.65, 7.15], to: [2.4, 0.65, 7.15], height: 3.6, thickness: 0.65, voussoirs: 7, openThrough: false, material: 'limestone' },
+      { primitive: 'arch', partGroup: 'court_arch_s3', from: [2.4, 0.65, 7.15], to: [7.2, 0.65, 7.15], height: 3.6, thickness: 0.65, voussoirs: 7, openThrough: false, material: 'limestone' },
+      { primitive: 'arch', partGroup: 'court_arch_w1', from: [-7.15, 0.65, -6.8], to: [-7.15, 0.65, -2.2], height: 3.6, thickness: 0.65, voussoirs: 7, openThrough: false, material: 'limestone' },
+      { primitive: 'arch', partGroup: 'court_arch_w2', from: [-7.15, 0.65, -2.2], to: [-7.15, 0.65, 2.4], height: 3.6, thickness: 0.65, voussoirs: 7, openThrough: false, material: 'limestone' },
+      { primitive: 'arch', partGroup: 'court_arch_w3', from: [-7.15, 0.65, 2.4], to: [-7.15, 0.65, 7.0], height: 3.6, thickness: 0.65, voussoirs: 7, openThrough: false, material: 'limestone' },
+      { primitive: 'arch', partGroup: 'court_arch_e1', from: [7.15, 0.65, 7.0], to: [7.15, 0.65, 2.4], height: 3.6, thickness: 0.65, voussoirs: 7, openThrough: false, material: 'limestone' },
+      { primitive: 'arch', partGroup: 'court_arch_e2', from: [7.15, 0.65, 2.4], to: [7.15, 0.65, -2.2], height: 3.6, thickness: 0.65, voussoirs: 7, openThrough: false, material: 'limestone' },
+      { primitive: 'arch', partGroup: 'court_arch_e3', from: [7.15, 0.65, -2.2], to: [7.15, 0.65, -6.8], height: 3.6, thickness: 0.65, voussoirs: 7, openThrough: false, material: 'limestone' },
+      { primitive: 'box', partGroup: 'gallery_band_s', from: [-7.5, 4.2, 6.55], to: [7.5, 4.58, 7.45], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'gallery_rail_s', from: [-7.4, 5.2, 6.58], to: [7.4, 5.42, 6.76], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'gallery_post_s1', from: [-6.76, 4.55, 6.58], to: [-6.58, 5.38, 6.76], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'gallery_post_s2', from: [-2.48, 4.55, 6.58], to: [-2.30, 5.38, 6.76], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'gallery_post_s3', from: [2.30, 4.55, 6.58], to: [2.48, 5.38, 6.76], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'gallery_post_s4', from: [6.58, 4.55, 6.58], to: [6.76, 5.38, 6.76], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'gallery_band_w', from: [-7.45, 4.2, -7.4], to: [-6.55, 4.58, 7.4], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'gallery_rail_w', from: [-6.76, 5.2, -7.4], to: [-6.58, 5.42, 7.2], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'gallery_post_w1', from: [-6.76, 4.55, -6.9], to: [-6.58, 5.38, -6.72], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'gallery_post_w2', from: [-6.76, 4.55, -2.3], to: [-6.58, 5.38, -2.12], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'gallery_post_w3', from: [-6.76, 4.55, 2.3], to: [-6.58, 5.38, 2.48], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'gallery_band_e', from: [6.55, 4.2, -7.4], to: [7.45, 4.58, 7.4], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'gallery_rail_e', from: [6.58, 5.2, -7.4], to: [6.76, 5.42, 7.2], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'gallery_post_e1', from: [6.58, 4.55, -6.9], to: [6.76, 5.38, -6.72], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'gallery_post_e2', from: [6.58, 4.55, -2.3], to: [6.76, 5.38, -2.12], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'gallery_post_e3', from: [6.58, 4.55, 2.3], to: [6.76, 5.38, 2.48], material: 'dark_wood' },
+      // Inner upper-storey glazed merchant lodging windows around courtyard
+      { primitive: 'box', partGroup: 'court_win_s1', from: [-5.6, 5.2, 7.34], to: [-4.0, 6.9, 7.50], material: 'window' },
+      { primitive: 'box', partGroup: 'court_win_s2', from: [-0.8, 5.2, 7.34], to: [0.8, 6.9, 7.50], material: 'window' },
+      { primitive: 'box', partGroup: 'court_win_s3', from: [4.0, 5.2, 7.34], to: [5.6, 6.9, 7.50], material: 'window' },
+      { primitive: 'box', partGroup: 'court_win_w1', from: [-7.50, 5.2, -4.6], to: [-7.34, 6.9, -3.0], material: 'window' },
+      { primitive: 'box', partGroup: 'court_win_w2', from: [-7.50, 5.2, 0.2], to: [-7.34, 6.9, 1.8], material: 'window' },
+      { primitive: 'box', partGroup: 'court_win_e1', from: [7.34, 5.2, -4.6], to: [7.50, 6.9, -3.0], material: 'window' },
+      { primitive: 'box', partGroup: 'court_win_e2', from: [7.34, 5.2, 0.2], to: [7.50, 6.9, 1.8], material: 'window' },
+      // Outer upper-floor glazed merchant windows along the waterfront facade + split ashlar belt course (keeps iwan arch open!)
+      { primitive: 'box', partGroup: 'outer_belt_nl', from: [-12.0, 4.35, -11.96], to: [-2.8, 4.72, -11.6], material: 'limestone' },
+      { primitive: 'box', partGroup: 'outer_belt_nr', from: [2.8, 4.35, -11.96], to: [12.0, 4.72, -11.6], material: 'limestone' },
+      { primitive: 'box', partGroup: 'outer_win_l1', from: [-9.2, 5.2, -11.83], to: [-7.6, 6.95, -11.75], material: 'window' },
+      { primitive: 'box', partGroup: 'outer_win_l2', from: [-6.0, 5.2, -11.83], to: [-4.4, 6.95, -11.75], material: 'window' },
+      { primitive: 'box', partGroup: 'outer_win_r1', from: [4.4, 5.2, -11.83], to: [6.0, 6.95, -11.75], material: 'window' },
+      { primitive: 'box', partGroup: 'outer_win_r2', from: [7.6, 5.2, -11.83], to: [9.2, 6.95, -11.75], material: 'window' },
+      // Monumental central vaulted iwan / pishtaq gateway with turquoise Iznik tile frieze & open cedar gate leaves
+      { primitive: 'arch', partGroup: 'iwan_portal', from: [-2.8, 0.45, -9.6], to: [2.8, 0.45, -9.6], height: 7.4, thickness: 4.4, voussoirs: 11, openThrough: true, material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'iwan_gate_leaf_l', from: [-2.72, 0.45, -11.2], to: [-2.42, 4.4, -9.4], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'iwan_gate_leaf_r', from: [2.42, 0.45, -11.2], to: [2.72, 4.4, -9.4], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'iwan_iznik_frieze', from: [-3.30, 7.85, -12.18], to: [3.30, 9.15, -7.2], material: 'iznik_tile' },
+      { primitive: 'box', partGroup: 'iwan_crown', from: [-3.48, 9.15, -12.30], to: [3.48, 10.65, -7.1], material: 'istrian_marble' },
+      // Crenellated flat Mediterranean/Swahili roof parapets along all four facades
+      { primitive: 'wall', partGroup: 'parapet_n', from: [-11.8, 8.2, -11.55], to: [11.8, 8.2, -11.55], height: 0.75, thickness: 0.5, material: 'limestone', crenellated: true, merlonWidth: 0.9, merlonGap: 0.7, merlonHeight: 0.65 },
+      { primitive: 'wall', partGroup: 'parapet_s', from: [11.8, 8.2, 11.55], to: [-11.8, 8.2, 11.55], height: 0.75, thickness: 0.5, material: 'limestone', crenellated: true, merlonWidth: 0.9, merlonGap: 0.7, merlonHeight: 0.65 },
+      { primitive: 'wall', partGroup: 'parapet_w', from: [-11.55, 8.2, 11.8], to: [-11.55, 8.2, -11.8], height: 0.75, thickness: 0.5, material: 'limestone', crenellated: true, merlonWidth: 0.9, merlonGap: 0.7, merlonHeight: 0.65 },
+      { primitive: 'wall', partGroup: 'parapet_e', from: [11.55, 8.2, -11.8], to: [11.55, 8.2, 11.8], height: 0.75, thickness: 0.5, material: 'limestone', crenellated: true, merlonWidth: 0.9, merlonGap: 0.7, merlonHeight: 0.65 },
+      // Four octagonal fortified corner coral-stone towers with upper stone stringcourses & leaded turret caps
+      { primitive: 'cylinder', partGroup: 'turret_nw', base: [-10.95, 0.45, -10.95], radiusBottom: 1.65, radiusTop: 1.55, height: 9.8, segments: 8, material: 'ashlar' },
+      { primitive: 'cylinder', partGroup: 'turret_nw_cap', base: [-10.95, 10.2, -10.95], radiusBottom: 1.68, radiusTop: 1.68, height: 0.42, segments: 8, material: 'istrian_marble' },
+      { primitive: 'cylinder', partGroup: 'turret_ne', base: [10.95, 0.45, -10.95], radiusBottom: 1.65, radiusTop: 1.55, height: 9.8, segments: 8, material: 'ashlar' },
+      { primitive: 'cylinder', partGroup: 'turret_ne_cap', base: [10.95, 10.2, -10.95], radiusBottom: 1.68, radiusTop: 1.68, height: 0.42, segments: 8, material: 'istrian_marble' },
+      { primitive: 'cylinder', partGroup: 'turret_sw', base: [-10.95, 0.45, 10.95], radiusBottom: 1.65, radiusTop: 1.55, height: 9.8, segments: 8, material: 'ashlar' },
+      { primitive: 'cylinder', partGroup: 'turret_sw_cap', base: [-10.95, 10.2, 10.95], radiusBottom: 1.68, radiusTop: 1.68, height: 0.42, segments: 8, material: 'istrian_marble' },
+      { primitive: 'cylinder', partGroup: 'turret_se', base: [10.95, 0.45, 10.95], radiusBottom: 1.65, radiusTop: 1.55, height: 9.8, segments: 8, material: 'ashlar' },
+      { primitive: 'cylinder', partGroup: 'turret_se_cap', base: [10.95, 10.2, 10.95], radiusBottom: 1.68, radiusTop: 1.68, height: 0.42, segments: 8, material: 'istrian_marble' },
+    ],
+  },
+  // Venetian Gothic / Renaissance waterfront palazzo with Istrian marble water-gate arcade, striped mooring pali,
+  // 5-bay pentafora loggia, individually balustered marble balcony, Venetian coral-ochre intonaco & bell chimneys
+  venetian_palazzo_loggia: {
+    schemaVersion: '0.4',
+    name: 'Palazzo Veneziano (Venetian Waterfront Loggia)',
+    width: 20,
+    length: 16,
+    height: 15.5,
+    foundationDepth: 4.5,
+    materialKind: 12,
+    roofPitch: 2.2,
+    waterfront: true,
+    primitives: [
+      { primitive: 'box', partGroup: 'foundation_plinth', from: [-10.2, -4.5, -8.2], to: [10.2, 0.55, 8.2], material: 'istrian_marble' },
+      // Canal water-gate landing steps & flanking painted Venetian mooring poles (pali da casada)
+      { primitive: 'box', partGroup: 'water_step1', from: [-3.2, -0.35, -8.62], to: [3.2, 0.18, -8.1], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'water_step2', from: [-3.2, 0.18, -8.40], to: [3.2, 0.55, -8.1], material: 'istrian_marble' },
+      { primitive: 'cylinder', partGroup: 'palo_l1', base: [-4.6, -2.5, -8.48], radiusBottom: 0.16, radiusTop: 0.14, height: 5.4, segments: 8, material: 'venetian_plaster' },
+      { primitive: 'cylinder', partGroup: 'palo_l1_cap', base: [-4.6, 2.85, -8.48], radiusBottom: 0.18, radiusTop: 0.12, height: 0.35, segments: 8, material: 'gilded_bronze' },
+      { primitive: 'cylinder', partGroup: 'palo_r1', base: [4.6, -2.5, -8.48], radiusBottom: 0.16, radiusTop: 0.14, height: 5.4, segments: 8, material: 'venetian_plaster' },
+      { primitive: 'cylinder', partGroup: 'palo_r1_cap', base: [4.6, 2.85, -8.48], radiusBottom: 0.18, radiusTop: 0.12, height: 0.35, segments: 8, material: 'gilded_bronze' },
+      // Ground-floor Istrian marble water-gate arcade (porte d'acqua) with recessed oak studded double doors
+      { primitive: 'box', partGroup: 'ground_core', from: [-9.8, 0.55, -5.6], to: [9.8, 4.6, 7.8], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'water_gate_door', from: [-1.85, 0.55, -5.75], to: [1.85, 3.85, -5.45], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'ground_win_l', from: [-7.4, 1.5, -5.74], to: [-5.8, 3.5, -5.56], material: 'window' },
+      { primitive: 'box', partGroup: 'ground_win_r', from: [5.8, 1.5, -5.74], to: [7.4, 3.5, -5.56], material: 'window' },
+      { primitive: 'arch', partGroup: 'water_gate_l', from: [-8.4, 0.55, -7.6], to: [-2.8, 0.55, -7.6], height: 4.05, thickness: 0.88, voussoirs: 9, openThrough: true, material: 'istrian_marble' },
+      { primitive: 'arch', partGroup: 'water_gate_c', from: [-2.8, 0.55, -7.6], to: [2.8, 0.55, -7.6], height: 4.05, thickness: 0.88, voussoirs: 11, openThrough: true, material: 'istrian_marble' },
+      { primitive: 'arch', partGroup: 'water_gate_r', from: [2.8, 0.55, -7.6], to: [8.4, 0.55, -7.6], height: 4.05, thickness: 0.88, voussoirs: 9, openThrough: true, material: 'istrian_marble' },
+      // Piano nobile in aged Venetian coral-ochre intonaco plaster with Istrian marble corner quoins & 5-bay pentafora loggia
+      { primitive: 'box', partGroup: 'piano_nobile_l', from: [-9.8, 4.6, -7.8], to: [-5.2, 9.6, 7.8], material: 'venetian_plaster' },
+      { primitive: 'box', partGroup: 'piano_nobile_r', from: [5.2, 4.6, -7.8], to: [9.8, 9.6, 7.8], material: 'venetian_plaster' },
+      { primitive: 'box', partGroup: 'piano_nobile_back', from: [-5.2, 4.6, -5.4], to: [5.2, 9.6, 7.8], material: 'venetian_plaster' },
+      { primitive: 'box', partGroup: 'quoin_nw', from: [-9.96, 4.6, -7.96], to: [-9.15, 13.0, -7.15], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'quoin_ne', from: [9.15, 4.6, -7.96], to: [9.96, 13.0, -7.15], material: 'istrian_marble' },
+      // Recessed glazed salon casement bays visible inside the open piano-nobile loggia
+      { primitive: 'box', partGroup: 'loggia_salon_win1', from: [-3.8, 5.2, -5.54], to: [-1.8, 8.7, -5.36], material: 'window' },
+      { primitive: 'box', partGroup: 'loggia_salon_win2', from: [-1.0, 5.2, -5.54], to: [1.0, 8.8, -5.36], material: 'window' },
+      { primitive: 'box', partGroup: 'loggia_salon_win3', from: [1.8, 5.2, -5.54], to: [3.8, 8.7, -5.36], material: 'window' },
+      // Projecting Istrian marble balcony with individual turned stone balusters & top rail (zero solid block wall!)
+      { primitive: 'box', partGroup: 'loggia_balcony_slab', from: [-5.5, 4.48, -8.58], to: [5.5, 4.86, -7.55], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'loggia_balcony_rail', from: [-5.5, 5.65, -8.56], to: [5.5, 5.88, -8.28], material: 'istrian_marble' },
+      { primitive: 'cylinder', partGroup: 'bal_1', base: [-5.2, 4.86, -8.42], radiusBottom: 0.11, radiusTop: 0.09, height: 0.80, segments: 8, material: 'istrian_marble' },
+      { primitive: 'cylinder', partGroup: 'bal_2', base: [-4.0, 4.86, -8.42], radiusBottom: 0.11, radiusTop: 0.09, height: 0.80, segments: 8, material: 'istrian_marble' },
+      { primitive: 'cylinder', partGroup: 'bal_3', base: [-2.8, 4.86, -8.42], radiusBottom: 0.11, radiusTop: 0.09, height: 0.80, segments: 8, material: 'istrian_marble' },
+      { primitive: 'cylinder', partGroup: 'bal_4', base: [-1.6, 4.86, -8.42], radiusBottom: 0.11, radiusTop: 0.09, height: 0.80, segments: 8, material: 'istrian_marble' },
+      { primitive: 'cylinder', partGroup: 'bal_5', base: [-0.4, 4.86, -8.42], radiusBottom: 0.11, radiusTop: 0.09, height: 0.80, segments: 8, material: 'istrian_marble' },
+      { primitive: 'cylinder', partGroup: 'bal_6', base: [0.4, 4.86, -8.42], radiusBottom: 0.11, radiusTop: 0.09, height: 0.80, segments: 8, material: 'istrian_marble' },
+      { primitive: 'cylinder', partGroup: 'bal_7', base: [1.6, 4.86, -8.42], radiusBottom: 0.11, radiusTop: 0.09, height: 0.80, segments: 8, material: 'istrian_marble' },
+      { primitive: 'cylinder', partGroup: 'bal_8', base: [2.8, 4.86, -8.42], radiusBottom: 0.11, radiusTop: 0.09, height: 0.80, segments: 8, material: 'istrian_marble' },
+      { primitive: 'cylinder', partGroup: 'bal_9', base: [4.0, 4.86, -8.42], radiusBottom: 0.11, radiusTop: 0.09, height: 0.80, segments: 8, material: 'istrian_marble' },
+      { primitive: 'cylinder', partGroup: 'bal_10', base: [5.2, 4.86, -8.42], radiusBottom: 0.11, radiusTop: 0.09, height: 0.80, segments: 8, material: 'istrian_marble' },
+      // 4-bay Istrian marble Venetian Gothic loggia arcade on slender marble shafts
+      { primitive: 'arch', partGroup: 'loggia_1', from: [-5.2, 4.6, -7.45], to: [-2.6, 4.6, -7.45], height: 4.85, thickness: 0.60, voussoirs: 7, openThrough: true, material: 'istrian_marble' },
+      { primitive: 'arch', partGroup: 'loggia_2', from: [-2.6, 4.6, -7.45], to: [0.0, 4.6, -7.45], height: 4.85, thickness: 0.60, voussoirs: 7, openThrough: true, material: 'istrian_marble' },
+      { primitive: 'arch', partGroup: 'loggia_3', from: [0.0, 4.6, -7.45], to: [2.6, 4.6, -7.45], height: 4.85, thickness: 0.60, voussoirs: 7, openThrough: true, material: 'istrian_marble' },
+      { primitive: 'arch', partGroup: 'loggia_4', from: [2.6, 4.6, -7.45], to: [5.2, 4.6, -7.45], height: 4.85, thickness: 0.60, voussoirs: 7, openThrough: true, material: 'istrian_marble' },
+      // Flanking tall glazed Venetian windows with Istrian marble cornices & sills
+      { primitive: 'box', partGroup: 'pn_win_l', from: [-8.1, 5.65, -7.92], to: [-6.3, 8.55, -7.74], material: 'window' },
+      { primitive: 'box', partGroup: 'pn_hood_l', from: [-8.35, 8.55, -8.12], to: [-6.05, 8.88, -7.74], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'pn_sill_l', from: [-8.30, 5.42, -8.08], to: [-6.10, 5.65, -7.74], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'pn_win_r', from: [6.3, 5.65, -7.92], to: [8.1, 8.55, -7.74], material: 'window' },
+      { primitive: 'box', partGroup: 'pn_hood_r', from: [6.05, 8.55, -8.12], to: [8.35, 8.88, -7.74], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'pn_sill_r', from: [6.10, 5.42, -8.08], to: [8.30, 5.65, -7.74], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'mid_stringcourse', from: [-10.08, 9.45, -8.08], to: [10.08, 9.88, 8.08], material: 'istrian_marble' },
+      // Upper storey in Venetian coral-ochre plaster with central marble-divided trifora & flanking glazed windows
+      { primitive: 'box', partGroup: 'upper_storey', from: [-9.8, 9.85, -7.8], to: [9.8, 13.0, 7.8], material: 'venetian_plaster' },
+      { primitive: 'box', partGroup: 'up_win_1', from: [-8.0, 10.35, -7.92], to: [-6.4, 12.25, -7.74], material: 'window' },
+      { primitive: 'box', partGroup: 'up_win_2', from: [-3.0, 10.35, -7.92], to: [-1.5, 12.25, -7.74], material: 'window' },
+      { primitive: 'cylinder', partGroup: 'trifora_col_l', base: [-1.1, 10.35, -7.88], radiusBottom: 0.14, radiusTop: 0.13, height: 1.92, segments: 8, material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'up_win_3', from: [-0.75, 10.35, -7.92], to: [0.75, 12.35, -7.74], material: 'window' },
+      { primitive: 'cylinder', partGroup: 'trifora_col_r', base: [1.1, 10.35, -7.88], radiusBottom: 0.14, radiusTop: 0.13, height: 1.92, segments: 8, material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'up_win_4', from: [1.5, 10.35, -7.92], to: [3.0, 12.25, -7.74], material: 'window' },
+      { primitive: 'box', partGroup: 'up_win_5', from: [6.4, 10.35, -7.92], to: [8.0, 12.25, -7.74], material: 'window' },
+      { primitive: 'box', partGroup: 'cornice_band', from: [-10.22, 12.82, -8.22], to: [10.22, 13.38, 8.22], material: 'istrian_marble' },
+      { primitive: 'roof', partGroup: 'palazzo_roof', from: [-9.8, 13.35, -7.8], to: [9.8, 13.35, 7.8], height: 2.15, overhang: 0.38, hipRatio: 0.35, material: 'terracotta', wallMaterial: 'venetian_plaster' },
+      // Signature flared Venetian bell-top funnel chimneys
+      { primitive: 'cylinder', partGroup: 'chimney_l_shaft', base: [-6.8, 13.4, 2.2], radiusBottom: 0.44, radiusTop: 0.42, height: 1.35, segments: 8, material: 'venetian_plaster' },
+      { primitive: 'cylinder', partGroup: 'chimney_l_bell', base: [-6.8, 14.7, 2.2], radiusBottom: 0.42, radiusTop: 0.88, height: 1.15, segments: 10, material: 'terracotta' },
+      { primitive: 'cylinder', partGroup: 'chimney_r_shaft', base: [6.8, 13.4, 2.2], radiusBottom: 0.44, radiusTop: 0.42, height: 1.35, segments: 8, material: 'venetian_plaster' },
+      { primitive: 'cylinder', partGroup: 'chimney_r_bell', base: [6.8, 14.7, 2.2], radiusBottom: 0.42, radiusTop: 0.88, height: 1.15, segments: 10, material: 'terracotta' },
+    ],
+  },
+  // Indo-Portuguese Jesuit Baroque basilica (Velha Goa · Malaca · Macau) with paired Corinthian pilasters,
+  // scrollwork volute pediment, circular rose-window oculus, open-arched bell towers with hanging bronze bells & cloisters
+  indo_portuguese_basilica: {
+    schemaVersion: '0.4',
+    name: 'Basílica Indo-Portuguesa (Goa · Malaca · Macau)',
+    width: 22,
+    length: 30,
+    height: 18.5,
+    foundationDepth: 4.0,
+    materialKind: 12,
+    roofPitch: 3.0,
+    waterfront: false,
+    primitives: [
+      { primitive: 'box', partGroup: 'foundation_plinth', from: [-11.2, -4.0, -15.2], to: [11.2, 0.55, 15.2], material: 'ashlar' },
+      { primitive: 'stairs', partGroup: 'basilica_steps', from: [0, 0.0, -15.4], to: [0, 0.55, -13.9], width: 9.6, parapet: false, material: 'istrian_marble' },
+      // Broad limewashed nave with rhythm of glazed clerestory windows & terracotta pitched roof
+      { primitive: 'box', partGroup: 'nave_body', from: [-7.6, 0.55, -10.5], to: [7.6, 11.4, 14.2], material: 'whitewash' },
+      { primitive: 'box', partGroup: 'nave_win_w1', from: [-7.72, 6.8, -6.4], to: [-7.54, 9.6, -4.6], material: 'window' },
+      { primitive: 'box', partGroup: 'nave_win_w2', from: [-7.72, 6.8, -0.8], to: [-7.54, 9.6, 1.0], material: 'window' },
+      { primitive: 'box', partGroup: 'nave_win_w3', from: [-7.72, 6.8, 4.8], to: [-7.54, 9.6, 6.6], material: 'window' },
+      { primitive: 'box', partGroup: 'nave_win_e1', from: [7.54, 6.8, -6.4], to: [7.72, 9.6, -4.6], material: 'window' },
+      { primitive: 'box', partGroup: 'nave_win_e2', from: [7.54, 6.8, -0.8], to: [7.72, 9.6, 1.0], material: 'window' },
+      { primitive: 'box', partGroup: 'nave_win_e3', from: [7.54, 6.8, 4.8], to: [7.72, 9.6, 6.6], material: 'window' },
+      { primitive: 'roof', partGroup: 'nave_roof', from: [-7.8, 11.4, -10.6], to: [7.8, 11.4, 14.4], height: 3.4, overhang: 0.55, hipRatio: 0.15, material: 'terracotta', wallMaterial: 'whitewash' },
+      // Triple-arched shaded monsoon narthex porch with carved teak triple cathedral portals inside
+      { primitive: 'arch', partGroup: 'narthex_l', from: [-7.5, 0.55, -13.8], to: [-2.5, 0.55, -13.8], height: 5.15, thickness: 0.95, voussoirs: 9, openThrough: true, material: 'istrian_marble' },
+      { primitive: 'arch', partGroup: 'narthex_c', from: [-2.5, 0.55, -13.8], to: [2.5, 0.55, -13.8], height: 5.75, thickness: 0.95, voussoirs: 11, openThrough: true, material: 'istrian_marble' },
+      { primitive: 'arch', partGroup: 'narthex_r', from: [2.5, 0.55, -13.8], to: [7.5, 0.55, -13.8], height: 5.15, thickness: 0.95, voussoirs: 9, openThrough: true, material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'portal_door_c', from: [-1.55, 0.55, -10.72], to: [1.55, 4.65, -10.40], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'portal_door_l', from: [-5.65, 0.55, -10.72], to: [-3.95, 3.85, -10.40], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'portal_door_r', from: [3.95, 0.55, -10.72], to: [5.65, 3.85, -10.40], material: 'dark_wood' },
+      // Grand 3-tier Jesuit Baroque facade with paired Corinthian pilasters, entablatures & glazed choir windows
+      { primitive: 'box', partGroup: 'facade_upper', from: [-7.8, 5.65, -14.2], to: [7.8, 12.6, -10.4], material: 'whitewash' },
+      { primitive: 'box', partGroup: 'facade_cornice1', from: [-8.25, 5.55, -14.58], to: [8.25, 6.08, -13.8], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'facade_cornice2', from: [-8.25, 12.2, -14.58], to: [8.25, 12.78, -13.8], material: 'istrian_marble' },
+      // Paired Corinthian pilasters with plinth bases & capitals
+      { primitive: 'box', partGroup: 'pilaster_1a', from: [-7.1, 6.08, -14.48], to: [-6.55, 12.2, -14.12], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'pilaster_1b', from: [-6.35, 6.08, -14.48], to: [-5.80, 12.2, -14.12], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'pilaster_2a', from: [-3.05, 6.08, -14.48], to: [-2.50, 12.2, -14.12], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'pilaster_2b', from: [-2.30, 6.08, -14.48], to: [-1.75, 12.2, -14.12], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'pilaster_3a', from: [1.75, 6.08, -14.48], to: [2.30, 12.2, -14.12], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'pilaster_3b', from: [2.50, 6.08, -14.48], to: [3.05, 12.2, -14.12], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'pilaster_4a', from: [5.80, 6.08, -14.48], to: [6.35, 12.2, -14.12], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'pilaster_4b', from: [6.55, 6.08, -14.48], to: [7.10, 12.2, -14.12], material: 'istrian_marble' },
+      // Real glazed facade choir windows with projecting carved triangular stone hoods
+      { primitive: 'box', partGroup: 'facade_win_l', from: [-5.25, 7.35, -14.35], to: [-3.65, 10.55, -14.12], material: 'window' },
+      { primitive: 'box', partGroup: 'facade_hood_l', from: [-5.48, 10.55, -14.58], to: [-3.42, 10.92, -14.12], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'facade_win_c', from: [-1.15, 7.55, -14.35], to: [1.15, 10.95, -14.12], material: 'window' },
+      { primitive: 'box', partGroup: 'facade_hood_c', from: [-1.42, 10.95, -14.60], to: [1.42, 11.35, -14.12], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'facade_win_r', from: [3.65, 7.35, -14.35], to: [5.25, 10.55, -14.12], material: 'window' },
+      { primitive: 'box', partGroup: 'facade_hood_r', from: [3.42, 10.55, -14.58], to: [5.48, 10.92, -14.12], material: 'istrian_marble' },
+      // Stepped Indo-Portuguese Baroque scrollwork volute pediment with circular stone-ring rose window & gilded cross
+      { primitive: 'box', partGroup: 'pediment_tier1', from: [-6.0, 12.75, -14.15], to: [6.0, 15.1, -12.6], material: 'whitewash' },
+      { primitive: 'box', partGroup: 'volute_l1', from: [-7.35, 12.75, -14.35], to: [-5.95, 14.0, -13.1], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'volute_r1', from: [5.95, 12.75, -14.35], to: [7.35, 14.0, -13.1], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'pediment_oculus_frame', from: [-1.35, 13.05, -14.34], to: [1.35, 14.85, -14.04], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'pediment_oculus', from: [-1.05, 13.28, -14.40], to: [1.05, 14.62, -14.06], material: 'window' },
+      { primitive: 'box', partGroup: 'pediment_tier2', from: [-3.4, 15.1, -14.05], to: [3.4, 17.25, -12.8], material: 'whitewash' },
+      { primitive: 'box', partGroup: 'volute_l2', from: [-4.6, 15.1, -14.25], to: [-3.35, 16.25, -13.1], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'volute_r2', from: [3.35, 15.1, -14.25], to: [4.6, 16.25, -13.1], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'pediment_cap', from: [-3.7, 17.15, -14.30], to: [3.7, 17.52, -12.7], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'pediment_cross_v', from: [-0.20, 17.5, -13.62], to: [0.20, 19.3, -13.22], material: 'gilded_bronze' },
+      { primitive: 'box', partGroup: 'pediment_cross_h', from: [-0.72, 18.45, -13.60], to: [0.72, 18.78, -13.24], material: 'gilded_bronze' },
+      // Paired flanking multi-tiered bell towers with open through-arched belfries, suspended gilded-bronze bells & cupolas
+      { primitive: 'box', partGroup: 'turret_l_low', from: [-10.8, 0.55, -14.2], to: [-7.6, 10.6, -10.6], material: 'whitewash' },
+      { primitive: 'box', partGroup: 'turret_l_belt', from: [-11.0, 10.45, -14.4], to: [-7.4, 10.85, -10.4], material: 'istrian_marble' },
+      { primitive: 'arch', partGroup: 'belfry_l_n', from: [-10.7, 10.8, -13.95], to: [-7.7, 10.8, -13.95], height: 3.1, thickness: 0.58, voussoirs: 7, openThrough: true, material: 'istrian_marble' },
+      { primitive: 'arch', partGroup: 'belfry_l_s', from: [-7.7, 10.8, -10.85], to: [-10.7, 10.8, -10.85], height: 3.1, thickness: 0.58, voussoirs: 7, openThrough: true, material: 'istrian_marble' },
+      { primitive: 'arch', partGroup: 'belfry_l_w', from: [-10.55, 10.8, -10.8], to: [-10.55, 10.8, -14.0], height: 3.1, thickness: 0.58, voussoirs: 7, openThrough: true, material: 'istrian_marble' },
+      { primitive: 'arch', partGroup: 'belfry_l_e', from: [-7.85, 10.8, -14.0], to: [-7.85, 10.8, -10.8], height: 3.1, thickness: 0.58, voussoirs: 7, openThrough: true, material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'bell_beam_l', from: [-10.65, 12.55, -12.56], to: [-7.75, 12.82, -12.24], material: 'dark_wood' },
+      { primitive: 'cone', partGroup: 'bell_l', base: [-9.2, 11.48, -12.4], radiusBottom: 0.62, radiusTop: 0.24, height: 1.18, segments: 10, material: 'gilded_bronze' },
+      { primitive: 'box', partGroup: 'turret_l_top', from: [-11.0, 13.75, -14.4], to: [-7.4, 14.15, -10.4], material: 'istrian_marble' },
+      { primitive: 'dome', partGroup: 'turret_dome_l', base: [-9.2, 14.1, -12.4], radius: 1.58, height: 2.35, drumHeight: 0.65, rings: 6, segments: 12, material: 'terracotta', drumMaterial: 'istrian_marble' },
+      { primitive: 'cone', partGroup: 'turret_finial_l', base: [-9.2, 17.05, -12.4], radiusBottom: 0.14, radiusTop: 0.03, height: 1.05, segments: 6, material: 'gilded_bronze' },
+      { primitive: 'box', partGroup: 'turret_r_low', from: [7.6, 0.55, -14.2], to: [10.8, 10.6, -10.6], material: 'whitewash' },
+      { primitive: 'box', partGroup: 'turret_r_belt', from: [7.4, 10.45, -14.4], to: [11.0, 10.85, -10.4], material: 'istrian_marble' },
+      { primitive: 'arch', partGroup: 'belfry_r_n', from: [7.7, 10.8, -13.95], to: [10.7, 10.8, -13.95], height: 3.1, thickness: 0.58, voussoirs: 7, openThrough: true, material: 'istrian_marble' },
+      { primitive: 'arch', partGroup: 'belfry_r_s', from: [10.7, 10.8, -10.85], to: [7.7, 10.8, -10.85], height: 3.1, thickness: 0.58, voussoirs: 7, openThrough: true, material: 'istrian_marble' },
+      { primitive: 'arch', partGroup: 'belfry_r_w', from: [7.85, 10.8, -10.8], to: [7.85, 10.8, -14.0], height: 3.1, thickness: 0.58, voussoirs: 7, openThrough: true, material: 'istrian_marble' },
+      { primitive: 'arch', partGroup: 'belfry_r_e', from: [10.55, 10.8, -14.0], to: [10.55, 10.8, -10.8], height: 3.1, thickness: 0.58, voussoirs: 7, openThrough: true, material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'bell_beam_r', from: [7.75, 12.55, -12.56], to: [10.65, 12.82, -12.24], material: 'dark_wood' },
+      { primitive: 'cone', partGroup: 'bell_r', base: [9.2, 11.48, -12.4], radiusBottom: 0.62, radiusTop: 0.24, height: 1.18, segments: 10, material: 'gilded_bronze' },
+      { primitive: 'box', partGroup: 'turret_r_top', from: [7.4, 13.75, -14.4], to: [11.0, 14.15, -10.4], material: 'istrian_marble' },
+      { primitive: 'dome', partGroup: 'turret_dome_r', base: [9.2, 14.1, -12.4], radius: 1.58, height: 2.35, drumHeight: 0.65, rings: 6, segments: 12, material: 'terracotta', drumMaterial: 'istrian_marble' },
+      { primitive: 'cone', partGroup: 'turret_finial_r', base: [9.2, 17.05, -12.4], radiusBottom: 0.14, radiusTop: 0.03, height: 1.05, segments: 6, material: 'gilded_bronze' },
+      // Side open-arched monsoon cloister colonnades & shaded terracotta veranda roofs
+      { primitive: 'arch', partGroup: 'cloister_w1', from: [-10.2, 0.55, -9.8], to: [-10.2, 0.55, -4.2], height: 3.75, thickness: 0.65, voussoirs: 7, openThrough: true, material: 'whitewash' },
+      { primitive: 'arch', partGroup: 'cloister_w2', from: [-10.2, 0.55, -4.2], to: [-10.2, 0.55, 1.4], height: 3.75, thickness: 0.65, voussoirs: 7, openThrough: true, material: 'whitewash' },
+      { primitive: 'arch', partGroup: 'cloister_w3', from: [-10.2, 0.55, 1.4], to: [-10.2, 0.55, 7.0], height: 3.75, thickness: 0.65, voussoirs: 7, openThrough: true, material: 'whitewash' },
+      { primitive: 'arch', partGroup: 'cloister_w4', from: [-10.2, 0.55, 7.0], to: [-10.2, 0.55, 13.4], height: 3.75, thickness: 0.65, voussoirs: 7, openThrough: true, material: 'whitewash' },
+      { primitive: 'arch', partGroup: 'cloister_e1', from: [10.2, 0.55, 13.4], to: [10.2, 0.55, 7.0], height: 3.75, thickness: 0.65, voussoirs: 7, openThrough: true, material: 'whitewash' },
+      { primitive: 'arch', partGroup: 'cloister_e2', from: [10.2, 0.55, 7.0], to: [10.2, 0.55, 1.4], height: 3.75, thickness: 0.65, voussoirs: 7, openThrough: true, material: 'whitewash' },
+      { primitive: 'arch', partGroup: 'cloister_e3', from: [10.2, 0.55, 1.4], to: [10.2, 0.55, -4.2], height: 3.75, thickness: 0.65, voussoirs: 7, openThrough: true, material: 'whitewash' },
+      { primitive: 'arch', partGroup: 'cloister_e4', from: [10.2, 0.55, -4.2], to: [10.2, 0.55, -9.8], height: 3.75, thickness: 0.65, voussoirs: 7, openThrough: true, material: 'whitewash' },
+      { primitive: 'roof', partGroup: 'veranda_w', from: [-10.6, 4.25, -10.2], to: [-7.6, 4.25, 13.8], height: 1.65, overhang: 0.45, hipRatio: 0.1, material: 'terracotta', wallMaterial: 'whitewash' },
+      { primitive: 'roof', partGroup: 'veranda_e', from: [7.6, 4.25, -10.2], to: [10.6, 4.25, 13.8], height: 1.65, overhang: 0.45, hipRatio: 0.1, material: 'terracotta', wallMaterial: 'whitewash' },
+    ],
+  },
+  // East Asian / Japanese 3-tier Tenshu keep (Nagasaki) with battered dark volcanic ishigaki stone fortress base,
+  // namako-kabe diamond-tile wainscots, chidori-hafu gable dormers, smoked-charcoal kawara ceramic roofs & gilded shachihoko
+  japanese_tenshu_machiya: {
+    schemaVersion: '0.4',
+    name: 'Japanese Tenshu & Machiya Pavilion (Nagasaki)',
+    width: 18,
+    length: 18,
+    height: 17.5,
+    foundationDepth: 4.0,
+    materialKind: 10,
+    roofPitch: 2.4,
+    waterfront: false,
+    primitives: [
+      { primitive: 'box', partGroup: 'foundation_plinth', from: [-9.2, -4.0, -9.2], to: [9.2, 0.45, 9.2], material: 'ishigaki_stone' },
+      // Battered dark volcanic basalt ishigaki stone fortress foundation with recessed fortified timber yagura-mon gate
+      { primitive: 'box', partGroup: 'ishigaki_base', from: [-8.7, 0.45, -8.7], to: [8.7, 4.35, 8.7], material: 'ishigaki_stone', topInset: 0.88 },
+      { primitive: 'box', partGroup: 'ishigaki_gate_frame', from: [-2.25, 0.45, -8.75], to: [2.25, 3.65, -7.85], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'ishigaki_gate_recess', from: [-1.65, 0.45, -8.80], to: [1.65, 3.15, -7.90], material: 'recess' },
+      // Tier 1: white shikkui plaster over namako-kabe black-and-white diamond tile wainscot, glazed renji-mado windows & kawara roof
+      { primitive: 'box', partGroup: 'tier1_namako', from: [-7.0, 4.3, -7.0], to: [7.0, 5.75, 7.0], material: 'namako_kabe' },
+      { primitive: 'box', partGroup: 'tier1_hall', from: [-6.9, 5.75, -6.9], to: [6.9, 7.9, 6.9], material: 'whitewash' },
+      { primitive: 'box', partGroup: 'tier1_belt', from: [-7.08, 5.62, -7.08], to: [7.08, 5.86, 7.08], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'tier1_win_n1', from: [-4.6, 6.05, -7.02], to: [-1.8, 7.35, -6.84], material: 'window' },
+      { primitive: 'box', partGroup: 'tier1_win_n2', from: [1.8, 6.05, -7.02], to: [4.6, 7.35, -6.84], material: 'window' },
+      { primitive: 'box', partGroup: 'tier1_win_s1', from: [-4.6, 6.05, 6.84], to: [-1.8, 7.35, 7.02], material: 'window' },
+      { primitive: 'box', partGroup: 'tier1_win_s2', from: [1.8, 6.05, 6.84], to: [4.6, 7.35, 7.02], material: 'window' },
+      { primitive: 'box', partGroup: 'tier1_win_w', from: [-7.02, 6.05, -2.4], to: [-6.84, 7.35, 2.4], material: 'window' },
+      { primitive: 'box', partGroup: 'tier1_win_e', from: [6.84, 6.05, -2.4], to: [7.02, 7.35, 2.4], material: 'window' },
+      { primitive: 'roof', partGroup: 'tier1_eaves', from: [-7.0, 7.75, -7.0], to: [7.0, 7.75, 7.0], height: 2.15, overhang: 1.45, hipRatio: 0.35, material: 'kawara_tile', wallMaterial: 'whitewash' },
+      // Projecting triangular chidori-hafu decorative gable dormer on Tier 1 front roof
+      { primitive: 'roof', partGroup: 'tier1_chidori_n', from: [-2.4, 8.2, -8.1], to: [2.4, 8.2, -5.2], height: 1.85, overhang: 0.45, style: 'gable', material: 'kawara_tile', wallMaterial: 'whitewash' },
+      // Tier 2: inset shikkui & namako-kabe gallery with glazed windows, sweeping smoked-charcoal kawara eaves & chidori-hafu
+      { primitive: 'box', partGroup: 'tier2_namako', from: [-5.1, 9.0, -5.1], to: [5.1, 10.15, 5.1], material: 'namako_kabe' },
+      { primitive: 'box', partGroup: 'tier2_hall', from: [-5.0, 10.15, -5.0], to: [5.0, 12.25, 5.0], material: 'whitewash' },
+      { primitive: 'box', partGroup: 'tier2_belt', from: [-5.18, 10.02, -5.18], to: [5.18, 10.24, 5.18], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'tier2_win_n', from: [-2.6, 10.45, -5.12], to: [2.6, 11.65, -4.92], material: 'window' },
+      { primitive: 'box', partGroup: 'tier2_win_s', from: [-2.6, 10.45, 4.92], to: [2.6, 11.65, 5.12], material: 'window' },
+      { primitive: 'box', partGroup: 'tier2_win_w', from: [-5.12, 10.45, -2.2], to: [-4.92, 11.65, 2.2], material: 'window' },
+      { primitive: 'box', partGroup: 'tier2_win_e', from: [4.92, 10.45, -2.2], to: [5.12, 11.65, 2.2], material: 'window' },
+      { primitive: 'roof', partGroup: 'tier2_eaves', from: [-5.15, 12.05, -5.15], to: [5.15, 12.05, 5.15], height: 1.95, overhang: 1.25, hipRatio: 0.35, material: 'kawara_tile', wallMaterial: 'whitewash' },
+      { primitive: 'roof', partGroup: 'tier2_chidori_n', from: [-1.85, 12.35, -6.1], to: [1.85, 12.35, -3.7], height: 1.55, overhang: 0.38, style: 'gable', material: 'kawara_tile', wallMaterial: 'whitewash' },
+      // Tier 3: crowning watch pavilion with wrap-around dark-cedar balcony balustrade, glazed shoji windows & gilded shachihoko
+      { primitive: 'box', partGroup: 'tier3_deck', from: [-3.95, 13.05, -3.95], to: [3.95, 13.32, 3.95], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'tier3_rail_n', from: [-3.92, 13.92, -3.92], to: [3.92, 14.08, -3.76], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'tier3_rail_s', from: [-3.92, 13.92, 3.76], to: [3.92, 14.08, 3.92], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'tier3_rail_w', from: [-3.92, 13.92, -3.8], to: [-3.76, 14.08, 3.8], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'tier3_rail_e', from: [3.76, 13.92, -3.8], to: [3.92, 14.08, 3.8], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'tier3_post_nw', from: [-3.92, 13.30, -3.92], to: [-3.76, 14.02, -3.76], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'tier3_post_ne', from: [3.76, 13.30, -3.92], to: [3.92, 14.02, -3.76], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'tier3_post_sw', from: [-3.92, 13.30, 3.76], to: [-3.76, 14.02, 3.92], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'tier3_post_se', from: [3.76, 13.30, 3.76], to: [3.92, 14.02, 3.92], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'tier3_post_n', from: [-0.08, 13.30, -3.92], to: [0.08, 14.02, -3.76], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'tier3_post_s', from: [-0.08, 13.30, 3.76], to: [0.08, 14.02, 3.92], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'tier3_post_w', from: [-3.92, 13.30, -0.08], to: [-3.76, 14.02, 0.08], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'tier3_post_e', from: [3.76, 13.30, -0.08], to: [3.92, 14.02, 0.08], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'tier3_pavilion', from: [-3.15, 13.3, -3.15], to: [3.15, 15.65, 3.15], material: 'whitewash' },
+      { primitive: 'box', partGroup: 'tier3_win_n', from: [-2.1, 13.8, -3.26], to: [2.1, 15.1, -3.08], material: 'window' },
+      { primitive: 'box', partGroup: 'tier3_win_s', from: [-2.1, 13.8, 3.08], to: [2.1, 15.1, 3.26], material: 'window' },
+      { primitive: 'box', partGroup: 'tier3_win_w', from: [-3.26, 13.8, -2.0], to: [-3.08, 15.1, 2.0], material: 'window' },
+      { primitive: 'box', partGroup: 'tier3_win_e', from: [3.08, 13.8, -2.0], to: [3.26, 15.1, 2.0], material: 'window' },
+      { primitive: 'roof', partGroup: 'tier3_roof', from: [-3.4, 15.5, -3.4], to: [3.4, 15.5, 3.4], height: 2.35, overhang: 1.05, style: 'gable', material: 'kawara_tile', wallMaterial: 'whitewash' },
+      // Sculpted gilded-bronze shachihoko carp finials crowning both gable ridge ends
+      { primitive: 'cylinder', partGroup: 'shachi_base_n', base: [0, 17.55, -3.15], radiusBottom: 0.28, radiusTop: 0.22, height: 0.42, segments: 8, material: 'gilded_bronze' },
+      { primitive: 'cone', partGroup: 'ridge_finial_n', base: [0, 17.95, -3.22], radiusBottom: 0.24, radiusTop: 0.05, height: 1.05, segments: 8, material: 'gilded_bronze' },
+      { primitive: 'cylinder', partGroup: 'shachi_base_s', base: [0, 17.55, 3.15], radiusBottom: 0.28, radiusTop: 0.22, height: 0.42, segments: 8, material: 'gilded_bronze' },
+      { primitive: 'cone', partGroup: 'ridge_finial_s', base: [0, 17.95, 3.22], radiusBottom: 0.24, radiusTop: 0.05, height: 1.05, segments: 8, material: 'gilded_bronze' },
+    ],
+  },
+  // ---- Regional Vernacular Residential Townhouses (complete streetscapes for global non-Iberian ports) ----
+  // Whitewashed limestone & coral-rag flat-parapet courtyard house with Iznik lintel, glazed casements & cedar mashrabiya
+  islamic_courtyard_house: {
+    schemaVersion: '0.4',
+    name: 'Dar / Coral-Rag Courtyard House (Maghreb · Ottoman · Swahili)',
+    width: 10,
+    length: 10,
+    height: 8.2,
+    foundationDepth: 4.0,
+    materialKind: 12,
+    roofPitch: 0,
+    waterfront: false,
+    primitives: [
+      { primitive: 'box', partGroup: 'foundation_plinth', from: [-5.1, -4.0, -5.1], to: [5.1, 0.35, 5.1], material: 'ashlar' },
+      { primitive: 'box', partGroup: 'house_body', from: [-4.8, 0.35, -4.8], to: [4.8, 7.2, 4.8], material: 'cream_stucco' },
+      { primitive: 'box', partGroup: 'door_surround', from: [-1.32, 0.35, -4.92], to: [1.32, 3.15, -4.72], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'door_recess', from: [-0.98, 0.35, -4.96], to: [0.98, 2.75, -4.72], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'door_iznik_lintel', from: [-1.15, 2.78, -4.97], to: [1.15, 3.10, -4.72], material: 'iznik_tile' },
+      // Projecting upper-storey carved cedar mashrabiya bay window with glazed lattice
+      { primitive: 'box', partGroup: 'mashrabiya_bay', from: [-1.95, 3.7, -5.44], to: [1.95, 6.28, -4.75], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'mashrabiya_glass', from: [-1.62, 4.08, -5.50], to: [1.62, 5.95, -5.30], material: 'window' },
+      { primitive: 'box', partGroup: 'mashrabiya_hood', from: [-2.18, 6.28, -5.64], to: [2.18, 6.58, -4.75], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'side_win_l', from: [-3.9, 4.3, -4.90], to: [-2.6, 5.8, -4.72], material: 'window' },
+      { primitive: 'box', partGroup: 'side_win_r', from: [2.6, 4.3, -4.90], to: [3.9, 5.8, -4.72], material: 'window' },
+      // Crenellated flat Mediterranean / Swahili roof terrace parapet & stair bulkhead
+      { primitive: 'wall', partGroup: 'parapet_n', from: [-4.8, 7.2, -4.65], to: [4.8, 7.2, -4.65], height: 0.65, thickness: 0.32, material: 'limestone', crenellated: true, merlonWidth: 0.75, merlonGap: 0.55, merlonHeight: 0.45 },
+      { primitive: 'wall', partGroup: 'parapet_s', from: [4.8, 7.2, 4.65], to: [-4.8, 7.2, 4.65], height: 0.65, thickness: 0.32, material: 'limestone', crenellated: true, merlonWidth: 0.75, merlonGap: 0.55, merlonHeight: 0.45 },
+      { primitive: 'box', partGroup: 'roof_bulkhead', from: [1.5, 7.2, 1.5], to: [4.2, 8.6, 4.2], material: 'cream_stucco' },
+    ],
+  },
+  // Arabian Sea / Hormuz / Alexandria coral-stone merchant house with glazed casements & multi-flue badgir wind-catcher
+  islamic_badgir_house: {
+    schemaVersion: '0.4',
+    name: 'Badgir Wind-Catcher Merchant House (Hormuz · Alexandria · Swahili)',
+    width: 10,
+    length: 10,
+    height: 11.4,
+    foundationDepth: 4.0,
+    materialKind: 12,
+    roofPitch: 0,
+    waterfront: false,
+    primitives: [
+      { primitive: 'box', partGroup: 'foundation_plinth', from: [-5.1, -4.0, -5.1], to: [5.1, 0.35, 5.1], material: 'ashlar' },
+      { primitive: 'box', partGroup: 'house_body', from: [-4.8, 0.35, -4.8], to: [4.8, 7.4, 4.8], material: 'cream_stucco' },
+      { primitive: 'arch', partGroup: 'front_arcade_l', from: [-4.4, 0.35, -4.82], to: [0, 0.35, -4.82], height: 3.1, thickness: 0.45, voussoirs: 7, openThrough: false, material: 'limestone' },
+      { primitive: 'arch', partGroup: 'front_arcade_r', from: [0, 0.35, -4.82], to: [4.4, 0.35, -4.82], height: 3.1, thickness: 0.45, voussoirs: 7, openThrough: false, material: 'limestone' },
+      { primitive: 'box', partGroup: 'upper_win_l', from: [-3.3, 4.35, -4.92], to: [-1.5, 6.2, -4.72], material: 'window' },
+      { primitive: 'box', partGroup: 'upper_win_r', from: [1.5, 4.35, -4.92], to: [3.3, 6.2, -4.72], material: 'window' },
+      { primitive: 'box', partGroup: 'parapet_trim', from: [-4.95, 7.4, -4.95], to: [4.95, 8.15, 4.95], material: 'limestone' },
+      // Tall square Persian/Hormuzi badgir wind-catcher shaft with recessed wind scoops & projecting teak pole tips
+      { primitive: 'box', partGroup: 'badgir_shaft', from: [-1.62, 8.1, -1.62], to: [1.62, 11.15, 1.62], material: 'cream_stucco' },
+      { primitive: 'box', partGroup: 'badgir_vents_ns', from: [-1.15, 9.1, -1.70], to: [1.15, 10.65, 1.70], material: 'recess' },
+      { primitive: 'box', partGroup: 'badgir_vents_ew', from: [-1.70, 9.1, -1.15], to: [1.70, 10.65, 1.15], material: 'recess' },
+      { primitive: 'box', partGroup: 'badgir_flue_div', from: [-0.14, 9.0, -1.74], to: [0.14, 10.72, 1.74], material: 'limestone' },
+      { primitive: 'box', partGroup: 'badgir_poles', from: [-2.15, 8.85, -0.10], to: [2.15, 9.02, 0.10], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'badgir_cap', from: [-1.82, 11.1, -1.82], to: [1.82, 11.52, 1.82], material: 'istrian_marble' },
+    ],
+  },
+  // Venetian coral-ochre intonaco 3-storey townhouse with Istrian water-door, glazed trifora & flared bell chimney
+  venetian_townhouse: {
+    schemaVersion: '0.4',
+    name: 'Casa Veneziana (Venetian Ochre Townhouse)',
+    width: 9,
+    length: 11,
+    height: 12.6,
+    foundationDepth: 4.0,
+    materialKind: 12,
+    roofPitch: 1.8,
+    waterfront: false,
+    primitives: [
+      { primitive: 'box', partGroup: 'foundation_plinth', from: [-4.6, -4.0, -5.6], to: [4.6, 0.4, 5.6], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'ground_stone', from: [-4.4, 0.4, -5.4], to: [4.4, 3.6, 5.4], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'water_door', from: [-1.15, 0.4, -5.52], to: [1.15, 3.05, -5.32], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'upper_stucco', from: [-4.4, 3.6, -5.4], to: [4.4, 10.4, 5.4], material: 'venetian_plaster' },
+      { primitive: 'box', partGroup: 'balcony_ledge', from: [-2.75, 3.55, -6.05], to: [2.75, 3.88, -5.35], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'balcony_rail', from: [-2.72, 4.42, -6.02], to: [2.72, 4.58, -5.84], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'balcony_rail_l', from: [-2.72, 4.42, -6.02], to: [-2.54, 4.58, -5.35], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'balcony_rail_r', from: [2.54, 4.42, -6.02], to: [2.72, 4.58, -5.35], material: 'istrian_marble' },
+      { primitive: 'cylinder', partGroup: 'bal_t1', base: [-2.58, 3.86, -5.93], radiusBottom: 0.09, radiusTop: 0.08, height: 0.60, segments: 8, material: 'istrian_marble' },
+      { primitive: 'cylinder', partGroup: 'bal_t2', base: [-1.29, 3.86, -5.93], radiusBottom: 0.09, radiusTop: 0.08, height: 0.60, segments: 8, material: 'istrian_marble' },
+      { primitive: 'cylinder', partGroup: 'bal_t3', base: [0.0, 3.86, -5.93], radiusBottom: 0.09, radiusTop: 0.08, height: 0.60, segments: 8, material: 'istrian_marble' },
+      { primitive: 'cylinder', partGroup: 'bal_t4', base: [1.29, 3.86, -5.93], radiusBottom: 0.09, radiusTop: 0.08, height: 0.60, segments: 8, material: 'istrian_marble' },
+      { primitive: 'cylinder', partGroup: 'bal_t5', base: [2.58, 3.86, -5.93], radiusBottom: 0.09, radiusTop: 0.08, height: 0.60, segments: 8, material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'trifora_l', from: [-2.45, 4.4, -5.52], to: [-1.15, 6.65, -5.32], material: 'window' },
+      { primitive: 'box', partGroup: 'trifora_c', from: [-0.68, 4.4, -5.52], to: [0.68, 6.75, -5.32], material: 'window' },
+      { primitive: 'box', partGroup: 'trifora_r', from: [1.15, 4.4, -5.52], to: [2.45, 6.65, -5.32], material: 'window' },
+      { primitive: 'box', partGroup: 'top_win_l', from: [-2.6, 7.8, -5.52], to: [-1.3, 9.55, -5.32], material: 'window' },
+      { primitive: 'box', partGroup: 'top_win_r', from: [1.3, 7.8, -5.52], to: [2.6, 9.55, -5.32], material: 'window' },
+      { primitive: 'box', partGroup: 'ven_cornice', from: [-4.6, 10.18, -5.6], to: [4.6, 10.48, 5.6], material: 'istrian_marble' },
+      { primitive: 'roof', partGroup: 'ven_roof', from: [-4.5, 10.45, -5.5], to: [4.5, 10.45, 5.5], height: 1.9, overhang: 0.4, hipRatio: 0.25, material: 'terracotta', wallMaterial: 'venetian_plaster' },
+      { primitive: 'cylinder', partGroup: 'ven_chimney', base: [2.6, 10.8, 1.8], radiusBottom: 0.34, radiusTop: 0.66, height: 2.0, segments: 8, material: 'terracotta' },
+    ],
+  },
+  // Indo-Portuguese / Malabar / Malacca / Macau whitewashed townhouse with shaded monsoon veranda, glazed oyster-shell windows & wide eaves
+  monsoon_veranda_house: {
+    schemaVersion: '0.4',
+    name: 'Sobrado de Varanda (Goa · Calicut · Malaca · Macau)',
+    width: 11.2,
+    length: 12.0,
+    height: 8.6,
+    foundationDepth: 4.0,
+    materialKind: 12,
+    roofPitch: 2.2,
+    waterfront: false,
+    primitives: [
+      { primitive: 'box', partGroup: 'foundation_plinth', from: [-5.1, -4.0, -5.6], to: [5.1, 0.45, 5.6], material: 'ashlar' },
+      { primitive: 'box', partGroup: 'core_house', from: [-4.8, 0.45, -3.4], to: [4.8, 6.4, 5.2], material: 'whitewash' },
+      { primitive: 'box', partGroup: 'porch_door', from: [-1.1, 0.45, -3.54], to: [1.1, 2.85, -3.32], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'porch_win_l', from: [-3.6, 1.2, -3.54], to: [-2.1, 2.75, -3.34], material: 'window' },
+      { primitive: 'box', partGroup: 'porch_win_r', from: [2.1, 1.2, -3.54], to: [3.6, 2.75, -3.34], material: 'window' },
+      // Shaded ground monsoon porch turned teak columns & overhanging upper veranda balustrade
+      { primitive: 'cylinder', partGroup: 'porch_post_l', base: [-4.45, 0.45, -5.05], radiusBottom: 0.22, radiusTop: 0.18, height: 2.95, segments: 8, material: 'dark_wood' },
+      { primitive: 'cylinder', partGroup: 'porch_post_cl', base: [-1.45, 0.45, -5.05], radiusBottom: 0.22, radiusTop: 0.18, height: 2.95, segments: 8, material: 'dark_wood' },
+      { primitive: 'cylinder', partGroup: 'porch_post_cr', base: [1.45, 0.45, -5.05], radiusBottom: 0.22, radiusTop: 0.18, height: 2.95, segments: 8, material: 'dark_wood' },
+      { primitive: 'cylinder', partGroup: 'porch_post_r', base: [4.45, 0.45, -5.05], radiusBottom: 0.22, radiusTop: 0.18, height: 2.95, segments: 8, material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'veranda_deck', from: [-4.95, 3.3, -5.48], to: [4.95, 3.65, -3.35], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'veranda_rail', from: [-4.90, 4.30, -5.45], to: [4.90, 4.48, -5.24], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'veranda_rail_l', from: [-4.90, 4.30, -5.45], to: [-4.72, 4.48, -3.35], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'veranda_rail_r', from: [4.72, 4.30, -5.45], to: [4.90, 4.48, -3.35], material: 'dark_wood' },
+      { primitive: 'cylinder', partGroup: 'veranda_post_l', base: [-4.45, 3.62, -5.34], radiusBottom: 0.16, radiusTop: 0.14, height: 2.82, segments: 8, material: 'dark_wood' },
+      { primitive: 'cylinder', partGroup: 'veranda_post_cl', base: [-1.45, 3.62, -5.34], radiusBottom: 0.16, radiusTop: 0.14, height: 2.82, segments: 8, material: 'dark_wood' },
+      { primitive: 'cylinder', partGroup: 'veranda_post_cr', base: [1.45, 3.62, -5.34], radiusBottom: 0.16, radiusTop: 0.14, height: 2.82, segments: 8, material: 'dark_wood' },
+      { primitive: 'cylinder', partGroup: 'veranda_post_r', base: [4.45, 3.62, -5.34], radiusBottom: 0.16, radiusTop: 0.14, height: 2.82, segments: 8, material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'veranda_picket_1', from: [-3.02, 3.62, -5.41], to: [-2.88, 4.36, -5.28], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'veranda_picket_2', from: [-0.07, 3.62, -5.41], to: [0.07, 4.36, -5.28], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'veranda_picket_3', from: [2.88, 3.62, -5.41], to: [3.02, 4.36, -5.28], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'upper_win_l', from: [-3.5, 4.1, -3.54], to: [-1.7, 5.85, -3.34], material: 'window' },
+      { primitive: 'box', partGroup: 'upper_win_c', from: [-0.95, 4.1, -3.54], to: [0.95, 5.85, -3.34], material: 'window' },
+      { primitive: 'box', partGroup: 'upper_win_r', from: [1.7, 4.1, -3.54], to: [3.5, 5.85, -3.34], material: 'window' },
+      // Wide monsoon terracotta hipped roof sheltering both core house & front veranda
+      { primitive: 'roof', partGroup: 'monsoon_roof', from: [-5.0, 6.35, -5.55], to: [5.0, 6.35, 5.35], height: 2.35, overhang: 0.78, hipRatio: 0.4, material: 'terracotta', wallMaterial: 'whitewash' },
+    ],
+  },
+  // Japanese / East Asian 2-storey machiya merchant townhouse with ishigaki footing, namako-kabe & smoked-charcoal kawara roofs
+  machiya_townhouse: {
+    schemaVersion: '0.4',
+    name: 'Machiya Townhouse (Nagasaki · East Asia)',
+    width: 9.6,
+    length: 11.4,
+    height: 8.4,
+    foundationDepth: 4.0,
+    materialKind: 10,
+    roofPitch: 2.1,
+    waterfront: false,
+    primitives: [
+      { primitive: 'box', partGroup: 'foundation_plinth', from: [-4.35, -4.0, -5.6], to: [4.35, 0.35, 5.6], material: 'ishigaki_stone' },
+      // Ground-floor dark cedar timber facade, glazed shoji shopfront behind kōshi wooden lattice & kawara hisashi eave
+      { primitive: 'box', partGroup: 'ground_timber', from: [-4.15, 0.35, -5.2], to: [4.15, 3.25, 5.2], material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'koshi_shoji', from: [-3.55, 0.75, -5.32], to: [1.55, 2.75, -5.14], material: 'window' },
+      { primitive: 'box', partGroup: 'shop_noren', from: [2.05, 0.35, -5.30], to: [3.65, 2.55, -5.14], material: 'recess' },
+      { primitive: 'roof', partGroup: 'hisashi_eave', from: [-4.25, 3.2, -5.92], to: [4.25, 3.2, -4.95], height: 0.68, overhang: 0.38, hipRatio: 0.1, material: 'kawara_tile', wallMaterial: 'dark_wood' },
+      // Upper whitewashed shikkui plaster floor over namako-kabe base with glazed mushikomado merchant windows
+      { primitive: 'box', partGroup: 'upper_namako', from: [-4.20, 3.25, -5.15], to: [4.20, 4.15, 5.20], material: 'namako_kabe' },
+      { primitive: 'box', partGroup: 'upper_shikkui', from: [-4.15, 4.15, -5.1], to: [4.15, 6.1, 5.2], material: 'whitewash' },
+      { primitive: 'box', partGroup: 'mushikomado_l', from: [-2.8, 4.3, -5.24], to: [-0.8, 5.35, -5.04], material: 'window' },
+      { primitive: 'box', partGroup: 'mushikomado_r', from: [0.8, 4.3, -5.24], to: [2.8, 5.35, -5.04], material: 'window' },
+      // Deep overhanging smoked-charcoal kawara ceramic pantile gable roof
+      { primitive: 'roof', partGroup: 'machiya_roof', from: [-4.25, 6.05, -5.25], to: [4.25, 6.05, 5.35], height: 2.35, overhang: 0.88, style: 'gable', material: 'kawara_tile', wallMaterial: 'whitewash' },
+    ],
+  },
+  // Ancient Egyptian monumental Pylon & Valley Temple (Old Kingdom Giza · 2550 BCE):
+  // Battered twin limestone pylon towers, flared cavetto cornice, gilded winged-sun portal lintel,
+  // open lotus-columned hypostyle court, and broad ceremonial stone steps toward the Nile Harbor.
+  egyptian_valley_temple: {
+    schemaVersion: '0.4',
+    name: 'Egyptian Pylon & Valley Temple (Giza · 2550 BCE)',
+    width: 44.0,
+    length: 36.0,
+    height: 16.0,
+    foundationDepth: 6.5,
+    materialKind: 11,
+    roofPitch: 0,
+    waterfront: false,
+    primitives: [
+      { primitive: 'box', partGroup: 'foundation_plinth', from: [-22.4, -6.5, -18.4], to: [22.4, 0.9, 18.4], material: 'ashlar' },
+      // Broad ceremonial Nile-facing limestone approach stairs & quay landing terrace
+      { primitive: 'stairs', partGroup: 'temple_approach_steps', from: [0, 0.0, -18.4], to: [0, 0.9, -14.2], width: 14.0, parapet: false, material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'forecourt_pavement', from: [-21.6, 0.9, -14.2], to: [21.6, 1.15, 17.6], material: 'istrian_marble' },
+      // Monumental battered twin Egyptian Pylon towers flanking the central portal
+      { primitive: 'box', partGroup: 'pylon_left_body', from: [-21.0, 1.15, -13.6], to: [-4.2, 15.1, -6.8], topInset: 1.65, material: 'limestone' },
+      { primitive: 'box', partGroup: 'pylon_left_cornice', from: [-19.65, 15.05, -12.35], to: [-5.55, 16.05, -8.05], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'pylon_left_niche1', from: [-15.8, 1.15, -13.78], to: [-14.5, 13.6, -12.8], material: 'recess' },
+      { primitive: 'box', partGroup: 'pylon_left_niche2', from: [-9.8, 1.15, -13.78], to: [-8.5, 13.6, -12.8], material: 'recess' },
+      { primitive: 'cylinder', partGroup: 'pylon_left_mast1', base: [-15.15, 1.15, -13.55], radiusBottom: 0.24, radiusTop: 0.16, height: 16.8, segments: 8, material: 'dark_wood' },
+      { primitive: 'cylinder', partGroup: 'pylon_left_mast2', base: [-9.15, 1.15, -13.55], radiusBottom: 0.24, radiusTop: 0.16, height: 16.8, segments: 8, material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'pylon_right_body', from: [4.2, 1.15, -13.6], to: [21.0, 15.1, -6.8], topInset: 1.65, material: 'limestone' },
+      { primitive: 'box', partGroup: 'pylon_right_cornice', from: [5.55, 15.05, -12.35], to: [19.65, 16.05, -8.05], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'pylon_right_niche1', from: [8.5, 1.15, -13.78], to: [9.8, 13.6, -12.8], material: 'recess' },
+      { primitive: 'box', partGroup: 'pylon_right_niche2', from: [14.5, 1.15, -13.78], to: [15.8, 13.6, -12.8], material: 'recess' },
+      { primitive: 'cylinder', partGroup: 'pylon_right_mast1', base: [9.15, 1.15, -13.55], radiusBottom: 0.24, radiusTop: 0.16, height: 16.8, segments: 8, material: 'dark_wood' },
+      { primitive: 'cylinder', partGroup: 'pylon_right_mast2', base: [15.15, 1.15, -13.55], radiusBottom: 0.24, radiusTop: 0.16, height: 16.8, segments: 8, material: 'dark_wood' },
+      // Central monumental red-granite portal lintel with gilded winged solar disk
+      { primitive: 'box', partGroup: 'portal_jamb_l', from: [-4.4, 1.15, -12.8], to: [-2.8, 10.6, -7.4], material: 'venetian_plaster' },
+      { primitive: 'box', partGroup: 'portal_jamb_r', from: [2.8, 1.15, -12.8], to: [4.4, 10.6, -7.4], material: 'venetian_plaster' },
+      { primitive: 'box', partGroup: 'portal_lintel', from: [-4.9, 10.4, -13.2], to: [4.9, 12.6, -7.2], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'portal_winged_disk', from: [-3.4, 11.1, -13.42], to: [3.4, 11.95, -13.05], material: 'gilded_bronze' },
+      { primitive: 'box', partGroup: 'portal_recess', from: [-2.8, 1.15, -10.8], to: [2.8, 10.4, -9.6], material: 'recess' },
+      // Battered limestone precinct enclosure walls framing the open hypostyle court
+      { primitive: 'box', partGroup: 'enclosure_w', from: [-19.6, 1.15, -6.8], to: [-17.2, 8.8, 17.2], topInset: 0.45, material: 'limestone' },
+      { primitive: 'box', partGroup: 'enclosure_e', from: [17.2, 1.15, -6.8], to: [19.6, 8.8, 17.2], topInset: 0.45, material: 'limestone' },
+      // Open-air lotus & papyrus-bud limestone colonnade flanking the sacred court
+      { primitive: 'cylinder', partGroup: 'col_w1', base: [-12.2, 1.15, -2.5], radiusBottom: 0.95, radiusTop: 0.80, height: 7.4, segments: 12, material: 'istrian_marble' },
+      { primitive: 'cylinder', partGroup: 'col_w2', base: [-12.2, 1.15, 2.5], radiusBottom: 0.95, radiusTop: 0.80, height: 7.4, segments: 12, material: 'istrian_marble' },
+      { primitive: 'cylinder', partGroup: 'col_w3', base: [-12.2, 1.15, 7.5], radiusBottom: 0.95, radiusTop: 0.80, height: 7.4, segments: 12, material: 'istrian_marble' },
+      { primitive: 'cylinder', partGroup: 'col_e1', base: [12.2, 1.15, -2.5], radiusBottom: 0.95, radiusTop: 0.80, height: 7.4, segments: 12, material: 'istrian_marble' },
+      { primitive: 'cylinder', partGroup: 'col_e2', base: [12.2, 1.15, 2.5], radiusBottom: 0.95, radiusTop: 0.80, height: 7.4, segments: 12, material: 'istrian_marble' },
+      { primitive: 'cylinder', partGroup: 'col_e3', base: [12.2, 1.15, 7.5], radiusBottom: 0.95, radiusTop: 0.80, height: 7.4, segments: 12, material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'architrave_w', from: [-19.4, 8.55, -6.8], to: [-10.8, 9.6, 10.6], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'architrave_e', from: [10.8, 8.55, -6.8], to: [19.4, 9.6, 10.6], material: 'istrian_marble' },
+      // Inner sanctuary hall (Naos) with battered limestone walls & gilded cornice
+      { primitive: 'box', partGroup: 'sanctuary_hall', from: [-17.4, 1.15, 10.2], to: [17.4, 10.6, 17.2], topInset: 0.65, material: 'limestone' },
+      { primitive: 'box', partGroup: 'sanctuary_cornice', from: [-17.2, 10.55, 10.0], to: [17.2, 11.4, 17.0], material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'sanctuary_door', from: [-2.4, 1.15, 10.0], to: [2.4, 7.6, 10.8], material: 'recess' },
+      { primitive: 'box', partGroup: 'sanctuary_gold_lintel', from: [-3.2, 7.6, 9.88], to: [3.2, 8.35, 10.55], material: 'gilded_bronze' },
+    ],
+  },
+  // Monolithic Aswan rose-granite Egyptian Obelisk crowned with blazing electrum/gold pyramidion
+  egyptian_obelisk: {
+    schemaVersion: '0.4',
+    name: 'Egyptian Granite Obelisk with Electrum Tip',
+    width: 4.4,
+    length: 4.4,
+    height: 22.0,
+    foundationDepth: 6.5,
+    materialKind: 11,
+    roofPitch: 0,
+    waterfront: false,
+    primitives: [
+      { primitive: 'box', partGroup: 'foundation_plinth', from: [-2.4, -6.5, -2.4], to: [2.4, 0.85, 2.4], material: 'ashlar' },
+      { primitive: 'box', partGroup: 'obelisk_pedestal', from: [-1.85, 0.85, -1.85], to: [1.85, 3.2, 1.85], topInset: 0.18, material: 'istrian_marble' },
+      { primitive: 'box', partGroup: 'obelisk_shaft', from: [-1.15, 3.2, -1.15], to: [1.15, 19.6, 1.15], topInset: 0.36, material: 'venetian_plaster' },
+      { primitive: 'pyramid', partGroup: 'obelisk_pyramidion', from: [-0.79, 19.6, -0.79], to: [0.79, 19.6, 0.79], height: 2.55, overhang: 0.0, material: 'gilded_bronze' },
+    ],
+  },
+  // Authentic Old Kingdom / Ancient Nile sun-dried ochre mudbrick courtyard dwelling with timber & palm-reed rooftop loggia
+  egyptian_mudbrick_house: {
+    schemaVersion: '0.4',
+    name: 'Ancient Egyptian Nile Mudbrick Courtyard House',
+    width: 10.0,
+    length: 10.0,
+    height: 6.2,
+    foundationDepth: 6.5,
+    materialKind: 12,
+    roofPitch: 0,
+    waterfront: false,
+    primitives: [
+      { primitive: 'box', partGroup: 'foundation_plinth', from: [-5.1, -6.5, -5.1], to: [5.1, 0.35, 5.1], material: 'ashlar' },
+      // Battered sun-baked Nile mudbrick body
+      { primitive: 'box', partGroup: 'mudbrick_body', from: [-4.8, 0.35, -4.8], to: [4.8, 4.15, 4.8], topInset: 0.22, material: 'ochre_stucco' },
+      { primitive: 'box', partGroup: 'door_recess', from: [-0.95, 0.35, -4.85], to: [0.95, 2.45, -4.55], material: 'recess' },
+      { primitive: 'box', partGroup: 'door_lintel', from: [-1.25, 2.45, -4.92], to: [1.25, 2.78, -4.55], material: 'dark_wood' },
+      // Small high ventilation clerestory slits (cool interior shade against Egyptian sun)
+      { primitive: 'box', partGroup: 'vent_l', from: [-3.5, 2.95, -4.78], to: [-2.3, 3.55, -4.58], material: 'recess' },
+      { primitive: 'box', partGroup: 'vent_r', from: [2.3, 2.95, -4.78], to: [3.5, 3.55, -4.58], material: 'recess' },
+      { primitive: 'box', partGroup: 'vent_w', from: [-4.78, 2.95, -1.2], to: [-4.58, 3.55, 1.2], material: 'recess' },
+      { primitive: 'box', partGroup: 'vent_e', from: [4.58, 2.95, -1.2], to: [4.78, 3.55, 1.2], material: 'recess' },
+      // Roof parapet terrace walls
+      { primitive: 'box', partGroup: 'parapet_n', from: [-4.58, 4.15, -4.58], to: [4.58, 4.88, -4.15], material: 'ochre_stucco' },
+      { primitive: 'box', partGroup: 'parapet_s', from: [-4.58, 4.15, 4.15], to: [4.58, 4.88, 4.58], material: 'ochre_stucco' },
+      { primitive: 'box', partGroup: 'parapet_w', from: [-4.58, 4.15, -4.15], to: [-4.15, 4.88, 4.15], material: 'ochre_stucco' },
+      { primitive: 'box', partGroup: 'parapet_e', from: [4.15, 4.15, -4.15], to: [4.58, 4.88, 4.15], material: 'ochre_stucco' },
+      // Rooftop palm-log shaded reed-mat sleeping pergola (classic Ancient Egyptian roof terrace)
+      { primitive: 'cylinder', partGroup: 'pergola_p1', base: [-3.4, 4.15, -0.4], radiusBottom: 0.14, radiusTop: 0.12, height: 2.05, segments: 6, material: 'dark_wood' },
+      { primitive: 'cylinder', partGroup: 'pergola_p2', base: [3.4, 4.15, -0.4], radiusBottom: 0.14, radiusTop: 0.12, height: 2.05, segments: 6, material: 'dark_wood' },
+      { primitive: 'cylinder', partGroup: 'pergola_p3', base: [-3.4, 4.15, 3.6], radiusBottom: 0.14, radiusTop: 0.12, height: 2.05, segments: 6, material: 'dark_wood' },
+      { primitive: 'cylinder', partGroup: 'pergola_p4', base: [3.4, 4.15, 3.6], radiusBottom: 0.14, radiusTop: 0.12, height: 2.05, segments: 6, material: 'dark_wood' },
+      { primitive: 'box', partGroup: 'pergola_thatch_shade', from: [-3.75, 6.08, -0.65], to: [3.75, 6.32, 3.85], material: 'palm_thatch' },
     ],
   },
 };

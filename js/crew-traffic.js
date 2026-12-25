@@ -19,8 +19,8 @@ const TRAFFIC_ROOMY=.56,TRAFFIC_BY_STANDER=.545,TRAFFIC_BRUSH=.50,TRAFFIC_TURNED
 // Forward sight-cone activates ONLY while standing still at the helm watch (never when looking around or walking!).
 export const CREW_CAMERA_KEEP_OUT_M = 0.88;
 export const CREW_CAMERA_HARD_M = 0.62;
-export const CREW_CAMERA_CONE_FWD_M = 1.35;
-export const CREW_CAMERA_CONE_LAT_M = 0.45;
+export const CREW_CAMERA_CONE_FWD_M = 2.05;
+export const CREW_CAMERA_CONE_LAT_M = 0.62;
 
 function crewTrafficIsPlayerCaptain(o, boat) {
   if (!boat?.enabled || boat.viewStation === 'crows-nest' || boat.playerCaptain?.ashore) return false;
@@ -34,7 +34,8 @@ export function crewTrafficCameraAnchor(boat) {
   const sz = Math.max(0.5, (boat.length || 12) / 12);
   const pc = boat.playerCaptain;
   const camDesign = deckCameraDesignPosition(boat);
-  const usePlayerCap = Boolean(pc && Number.isFinite(pc.x) && Number.isFinite(pc.z) && camDesign.moorBlend <= 1e-4);
+  const walkedM = Math.hypot((boat.deckWalkX || 0) * sx, (boat.deckWalkZ || 0) * sz);
+  const usePlayerCap = Boolean(pc && Number.isFinite(pc.x) && Number.isFinite(pc.z) && camDesign.moorBlend <= 1e-4 && walkedM >= 0.25);
   const dx = usePlayerCap ? pc.x : camDesign.x;
   const dz = usePlayerCap ? pc.z : camDesign.z;
   const dy = (usePlayerCap && Number.isFinite(pc.y)) ? pc.y : crewDeckFloor(boat, dz, dx);
@@ -42,7 +43,6 @@ export function crewTrafficCameraAnchor(boat) {
   const viewYaw = (pc && Number.isFinite(pc.viewYaw)) ? pc.viewYaw : defaultYaw;
   const fx = Math.sin(viewYaw), fz = -Math.cos(viewYaw);
   const rx = Math.cos(viewYaw), rz = Math.sin(viewYaw);
-  const walkedM = Math.hypot((boat.deckWalkX || 0) * sx, (boat.deckWalkZ || 0) * sz);
   const yawDiff = Math.abs(Math.atan2(Math.sin(viewYaw - defaultYaw), Math.cos(viewYaw - defaultYaw)));
   const atHelmWatch = walkedM < 0.25 && yawDiff < 0.35;
   return { x: dx * sx, y: dy * sy + 0.028, z: dz * sz, fx, fz, rx, rz, viewYaw, atHelmWatch };

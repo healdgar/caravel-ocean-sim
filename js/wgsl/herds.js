@@ -116,7 +116,7 @@ fn herdWriteJoints(at: u32, species: u32, flags: u32, walk: vec4f, feet: array<v
   let graze = walk.z;
   let tail = walk.w;
   let hitAge = max(0.0, hit.x);
-  if (species == 12u || species == 13u) {
+  if (species == 12u || species == 13u || species == 16u || species == 17u) {
     // Articulated 7-joint bird flight rig (js/animal-continuum.js ANIMAL_BIRD_JOINT; mirrored bit-for-bit in
     // scripts/prepare-animal-continuum.mjs birdJoints): body, head, left/right inner & outer wings, fanned tail.
     let flapPhase = walk.x;
@@ -317,6 +317,7 @@ fn herdBodyDims(species: u32, scale: f32) -> vec2f {
   if (species == 3u) { return vec2f(0.50, 0.98) * scale; }
   if (species == 10u) { return vec2f(0.36, 0.72) * scale; }
   if (species == 11u) { return vec2f(0.14, 0.22) * scale; }
+  if (species == 15u) { return vec2f(0.56, 1.08) * scale; }
   return vec2f(1.15, 1.65) * scale;
 }
 fn herdTurnDelta(fromYaw: f32, toYaw: f32) -> f32 {
@@ -440,7 +441,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let species = min(${HERD_MAX_SPECIES}u, u32(round(seed.traits.z)));
   let isPlow = species == 14u;
   let isVehicle = (species >= 4u && species <= 6u) || isPlow;
-  let isBird = species == 12u || species == 13u;
+  let isBird = species == 12u || species == 13u || species == 16u || species == 17u;
   let roamR = seed.anchor.z;
   let isStreetMount = roamR <= -10.0;
   let travelling = roamR < 0.0 && !isStreetMount;
@@ -453,9 +454,11 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let scale = seed.traits.y;
 
   if (isBird) {
-    // 100% GPU closed-form aerial flocking & wing-flapping compute path for dovecote pigeons (12) and harbor gulls (13).
+    // 100% GPU closed-form aerial flocking & wing-flapping compute path for pigeons (12), gulls (13), parrots (16), and pelicans (17).
     // Aerial birds bypass ground collision avoidance and worldBodies writes completely.
-    let isGull = species == 13u;
+    let isGull = species == 13u || species == 17u;
+    let isParrot = species == 16u;
+    let isPelican = species == 17u;
     let bTint = fract(max(seed.traits.w, 0.0));
     let modeBits = u32(floor(max(seed.traits.w, 0.0)));
     let dirSign = select(1.0, -1.0, (modeBits & 1u) != 0u);
@@ -535,7 +538,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       isGull
     );
     let flapAmp = clamp(max(rawFlap, birdScatter), 0.0, 1.0);
-    let flapFreq = select(34.0, 17.0, isGull) * (0.90 + 0.20 * fract(bTint * 13.7));
+    let baseFreq = select(select(34.0, 27.0, isParrot), select(17.0, 13.5, isPelican), isGull);
+    let flapFreq = baseFreq * (0.90 + 0.20 * fract(bTint * 13.7));
     let flapPhase = t * flapFreq + seed.anchor.w * 7.13;
     let glideDihedral = select(0.06, 0.12, isGull) * (1.0 - 0.5 * flapAmp);
     let tailPitch = clamp(-bPitch * 0.6 + 0.10 * (1.0 - flapAmp), -0.24, 0.24);
@@ -545,8 +549,9 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     bFeet[0] = vec4f(headYaw, 0.0, 0.0, 0.0);
     let bOutWorld = vec3f(birdPos.x + shiftXZ.x, birdPos.y, birdPos.z + shiftXZ.y);
     let bContFlags = select(0u, CONTINUUM_IMPORTANT_FLAG, birdScatter > 0.15);
+    let bCoatSeed = bTint + select(0.0, 2.0, (modeBits & 8u) != 0u);
     herdStand(idx, species, bOutWorld, bYaw, bPitch, bRoll, scale, bContFlags, idx, 0u,
-      vec4f(flapPhase, flapAmp, glideDihedral, tailPitch), bFeet, vec3f(0.0, 0.0, bTint));
+      vec4f(flapPhase, flapAmp, glideDihedral, tailPitch), bFeet, vec3f(0.0, 0.0, bCoatSeed));
     return;
   }
   let rawPhase = seed.anchor.w;
@@ -906,6 +911,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       var topSpeed = select(4.5, 6.4, species == 3u);
       if (species == 10u) { topSpeed = 7.6; }
       else if (species == 11u) { topSpeed = 5.4; }
+      else if (species == 15u) { topSpeed = 6.2; }
       let runDist = topSpeed * (panicAge - 0.35 * panicAge * panicAge / HERD_STAMPEDE_SPAN_S);
       let fleeDir = vec2f(fate.status.z, fate.status.w);
       let runPos = vec2f(fate.motion.z, fate.motion.y) + fleeDir * runDist;
@@ -1179,7 +1185,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       let dispVel = select(vec2f(0.0), (finalOff - curOff) / max(dt, 0.016), dt > 1e-4);
       let dispSpd = length(dispVel);
       let effDisp = dispVel * smoothstep(0.18, 0.65, dispSpd);
-      let baseSpd = select(select(0.65, 1.25, species == 3u), select(0.95, 0.55, species == 11u), species == 10u || species == 11u) * moveAmt * moveFrac;
+      let baseSpd = select(select(0.65, 1.25, species == 3u || species == 15u), select(0.95, 0.55, species == 11u), species == 10u || species == 11u) * moveAmt * moveFrac;
       let combinedV = selfDir * baseSpd + effDisp;
       let vLen = length(combinedV);
       let prevYaw = select(walkYaw, av.w, hasInit);
@@ -1209,6 +1215,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     else if (species == 3u) { hitH = select(1.75, 2.20, hasTack) * scale; hitR = 0.86 * scale; }
     else if (species == 10u) { hitH = 1.60 * scale; hitR = 0.62 * scale; }
     else if (species == 11u) { hitH = 0.36 * scale; hitR = 0.22 * scale; }
+    else if (species == 15u) { hitH = 2.15 * scale; hitR = 0.94 * scale; }
     else if (isVehicle) { hitH = 2.02 * scale; hitR = 1.45 * scale; }
 
     let shotCount = min(shots.header.x, ${HERD_SHOT_LIMIT}u);
@@ -1328,7 +1335,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   }
 
   let alertCycle = sin(t * 0.31 + phase * 5.7);
-  let wantGraze = select(1.0, smoothstep(-0.15, 0.25, alertCycle), species == 3u || species == 10u || species == 11u);
+  let wantGraze = select(1.0, smoothstep(-0.15, 0.25, alertCycle), species == 3u || species == 10u || species == 11u || species == 15u);
   var grazeAmt = select((1.0 - smoothstep(0.05, 0.45, moveAmt)) * wantGraze, 0.0, isHitch || isVehicle || hasTack);
   if (isPanicking) {
     grazeAmt = -0.28; // Head raised in alarm while stampeding!
@@ -1412,7 +1419,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       | select(WB_FLAG_ANIMAL, WB_FLAG_VEHICLE, isVehicle)
       | select(0u, WB_FLAG_MOUNT, isStreetMount)
       | select(0u, WB_FLAG_STOPPED, moveAmt < 0.06 || fate.status.x >= 1.5);
-    let effSpd = select(select(0.9, 2.2, species == 3u || species == 10u) * moveAmt, streetMountSpeed * moveAmt, isStreetMount);
+    let effSpd = select(select(0.9, 2.2, species == 3u || species == 10u || species == 15u) * moveAmt, streetMountSpeed * moveAmt, isStreetMount);
     worldBodies[WB_HERD_BASE + idx] = WorldBody(
       vec4f(outWorldPos, selfR),
       vec4f(walkYaw, selfHL, effSpd, f32(bFlags))
@@ -1581,9 +1588,17 @@ fn livestockCoatAlbedo(species: u32, coatCode: f32, texColor: vec3f, seed: f32, 
       return col;
     }
     if (species == 10u) {
-      // Woodland red/fallow deer: preserve pale bone antlers & dark eyes/hooves while shifting between warm russet stag and autumn brown.
+      // Woodland red/fallow deer (temperate) or warm tawny spotted chital/brocket deer (tropical, seed >= 1.5).
       let antlerKeep = smoothstep(1.18, 1.38, localXZ.y) * smoothstep(0.10, 0.24, lum);
       let peltMask = smoothstep(0.025, 0.085, lum) * (1.0 - antlerKeep);
+      if (seed >= 1.5) {
+        let chitalTint = mix(vec3f(1.16, 0.90, 0.62), vec3f(1.26, 0.96, 0.68), h1);
+        var cCol = mix(col, col * chitalTint, peltMask * 0.72);
+        let flankMask = smoothstep(0.50, 0.78, localXZ.y) * (1.0 - smoothstep(0.32, 0.55, localXZ.x));
+        let spotN = gnoise(localXZ * 14.0 + vec2f(h1 * 9.0, h2 * 7.0));
+        let spot = smoothstep(0.46, 0.62, spotN) * flankMask * peltMask;
+        return mix(cCol, vec3f(0.86, 0.80, 0.68), spot * 0.55);
+      }
       let deerTint = mix(vec3f(0.84, 0.80, 0.78), vec3f(1.14, 1.04, 0.92), h1);
       return mix(col, col * deerTint, peltMask * 0.65);
     }
@@ -1595,8 +1610,16 @@ fn livestockCoatAlbedo(species: u32, coatCode: f32, texColor: vec3f, seed: f32, 
       return mix(col, col * rabTint, furMask * 0.68);
     }
     if (species == 12u) {
-      // Rock dove / dovecote pigeon: blue-bar default, slate-checker, warm bronze-bar, or pale homing dovecote bird.
+      // Rock dove / dovecote pigeon (temperate) or tropical forest/coastal dove (emerald-bronze & cinnamon-coral hues, seed >= 1.5).
       let plumMask = smoothstep(0.02, 0.08, lum);
+      if (seed >= 1.5) {
+        let tropDove = select(
+          mix(vec3f(0.42, 0.96, 0.52), vec3f(1.22, 0.76, 0.54), h1),
+          vec3f(1.28, 0.52, 0.36),
+          h2 < 0.28
+        );
+        return mix(col, col * tropDove, plumMask * 0.72);
+      }
       if (h2 < 0.14) {
         return mix(col, mix(vec3f(0.56, 0.55, 0.52), col * 1.45, 0.35), plumMask * 0.72);
       } else if (h2 < 0.34) {
@@ -1605,12 +1628,30 @@ fn livestockCoatAlbedo(species: u32, coatCode: f32, texColor: vec3f, seed: f32, 
       return mix(col, col * mix(0.84, 1.12, h1), plumMask * 0.55);
     }
     if (species == 13u) {
-      // Harbor seagull: preserve crisp white plumage, black wingtips & yellow-red bill with subtle coastal grey-mantle variation.
+      // Harbor seagull (temperate) or tropical white tropicbird / dark-mantled frigatebird seabird (seed >= 1.5).
+      if (seed >= 1.5 && h2 < 0.38) {
+        let darkMask = smoothstep(0.06, 0.20, lum);
+        return mix(col, col * vec3f(0.32, 0.34, 0.38), darkMask * 0.62);
+      }
       return col * mix(0.93, 1.06, h1);
     }
     if (species == 14u) {
       // Sculpted PBR 1550s Iberian wooden ox-plow: weathered oak beam/handles & dark forged-iron plowshare.
       return col * mix(0.88, 1.06, h1);
+    }
+    if (species == 15u) {
+      // Arabian dromedary camel: natural sandy-cream, warm desert-ochre, and cinnamon-tan wooly coat variation.
+      let furMaskC = smoothstep(0.025, 0.085, lum);
+      let camelTint = mix(vec3f(0.84, 0.80, 0.74), vec3f(1.16, 1.00, 0.82), h1);
+      return mix(col, col * camelTint, furMaskC * 0.58);
+    }
+    if (species == 16u) {
+      // Scarlet Macaw parrot: preserve vivid scarlet-gold-cobalt plumage with subtle individual vibrancy.
+      return col * mix(0.92, 1.08, h1);
+    }
+    if (species == 17u) {
+      // Coastal Brown Pelican: preserve pale cream crown, smoky-brown wings & slate pouch with natural tonal variance.
+      return col * mix(0.90, 1.08, h1);
     }
     // Horse (species == 3u): preserve dark eyes/nostrils/hooves/mane while varying bay, chestnut, seal-brown, and Lusitano dapple-grey coats.
     let hoofKeepH = 1.0 - smoothstep(0.09, 0.19, localXZ.y);
@@ -1800,7 +1841,8 @@ fn herdOrganicRoughness(species: u32, rawR: f32, lum: f32, localXZ: vec2f) -> ve
   else if (species == 3u) { coatLo = 0.76; coatHi = 0.90; }   // Brushed short Lusitano horsehair coat
   else if (species == 10u) { coatLo = 0.82; coatHi = 0.94; }  // Woodland red deer fur & matte antlers
   else if (species == 11u) { coatLo = 0.89; coatHi = 0.97; }  // Dense fluffy wild rabbit fur
-  else if (species == 12u || species == 13u) { coatLo = 0.82; coatHi = 0.94; }  // Overlapping dry pigeon & gull plumage
+  else if (species == 15u) { coatLo = 0.85; coatHi = 0.96; }  // Dense desert wooly dromedary camel coat
+  else if (species == 12u || species == 13u || species == 16u || species == 17u) { coatLo = 0.80; coatHi = 0.94; }  // Overlapping dry bird plumage
 
   let detailWet = 1.0 - smoothstep(0.20, 0.40, rawR);
   let coatNorm = clamp((rawR - 0.38) / 0.52, 0.0, 1.0);
@@ -1822,7 +1864,7 @@ fn herdOrganicRoughness(species: u32, rawR: f32, lum: f32, localXZ: vec2f) -> ve
 fn shadeHerdSurface(world: vec3f, n: vec3f, dryAlbedo: vec3f, ao: f32, species: u32, zone: u32, roughOverride: f32, localXZ: vec2f) -> vec3f {
   // Physically based GGX + microfiber coat/wool/feather optics sharing Waterworld's canonical VESSEL_LIGHTING core.
   let isVeh = (species >= 4u && species <= 6u) || species == 14u;
-  let isBird = species == 12u || species == 13u;
+  let isBird = species == 12u || species == 13u || species == 16u || species == 17u;
   let hasPbrRough = roughOverride >= 0.0;
   let isTack = species == 3u && zone >= 4u && zone <= 6u;
   // On textured Tripo HD saddle clusters (hasPbrRough && isTack), classify metal vs leather vs wool strictly
@@ -1990,7 +2032,7 @@ fn herdContinuumShade(v: ContinuumVarying, front: bool) -> vec4f {
   let isTexturedAnimal = species < 4u || species >= 10u;
   var coatCode = v.coatInfo.x;
   let isHorseTack = species == 3u && coatCode >= 3.5 && coatCode < 16.0;
-  let wildlifeLayer = min(4u + select(0u, species - 10u, species >= 10u), 7u);
+  let wildlifeLayer = select(min(4u + select(0u, species - 10u, species >= 10u), 7u), min(10u + (species - 15u), 12u), species >= 15u);
   let baseLayer = select(select(min(species, 3u), wildlifeLayer, species >= 10u), 9u, species == 14u);
   let layer = select(baseLayer, 8u, isHorseTack);
   // Sample the 9-layer livestock + wildlife + Tripo HD saddle albedo & packed tangent-normal/roughness detail arrays

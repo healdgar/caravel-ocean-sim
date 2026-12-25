@@ -9,6 +9,8 @@ import { estimateGlobalGeologyProfile, fetchPublicGeologyProfile } from './geolo
 import { layTownStreets, paveCityStreets, streetEdgeAt } from './town-streets.js';
 import { layPortProps, layUrbanClutter, pierBentStations, pierBrowStations, pierCraneStation } from './port-props.js';
 import { emitTripoHarborCrane, emitTripoDockCleat } from './tripo-pier-assets.js';
+import { decodeGizaSphinxMesh } from './models/giza-sphinx-mesh.js';
+import { hasMonumentalSitePlan, buildMonumentalSiteCity } from './place-landmarks.js';
 import { readHarbourGeography } from './harbour-geography.js';
 import { carveRecordedChannel, worldOfPosition } from './harbour-defences.js';
 import { fortRecordsFor } from './fort-records.js';
@@ -26,6 +28,9 @@ import { CITY_QUAY } from './old-world-buildings.js';
 import { regionalTideEnvelope } from './tides.js';
 import { createInlandWaterSampler } from './inland-water.js';
 import { createPartAssemblyCatalog } from './part-assembly.js';
+import { ANIMAL_TYPE } from './animal-continuum.js';
+import { seedCoastalWildlife } from './wildlife-ecology.js';
+import { composeSceneManifest, scenePavingProfile } from './scene-grammar.js';
 import {
   SOVEREIGN_INDIGENOUS_POLITIES,
   createIndigenousSovereigntyState,
@@ -479,14 +484,69 @@ export const COLONIAL_ERAS = Object.freeze([
   }),
 ]);
 
+export const ANCIENT_ANTIQUITY_ERA = Object.freeze({
+  id: 'ancient-antiquity',
+  startYear: -3500,
+  endYear: 500,
+  defaultYear: -2550,
+  label: '2550 BCE · Old Kingdom Nile & Antiquity',
+  shortLabel: 'Ancient Antiquity',
+  summary: 'Old Kingdom Egypt along the Ahramat Branch of the Nile: gleaming white Tura limestone Great Pyramids, golden pyramidions, and ancient river barques.',
+  fortificationStyle: 'ancient-monumental',
+});
+
+export function isAncientYear(year) {
+  const y = Number(year);
+  return Number.isFinite(y) && y < 1492;
+}
+
+export function formatHistoricalYear(year) {
+  const y = Math.round(Number(year));
+  if (!Number.isFinite(y)) return '1550';
+  return y <= 0 ? `${Math.max(1, Math.abs(y))} BCE` : String(y);
+}
+
 export function resolveColonialEra(yearOrId = 1550) {
   if (typeof yearOrId === 'string') {
+    if (yearOrId === ANCIENT_ANTIQUITY_ERA.id) return Object.freeze({ ...ANCIENT_ANTIQUITY_ERA, year: ANCIENT_ANTIQUITY_ERA.defaultYear });
     const byId = COLONIAL_ERAS.find((e) => e.id === yearOrId);
     if (byId) return Object.freeze({ ...byId, year: byId.defaultYear });
     const parsed = Number(yearOrId);
     if (Number.isFinite(parsed)) return resolveColonialEra(parsed);
   }
-  const y = Number.isFinite(Number(yearOrId)) ? Math.max(1492, Math.min(1689, Math.round(Number(yearOrId)))) : 1550;
+  const raw = Number(yearOrId);
+  if (Number.isFinite(raw) && raw < 1492) {
+    const y = Math.max(-3500, Math.round(raw));
+    const yrLabel = formatHistoricalYear(y);
+    if (y > 500) {
+      return Object.freeze({
+        ...ANCIENT_ANTIQUITY_ERA,
+        id: 'medieval-maritime',
+        year: y,
+        label: `${yrLabel} · Viking & Medieval Maritime Age`,
+        shortLabel: yrLabel,
+      });
+    }
+    return Object.freeze({
+      ...ANCIENT_ANTIQUITY_ERA,
+      year: y,
+      label: `${yrLabel} · Old Kingdom Nile & Antiquity`,
+      shortLabel: yrLabel,
+    });
+  }
+  if (Number.isFinite(raw) && raw > 1689) {
+    const y = Math.min(2026, Math.round(raw));
+    const last = COLONIAL_ERAS[COLONIAL_ERAS.length - 1];
+    const eraTag = y < 1830 ? 'Age of Sail' : y < 1920 ? 'Age of Clippers' : 'Modern Ocean Voyaging';
+    return Object.freeze({
+      ...last,
+      id: y < 1830 ? 'age-of-sail' : y < 1920 ? 'clipper-era' : 'modern-voyaging',
+      year: y,
+      label: `${y} · ${eraTag}`,
+      shortLabel: `${y} ${eraTag}`,
+    });
+  }
+  const y = Number.isFinite(raw) ? Math.max(1492, Math.min(1689, Math.round(raw))) : 1550;
   for (const era of COLONIAL_ERAS) {
     if (y >= era.startYear && y <= era.endYear) return Object.freeze({ ...era, year: y });
   }
@@ -570,15 +630,24 @@ export const HISTORICAL_1550_PORTS = Object.freeze([
   Object.freeze({ id: 'porto', name: 'Porto · Ribeira', latitude: 41.1406, longitude: -8.6110, shoreBearing: 0, seawardBearing: 265, coastalArchetype: 'river-mouth', foundedYear: 868, crown: 'portugal', baseTier: 3 }),
   Object.freeze({ id: 'lisbon', name: 'Lisbon · Tagus Estuary', latitude: 38.707, longitude: -9.136, shoreBearing: 355, seawardBearing: 245, coastalArchetype: 'estuary-bay', foundedYear: 1147, fortProgramYear: 1515, crown: 'portugal', baseTier: 4 }),
   Object.freeze({ id: 'venice', name: 'Venezia · Bacino di San Marco', latitude: 45.432, longitude: 12.340, shoreBearing: 345, seawardBearing: 155, coastalArchetype: 'sheltered-bay', foundedYear: 697, fortProgramYear: 1500, crown: 'venice', baseTier: 4 }),
+  Object.freeze({ id: 'algiers', name: 'Al-Jaza’ir · Algiers', latitude: 36.775, longitude: 3.060, shoreBearing: 250, seawardBearing: 70, coastalArchetype: 'headland-bay', foundedYear: 1050, fortProgramYear: 1529, crown: 'barbary', baseTier: 3 }),
+  Object.freeze({ id: 'alexandria', name: 'Alexandria · Eastern Harbour', latitude: 31.200, longitude: 29.900, shoreBearing: 165, seawardBearing: 345, coastalArchetype: 'sheltered-bay', foundedYear: 1050, fortProgramYear: 1477, crown: 'ottoman', baseTier: 4 }),
+  Object.freeze({ id: 'giza-nile', name: 'Nile · Giza & the Great Pyramids', latitude: 29.9792, longitude: 31.1485, shoreBearing: 270, seawardBearing: 0, coastalArchetype: 'river-corridor', syntheticTerrain: true, foundedYear: -2580, crown: 'egypt', baseTier: 4 }),
+  Object.freeze({ id: 'istanbul', name: 'Constantinople · İstanbul', latitude: 41.015, longitude: 28.980, shoreBearing: 240, seawardBearing: 145, coastalArchetype: 'harbor-channel', foundedYear: 1050, fortProgramYear: 1458, crown: 'ottoman', baseTier: 4 }),
   Object.freeze({ id: 'la-coruna', name: 'La Coruña', latitude: 43.371, longitude: -8.396, shoreBearing: 220, seawardBearing: 25, coastalArchetype: 'headland-bay', foundedYear: 1208, fortProgramYear: 1589, crown: 'spain', baseTier: 3 }),
   Object.freeze({ id: 'las-palmas', name: 'Las Palmas de Gran Canaria', latitude: 28.124, longitude: -15.43, shoreBearing: 260, seawardBearing: 80, coastalArchetype: 'headland-bay', foundedYear: 1478, crown: 'spain', baseTier: 2 }),
   Object.freeze({ id: 'tenerife', name: 'Santa Cruz de Tenerife', latitude: 28.463, longitude: -16.251, shoreBearing: 300, seawardBearing: 120, coastalArchetype: 'volcanic-island', foundedYear: 1494, crown: 'spain', baseTier: 2 }),
   Object.freeze({ id: 'funchal', name: 'Funchal · Madeira', latitude: 32.647, longitude: -16.908, shoreBearing: 5, seawardBearing: 185, coastalArchetype: 'volcanic-island', foundedYear: 1424, crown: 'portugal', baseTier: 2 }),
   Object.freeze({ id: 'angra', name: 'Angra do Heroísmo · Terceira', latitude: 38.655, longitude: -27.218, shoreBearing: 15, seawardBearing: 195, coastalArchetype: 'volcanic-island', foundedYear: 1450, fortProgramYear: 1582, crown: 'portugal', baseTier: 3 }),
   Object.freeze({ id: 'ribeira-grande', name: 'Ribeira Grande · Santiago', latitude: 14.916, longitude: -23.605, shoreBearing: 35, seawardBearing: 215, coastalArchetype: 'volcanic-island', foundedYear: 1462, fortProgramYear: 1587, crown: 'portugal', baseTier: 2 }),
+  Object.freeze({ id: 'goree', name: 'Ilha de Palma · Gorée', latitude: 14.667, longitude: -17.398, shoreBearing: 300, seawardBearing: 120, coastalArchetype: 'volcanic-island', foundedYear: 1444, fortProgramYear: 1588, crown: 'portugal', baseTier: 2 }),
+  Object.freeze({ id: 'elmina', name: 'São Jorge da Mina · Elmina', latitude: 5.083, longitude: -1.348, shoreBearing: 355, seawardBearing: 175, coastalArchetype: 'headland-bay', foundedYear: 1482, fortProgramYear: 1482, crown: 'portugal', baseTier: 3 }),
+  Object.freeze({ id: 'kilwa', name: 'Kilwa Kisiwani', latitude: -8.960, longitude: 39.505, shoreBearing: 260, seawardBearing: 80, coastalArchetype: 'harbor-channel', foundedYear: 1050, fortProgramYear: 1505, crown: 'swahili', baseTier: 3 }),
+  Object.freeze({ id: 'mombasa', name: 'Mombasa · Nyali Sound', latitude: -4.060, longitude: 39.675, shoreBearing: 285, seawardBearing: 105, coastalArchetype: 'harbor-channel', foundedYear: 1050, fortProgramYear: 1593, crown: 'swahili', baseTier: 3 }),
+  Object.freeze({ id: 'hormuz', name: 'Hormuz · Strait of Hormuz', latitude: 27.095, longitude: 56.455, shoreBearing: 185, seawardBearing: 5, coastalArchetype: 'volcanic-island', foundedYear: 1300, fortProgramYear: 1507, crown: 'portugal', baseTier: 4 }),
   Object.freeze({ id: 'goa', name: 'Velha Goa', latitude: 15.498, longitude: 73.828, shoreBearing: 75, seawardBearing: 255, coastalArchetype: 'river-mouth', foundedYear: 1510, fortProgramYear: 1595, crown: 'portugal', baseTier: 3 }),
+  Object.freeze({ id: 'calicut', name: 'Calicut · Kozhikode', latitude: 11.250, longitude: 75.770, shoreBearing: 85, seawardBearing: 265, coastalArchetype: 'sheltered-bay', foundedYear: 1050, fortProgramYear: 1531, crown: 'malabar', baseTier: 3 }),
   Object.freeze({ id: 'malacca', name: 'Malacca', latitude: 2.193, longitude: 102.249, shoreBearing: 45, seawardBearing: 225, coastalArchetype: 'river-mouth', foundedYear: 1511, fortProgramYear: 1641, crown: 'portugal', baseTier: 3 }),
-  Object.freeze({ id: 'nagasaki', name: 'Nagasaki Bay', latitude: 32.75, longitude: 129.867, shoreBearing: 45, seawardBearing: 225, coastalArchetype: 'harbor-channel', foundedYear: 1543, fortProgramYear: 1571, crown: 'portugal', baseTier: 2 }),
 // An Old World port stands on the ground of the city it serves (js/old-world.js), on ground as wide as a region's.
 ].map((port) => oldWorldPortOnCity(port, 8192)));
 
@@ -586,9 +655,12 @@ export const HISTORICAL_1550_PORTS = Object.freeze([
 export const HISTORICAL_COLONIAL_PORTS = Object.freeze([
   ...HISTORICAL_1550_PORTS,
   // Late 16th-century foundations (1551–1599)
+  Object.freeze({ id: 'macau', name: 'Cidade do Nome de Deus · Macau', latitude: 22.198, longitude: 113.545, shoreBearing: 325, seawardBearing: 145, coastalArchetype: 'headland-bay', foundedYear: 1557, fortProgramYear: 1617, crown: 'portugal', baseTier: 3 }),
   Object.freeze({ id: 'st-augustine', name: 'San Agustín de La Florida (St. Augustine)', latitude: 29.894, longitude: -81.312, shoreBearing: 265, coastalArchetype: 'estuary-bay', foundedYear: 1565, fortProgramYear: 1672, crown: 'spain', baseTier: 2 }),
   Object.freeze({ id: 'rio-de-janeiro', name: 'São Sebastião do Rio de Janeiro', latitude: -22.906, longitude: -43.172, shoreBearing: 340, coastalArchetype: 'sheltered-bay', foundedYear: 1565, fortProgramYear: 1618, crown: 'portugal', baseTier: 3 }),
   Object.freeze({ id: 'manila', name: 'Intramuros de Manila · Cavite', latitude: 14.589, longitude: 120.974, shoreBearing: 85, coastalArchetype: 'sheltered-bay', foundedYear: 1571, fortProgramYear: 1593, crown: 'spain', baseTier: 3 }),
+  // Nagasaki opened to Portuguese Nanban trade in 1571 under Daimyo Ōmura Sumitada (never Portuguese crown territory in 1550).
+  Object.freeze({ id: 'nagasaki', name: 'Nagasaki Bay', latitude: 32.75, longitude: 129.867, shoreBearing: 45, seawardBearing: 225, coastalArchetype: 'harbor-channel', foundedYear: 1571, fortProgramYear: 1580, crown: 'japan', baseTier: 2 }),
   Object.freeze({ id: 'portobelo', name: 'San Felipe de Portobelo', latitude: 9.555, longitude: -79.654, shoreBearing: 75, coastalArchetype: 'sheltered-bay', foundedYear: 1597, fortProgramYear: 1597, crown: 'spain', baseTier: 3 }),
   // Early 17th-century foundations (1600–1639)
   Object.freeze({ id: 'jamestown', name: 'Jamestown · Virginia', latitude: 37.208, longitude: -76.778, shoreBearing: 30, coastalArchetype: 'river-mouth', foundedYear: 1607, fortProgramYear: 1665, crown: 'england', baseTier: 2 }),
@@ -604,12 +676,72 @@ export const HISTORICAL_COLONIAL_PORTS = Object.freeze([
   Object.freeze({ id: 'curacao', name: 'Willemstad · St. Anna Bay (Curaçao)', latitude: 12.108, longitude: -68.935, shoreBearing: 35, coastalArchetype: 'harbor-channel', foundedYear: 1634, fortProgramYear: 1635, crown: 'netherlands', baseTier: 3 }),
   Object.freeze({ id: 'fort-royal-martinique', name: 'Fort-Royal · Martinique', latitude: 14.602, longitude: -61.068, shoreBearing: 20, coastalArchetype: 'sheltered-bay', foundedYear: 1635, fortProgramYear: 1672, crown: 'france', baseTier: 2 }),
   // Mid-to-late 17th-century foundations up to the 1680s (1640–1689)
-  Object.freeze({ id: 'cape-town', name: 'Kaapstad · Table Bay (Cape Town)', latitude: -33.918, longitude: 18.423, shoreBearing: 215, coastalArchetype: 'headland-bay', foundedYear: 1652, fortProgramYear: 1666, crown: 'netherlands', baseTier: 3 }),
+  Object.freeze({ id: 'cape-town', name: 'Kaapstad · Table Bay (Cape Town)', latitude: -33.928, longitude: 18.423, shoreBearing: 188, seawardBearing: 8, coastalArchetype: 'headland-bay', peakElevationMetres: 1085, foundedYear: 1652, fortProgramYear: 1666, crown: 'netherlands', baseTier: 3 }),
   Object.freeze({ id: 'port-royal', name: 'Port Royal · Cagway Spit (Jamaica)', latitude: 17.937, longitude: -76.841, shoreBearing: 350, coastalArchetype: 'harbor-channel', foundedYear: 1655, fortProgramYear: 1662, crown: 'england', baseTier: 3 }),
   Object.freeze({ id: 'nassau', name: 'Charles Town · New Providence (Nassau)', latitude: 25.078, longitude: -77.343, shoreBearing: 195, coastalArchetype: 'harbor-channel', foundedYear: 1666, fortProgramYear: 1680, crown: 'england', baseTier: 2 }),
   Object.freeze({ id: 'cap-francois', name: 'Cap-François · Saint-Domingue', latitude: 19.759, longitude: -72.201, shoreBearing: 205, coastalArchetype: 'sheltered-bay', foundedYear: 1670, crown: 'france', baseTier: 2 }),
   Object.freeze({ id: 'charleston', name: 'Charles Town · Carolina (Charleston)', latitude: 32.776, longitude: -79.928, shoreBearing: 315, coastalArchetype: 'estuary-bay', foundedYear: 1670, fortProgramYear: 1680, crown: 'england', baseTier: 2 }),
   Object.freeze({ id: 'philadelphia', name: 'Philadelphia · Delaware River', latitude: 39.947, longitude: -75.141, shoreBearing: 285, coastalArchetype: 'river-mouth', foundedYear: 1682, crown: 'england', baseTier: 2 }),
+]);
+
+// Iconic uninhabited or natural maritime landmark coasts (non-port headlands & passages).
+export const NAMED_LANDMARK_COASTS = Object.freeze([
+  Object.freeze({
+    id: 'cape-horn',
+    name: 'Cape Horn · Isla Hornos',
+    subtitle: 'Tierra del Fuego · Drake Passage',
+    regionGroup: 'Southern Ocean',
+    latitude: -55.980,
+    longitude: -67.289,
+    shoreBearing: 5,
+    seawardBearing: 185,
+    coastalArchetype: 'fjord-cliff',
+    climate: 'subpolar',
+    steepIslandDem: true,
+    peakElevationMetres: 425,
+    hasColonialPort: false,
+    settlementKind: 'wilderness-anchorage',
+    portType: 'none',
+    aliases: Object.freeze(['cape horn', 'cabo de hornos', 'isla hornos', 'the horn', 'drake passage']),
+  }),
+  Object.freeze({
+    id: 'waimea-kauai',
+    name: 'Waimea Bay · Kauaʻi (Hawaiʻi)',
+    subtitle: 'Kingdom of Kauaʻi · Hawaiian Islands',
+    regionGroup: 'Polynesia & Pacific',
+    latitude: 21.953,
+    longitude: -159.669,
+    shoreBearing: 25,
+    seawardBearing: 205,
+    coastalArchetype: 'volcanic-island',
+    climate: 'tropical',
+    steepIslandDem: true,
+    peakElevationMetres: 880,
+    hasColonialPort: false,
+    hasIndigenousSettlement: true,
+    settlementKind: 'wilderness-anchorage',
+    portType: 'wilderness-anchorage',
+    aliases: Object.freeze(['hawaii', 'hawaiʻi', 'kauai', 'kauaʻi', 'waimea', 'waimea bay', 'first contact', 'cook']),
+  }),
+  Object.freeze({
+    id: 'elephant-island',
+    name: 'Elephant Island · Weddell Sea Ice',
+    subtitle: 'South Shetland Islands · Antarctic Pack Ice',
+    regionGroup: 'Antarctica & Southern Ocean',
+    latitude: -61.100,
+    longitude: -55.140,
+    shoreBearing: 205,
+    seawardBearing: 25,
+    coastalArchetype: 'fjord-cliff',
+    climate: 'subpolar',
+    steepIslandDem: true,
+    peakElevationMetres: 853,
+    hasColonialPort: false,
+    settlementKind: 'wilderness-anchorage',
+    portType: 'none',
+    seaIce: Object.freeze({ active: true, density: 0.78, tabularBergs: 18, pinnacleBergs: 14 }),
+    aliases: Object.freeze(['elephant island', 'weddell sea', 'shackleton', 'endurance', 'antarctica', 'sea ice', 'pack ice']),
+  }),
 ]);
 
 // The crown a port of record answers to, read from any of its names: its id, its coast's name or its Old World city's
@@ -662,7 +794,7 @@ export function findHistoricalColonialPort(latitude, longitude, regionId = null,
 // baked and kept under and its town is looked for by, whether it was asked for by its coast's name or by its own.
 export function coastalRegionId({ id, latitude, longitude, year } = {}) {
   const rawYr = Number(year);
-  const simYear = Number.isFinite(rawYr) && rawYr >= 1490 && rawYr <= 1850 ? Math.round(rawYr) : 1550;
+  const simYear = Number.isFinite(rawYr) && rawYr >= -3500 && rawYr <= 1850 ? Math.round(rawYr) : 1550;
   if (id) return nativeOwnGroundFor(id, simYear)?.port ?? id;
   const lat = Number(latitude), lon = Number(longitude);
   const standing = simYear !== 1550 ? findHistoricalColonialPort(lat, lon, null, simYear, 0.32) : null;
@@ -677,11 +809,11 @@ export function hasHistorical1550ColonialPort(latitude, longitude, regionId = nu
   return Boolean(findHistoricalColonialPort(latitude, longitude, regionId, simYear, maxDistDeg));
 }
 
-// Compute year-by-year and era-by-era colony growth profile (1550–1689).
+// Compute year-by-year and era-by-era colony growth profile (1550–1689, plus Ancient Antiquity < 1492).
 export function computeColonyGrowthProfile(specOrPort = {}, year = 1550) {
   const rawYear = Number(year ?? specOrPort?.year ?? specOrPort?.era ?? 1550);
-  const simYear = Number.isFinite(rawYear) && rawYear >= 1490 && rawYear <= 1850
-    ? Math.max(1492, Math.min(1689, Math.round(rawYear)))
+  const simYear = Number.isFinite(rawYear) && rawYear >= -3500 && rawYear <= 1850
+    ? (rawYear < 1492 ? Math.round(rawYear) : Math.max(1492, Math.min(1689, Math.round(rawYear))))
     : 1550;
   const era = resolveColonialEra(simYear);
 
@@ -964,6 +1096,18 @@ export const INDIGENOUS_CULTURE_REGIONS = Object.freeze([
     lonMax: -70.0,
     preContactPopEstimate: 210000,
   }),
+  Object.freeze({
+    id: 'polynesian-hawaii',
+    name: 'Kānaka Maoli · Hawaiian Islands Ahupuaʻa',
+    peoples: 'Native Hawaiians (Kānaka Maoli) of Kauaʻi, Oʻahu, Maui & Hawaiʻi Island',
+    settlementStyle: 'Ahupuaʻa Coastal Village · Hale Thatch Dwellings, Heiau Stone Terrace & Waʻa Canoe Landing',
+    architectureLabel: 'Pili-grass thatched hale houses, stacked basalt heiau temple terraces, irrigated taro loʻi valleys & koa waʻa canoe landings',
+    latMin: 18.8,
+    latMax: 22.4,
+    lonMin: -160.5,
+    lonMax: -154.6,
+    preContactPopEstimate: 300000,
+  }),
 ]);
 
 export function resolveIndigenousCultureRegion(latitude, longitude) {
@@ -984,6 +1128,7 @@ export function resolveIndigenousCultureRegion(latitude, longitude) {
   }
   // Check specific regional cultures in priority order (Lesser Antilles before Greater Antilles/Tierra Firme overlap)
   const priorityOrder = [
+    'polynesian-hawaii',
     'abenaki-algonquian',
     'mid-atlantic-algonquian',
     'florida-gulf-chiefdoms',
@@ -1012,8 +1157,8 @@ export function resolveIndigenousCultureRegion(latitude, longitude) {
 // Compute historical Native American demographic & settlement profile for any coastal region and year (1492–1689).
 export function computeIndigenousSettlementProfile(specOrRegion = {}, year = 1550) {
   const rawYear = Number(year ?? specOrRegion?.year ?? specOrRegion?.era ?? 1550);
-  const simYear = Number.isFinite(rawYear) && rawYear >= 1490 && rawYear <= 1850
-    ? Math.max(1492, Math.min(1689, Math.round(rawYear)))
+  const simYear = Number.isFinite(rawYear) && rawYear >= -3500 && rawYear <= 1850
+    ? (rawYear < 1492 ? Math.round(rawYear) : Math.max(1492, Math.min(1689, Math.round(rawYear))))
     : 1550;
   const lat = Number(specOrRegion?.latitude);
   const lon = Number(specOrRegion?.longitude);
@@ -1219,6 +1364,13 @@ export function computeIndigenousSettlementProfile(specOrRegion = {}, year = 155
       stage = isColonized ? 'colonial-coopted' : 'resilient-homeland';
       historicalNote = `Post-1562 Bahia epidemic Guiana & Brazil coast (${simYear}): uncolonized Tupinambá / Lokono aldeia with thatched oca longhouses`;
     }
+  } else if (culture.id === 'polynesian-hawaii') {
+    const contactYear = Number.isFinite(rawYear) && rawYear > 1689 ? Math.round(rawYear) : simYear;
+    retention = contactYear <= 1785 ? 1.0 : Math.max(0.45, Number((1.0 - (contactYear - 1785) * 0.008).toFixed(3)));
+    stage = contactYear <= 1785 ? 'thriving-village' : 'resilient-homeland';
+    historicalNote = contactYear === 1778
+      ? `First Western Contact · Waimea Bay, Kauaʻi (Jan 1778): sovereign Hawaiian ahupuaʻa village of thatched hale, stone heiau terrace, and waʻa canoes greeting HMS Resolution`
+      : `${culture.name} (${contactYear}): sovereign Hawaiian ahupuaʻa coastal village, taro valleys, and ocean-going waʻa canoe landing`;
   } else {
     // Pacific Littoral
     retention = isColonized ? 0.08 : simYear <= 1532 ? 0.96 : Math.max(0.34, Number((0.82 - (simYear - 1532) * 0.003).toFixed(3)));
@@ -1374,6 +1526,7 @@ export function classifyKoppenClimateFromNormals({
   latitude = 15,
   longitude = -75,
   source = 'bioclimatic-model',
+  oasisRiverCorridor = false,
 } = {}) {
   const effectiveHumidityPct = Number.isFinite(meanHumidityPct)
     ? meanHumidityPct
@@ -1459,6 +1612,10 @@ export function classifyKoppenClimateFromNormals({
       koppenLabel = 'Humid Subtropical Coast';
       climateZone = 'subtropical';
     }
+  } else if (warmestMonthTempC < 10.0) {
+    koppenCode = 'ET';
+    koppenLabel = 'Subpolar / Tundra Headland Coast';
+    climateZone = 'boreal';
   } else if (warmestMonthTempC < 15.0 || Math.abs(latitude) >= 58.0) {
     koppenCode = 'Dfc';
     koppenLabel = 'Subpolar / Boreal Fjord Coast';
@@ -1470,13 +1627,17 @@ export function classifyKoppenClimateFromNormals({
   }
 
   // Use the tropical/subtropical plant mix (royal_palm, palm, ceiba, mangrove) strictly for tropical,
-  // subtropical, and warm arid coasts equatorward of 33.2° latitude (so Virginia, New England, Europe,
-  // and Cape Town use temperate broadleaf oak/maple/birch/elm/chestnut forests with zero palm trees).
+  // subtropical, and warm semi-arid coasts equatorward of 28.5° latitude. Hyper-arid coastal deserts
+  // (BWh/BWk, e.g. Peru's Humboldt coast at Callao) stay sparse desert scrub rather than tropical jungle.
+  const isHyperAridDesert = koppenCode === 'BWh' || koppenCode === 'BWk' || (climateZone === 'arid' && annualPrecipMm < 260);
+  const isOasisRiver = Boolean(oasisRiverCorridor && Math.abs(latitude) <= 34.5 && meanAnnualTempC >= 17.5);
   const isTropicalOrSubtropical =
-    Math.abs(latitude) < 28.5 &&
-    (climateZone === 'tropical' ||
-      climateZone === 'subtropical' ||
-      (climateZone === 'arid' && meanAnnualTempC >= 18.0));
+    isOasisRiver ||
+    (Math.abs(latitude) < 28.5 &&
+      !isHyperAridDesert &&
+      (climateZone === 'tropical' ||
+        climateZone === 'subtropical' ||
+        (climateZone === 'arid' && meanAnnualTempC >= 18.0)));
   // Coasts whose winters freeze hard (a coldest month under -2 °C: Québec, Acadia, Newfoundland, the Baltic and the
   // north) grow the northern wood of balsam fir and tamarack among maple and birch; milder ones the temperate oak and
   // chestnut wood.
@@ -1502,17 +1663,23 @@ export function classifyKoppenClimateFromNormals({
     // - Cfa/Cwa (Humid Subtropical): Sabal/Royal Palm + broadleaf Ceiba hammock + coastal Palm & Mangrove
     // - BSh/BWh (Warm Semi-Arid/Arid): Coconut/Date Palm & Royal Palm oasis mix
     const ceibaShare =
-      climateZone === 'arid'
-        ? 0.06
-        : Math.max(0.10, Math.min(0.55, 0.14 + 0.28 * moistureNorm - 0.12 * drySeasonIntensity + 0.05 * warmthNorm));
+      isOasisRiver
+        ? 0.03
+        : climateZone === 'arid'
+          ? 0.06
+          : Math.max(0.10, Math.min(0.55, 0.14 + 0.28 * moistureNorm - 0.12 * drySeasonIntensity + 0.05 * warmthNorm));
     const royalPalmShare =
-      climateZone === 'arid'
-        ? 0.28
-        : Math.max(0.24, Math.min(0.44, 0.32 + 0.06 * warmthNorm + 0.04 * drySeasonIntensity));
+      isOasisRiver
+        ? 0.35
+        : climateZone === 'arid'
+          ? 0.28
+          : Math.max(0.24, Math.min(0.44, 0.32 + 0.06 * warmthNorm + 0.04 * drySeasonIntensity));
     const coconutPalmShare =
-      climateZone === 'arid'
-        ? 0.50
-        : Math.max(0.14, Math.min(0.42, 0.24 + 0.14 * drySeasonIntensity - 0.08 * moistureNorm));
+      isOasisRiver
+        ? 0.62
+        : climateZone === 'arid'
+          ? 0.50
+          : Math.max(0.14, Math.min(0.42, 0.24 + 0.14 * drySeasonIntensity - 0.08 * moistureNorm));
     // Mangroves stand on prop roots in tidal mud, so they keep to the strand and lagoons.
     uplandForestWeights = normalizeSpeciesWeights({
       royal_palm: royalPalmShare,
@@ -1534,7 +1701,7 @@ export function classifyKoppenClimateFromNormals({
 
     canopyDensityMultiplier =
       climateZone === 'arid'
-        ? 0.65
+        ? (annualPrecipMm < 420 ? 0.34 : 0.52)
         : Math.max(0.92, Math.min(1.38, 0.95 + 0.30 * moistureNorm + 0.10 * humidityNorm));
     foliageTint =
       koppenCode === 'Af'
@@ -1553,8 +1720,11 @@ export function classifyKoppenClimateFromNormals({
     uplandForestWeights = normalizeSpeciesWeights({ fir, larch, birch, maple, oak, blueberry });
     coastalStrandWeights = normalizeSpeciesWeights({ fir: fir * 1.1, birch: birch * 1.2, larch: larch * 0.8, maple: maple * 0.8, oak: oak * 0.9, blueberry: blueberry * 1.4 });
     lagoonMangroveWeights = normalizeSpeciesWeights({ larch: 0.40, birch: 0.20, fir: 0.14, maple: 0.16, blueberry: 0.10 });
-    canopyDensityMultiplier = Math.max(0.92, Math.min(1.22, 0.98 + 0.20 * moistureNorm));
-    foliageTint = [0.88, 1.0, 0.86];
+    const isTundra = koppenCode === 'ET';
+    canopyDensityMultiplier = isTundra
+      ? 0.16
+      : Math.max(0.92, Math.min(1.22, 0.98 + 0.20 * moistureNorm));
+    foliageTint = isTundra ? [0.76, 0.86, 0.72] : [0.88, 1.0, 0.86];
   } else {
     // Temperate / Mediterranean broadleaf & mixed stand modulation
     const oakShare =
@@ -1606,13 +1776,19 @@ export function classifyKoppenClimateFromNormals({
       blueberry: 0.05,
     });
     canopyDensityMultiplier =
-      climateZone === 'mediterranean'
-        ? 1.12
-        : Math.max(0.92, Math.min(1.28, 0.96 + 0.24 * moistureNorm));
+      isHyperAridDesert
+        ? (annualPrecipMm < 80 ? 0.025 : 0.09)
+        : climateZone === 'arid'
+          ? 0.36
+          : climateZone === 'mediterranean'
+            ? 1.12
+            : Math.max(0.92, Math.min(1.28, 0.96 + 0.24 * moistureNorm));
     foliageTint =
-      climateZone === 'mediterranean'
-        ? [0.94, 0.98, 0.78]
-        : [0.92, 1.02, 0.88];
+      isHyperAridDesert
+        ? [0.96, 0.90, 0.68]
+        : climateZone === 'mediterranean'
+          ? [0.94, 0.98, 0.78]
+          : [0.92, 1.02, 0.88];
   }
 
   return Object.freeze({
@@ -1652,32 +1828,62 @@ export function estimateLocalClimateProfile(latitude = 10.423, longitude = -75.5
   const latRad = absLat * COASTAL_DEG_TO_RAD;
 
   // Base sea-level mean temperature and seasonal amplitude, cooled in winter along mid-latitude eastern continental
-  // margins (the St. Lawrence / Labrador Current coast and Northeast Asia).
+  // margins (the St. Lawrence / Labrador Current coast and Northeast Asia) and across the circumpolar Southern Ocean
+  // (Roaring Forties / Furious Fifties: Patagonia, Tierra del Fuego, Cape Horn, Falklands, Subantarctic islands).
   const eastCoastContinentality =
     lat >= 36 && ((lon >= -88 && lon <= -50) || (lon >= 115 && lon <= 148))
       ? coastalSmoothstep(36, 48, lat)
       : 0;
-  const baseMeanTemp = 28.4 - 22.5 * Math.pow(Math.sin(latRad), 1.35) - 6.8 * eastCoastContinentality;
-  const seasonalAmp = Math.min(18.5, 1.1 + 13.8 * Math.pow(Math.sin(latRad), 1.22) + 5.2 * eastCoastContinentality);
+  const southernOceanCooling = lat <= -44 ? coastalSmoothstep(44, 58, -lat) : 0;
+  const polarIceCooling = absLat >= 58 ? coastalSmoothstep(58, 66, absLat) * (lat < 0 ? 1.0 : 0.72) : 0;
+  const baseMeanTemp =
+    28.4 -
+    22.5 * Math.pow(Math.sin(latRad), 1.35) -
+    6.8 * eastCoastContinentality -
+    7.4 * southernOceanCooling -
+    11.5 * polarIceCooling;
+  const rawSeasonalAmp = Math.min(18.5, 1.1 + 13.8 * Math.pow(Math.sin(latRad), 1.22) + 5.2 * eastCoastContinentality);
+  const seasonalAmp = rawSeasonalAmp * (1 - 0.84 * southernOceanCooling) + 3.0 * 0.84 * southernOceanCooling;
 
   // Regional trade-wind / monsoon / ocean-current moisture & temperature adjustments
+  // Humboldt Current Peruvian / Atacama coastal desert (Callao, Lima, Arica): cool marine air & near-zero rain.
+  const isPeruvianCoastalDesert = lat <= -4.5 && lat >= -30.0 && lon >= -82.0 && lon <= -70.0;
+  // Southern Caribbean leeward rain-shadow xeric coast (Coro / Paraguaná / Guajira / Curaçao-Aruba).
+  const isXericSouthernCaribbean = lat >= 10.7 && lat <= 12.8 && lon >= -72.8 && lon <= -68.2;
   const isCaribbean = lat >= 7 && lat <= 25 && lon >= -92 && lon <= -58;
   const isPanamaIsthmus = lat >= 7 && lat <= 10.1 && lon >= -83 && lon <= -77;
   const isSubtropicalWestAtlantic = lat > 25 && lat < 33.2 && lon >= -85 && lon <= -74;
-  const isMediterranean = lat >= 30 && lat <= 45.8 && lon >= -10 && lon <= 36;
+  const isSaharanMedCoast = lat >= 28 && lat <= 33.2 && lon >= 10.5 && lon <= 35.2;
+  const isMediterranean =
+    (!isSaharanMedCoast && lat >= 30 && lat <= 45.8 && lon >= -10 && lon <= 36) ||
+    (lat <= -31 && lat >= -35.5 && lon >= 17 && lon <= 22.5) ||
+    (lat <= -31 && lat >= -37 && lon >= -74 && lon <= -70) ||
+    (lat >= 32 && lat <= 39.5 && lon >= -124.5 && lon <= -116.5) ||
+    (lat <= -30.5 && lat >= -35.8 && lon >= 113.5 && lon <= 122);
   const isSubtropicalAridBelt =
     absLat >= 18 &&
-    absLat <= 31 &&
+    absLat <= 31.5 &&
     !isCaribbean &&
     !isSubtropicalWestAtlantic &&
-    ((lon >= -118 && lon <= -104) || (lon >= -18 && lon <= 58) || (lon >= 112 && lon <= 125));
+    ((lon >= -118 && lon <= -104) || (lon >= -18 && lon <= 58) || (lat <= -18 && lon >= 112 && lon <= 125));
 
+  const effBaseMeanTemp = isPeruvianCoastalDesert ? Math.min(baseMeanTemp, 19.2) : baseMeanTemp;
   let annualRainMm = 1450;
   let dryRatio = 0.25;
   let wetRatio = 1.85;
   let meanHumidity = 78;
 
-  if (isPanamaIsthmus) {
+  if (isPeruvianCoastalDesert) {
+    annualRainMm = 28;
+    dryRatio = 0.15;
+    wetRatio = 1.9;
+    meanHumidity = 76;
+  } else if (isXericSouthernCaribbean) {
+    annualRainMm = 380;
+    dryRatio = 0.08;
+    wetRatio = 2.1;
+    meanHumidity = 68;
+  } else if (isPanamaIsthmus) {
     annualRainMm = 2850;
     dryRatio = 0.48;
     wetRatio = 1.65;
@@ -1694,6 +1900,12 @@ export function estimateLocalClimateProfile(latitude = 10.423, longitude = -75.5
     dryRatio = 0.52;
     wetRatio = 1.55;
     meanHumidity = 76;
+  } else if (isSaharanMedCoast) {
+    // North African Saharan-Mediterranean desert coast (Alexandria, Nile Delta, Libya, Sinai): BWh arid dune coast
+    annualRainMm = 165;
+    dryRatio = 0.02;
+    wetRatio = 2.35;
+    meanHumidity = 56;
   } else if (isMediterranean) {
     annualRainMm = 580;
     dryRatio = 0.08;
@@ -1714,6 +1926,12 @@ export function estimateLocalClimateProfile(latitude = 10.423, longitude = -75.5
     dryRatio = 0.18;
     wetRatio = 1.9;
     meanHumidity = 79;
+  } else if (southernOceanCooling > 0.25) {
+    // Roaring Forties / Furious Fifties circumpolar maritime storm belt (Cape Horn, Tierra del Fuego, Subantarctic)
+    annualRainMm = Math.round(1350 + 520 * southernOceanCooling);
+    dryRatio = 0.72;
+    wetRatio = 1.32;
+    meanHumidity = 84;
   } else if (absLat < 35) {
     annualRainMm = 1120;
     dryRatio = 0.45;
@@ -1734,7 +1952,7 @@ export function estimateLocalClimateProfile(latitude = 10.423, longitude = -75.5
   for (let m = 0; m < 12; m++) {
     // Peak warmth in July (m=6) for Northern Hemisphere, January (m=0) for Southern Hemisphere
     const phase = ((m - (isNorthern ? 6 : 0)) / 12) * Math.PI * 2;
-    const temp = baseMeanTemp + seasonalAmp * Math.cos(phase);
+    const temp = effBaseMeanTemp + seasonalAmp * Math.cos(phase);
     monthlyTempC.push(temp);
 
     // Mediterranean has dry summer; tropics/subtropics have wet summer/autumn
@@ -1751,6 +1969,7 @@ export function estimateLocalClimateProfile(latitude = 10.423, longitude = -75.5
     latitude: lat,
     longitude: lon,
     source: 'bioclimatic-model',
+    oasisRiverCorridor: region?.coastalArchetype === 'river-corridor',
   });
 }
 
@@ -1842,6 +2061,10 @@ export function resolveGlobalCoastalRegion(spec = 'cartagena') {
   if (typeof spec === 'string') {
     const preset = SPANISH_MAIN_1550_REGIONS[spec];
     if (!preset) {
+      const landmark = NAMED_LANDMARK_COASTS.find((l) => l.id === spec);
+      if (landmark) {
+        return resolveGlobalCoastalRegion({ ...landmark });
+      }
       const colPort = HISTORICAL_COLONIAL_PORTS.find((p) => p.id === spec);
       if (colPort) {
         return resolveGlobalCoastalRegion({
@@ -1849,7 +2072,7 @@ export function resolveGlobalCoastalRegion(spec = 'cartagena') {
           name: colPort.name,
           latitude: colPort.latitude,
           longitude: colPort.longitude,
-          year: Math.max(1550, colPort.foundedYear),
+          year: colPort.foundedYear < 0 ? -2550 : Math.max(1550, colPort.foundedYear),
         });
       }
       throw new RangeError(`Unknown Spanish Main coastal region: ${spec}`);
@@ -1877,8 +2100,17 @@ export function resolveGlobalCoastalRegion(spec = 'cartagena') {
         (Math.abs(Number(spec.latitude) - preset.latitude) < 0.05 &&
           Math.abs(Number(spec.longitude) - preset.longitude) < 0.05))
     ) {
-      const rawYr = Number(spec.year ?? spec.era);
-      const yr = Number.isFinite(rawYr) && rawYr >= 1490 && rawYr <= 1850 ? Math.round(rawYr) : 1550;
+      const matchedLandmark =
+    (typeof spec.id === 'string' && NAMED_LANDMARK_COASTS.find((l) => l.id === spec.id)) ||
+    (Number.isFinite(Number(spec.latitude)) && Number.isFinite(Number(spec.longitude))
+      ? NAMED_LANDMARK_COASTS.find((l) => Math.hypot(Number(spec.latitude) - l.latitude, Number(spec.longitude) - l.longitude) < 0.12)
+      : null) ||
+    null;
+  if (matchedLandmark) {
+    spec = { ...matchedLandmark, ...spec, id: spec.id ?? matchedLandmark.id, name: spec.name ?? matchedLandmark.name };
+  }
+  const rawYr = Number(spec.year ?? spec.era);
+      const yr = Number.isFinite(rawYr) && rawYr >= -3500 && rawYr <= 2026 ? Math.round(rawYr) : 1550;
       const merged = { ...preset, ...spec, era: spec.era ?? yr };
       if (yr !== 1550 || spec.year !== undefined || spec.colonyGrowth !== undefined || (presetSov && presetSov.strengthScore > 0)) {
         merged.year = yr;
@@ -1892,8 +2124,17 @@ export function resolveGlobalCoastalRegion(spec = 'cartagena') {
       spec = { ...preset, ...spec, portType: undefined };
     }
   }
+  const matchedLandmark =
+    (typeof spec.id === 'string' && NAMED_LANDMARK_COASTS.find((l) => l.id === spec.id)) ||
+    (Number.isFinite(Number(spec.latitude)) && Number.isFinite(Number(spec.longitude))
+      ? NAMED_LANDMARK_COASTS.find((l) => Math.hypot(Number(spec.latitude) - l.latitude, Number(spec.longitude) - l.longitude) < 0.12)
+      : null) ||
+    null;
+  if (matchedLandmark) {
+    spec = { ...matchedLandmark, ...spec, id: spec.id ?? matchedLandmark.id, name: spec.name ?? matchedLandmark.name };
+  }
   const rawYr = Number(spec.year ?? spec.era);
-  const simYear = Number.isFinite(rawYr) && rawYr >= 1490 && rawYr <= 1850 ? Math.round(rawYr) : 1550;
+  const simYear = Number.isFinite(rawYr) && rawYr >= -3500 && rawYr <= 2026 ? Math.round(rawYr) : 1550;
   const ownNative =
     typeof spec.id === 'string' && spec.latitude === undefined && spec.longitude === undefined
       ? nativeOwnGroundFor(spec.id, simYear)
@@ -1913,7 +2154,9 @@ export function resolveGlobalCoastalRegion(spec = 'cartagena') {
   const seed = (spec.vegetationSeed ?? coastalHashCoords(latitude, longitude)) >>> 0;
   const rand = coastalMulberry32(seed);
   const absLat = Math.abs(latitude);
-  const climate = spec.climate ?? (
+  const estClim = estimateLocalClimateProfile(latitude, longitude, { latitude, longitude });
+  const resolvedEstClimate = estClim?.climate === 'boreal' && absLat >= 58 ? 'subpolar' : estClim?.climate;
+  const climate = spec.climate ?? resolvedEstClimate ?? (
     absLat < 20 ? 'tropical' :
     absLat < 33.2 ? 'subtropical' :
     absLat < 58 ? 'temperate' : 'subpolar'
@@ -2027,7 +2270,7 @@ export function resolveGlobalCoastalRegion(spec = 'cartagena') {
   return Object.freeze({
     id,
     name: indigenousRepelledColony && sovRecord.isSovereignPolity && !spec.name
-      ? `${sovRecord.capitalName} (${sovRecord.shortName})`
+      ? (sovRecord.capitalName ? `${sovRecord.capitalName} (${sovRecord.shortName})` : (sovRecord.shortName || sovRecord.polityName || name))
       : name,
     era: spec.era ?? simYear,
     ...(spec.year !== undefined || simYear !== 1550 ? { year: simYear } : {}),
@@ -2045,6 +2288,7 @@ export function resolveGlobalCoastalRegion(spec = 'cartagena') {
     longitude,
     climate,
     coastalArchetype,
+    syntheticTerrain: Boolean(spec.syntheticTerrain ?? colPortById?.syntheticTerrain ?? matchedHistoricalPort?.syntheticTerrain),
     // Its real elevation data wants the steep-island treatment: ringing drowned, sea cliffs and guts restored.
     // Written for Saba and right there; a record may ask for it, and relief alone never does.
     steepIslandDem: Boolean(spec.steepIslandDem ?? isSabaIsland),
@@ -2096,14 +2340,108 @@ export function worldFromCoastalFrame(region, along, inland) {
   };
 }
 
+// Navigable great-river corridor geomorphology (e.g., Ancient Ahramat Nile Branch at Giza):
+// Maps along-river distance (metres, +along = downstream/North when shoreBearing = 270°)
+// to the river centerline's inland offset (metres, +inland = West escarpment / Giza Plateau).
+export function riverCorridorCenterInland(along) {
+  return -120 + 180 * Math.sin(along / 1280) + 65 * Math.cos(along / 640);
+}
+
+// Giza Plateau bedrock terrace sites in (inland [West+], along [North+]) metres so every massive
+// monumental foundation sits level on Mokattam limestone bedrock with zero clipped corners.
+export const GIZA_MONUMENT_TERRACES = Object.freeze([
+  Object.freeze({ id: 'khufu', inland: 980, along: 280, flatR: 165, blendR: 270, height: 34.0 }),
+  Object.freeze({ id: 'khafre', inland: 1340, along: -140, flatR: 155, blendR: 260, height: 40.0 }),
+  Object.freeze({ id: 'menkaure', inland: 1610, along: -590, flatR: 98, blendR: 185, height: 38.0 }),
+  Object.freeze({ id: 'sphinx', inland: 600, along: -110, flatR: 54, blendR: 112, height: 14.0 }),
+  Object.freeze({ id: 'valley-temple', inland: 415, along: -85, flatR: 62, blendR: 115, height: 3.6 }),
+]);
+
+// Continuous analytic elevation for a great-river corridor across both primary and neighbor tiles.
+export function evaluateRiverCorridorHeight(region, x, z) {
+  const seed = (region.vegetationSeed ?? 47231) >>> 0;
+  const { inland, along } = coastalFrame(region, x, z);
+  const centerInland = riverCorridorCenterInland(along);
+  const dRiver = inland - centerInland;
+  const riverHalfW = 230 + 26 * Math.sin(along / 920 + 0.6);
+  const isGiza = region.id === 'giza-nile';
+
+  // Royal Giza Valley-Temple Harbor Basin branching off the west bank of the Ahramat Nile branch.
+  let harborMask = 0;
+  if (isGiza) {
+    const dxH = (inland - 185) / 162;
+    const dzH = (along + 85) / 155;
+    const rH = Math.hypot(dxH, dzH);
+    harborMask = 1 - coastalSmoothstep(0.62, 1.12, rH);
+  }
+
+  // Smooth river channel cross-section: deep 10.5 m fairway across central 330 m, shelving smoothly up alluvial banks.
+  const bankDist = Math.abs(dRiver);
+  const channelCore = 1 - coastalSmoothstep(riverHalfW * 0.72, riverHalfW + 18, bankDist);
+  const bankTransition = coastalSmoothstep(riverHalfW - 38, riverHalfW + 46, bankDist);
+  const riverBed = -10.5 * (0.86 + 0.14 * channelCore) + 0.6 * (coastalFbm2D(x * 0.0014, z * 0.0014, seed ^ 0x19d5a3, 2) - 0.5);
+
+  const fineRelief = (coastalFbm2D(x * 0.0012 + 2.1, z * 0.0012 - 1.4, seed ^ 0x2468ace0, 4) - 0.5) * 4.5;
+  const macroDesert = coastalUberNoise2D(x * 0.00045 + 1.3, z * 0.00045 - 0.9, seed ^ 0x517cc1b7, {
+    octaves: 4,
+    warp: 0.36,
+    erosion: 1.45,
+    sharpness: 0.52,
+  });
+
+  // Base alluvial floodplain ("Kemet") on both banks (+1.4..+4.4 m) rising on the west bank into
+  // the stratified Mokattam/Giza limestone escarpment ("Deshret", +32..+42 m) and Saharan desert beyond.
+  let landH = 1.6 + 2.4 * coastalSmoothstep(riverHalfW, riverHalfW + 240, bankDist) + fineRelief * 0.35;
+  if (inland > 440) {
+    // West bank Giza Limestone Plateau escarpment & Saharan desert plateau
+    const scarpT = coastalSmoothstep(455, 680, inland);
+    const plateauBase = 31.5 + 7.5 * coastalSmoothstep(680, 1550, inland) + 4.0 * coastalSmoothstep(280, -680, along);
+    const outerDesertRise = coastalSmoothstep(1750, 3800, inland) * (14.0 + 38.0 * macroDesert);
+    const plateauMicro = (coastalFbm2D(x * 0.0022, z * 0.0022, seed ^ 0x39a1d7f3, 3) - 0.5) * 3.2;
+    landH = landH * (1 - scarpT) + (plateauBase + outerDesertRise + plateauMicro * (0.4 + 0.6 * coastalSmoothstep(1600, 2400, inland))) * scarpT;
+  } else if (inland < -1950) {
+    // Far eastern Mokattam hills framing the eastern Nile Valley horizon
+    const eastHills = coastalSmoothstep(-1950, -3400, inland);
+    landH += eastHills * (14.0 + 48.0 * macroDesert + fineRelief);
+  }
+
+  // Grade flat bedrock monument terraces on the Giza Plateau so Khufu, Khafre, Menkaure, Sphinx & Valley Temple sit flush.
+  if (isGiza && Math.abs(along) < 1200 && inland > 290 && inland < 1950) {
+    for (let t = 0; t < GIZA_MONUMENT_TERRACES.length; t++) {
+      const m = GIZA_MONUMENT_TERRACES[t];
+      const d = Math.hypot(inland - m.inland, along - m.along);
+      if (d < m.blendR) {
+        const w = 1 - coastalSmoothstep(m.flatR, m.blendR, d);
+        landH = landH * (1 - w) + m.height * w;
+      }
+    }
+  }
+
+  // Combine main Nile channel + Royal Giza Harbor Basin + banks cleanly.
+  let h = riverBed * (1 - bankTransition) + landH * bankTransition;
+  if (harborMask > 0.001) {
+    const harborBed = -6.8 + 0.8 * (1 - harborMask);
+    h = h * (1 - harborMask) + Math.min(h, harborBed) * harborMask;
+  }
+  return Math.max(-18, Math.min(180, h));
+}
+
 export function synthesizeCoastalTerrain(regionSpec = 'cartagena') {
   const region = resolveGlobalCoastalRegion(regionSpec);
-  const tideEnvVeg = regionalTideEnvelope(region?.lat ?? 0, region?.lon ?? 0);
-  const vegMinElevM = Math.max(2.4, tideEnvVeg.springHighWaterM + 0.75);
   const n = region.size;
   const span = region.span;
   const seed = region.vegetationSeed >>> 0;
   const heights = new Float32Array(n * n);
+  if (region.coastalArchetype === 'river-corridor') {
+    for (let j = 0; j < n; j++) {
+      const z = region.z + (j / (n - 1) - 0.5) * span;
+      for (let i = 0; i < n; i++) {
+        const x = region.x + (i / (n - 1) - 0.5) * span;
+        heights[j * n + i] = evaluateRiverCorridorHeight(region, x, z);
+      }
+    }
+    return heights;
+  }
   const peak = region.peakElevationMetres ?? 240;
   const isIsland = region.coastalArchetype === 'volcanic-island';
   const hasEstuary = region.coastalArchetype === 'river-mouth' || region.coastalArchetype === 'estuary-bay';
@@ -2873,7 +3211,10 @@ export function placeCoastalPort(regionSpec, heights, { coastIsReal = false } = 
   let bestShoreInland = 0;
   let bestScore = -Infinity;
   const heldByRecord = coastIsReal ? fortRecordsFor(recordedPortId, 1800).forts.find((record) => record.encloses) : null;
-  const townHint = heldByRecord ? worldOfPosition(region, heldByRecord.lat, heldByRecord.lon)
+  const monumentalHint = region.id === 'giza-nile' ? worldFromCoastalFrame(region, -85, 340) : null;
+  const townHint = monumentalHint
+    ? monumentalHint
+    : heldByRecord ? worldOfPosition(region, heldByRecord.lat, heldByRecord.lon)
     : heldBoardTown ? worldOfPosition(region, heldBoardTown.latitude, heldBoardTown.longitude) : null;
   const probePoint = (alongProbe, inland) => {
     const p = worldFromCoastalFrame(region, alongProbe, inland);
@@ -3069,6 +3410,11 @@ export function placeCoastalPort(regionSpec, heights, { coastIsReal = false } = 
 
   const placedPort = {
     regionId: region.id,
+    crown: region.crown ?? null,
+    latitude: region.latitude,
+    longitude: region.longitude,
+    lat: region.latitude,
+    lon: region.longitude,
     portType: region.portType,
     settlementKind: region.settlementKind ?? (allowColonialPort ? 'colonial-port' : 'wilderness-anchorage'),
     hasColonialPort: allowColonialPort,
@@ -3350,14 +3696,18 @@ export function buildCityTypeGeometry({ id = 0, kind = null, width, length, heig
       }
       return Math.max(0.30, Math.min(1.0, shaded));
     }
+    const subMat = Math.floor(baseShade);
+    const shadeBase = subMat > 0 ? (baseShade - subMat) : baseShade;
     const combined =
-      baseShade *
+      shadeBase *
       (1.0 - vertWall * (1.0 - groundAO)) *
       (1.0 - vertWall * (1.0 - eaveAO)) *
       soffitAO *
       skyLift +
       spatialMicro;
-    return Math.max(0.22, Math.min(1.0, combined));
+    return subMat > 0
+      ? subMat + Math.max(0.22, Math.min(0.98, combined))
+      : Math.max(0.22, Math.min(0.985, combined));
   };
 
   const pushVertex = (p, n, kind, shade, rawShade = false) => {
@@ -3443,6 +3793,14 @@ export function buildCityTypeGeometry({ id = 0, kind = null, width, length, heig
     }
   };
 
+  // Preserve integer sub-material tags encoded in floor(shade) >= 1 (kawara_tile, lead_dome, iznik_tile,
+  // istrian_marble, ishigaki_stone, venetian_plaster, namako_kabe, gilded_bronze) while modulating ambient shade.
+  const shadeSub = (shade, mul) => {
+    const sub = Math.floor(shade);
+    if (sub <= 0) return Math.min(0.985, Math.max(0.05, shade * mul));
+    return sub + Math.min(0.98, Math.max(0.15, (shade - sub) * mul));
+  };
+
   // Helper to emit a 3D box (or battered frustum when topExpandX/Z != 0) in local coordinates.
   // Closed solid manifold by default (`includeBottom = true`) so overhangs, jetties, arcades,
   // brackets, lintels, cornices, balconies, and fractured pieces are never hollow underneath.
@@ -3473,13 +3831,13 @@ export function buildCityTypeGeometry({ id = 0, kind = null, width, length, heig
       ? (spanZ >= 1.65 ? Math.min(8, Math.max(1, Math.round(spanZ / 1.15))) : 1)
       : (spanZ >= 2.2 ? Math.min(12, Math.max(2, Math.round(spanZ / 1.75))) : 1);
 
-    pushSubdividedQuad(p000, p100, p110, p010, nx, ny, kind, shade * 0.94, isGlazedWin);
+    pushSubdividedQuad(p000, p100, p110, p010, nx, ny, kind, shadeSub(shade, 0.94), isGlazedWin);
     pushSubdividedQuad(p100, p101, p111, p110, nz, ny, kind, shade, isGlazedWin);
-    pushSubdividedQuad(p101, p001, p011, p111, nx, ny, kind, shade * 0.96, isGlazedWin);
-    pushSubdividedQuad(p001, p000, p010, p011, nz, ny, kind, shade * 0.88, isGlazedWin);
-    pushSubdividedQuad(p010, p110, p111, p011, nx, nz, kind, Math.min(1, shade * 1.06), isGlazedWin);
+    pushSubdividedQuad(p101, p001, p011, p111, nx, ny, kind, shadeSub(shade, 0.96), isGlazedWin);
+    pushSubdividedQuad(p001, p000, p010, p011, nz, ny, kind, shadeSub(shade, 0.88), isGlazedWin);
+    pushSubdividedQuad(p010, p110, p111, p011, nx, nz, kind, shadeSub(shade, 1.06), isGlazedWin);
     if (includeBottom) {
-      pushSubdividedQuad(p001, p101, p100, p000, nx, nz, kind, shade * 0.65, isGlazedWin);
+      pushSubdividedQuad(p001, p101, p100, p000, nx, nz, kind, shadeSub(shade, 0.65), isGlazedWin);
     }
   };
 
@@ -3522,18 +3880,18 @@ export function buildCityTypeGeometry({ id = 0, kind = null, width, length, heig
       const sign = fnx * radialTest[0] + fny * radialTest[1] + fnz * radialTest[2] >= 0 ? 1 : -1;
       const n0 = toWorldN(c0 * sign, slopeNy * sign, s0 * sign);
       const n1 = toWorldN(c1 * sign, slopeNy * sign, s1 * sign);
-      const sh0 = shade * (0.91 + 0.09 * Math.cos(a0 - 0.7));
-      const sh1 = shade * (0.91 + 0.09 * Math.cos(a1 - 0.7));
-      const i0 = pushVertex(p00, n0, qKind, sh0 * 0.96);
-      const i1 = pushVertex(p10, n1, qKind, sh1 * 0.96);
-      const i2 = pushVertex(p11, n1, qKind, Math.min(1, sh1 * 1.03));
-      const i3 = pushVertex(p01, n0, qKind, Math.min(1, sh0 * 1.03));
+      const m0 = 0.91 + 0.09 * Math.cos(a0 - 0.7);
+      const m1 = 0.91 + 0.09 * Math.cos(a1 - 0.7);
+      const i0 = pushVertex(p00, n0, qKind, shadeSub(shade, m0 * 0.96));
+      const i1 = pushVertex(p10, n1, qKind, shadeSub(shade, m1 * 0.96));
+      const i2 = pushVertex(p11, n1, qKind, shadeSub(shade, m1 * 1.03));
+      const i3 = pushVertex(p01, n0, qKind, shadeSub(shade, m0 * 1.03));
       indices.push(i0, i1, i2, i0, i2, i3);
       if (capTop && r1 > 0.04) {
-        pushTri(p01, p11, topCenter, kind, Math.min(1, shade * 1.05));
+        pushTri(p01, p11, topCenter, kind, shadeSub(shade, 1.05));
       }
       if (capBottom && r0 > 0.04) {
-        pushTri(p10, p00, botCenter, kind, shade * 0.65);
+        pushTri(p10, p00, botCenter, kind, shadeSub(shade, 0.65));
       }
     }
   };
@@ -3807,12 +4165,14 @@ export function buildCityTypeGeometry({ id = 0, kind = null, width, length, heig
 
   // Helper to emit an overhanging gabled or hipped roof (kind 13 terracotta, kind 11 dark kawara tile in Nagasaki, or kind 15 palm thatch)
   const isJapanesePort = portPlacement?.regionId === 'nagasaki';
-  const emitRoof = (toWorld, x0, x1, yEave, yPeak, z0, z1, overhang = 0.65, hipRatio = 0.25, wallKind = 12, roofKind = 13) =>
+  const emitRoof = (toWorld, x0, x1, yEave, yPeak, z0, z1, overhang = 0.65, hipRatio = 0.25, wallKind = 12, roofKind = 13, roofShade = null) =>
     withPartGroup('roof_assembly', () => {
-      const effRoofKind = isJapanesePort && roofKind === 13 ? 11 : roofKind;
-      const roofShadeA = isJapanesePort && roofKind === 13 ? 0.42 : 0.94;
-      const roofShadeB = isJapanesePort && roofKind === 13 ? 0.38 : 0.88;
-      const timberShade = isJapanesePort ? 0.46 : 0.72;
+      const hasSubRoof = Number.isFinite(roofShade) && roofShade >= 1.0;
+      const effRoofKind = !hasSubRoof && isJapanesePort && roofKind === 13 ? 11 : roofKind;
+      const roofShadeA = hasSubRoof ? shadeSub(roofShade, 1.0) : (isJapanesePort && roofKind === 13 ? 0.42 : 0.94);
+      const roofShadeB = hasSubRoof ? shadeSub(roofShade, 0.92) : (isJapanesePort && roofKind === 13 ? 0.38 : 0.88);
+      const roofShadeMid = hasSubRoof ? shadeSub(roofShade, 0.96) : (roofShadeA + roofShadeB) * 0.5;
+      const timberShade = isJapanesePort || hasSubRoof ? 0.46 : 0.72;
       const rx0 = x0 - overhang, rx1 = x1 + overhang;
       const rz0 = z0 - overhang, rz1 = z1 + overhang;
       const fasciaH = 0.24;
@@ -3847,8 +4207,8 @@ export function buildCityTypeGeometry({ id = 0, kind = null, width, length, heig
           // Hipped roof: 2 subdivided side trapezoids + 2 end hip triangles
           pushSubdividedQuad(e01, e00, r0, r1, nRoofZ, nRoofSlope, effRoofKind, roofShadeA);
           pushSubdividedQuad(e10, e11, r1, r0, nRoofZ, nRoofSlope, effRoofKind, roofShadeB);
-          pushTri(e00, e10, r0, effRoofKind, (roofShadeA + roofShadeB) * 0.5);
-          pushTri(e11, e01, r1, effRoofKind, (roofShadeA + roofShadeB) * 0.5);
+          pushTri(e00, e10, r0, effRoofKind, roofShadeMid);
+          pushTri(e11, e01, r1, effRoofKind, roofShadeMid);
         } else {
           // Gable roof + masonry gable end triangles (inset 4cm from z0/z1 to prevent coplanar overlap with lower walls)
           pushSubdividedQuad(e01, e00, r0, r1, nRoofZ, nRoofSlope, effRoofKind, roofShadeA);
@@ -4069,6 +4429,141 @@ export function buildCityTypeGeometry({ id = 0, kind = null, width, length, heig
       continue;
     }
 
+    // Physical monumental Ancient Egyptian Pyramids (Old Kingdom Giza: Khufu, Khafre, Menkaure & Queen's Pyramids)
+    // with deep limestone bedrock footings, stratified horizontal masonry casing courses, optional rose Aswan granite
+    // lower bands, North-face chevron entrance portico, Eastern Mortuary Temple court, and blazing electrum pyramidions.
+    if (
+      inst.prefabId === 'giza_pyramid_khufu' ||
+      inst.prefabId === 'giza_pyramid_khafre' ||
+      inst.prefabId === 'giza_pyramid_menkaure' ||
+      inst.prefabId === 'giza_queen_pyramid'
+    ) {
+      const isKhufu = inst.prefabId === 'giza_pyramid_khufu';
+      const isKhafre = inst.prefabId === 'giza_pyramid_khafre';
+      const isMenkaure = inst.prefabId === 'giza_pyramid_menkaure';
+      const pyrHalf = hw - (isKhufu || isKhafre ? 2.5 : isMenkaure ? 1.8 : 1.0);
+      const baseHalf = pyrHalf;
+      const pyrH = inst.height;
+      const courses = isKhufu ? 16 : isKhafre ? 15 : isMenkaure ? 11 : 7;
+      const capFrac = isKhufu ? 0.082 : isKhafre ? 0.085 : isMenkaure ? 0.095 : 0.0;
+      const lowerGraniteFrac = isMenkaure ? 0.25 : 0.0;
+      const capY = pyrH * (1 - capFrac);
+      const paveHalf = hw + 0.6;
+
+      // Deep bedrock foundation plinth & dressed limestone/basalt perimeter court (within exact footprint bounds)
+      beginSection('foundation_plinth');
+      emitBox(toWorld, -paveHalf, paveHalf, yBase, yGround + 0.55, -paveHalf, paveHalf, 11, 0.84, true);
+
+      // Sloped stone pyramid casing courses (exact 4-sided square frustum stack with subtle course relief lips)
+      beginSection('pyramid_casing_courses');
+      const emitFrustumBand = (y0, y1, r0, r1, matKind, baseShade, subdiv = 4) => {
+        const b00 = toWorld(-r0, y0, -r0);
+        const b10 = toWorld(r0, y0, -r0);
+        const b11 = toWorld(r0, y0, r0);
+        const b01 = toWorld(-r0, y0, r0);
+        const t00 = toWorld(-r1, y1, -r1);
+        const t10 = toWorld(r1, y1, -r1);
+        const t11 = toWorld(r1, y1, r1);
+        const t01 = toWorld(-r1, y1, r1);
+        pushSubdividedQuad(b00, b10, t10, t00, subdiv, 1, matKind, shadeSub(baseShade, 0.96));
+        pushSubdividedQuad(b10, b11, t11, t10, subdiv, 1, matKind, shadeSub(baseShade, 1.00));
+        pushSubdividedQuad(b11, b01, t01, t11, subdiv, 1, matKind, shadeSub(baseShade, 0.94));
+        pushSubdividedQuad(b01, b00, t00, t01, subdiv, 1, matKind, shadeSub(baseShade, 0.90));
+      };
+
+      const bodyTopY = capFrac > 0 ? capY : pyrH * 0.94;
+      const subdiv = isKhufu || isKhafre ? 4 : 2;
+      for (let c = 0; c < courses; c++) {
+        const f0 = c / courses;
+        const f1 = (c + 1) / courses;
+        const y0 = yGround + f0 * bodyTopY;
+        const y1 = yGround + f1 * bodyTopY;
+        const r0 = baseHalf * (1 - (y0 - yGround) / pyrH);
+        const r1 = baseHalf * (1 - (y1 - yGround) / pyrH);
+        const inGranite = lowerGraniteFrac > 0 && (f0 + f1) * 0.5 < lowerGraniteFrac;
+        const matKind = inGranite ? 12 : 11;
+        // Alternating subtle course shade for authentic gleaming Tura white limestone strata (sub 3 = luminous ivory stone)
+        const courseMod = 0.92 + 0.05 * ((c % 3) - 1);
+        const matShade = inGranite
+          ? 1.88 * 1.0 - (c % 2) * 0.04
+          : (isKhufu || isKhafre || isMenkaure)
+            ? 3.0 + Math.min(0.96, Math.max(0.76, 0.91 * courseMod))
+            : Math.min(0.95, Math.max(0.76, 0.89 * courseMod));
+        emitFrustumBand(y0, y1, r0, r1, matKind, matShade, subdiv);
+      }
+
+      // Crowning solid electrum / gold Benben pyramidion capstone (blazing metallic apex!) or limestone apex
+      beginSection('pyramidion_capstone');
+      const rCap = baseHalf * (1 - (bodyTopY / pyrH));
+      const apex = toWorld(0, yGround + pyrH, 0);
+      const p00 = toWorld(-rCap, yGround + bodyTopY, -rCap);
+      const p10 = toWorld(rCap, yGround + bodyTopY, -rCap);
+      const p11 = toWorld(rCap, yGround + bodyTopY, rCap);
+      const p01 = toWorld(-rCap, yGround + bodyTopY, rCap);
+      const capKind = capFrac > 0 ? 18 : 11;
+      const capShade = capFrac > 0 ? 1.88 : 3.92;
+      pushTri(p00, p10, apex, capKind, shadeSub(capShade, 0.98));
+      pushTri(p10, p11, apex, capKind, shadeSub(capShade, 1.02));
+      pushTri(p11, p01, apex, capKind, shadeSub(capShade, 0.95));
+      pushTri(p01, p00, apex, capKind, shadeSub(capShade, 0.92));
+
+      // Original North-face limestone entrance chevron portico & Eastern Offering Shrine tucked on the east apron
+      if (isKhufu || isKhafre) {
+        beginSection('north_entrance_chevron');
+        const entY = yGround + 16.0;
+        const entR = baseHalf * (1 - 16.0 / pyrH);
+        emitBox(toWorld, -5.8, 5.8, entY - 1.2, entY + 5.8, -entR - 2.4, -entR + 3.2, 11, 3.88, true);
+        emitBox(toWorld, -2.4, 2.4, entY, entY + 3.6, -entR - 2.65, -entR - 1.2, 14, 0.16, true);
+        beginSection('mortuary_offering_shrine');
+        const mx0 = baseHalf - 2.2;
+        const mx1 = paveHalf + 0.4;
+        emitBox(toWorld, mx0, mx1, yGround + 0.55, yGround + 7.2, -14.5, -5.2, 11, 3.86, true, 0.45);
+        emitBox(toWorld, mx0, mx1, yGround + 0.55, yGround + 7.2, 5.2, 14.5, 11, 3.86, true, 0.45);
+        emitBox(toWorld, mx0 + 0.2, mx1 - 0.1, yGround + 5.4, yGround + 7.4, -5.6, 5.6, 11, 3.90, true);
+        emitBox(toWorld, mx0 + 0.5, mx1 - 0.3, yGround + 0.55, yGround + 5.4, -3.4, 3.4, 14, 0.18, true);
+        // Twin royal mortuary granite stelae flanking the east offering portal
+        emitBox(toWorld, mx1 - 1.3, mx1 + 0.2, yGround + 0.55, yGround + 5.8, -16.8, -15.2, 12, 1.86, true, 0.10);
+        emitBox(toWorld, mx1 - 1.3, mx1 + 0.2, yGround + 0.55, yGround + 5.8, 15.2, 16.8, 12, 1.86, true, 0.10);
+      }
+      flushSection();
+      continue;
+    }
+
+    // Physical sculpted Great Sphinx of Giza (Nano Banana 3 -> Tripo HD v3.1 mesh, js/models/giza-sphinx-mesh.js)
+    // resting on deep carved Mokattam limestone bedrock plinth with the rose-granite Dream Stele between its paws.
+    if (inst.prefabId === 'giza_sphinx') {
+      const sphinx = decodeGizaSphinxMesh();
+      const b = sphinx.bounds;
+      beginSection('foundation_plinth');
+      emitBox(toWorld, b.min[0] - 0.6, b.max[0] + 0.6, yBase, yGround + 0.35, b.min[2] - 0.6, b.max[2] + 0.6, 11, 0.82, true);
+      // Dream Stele sanctuary standing between the Great Sphinx's outstretched front paws
+      beginSection('dream_stele');
+      emitBox(toWorld, -1.35, 1.35, yGround + 0.35, yGround + 4.35, b.min[2] + 3.2, b.min[2] + 4.4, 12, 1.88, true, 0.14);
+      emitBox(toWorld, -1.45, 1.45, yGround + 4.15, yGround + 4.55, b.min[2] + 3.1, b.min[2] + 4.5, 18, 1.84, true);
+
+      beginSection('sphinx_sculpted_body');
+      const pos = sphinx.positions;
+      const nrm = sphinx.normals;
+      const idx = sphinx.indices;
+      const qKind = encodeArchKind(11);
+      const baseV = verts.length / 8;
+      const vc = pos.length / 3;
+      for (let i = 0; i < vc; i++) {
+        const lx = pos[i * 3], ly = pos[i * 3 + 1], lz = pos[i * 3 + 2];
+        const nx = nrm[i * 3], ny = nrm[i * 3 + 1], nz = nrm[i * 3 + 2];
+        const wp = toWorld(lx, yGround + ly, lz);
+        const wn = [nx * cosY + nz * sinY, ny, -nx * sinY + nz * cosY];
+        // Subtle warm limestone strata & sunlit crown brightening
+        const strata = 0.90 + 0.05 * Math.sin(ly * 1.15) + 0.04 * Math.min(1, ly / 22.0);
+        pushVertex(wp, wn, qKind, Math.min(0.97, Math.max(0.76, strata)));
+      }
+      for (let k = 0; k < idx.length; k++) {
+        indices.push(baseV + idx[k]);
+      }
+      flushSection();
+      continue;
+    }
+
     if (inst.prefabId === 'timber_mole_pier') {
       // Open timber trestle pier: planked deck + side curbs + seabed pilings + fender wales + water stairs + bollards + cargo & crane
       const deckBottom = yTop - 0.55;
@@ -4179,19 +4674,34 @@ export function buildCityTypeGeometry({ id = 0, kind = null, width, length, heig
       const quayBaseY = Math.min(yBase, -4.5);
       const quayDeckY = inst.isQuayRibbon ? 2.15 : Math.max(2.15, yTop);
       const yCoping = quayDeckY - 0.32;
+      // Reserve the landward 4.8 m strip inside +hl for a physical sloped stone apron ramp (4.8 m run, 1.05 m drop ->
+      // gentle 0.22 walkable grade reaching flush below 1.4 m town plazas with zero step lip, matching waterfrontDeckYAt 1:1)
+      // while keeping 100% of quay geometry strictly inside its 12 m Cairn depth (leaving a 7.2 m level seawall promenade).
+      const rampRun = Math.min(4.8, hl * 0.80), rampDrop = 1.05;
+      const flatEndZ = hl - rampRun;
       if (arched) {
         emitQuayArches(toWorld, hw, hl, quayBaseY, yCoping);
         beginSection('quay_arch_piers');
       } else {
         beginSection('foundation_seawall_scarp');
-        emitBox(toWorld, -hw, hw, quayBaseY, yCoping, -hl, hl, 11, 0.84, false, 0.0);
+        emitBox(toWorld, -hw, hw, quayBaseY, yCoping, -hl, flatEndZ, 11, 0.84, false, 0.0);
       }
       // A dressed-stone octagonal pier at its +x end, so that each joint of the run has one where it meets the next (its
       // sections all face the water one way, js/board-waterfront.js), never two drawn in one place.
       emitCylinder(toWorld, hw, -hl + 0.62, quayBaseY, quayDeckY + 0.52, 0.78, 0.74, 8, 11, 0.88, true);
       beginSection('quay_coping_deck_slab');
-      // The coping and deck end square at the section's ends, where the next section's or turn's begin.
-      emitBox(toWorld, -hw, hw, yCoping, quayDeckY, -hl - 0.16, hl + 0.08, 11, 0.93, true);
+      // Level paved promenade from seawall coping to the landward apron break, plus dressed-stone bevel ramp to +hl.
+      emitBox(toWorld, -hw, hw, yCoping, quayDeckY, -hl - 0.16, flatEndZ, 11, 0.93, true);
+      const rz0 = flatEndZ, rz1 = hl + 0.08;
+      const ry0 = quayDeckY, ry1 = quayDeckY - rampDrop, ryFoot = quayBaseY;
+      const rTL = toWorld(-hw, ry0, rz0), rTR = toWorld(hw, ry0, rz0);
+      const rBL = toWorld(-hw, ry1, rz1), rBR = toWorld(hw, ry1, rz1);
+      const rFL = toWorld(-hw, ryFoot, rz1), rFR = toWorld(hw, ryFoot, rz1);
+      const rSL = toWorld(-hw, ryFoot, rz0), rSR = toWorld(hw, ryFoot, rz0);
+      pushQuad(rTL, rTR, rBR, rBL, 11, 0.90);
+      pushQuad(rBL, rBR, rFR, rFL, 11, 0.82);
+      pushQuad(rTL, rBL, rFL, rSL, 11, 0.84);
+      pushQuad(rBR, rTR, rSR, rFR, 11, 0.84);
       const qs = Math.min(1, hw / 22);
       beginSection('quay_parapet_walls');
       if (hw >= 9) {
@@ -4553,6 +5063,10 @@ export function synthesizeCoastalBiome(regionSpec, heights, beaches = null, port
   const is1550Ortho = Boolean(satelliteData?.is1550Orthophoto);
   const isTropBiome = region.climate === 'tropical' || region.climate === 'subtropical';
   const minTreeElev = is1550Ortho ? 1.1 : isTropBiome ? 1.15 : 1.55;
+  const climBiome = estimateLocalClimateProfile(region.latitude, region.longitude, region);
+  const isArid = (climBiome?.climate ?? region.climate) === 'arid';
+  const maxBiomeTreeElev = Math.min(860, Math.max(0, (climBiome.warmestMonthTempC - 9.2) / 0.0065));
+  const isExposedFjordBiome = region.climate === 'subpolar' || region.coastalArchetype === 'fjord-cliff';
   // Long-settled country bears what its people grow, not what a satellite sees there today.
   const country = portPlacement?._resolvedCountry ?? oldWorldCountry(region, heights, portPlacement);
 
@@ -4564,7 +5078,7 @@ export function synthesizeCoastalBiome(regionSpec, heights, beaches = null, port
       const x = region.x + (u - 0.5) * span;
       const idx = j * m + i;
       const h = terrainSample(heights, x, z, region);
-      if (h < minTreeElev || beachData.swashMask[idx] > 80 || beachData.drySandMask[idx] > 140) {
+      if (h < minTreeElev || h > maxBiomeTreeElev || beachData.swashMask[idx] > 80 || beachData.drySandMask[idx] > 140) {
         mask[idx] = 0;
         continue;
       }
@@ -4583,13 +5097,40 @@ export function synthesizeCoastalBiome(regionSpec, heights, beaches = null, port
       const sz = (coastalSampleClamped(heights, x, z + 12, region) - coastalSampleClamped(heights, x, z - 12, region)) / 24;
       const slope = Math.hypot(sx, sz);
       const cloudForestBoost = region.coastalArchetype === 'volcanic-island' ? coastalSmoothstep(120, 340, h) * 0.22 : 0;
-      const maxVegSlope = 0.88 + cloudForestBoost;
-      if (slope > maxVegSlope || (h < 28 && slope > 0.36)) {
+      const maxVegSlope = isExposedFjordBiome ? 0.56 : 0.88 + cloudForestBoost;
+      const lowBluffMaxSlope = isExposedFjordBiome ? 0.40 : isTropBiome ? 0.64 : 0.52;
+      if (slope > maxVegSlope || (h < 16 && slope > lowBluffMaxSlope)) {
         mask[idx] = 0;
         continue;
       }
-      if (country) {
-        mask[idx] = Math.round(255 * country.landAt(x, z, slope).vegetation * coastalSmoothstep(0.84, 0.32, slope));
+      if (typeof country?.landAt === 'function') {
+        const slopeFade = coastalSmoothstep(isTropBiome ? 0.94 : 0.84, isTropBiome ? 0.54 : 0.32, slope);
+        mask[idx] = Math.round(255 * country.landAt(x, z, slope).vegetation * slopeFade);
+        continue;
+      }
+      if (region.coastalArchetype === 'river-corridor') {
+        const { inland, along } = coastalFrame(region, x, z);
+        const cInland = riverCorridorCenterInland(along);
+        const bankDist = Math.abs(inland - cInland);
+        // Fertile irrigated Nile floodplain ("Kemet") hugs both riverbanks (h <= 7.8 m);
+        // zero trees on the arid Giza Limestone Plateau escarpment & Saharan desert (inland > 455 or h > 8.0 m).
+        const onWestFloodplain = inland > cInland + 195 && inland < 455 && h <= 7.8;
+        const onEastFloodplain = inland < cInland - 195 && inland > -1720 && h <= 7.8;
+        // Keep a clear royal ceremonial sightline from the Royal Giza Harbor toward Valley Temple, Sphinx & Pyramids.
+        const inRoyalSightline =
+          region.id === 'giza-nile' &&
+          inland > 180 &&
+          inland < 560 &&
+          along > -195 &&
+          along < 45;
+        if ((onWestFloodplain || onEastFloodplain) && !inRoyalSightline) {
+          const patchN = coastalFbm2D(u * 8.5 + 1.9, v * 8.5 - 2.4, seed, 3);
+          const nearBank = coastalSmoothstep(420, 220, bankDist);
+          const groveProb = Math.min(0.92, (0.34 + 0.44 * nearBank) * (0.65 + 0.55 * patchN) * coastalSmoothstep(7.8, 4.2, h));
+          mask[idx] = Math.max(0, Math.min(255, Math.round(255 * groveProb)));
+        } else {
+          mask[idx] = 0;
+        }
         continue;
       }
       const patchNoise = coastalFbm2D(u * 6.5 + 1.9, v * 6.5 - 2.4, seed, 4);
@@ -4619,10 +5160,18 @@ export function synthesizeCoastalBiome(regionSpec, heights, beaches = null, port
           if (sat.isOpenWater && h < 3.5) {
             vegProb = 0;
           } else {
+            // In humid/non-arid climates, warm tan/pink high-elevation concrete rooftops & bare hillside excavations
+            // (e.g. modern Macau, Rio, Manila, Havana hills) must NEVER be misclassified as foreshore beach sand!
+            const isShoreSand = isArid || h < 9.5;
+            const isModernHillUrban =
+              !isArid &&
+              h > 6.5 &&
+              ((slope < 0.56 && sat.isUrban) ||
+                (slope < 0.72 && sat.greenness < 0.085 && sat.luma > 94));
             const isBareRockOrTalus =
-              !sat.isUrban && sat.greenness < 0.065 && (sat.r >= sat.g * 0.98 || slope > 0.34);
+              !sat.isUrban && !isModernHillUrban && sat.greenness < 0.065 && (sat.r >= sat.g * 0.98 || slope > 0.34);
             const restoredUrban =
-              sat.isUrban && h > 1.6 && slope < 0.55 && sat.sandChroma < 0.35
+              (isModernHillUrban || (sat.isUrban && h > 1.6 && slope < 0.55 && (!isShoreSand || sat.sandChroma < 0.35)))
                 ? (0.76 + 0.22 * patchNoise) * moisture
                 : 0;
             const naturalVeg = isBareRockOrTalus
@@ -4667,8 +5216,11 @@ function createCoastalAlbedoSynthesizer(
   const climateProfile = estimateLocalClimateProfile(region.latitude, region.longitude, region);
   const climateZone = climateProfile?.climate ?? region.climate ?? 'tropical';
   const isMediterranean = climateZone === 'mediterranean';
-  const isTemperate = climateZone === 'temperate' || climateZone === 'boreal';
+  const isPolarIce = Boolean(region?.seaIce) || climateProfile?.koppenCode === 'EF' || Math.abs(region.latitude ?? 0) >= 59.5;
+  const isSubpolar = !isPolarIce && (climateZone === 'subpolar' || climateProfile?.koppenCode === 'ET');
+  const isTemperate = !isPolarIce && !isSubpolar && (climateZone === 'temperate' || climateZone === 'boreal');
   const isArid = climateZone === 'arid';
+  const isHyperAridDesert = Boolean(climateProfile?.isHyperAridDesert) || climateProfile?.koppenCode === 'BWh' || climateProfile?.koppenCode === 'BWk' || (isArid && (climateProfile?.annualPrecipMm ?? 999) < 260);
   const coastProv = resolveGeographicCoastalProvince(region);
   const geology = region.geology ?? estimateGlobalGeologyProfile(region);
   const geoStyle = geology.bedrockStyle;
@@ -4738,14 +5290,34 @@ function createCoastalAlbedoSynthesizer(
         0.78,
         coastalFbm2D(x * 0.0032 + 1.9, z * 0.0032 - 2.3, 0x2f6e2b1d, 3) + canopyMottle * 0.16 + sunAspect * 0.12 + curv * 0.10,
       );
-      let soilR = 88 + sandNoise * 6;
-      let soilG = 96 + sandNoise * 6;
-      let soilB = 64 + sandNoise * 4;
-      let lushBaseR = 25;
-      let lushBaseG = 60;
-      let lushBaseB = 26;
+      let soilR = 76 + pastureWarm * 26 + curv * 8 + sandNoise * 6 + fineGrain * 0.25;
+      let soilG = 84 + pastureWarm * 14 + curv * 5 + sandNoise * 6 + fineGrain * 0.28;
+      let soilB = 50 + pastureWarm * 12 + curv * 3 + sandNoise * 4 + fineGrain * 0.18;
+      let lushBaseR = 22;
+      let lushBaseG = 52;
+      let lushBaseB = 22;
       let forestBlend = canopyBlend;
-      if (isMediterranean) {
+      if (isPolarIce) {
+        // Antarctic & high-Arctic glaciated basalt coastline: bare dark wet volcanic basalt, glacial moraine scree,
+        // and pale wind-packed coastal snowfields — never tropical green grass.
+        const snowDrift = coastalSmoothstep(0.28, 0.76, (1 - slope * 1.45) + curv * 0.25 + sandNoise * 0.18);
+        soilR = 62 + snowDrift * 142 + curv * 8 + fineGrain * 0.22;
+        soilG = 66 + snowDrift * 146 + curv * 8 + fineGrain * 0.24;
+        soilB = 74 + snowDrift * 148 + curv * 8 + fineGrain * 0.26;
+        lushBaseR = 54;
+        lushBaseG = 58;
+        lushBaseB = 66;
+        forestBlend = 0;
+      } else if (isSubpolar) {
+        // Subantarctic / Tierra del Fuego / Cape Horn headland: dark wet volcanic rock, windswept peat & muted russet tussock.
+        soilR = 68 + pastureWarm * 26 + curv * 8 + sandNoise * 5 + fineGrain * 0.24;
+        soilG = 72 + pastureWarm * 18 + curv * 6 + sandNoise * 4 + fineGrain * 0.26;
+        soilB = 56 + pastureWarm * 12 + curv * 5 + sandNoise * 4 + fineGrain * 0.22;
+        lushBaseR = 46;
+        lushBaseG = 56;
+        lushBaseB = 38;
+        forestBlend = coastalSmoothstep(0.65, 0.96, canopyBlend) * 0.45;
+      } else if (isMediterranean) {
         // Warm Iberian Mediterranean pasture & olive-fescue hillsides matching board-stamp.js & meadow sward
         const oliveMix = coastalSmoothstep(0.08, 0.55, canopyBlend);
         soilR = 104 + pastureWarm * 42 - oliveMix * 12 + curv * 10 + sandNoise * 5 + fineGrain * 0.25;
@@ -4769,13 +5341,50 @@ function createCoastalAlbedoSynthesizer(
         lushBaseB = 34 - borea * 6;
         forestBlend = coastalSmoothstep(0.42, 0.88, canopyBlend);
       } else if (isArid) {
-        soilR = 136 + pastureWarm * 26 + curv * 10 + sandNoise * 6 + fineGrain * 0.30;
-        soilG = 122 + pastureWarm * 20 + curv * 7 + sandNoise * 5 + fineGrain * 0.25;
-        soilB = 82 + pastureWarm * 16 + curv * 4 + sandNoise * 4 + fineGrain * 0.20;
-        lushBaseR = 62;
-        lushBaseG = 76;
-        lushBaseB = 44;
-        forestBlend = coastalSmoothstep(0.45, 0.90, canopyBlend);
+        if (isHyperAridDesert) {
+          // True Arabian / Saharan / Hormuzi / Atacama desert: sunlit golden-ochre dune sand, pale caliche flats,
+          // and warm terracotta-sandstone reg ridges — zero olive-green European meadow tint!
+          const dunePatch = coastalSmoothstep(0.24, 0.78, coastalFbm2D(x * 0.0065 + 4.3, z * 0.0065 - 3.1, seed ^ 0x71e3a129, 3) + curv * 0.16);
+          const regPatch = coastalSmoothstep(0.32, 0.80, pastureWarm + slope * 0.65);
+          soilR = 188 + dunePatch * 30 - regPatch * 14 + curv * 10 + sandNoise * 7 + fineGrain * 0.34;
+          soilG = 152 + dunePatch * 24 - regPatch * 22 + curv * 7 + sandNoise * 6 + fineGrain * 0.28;
+          soilB = 100 + dunePatch * 16 - regPatch * 16 + curv * 4 + sandNoise * 5 + fineGrain * 0.22;
+          lushBaseR = 98;
+          lushBaseG = 94;
+          lushBaseB = 56;
+          forestBlend = coastalSmoothstep(0.62, 0.96, canopyBlend) * 0.72;
+          // Irrigated river-corridor floodplain ("Kemet" vs "Deshret"): emerald green river valley abruptly
+          // contrasting with the golden Saharan plateau & dunes!
+          if (region.coastalArchetype === 'river-corridor') {
+            const cf = coastalFrame(region, x, z);
+            const cInland = riverCorridorCenterInland(cf.along);
+            const westValley = cf.inland > cInland + 185 ? 1 - coastalSmoothstep(420, 495, cf.inland) : 0;
+            const eastValley = cf.inland < cInland - 185 ? 1 - coastalSmoothstep(-1550, -1950, cf.inland) : 0;
+            const kemetMask = Math.max(westValley, eastValley) * coastalSmoothstep(8.2, 4.2, h) * coastalSmoothstep(0.3, 1.3, h);
+            if (kemetMask > 0.01) {
+              const fieldPatch = coastalFbm2D(x * 0.0082 + 1.1, z * 0.0082 - 2.3, seed ^ 0x55123, 3);
+              const kemetR = 54 + fieldPatch * 36 + fineGrain * 0.24;
+              const kemetG = 94 + fieldPatch * 34 + fineGrain * 0.30;
+              const kemetB = 38 + fieldPatch * 16 + fineGrain * 0.16;
+              soilR = soilR * (1 - kemetMask) + kemetR * kemetMask;
+              soilG = soilG * (1 - kemetMask) + kemetG * kemetMask;
+              soilB = soilB * (1 - kemetMask) + kemetB * kemetMask;
+              lushBaseR = 32;
+              lushBaseG = 68;
+              lushBaseB = 26;
+              forestBlend = Math.max(forestBlend, coastalSmoothstep(0.20, 0.78, canopyBlend) * kemetMask);
+            }
+          }
+        } else {
+          // Semi-arid steppe / dry Mediterranean-Saharan fringe (Algiers, Gorée, Cape Verde uplands)
+          soilR = 166 + pastureWarm * 28 + curv * 10 + sandNoise * 6 + fineGrain * 0.30;
+          soilG = 140 + pastureWarm * 20 + curv * 7 + sandNoise * 5 + fineGrain * 0.25;
+          soilB = 92 + pastureWarm * 14 + curv * 4 + sandNoise * 4 + fineGrain * 0.20;
+          lushBaseR = 76;
+          lushBaseG = 84;
+          lushBaseB = 48;
+          forestBlend = coastalSmoothstep(0.52, 0.92, canopyBlend) * 0.85;
+        }
       }
       // Concave hollows & shaded north flanks carry slightly deeper humus/moss tone; dry crests lift warm stone/grass.
       const topoTone = 1 + curv * 0.08 + sunAspect * 0.04;
@@ -4829,14 +5438,21 @@ function createCoastalAlbedoSynthesizer(
         rockG = (70 + veinHint * 30 + sandNoise * 8 + strataBand * 7 + fineGrain * 0.50) * rockShade;
         rockB = (76 + veinHint * 16 + sandNoise * 7 + strataBand * 6 + fineGrain * 0.48) * rockShade;
       } else if (isGraniticCoast) {
-        const pinkHint = Math.max(0, 0.5 + 0.5 * canopyMottle);
-        rockR = (114 + pinkHint * 30 + sandNoise * 10 + strataBand * 8 + fineGrain * 0.58) * rockShade;
-        rockG = (104 + pinkHint * 14 + sandNoise * 9 + strataBand * 6 + fineGrain * 0.54) * rockShade;
-        rockB = (98 + pinkHint * 8 + sandNoise * 8 + strataBand * 5 + fineGrain * 0.50) * rockShade;
-      } else if (isRedSandstone) {
-        rockR = (146 + sandNoise * 10 + strataBand * 12 + fineGrain * 0.55) * rockShade;
-        rockG = (88 + sandNoise * 8 + strataBand * 7 + fineGrain * 0.48) * rockShade;
-        rockB = (62 + sandNoise * 6 + strataBand * 4 + fineGrain * 0.42) * rockShade;
+        // Weathered coastal granite: cool charcoal-grey to warm buff mineral faces with deep fracture crevices (never smooth salmon-pink clay).
+        const warmHint = Math.max(0, 0.5 + 0.5 * canopyMottle);
+        const granShade = (1 + strataBand * 0.16 - jointShadow * 0.34) * (1 - basalSplash * 0.34);
+        rockR = (92 + warmHint * 16 + sandNoise * 10 + strataBand * 8 + fineGrain * 0.62) * granShade;
+        rockG = (90 + warmHint * 12 + sandNoise * 9 + strataBand * 7 + fineGrain * 0.58) * granShade;
+        rockB = (86 + warmHint * 8 + sandNoise * 8 + strataBand * 6 + fineGrain * 0.54) * granShade;
+      } else if (isRedSandstone || isArid) {
+        // Saharan sandstone, Hormuz iron-ochre salt domes & desert-varnished sedimentary outcrops
+        const varnish = coastalSmoothstep(0.45, 0.85, Math.abs(canopyMottle));
+        const baseR = isHyperAridDesert ? 158 - varnish * 38 : 146;
+        const baseG = isHyperAridDesert ? 102 - varnish * 32 : 88;
+        const baseB = isHyperAridDesert ? 64 - varnish * 24 : 62;
+        rockR = (baseR + sandNoise * 11 + strataBand * 14 + fineGrain * 0.55) * rockShade;
+        rockG = (baseG + sandNoise * 8 + strataBand * 9 + fineGrain * 0.48) * rockShade;
+        rockB = (baseB + sandNoise * 6 + strataBand * 5 + fineGrain * 0.42) * rockShade;
       } else {
         const rockBaseLuma = isVolcanic ? 72 : 114;
         rockR = (rockBaseLuma + volcanicWarmth * 24 + sandNoise * 11 + strataBand * 10 + fineGrain * 0.65) * rockShade;
@@ -4857,8 +5473,17 @@ function createCoastalAlbedoSynthesizer(
         const satR = Math.min(255, sat.r * lift);
         const satG = Math.min(255, sat.g * lift);
         const satB = Math.min(255, sat.b * lift);
-        if (!satelliteData?.is1550Orthophoto && sat.isUrban && cliffWeight < 0.45 && (inlandM > 45 || sat.sandChroma < 0.3)) {
-          // 1550s historical cleanup: replace modern concrete/roof chromaticity with natural tropical canopy/soil
+        const isModernHillUrban =
+          !satelliteData?.is1550Orthophoto &&
+          !isArid &&
+          h > 6.5 &&
+          ((slope < 0.56 && sat.isUrban) ||
+            (slope < 0.72 && sat.greenness < 0.085 && sat.luma > 94));
+        if (
+          !satelliteData?.is1550Orthophoto &&
+          (isModernHillUrban || (sat.isUrban && cliffWeight < 0.45 && (inlandM > 45 || sat.sandChroma < 0.3)))
+        ) {
+          // 1550s historical cleanup: replace modern concrete/roof chromaticity with natural tropical/subtropical canopy & soil
           // while preserving subtle topographic luminance texture from the satellite orthophoto
           const reliefMod = Math.max(0.76, Math.min(1.22, (sat.luma * lift) / Math.max(42, sat.localLuma)));
           r = r * reliefMod;
@@ -5140,6 +5765,11 @@ export function seedCoastalVegetation(
   const region = resolveGlobalCoastalRegion(regionSpec);
   const tideEnvVeg = regionalTideEnvelope(region?.lat ?? 0, region?.lon ?? 0);
   const vegMinElevM = Math.max(2.4, tideEnvVeg.springHighWaterM + 0.75);
+  // Physical Köppen alpine/subpolar timberline (~9.2°C warmest-month isotherm at -6.5°C/km environmental lapse rate):
+  // keeps windswept Antarctic/Subpolar peaks like Cape Horn barren rock & snow while preserving temperate/tropical forests.
+  const climVeg = estimateLocalClimateProfile(region.latitude, region.longitude, region);
+  const maxTreeElevM = Math.min(855, Math.max(0, (climVeg.warmestMonthTempC - 9.2) / 0.0065));
+  const isExposedFjordSubpolar = region.climate === 'subpolar' || region.coastalArchetype === 'fjord-cliff';
   const n = region.size;
   const m = region.biomeSize;
   const distInfo = shoreDist ?? computeCoastalShoreDistances(heights, n, region.span, 0.25);
@@ -5196,14 +5826,14 @@ export function seedCoastalVegetation(
     const x = region.x + (u - 0.5) * region.span;
     const z = region.z + (v - 0.5) * region.span;
     const h = terrainSample(heights, x, z, region);
-    if (h < vegMinElevM || h > 855) continue;
+    if (h < vegMinElevM || h > maxTreeElevM) continue;
 
     if (!isClearOfTownAndWater(x, z)) continue;
 
     const sx = (coastalSampleClamped(heights, x + 12, z, region) - coastalSampleClamped(heights, x - 12, z, region)) / 24;
     const sz = (coastalSampleClamped(heights, x, z + 12, region) - coastalSampleClamped(heights, x, z - 12, region)) / 24;
     const slope = Math.hypot(sx, sz);
-    const maxTreeSlope = region.coastalArchetype === 'volcanic-island' && h > 160 ? 1.02 : 0.85;
+    const maxTreeSlope = isExposedFjordSubpolar ? 0.56 : region.coastalArchetype === 'volcanic-island' && h > 160 ? 1.02 : (region.climate === 'tropical' || region.climate === 'subtropical') ? 0.90 : 0.85;
     if (slope > maxTreeSlope) continue;
 
     const prob = vegetationProbability(biomeMask, m, u, v);
@@ -5221,10 +5851,11 @@ export function seedCoastalVegetation(
       beachData.swashMask[bIdx] >= 28 ||
       (inlandM <= 55 && resolveGeographicCoastalProvince(region).sandSupply >= 0.5);
     const isPalmClimate =
-      (region.climate === 'tropical' || region.climate === 'subtropical') &&
-      Math.abs(region.latitude ?? 0) < 33.2;
+      ((region.climate === 'tropical' || region.climate === 'subtropical') &&
+        Math.abs(region.latitude ?? 0) < 33.2) ||
+      (region.coastalArchetype === 'river-corridor' && Math.abs(region.latitude ?? 0) <= 34.5);
     const isLowlandOrInlandPalm =
-      isPalmClimate && h <= 110 && slope <= 0.34 && (nearSandyShore || (h >= 12 && shape < 0.42));
+      isPalmClimate && h <= 110 && slope <= 0.34 && (nearSandyShore || region.coastalArchetype === 'river-corridor' || (h >= 12 && shape < 0.42));
 
     if ((h < 10.5 && nearSandyShore && slope <= 0.32) || isLowlandOrInlandPalm) {
       // Foreshore coconut palm fringe (Cocos nucifera: 18-26m height) + lowland/inland Roystonea regia & Sabal palmetto palms
@@ -6010,6 +6641,33 @@ export function buildCoastalMesh(
 
 export function createCoastalViews(regionSpec, heights, portPlacement = null) {
   const region = resolveGlobalCoastalRegion(regionSpec);
+  if (region.coastalArchetype === 'river-corridor') {
+    const caravel = { length: 20, beam: 6, hydrodynamics: { draft: 2.1 } };
+    const atCorridor = (along, inlandOffset, viewHeading, pitch = 1) => {
+      const pos = worldFromCoastalFrame(region, along, riverCorridorCenterInland(along) + inlandOffset);
+      return Object.freeze(safeLandfallStart(
+        heights,
+        { x: pos.x, z: pos.z, y: 6, yaw: viewHeading, pitch, heading: viewHeading },
+        caravel,
+        region
+      ));
+    };
+    const dockWorld = worldFromCoastalFrame(region, -85, 220);
+    return Object.freeze({
+      horizon: atCorridor(-2750, 0, 354, 1),
+      approach: atCorridor(-1650, -10, 348, 3),
+      // Opening Nile sailing sightline: broad calm river straight ahead, Khufu/Khafre/Menkaure,
+      // the Great Sphinx, Valley Temple & palm-lined Nile banks framed cleanly off the port bow!
+      coast: atCorridor(-680, -82, 326, 1),
+      harbor: atCorridor(-155, 115, 292, 1),
+      dock: Object.freeze(safeLandfallStart(
+        heights,
+        { x: dockWorld.x, z: dockWorld.z, y: 6, yaw: 348, pitch: 1, heading: 348 },
+        caravel,
+        region
+      )),
+    });
+  }
   const heading = region.shoreBearing ?? 112;
   const shoreAlong = portPlacement?.center?.shoreAlong ?? 0;
   const shoreInland = portPlacement?.center?.shoreInland ?? -350;
@@ -6053,48 +6711,65 @@ export function createCoastalViews(regionSpec, heights, portPlacement = null) {
   );
   const dockHeading = portPlacement?.dockBerth?.heading ?? (((heading - 108) % 360 + 360) % 360);
 
-  const snapToNavigableBay = (pos) => {
+  const snapToNavigableBay = (pos, viewHeading = heading) => {
     const n = region.size;
     const span = region.span;
     const inGrid =
       Math.abs(pos.x - region.x) <= span * 0.43 &&
       Math.abs(pos.z - region.z) <= span * 0.43;
-    const isClearAt = (wx, wz, minH) =>
-      terrainSample(heights, wx, wz, region) <= minH &&
-      terrainSample(heights, wx + 32, wz, region) <= minH &&
-      terrainSample(heights, wx - 32, wz, region) <= minH &&
-      terrainSample(heights, wx, wz + 32, region) <= minH &&
-      terrainSample(heights, wx, wz - 32, region) <= minH;
+    const hRad = (viewHeading * Math.PI) / 180;
+    const fwdX = Math.sin(hRad);
+    const fwdZ = -Math.cos(hRad);
     const isLagoon = region.id === 'venice';
-    if (inGrid && isClearAt(pos.x, pos.z, isLagoon ? -5.0 : -8.5)) return pos;
+    const isClearAt = (wx, wz, minH, checkRunway = false) => {
+      if (
+        terrainSample(heights, wx, wz, region) > minH ||
+        terrainSample(heights, wx + 32, wz, region) > minH ||
+        terrainSample(heights, wx - 32, wz, region) > minH ||
+        terrainSample(heights, wx, wz + 32, region) > minH ||
+        terrainSample(heights, wx, wz - 32, region) > minH
+      ) return false;
+      if (checkRunway) {
+        // Ensure a vessel spawning under sail has open sea-room ahead (never pointing straight into a boulder beach 40 m ahead).
+        const rMin = isLagoon ? -2.8 : -3.5;
+        const dists = isLagoon ? [60, 105] : [65, 120, 175];
+        for (const d of dists) {
+          if (terrainSample(heights, wx + fwdX * d, wz + fwdZ * d, region) > rMin) return false;
+        }
+      }
+      return true;
+    };
+    if (inGrid && isClearAt(pos.x, pos.z, isLagoon ? -5.0 : -8.5, true)) return pos;
     const depthTargets = isLagoon ? [-6.5, -4.5, -10.0, -3.6] : [-10.0, -5.5, -3.6];
-    for (const targetDepth of depthTargets) {
-      let bestX = pos.x, bestZ = pos.z, bestDist2 = Infinity;
-      for (let j = 4; j < n - 4; j += 2) {
-        const wz = region.z + (j / (n - 1) - 0.5) * span;
-        if (Math.abs(wz - region.z) > span * 0.43) continue;
-        for (let i = 4; i < n - 4; i += 2) {
-          const wx = region.x + (i / (n - 1) - 0.5) * span;
-          if (Math.abs(wx - region.x) > span * 0.43) continue;
-          const h = heights[j * n + i];
-          if (h <= targetDepth && isClearAt(wx, wz, Math.min(-3.4, targetDepth + 1.5))) {
-            const d2 = (wx - pos.x) * (wx - pos.x) + (wz - pos.z) * (wz - pos.z);
-            if (d2 < bestDist2) {
-              bestDist2 = d2;
-              bestX = wx;
-              bestZ = wz;
+    for (const requireRunway of [true, false]) {
+      for (const targetDepth of depthTargets) {
+        let bestX = pos.x, bestZ = pos.z, bestDist2 = Infinity;
+        for (let j = 4; j < n - 4; j += 2) {
+          const wz = region.z + (j / (n - 1) - 0.5) * span;
+          if (Math.abs(wz - region.z) > span * 0.43) continue;
+          for (let i = 4; i < n - 4; i += 2) {
+            const wx = region.x + (i / (n - 1) - 0.5) * span;
+            if (Math.abs(wx - region.x) > span * 0.43) continue;
+            const h = heights[j * n + i];
+            if (h <= targetDepth && isClearAt(wx, wz, Math.min(-3.4, targetDepth + 1.5), requireRunway)) {
+              const d2 = (wx - pos.x) * (wx - pos.x) + (wz - pos.z) * (wz - pos.z);
+              if (d2 < bestDist2) {
+                bestDist2 = d2;
+                bestX = wx;
+                bestZ = wz;
+              }
             }
           }
         }
+        if (bestDist2 < Infinity) return { x: bestX, z: bestZ };
       }
-      if (bestDist2 < Infinity) return { x: bestX, z: bestZ };
     }
     return pos;
   };
 
   const caravel = { length: 20, beam: 6, hydrodynamics: { draft: 2.1 } };
   const wrap = (pos, pitch = 1, snapBay = false, viewHeading = heading) => {
-    const startPos = snapBay ? snapToNavigableBay(pos) : pos;
+    const startPos = snapBay ? snapToNavigableBay(pos, viewHeading) : pos;
     return safeLandfallStart(
       heights,
       { x: startPos.x, z: startPos.z, y: 6, yaw: viewHeading, pitch, heading: viewHeading },
@@ -6431,12 +7106,154 @@ function finalizeProceduralCoastalPack(
   return dressProceduralCoastalPack(pack, heights, port, elevationSource, satelliteData, climateProfile);
 }
 
+// Static wind-aligned asymmetric aeolian dune swells (gentle windward stoss ramp, sharp sinuous crest,
+// steep ~32° leeward slip face) + wind-scoured desert bedrock outcroppings on arid coasts (Hormuz, Sahara,
+// Mauritania, Callao, Cape Verde). Tapers strictly to zero over water, beaches, harbors, towns, and borders.
+function aeolianDuneWave(phase) {
+  const w = ((phase / (Math.PI * 2)) % 1 + 1) % 1;
+  const crest = 0.74;
+  let h;
+  if (w < crest) {
+    const t = w / crest;
+    h = Math.pow(t, 0.84) * (1.0 - 0.12 * (1.0 - t) * (1.0 - t));
+  } else {
+    const t = (w - crest) / (1.0 - crest);
+    h = Math.pow(1.0 - t, 1.38);
+  }
+  return h * 2.0 - 1.0;
+}
+
+export function applyAridDuneRelief(heights, region, port, climateProfile) {
+  if (!heights || !region || !climateProfile) return false;
+  const koppen = climateProfile.koppenCode || '';
+  const isHyperArid =
+    Boolean(climateProfile.isHyperAridDesert) ||
+    koppen === 'BWh' ||
+    koppen === 'BWk' ||
+    (climateProfile.climate === 'arid' && (climateProfile.annualPrecipMm ?? 999) < 300);
+  const isArid = isHyperArid || koppen === 'BSh' || koppen === 'BSk' || climateProfile.climate === 'arid';
+  if (!isArid) return false;
+
+  const n = region.size;
+  const span = region.span;
+  const step = span / (n - 1);
+  const seed = (region.vegetationSeed ?? 47231) >>> 0;
+  const strength = isHyperArid ? 1.0 : 0.44;
+
+  // Regional prevailing aeolian wind vector (blows toward [wx, wz]):
+  // Persian Gulf Shamal (NW -> SE), Saharan Harmattan (NE -> SW), Peruvian Humboldt (S -> N).
+  const lat = region.latitude ?? 25;
+  const lon = region.longitude ?? 0;
+  let windDeg = 135; // default NW -> SE
+  if (lon >= 35 && lon <= 68 && lat >= 12 && lat <= 34) windDeg = 142; // Hormuz / Arabian Shamal
+  else if (lon >= -26 && lon <= 35 && lat >= 10 && lat <= 33) windDeg = 228; // Saharan / Cape Verde Harmattan
+  else if (lat < -4 && lon >= -84 && lon <= -68) windDeg = 345; // Peruvian / Atacama southerly
+  const wRad = windDeg * COASTAL_DEG_TO_RAD;
+  const wx = Math.sin(wRad), wz = -Math.cos(wRad);
+  const w2Rad = (windDeg + 21) * COASTAL_DEG_TO_RAD;
+  const wx2 = Math.sin(w2Rad), wz2 = -Math.cos(w2Rad);
+
+  const px = port?.center?.x ?? region.x;
+  const pz = port?.center?.z ?? region.z;
+  const portClear = Math.max(280, (port?.clearRadius ?? 180) * 1.75);
+  const portOuter = portClear + 260;
+  const src = new Float32Array(heights);
+
+  for (let j = 1; j < n - 1; j++) {
+    const v = j / (n - 1);
+    const z = region.z + (v - 0.5) * span;
+    const edgeV = Math.min(v, 1 - v);
+    for (let i = 1; i < n - 1; i++) {
+      const k = j * n + i;
+      const h0 = src[k];
+      if (h0 < 4.5) continue;
+      const u = i / (n - 1);
+      const edgeMask = coastalSmoothstep(0.0, 0.012, Math.min(u, 1 - u, edgeV));
+      if (edgeMask <= 0.001) continue;
+      const x = region.x + (u - 0.5) * span;
+      const distPort = port ? Math.hypot(x - px, z - pz) : 9999;
+      const portMask = port ? coastalSmoothstep(portClear, portOuter, distPort) : 1.0;
+      if (portMask <= 0.001) continue;
+      // Preserve flat Giza Plateau bedrock monument terraces & irrigated Nile floodplain while
+      // letting golden Saharan erg dunes roll dramatically behind and beyond the Pyramids!
+      let monumentMask = 1.0;
+      if (region.coastalArchetype === 'river-corridor') {
+        const cf = coastalFrame(region, x, z);
+        if (h0 < 9.5) continue;
+        if (region.id === 'giza-nile' && cf.inland > 360 && cf.inland < 1880 && Math.abs(cf.along) < 1050) {
+          monumentMask = coastalSmoothstep(1550, 1920, cf.inland);
+          if (monumentMask <= 0.002) continue;
+        }
+      }
+
+      const gx = (src[k + 1] - src[k - 1]) / (2 * step);
+      const gz = (src[k + n] - src[k - n]) / (2 * step);
+      const slope0 = Math.hypot(gx, gz);
+      const elevMask = coastalSmoothstep(4.5, 16.0, h0);
+      const slopeMask = coastalSmoothstep(0.62, 0.20, slope0);
+      const env = elevMask * portMask * edgeMask * strength;
+      if (env <= 0.002) continue;
+
+      // Sinuous domain-warped crestlines (barchan / transverse desert erg swells)
+      const warpA = (coastalFbm2D(x * 0.0019 + 2.7, z * 0.0019 - 4.1, seed ^ 0x4b1d5a23, 3) - 0.5) * 92.0;
+      const warpB = (coastalFbm2D(x * 0.0046 - 7.3, z * 0.0046 + 1.9, seed ^ 0x2f6e2b1, 2) - 0.5) * 28.0;
+      const uWind = x * wx + z * wz + warpA;
+      const vCross = -x * wz + z * wx;
+      const barchanLens = 0.56 + 0.44 * Math.sin(vCross * 0.016 + warpA * 0.025);
+
+      // Primary transverse/barchan mega-dune waves (λ = 148 m) + secondary oblique sand swells (λ = 66 m)
+      const megaWave = aeolianDuneWave((uWind / 148.0) * Math.PI * 2);
+      const secWind = x * wx2 + z * wz2 + warpB;
+      const secWave = aeolianDuneWave((secWind / 66.0) * Math.PI * 2);
+
+      // Procedural wind-scoured desert bedrock / salt-dome outcroppings breaking through the dune sand
+      const rockRaw = coastalUberNoise2D(x * 0.0038 + 4.3, z * 0.0038 - 2.1, seed ^ 0x91e10da5, {
+        octaves: 3,
+        warp: 0.44,
+        erosion: 1.75,
+        sharpness: 0.70,
+      });
+      const outcropMask = coastalSmoothstep(0.65, 0.79, rockRaw);
+      // Stepped mesa/yardang rock protrusion + wind-scoured moat clearing dunes right at rock toe
+      const outcropStep = outcropMask * (1.0 - 0.18 * Math.sin(outcropMask * Math.PI * 3.0));
+      const outcropH = outcropStep * 11.5 * env * coastalSmoothstep(0.85, 0.15, slope0);
+      const duneKeep = (1.0 - outcropMask * 0.72) * slopeMask;
+      const duneH = (megaWave * 7.2 * barchanLens + secWave * 2.75) * duneKeep * env * monumentMask;
+
+      heights[k] = Math.max(0.4, Math.min(895, h0 + duneH + outcropH * monumentMask));
+    }
+  }
+  return true;
+}
+
+function syncRegionAridProfileAndDunes(region, heights, port, climateProfile, elevationSource = null) {
+  if (climateProfile && !Object.isFrozen(region)) {
+    if (climateProfile.climate) region.climate = climateProfile.climate;
+    if (climateProfile.koppenCode) region.koppenCode = climateProfile.koppenCode;
+    if (Number.isFinite(climateProfile.annualPrecipMm)) region.annualPrecipMm = climateProfile.annualPrecipMm;
+  }
+  // Never sculpt synthetic dune relief on top of real surveyed Terrarium DEM elevation data.
+  if (elevationSource && String(elevationSource).includes('terrarium') && !region.syntheticTerrain) {
+    return;
+  }
+  applyAridDuneRelief(heights, region, port, climateProfile);
+}
+
 function dressProceduralCoastalPack(pack, heights, port, elevationSource, satelliteData, climateProfile) {
   const { region } = pack;
+  syncRegionAridProfileAndDunes(region, heights, port, climateProfile, elevationSource);
   // The country round the port, its board's (js/old-world.js): its town, its works and its waterfront are laid first,
   // and the port's dock, ways and props are read from them.
   const surveyHeights = pack.skipPortPlacement ? null : new Float32Array(heights);
-  const country = pack.skipPortPlacement ? null : oldWorldCountry(region, heights, port, null, { skipRiverCutPolys: Boolean(pack.skipMesh) });
+  let country = pack.skipPortPlacement ? null : oldWorldCountry(region, heights, port, null, { skipRiverCutPolys: Boolean(pack.skipMesh) });
+  if (!country && !pack.skipPortPlacement && hasMonumentalSitePlan(region)) {
+    country = buildMonumentalSiteCity({
+      region,
+      heightAt: (x, z) => terrainSample(heights, x, z, region),
+      worldFromFrame: worldFromCoastalFrame,
+      riverCenterAt: riverCorridorCenterInland,
+    });
+  }
   if (port) port._resolvedCountry = country;
   if (country) {
     port.country = {
@@ -6484,7 +7301,14 @@ function dressProceduralCoastalPack(pack, heights, port, elevationSource, satell
     });
     port.props = layPortProps(port, (x, z) => terrainSurfaceSample(heights, x, z, region));
   }
-  if (cityPlan?.paving?.length) port.streets = paveCityStreets(port.streets, cityPlan.paving);
+  if (cityPlan?.paving?.length) {
+    port.streets = paveCityStreets(port.streets, cityPlan.paving, {
+      lots: cityPlan.lots,
+      waterfront: port.waterfront,
+      works: port.works,
+      paving: scenePavingProfile(region, port),
+    });
+  }
   if (!pack.skipPortPlacement && port) {
     port.urbanClutter = layUrbanClutter(port, (x, z) => terrainSurfaceSample(heights, x, z, region));
   }
@@ -6501,6 +7325,15 @@ function dressProceduralCoastalPack(pack, heights, port, elevationSource, satell
   if (port && !pack.skipPortPlacement && vegetation.palms?.length >= 8) port.palms = vegetation.palms;
   const views = pack.skipPortPlacement ? null : createCoastalViews(region, heights, port);
 
+  const coastalHerds = country?.herds ?? (pack.skipPortPlacement ? null : seedCoastalWildlife({
+    region,
+    heightAt: (x, z) => terrainSample(heights, x, z, region),
+    port,
+    climateProfile,
+    speciesIds: { gull: ANIMAL_TYPE.gull, parrot: ANIMAL_TYPE.parrot, pelican: ANIMAL_TYPE.pelican },
+  }));
+
+  const sceneManifest = composeSceneManifest({ region, port, climate: climateProfile, year: region.year });
   Object.assign(pack, {
     region,
     heights,
@@ -6512,7 +7345,8 @@ function dressProceduralCoastalPack(pack, heights, port, elevationSource, satell
     // Where Castle and Commons' model founded this coast: what the GPU stamps onto the ground's colours.
     board: country?.board ?? null,
     inlandWater: country?.inlandWater ?? null,
-    herds: country?.herds ?? null,
+    herds: coastalHerds,
+    sceneManifest,
     surveyHeights: country?.board ? surveyHeights : null,
     biome,
     albedo,
@@ -6527,8 +7361,17 @@ function dressProceduralCoastalPack(pack, heights, port, elevationSource, satell
 
 async function dressProceduralCoastalPackAsync(pack, heights, port, elevationSource, satelliteData, climateProfile) {
   const { region } = pack;
+  syncRegionAridProfileAndDunes(region, heights, port, climateProfile, elevationSource);
   const surveyHeights = pack.skipPortPlacement ? null : new Float32Array(heights);
-  const country = pack.skipPortPlacement ? null : oldWorldCountry(region, heights, port, null, { skipRiverCutPolys: Boolean(pack.skipMesh) });
+  let country = pack.skipPortPlacement ? null : oldWorldCountry(region, heights, port, null, { skipRiverCutPolys: Boolean(pack.skipMesh) });
+  if (!country && !pack.skipPortPlacement && hasMonumentalSitePlan(region)) {
+    country = buildMonumentalSiteCity({
+      region,
+      heightAt: (x, z) => terrainSample(heights, x, z, region),
+      worldFromFrame: worldFromCoastalFrame,
+      riverCenterAt: riverCorridorCenterInland,
+    });
+  }
   if (port) port._resolvedCountry = country;
   if (country) {
     port.country = {
@@ -6574,7 +7417,14 @@ async function dressProceduralCoastalPackAsync(pack, heights, port, elevationSou
     await coastalYieldFrame();
     port.props = layPortProps(port, (x, z) => terrainSurfaceSample(heights, x, z, region));
   }
-  if (cityPlan?.paving?.length) port.streets = paveCityStreets(port.streets, cityPlan.paving);
+  if (cityPlan?.paving?.length) {
+    port.streets = paveCityStreets(port.streets, cityPlan.paving, {
+      lots: cityPlan.lots,
+      waterfront: port.waterfront,
+      works: port.works,
+      paving: scenePavingProfile(region, port),
+    });
+  }
   if (!pack.skipPortPlacement && port) {
     port.urbanClutter = layUrbanClutter(port, (x, z) => terrainSurfaceSample(heights, x, z, region));
   }
@@ -6596,6 +7446,15 @@ async function dressProceduralCoastalPackAsync(pack, heights, port, elevationSou
   if (port && !pack.skipPortPlacement && vegetation.palms?.length >= 8) port.palms = vegetation.palms;
   const views = pack.skipPortPlacement ? null : createCoastalViews(region, heights, port);
 
+  const coastalHerds = country?.herds ?? (pack.skipPortPlacement ? null : seedCoastalWildlife({
+    region,
+    heightAt: (x, z) => terrainSample(heights, x, z, region),
+    port,
+    climateProfile,
+    speciesIds: { gull: ANIMAL_TYPE.gull, parrot: ANIMAL_TYPE.parrot, pelican: ANIMAL_TYPE.pelican },
+  }));
+
+  const sceneManifest = composeSceneManifest({ region, port, climate: climateProfile, year: region.year });
   Object.assign(pack, {
     region,
     heights,
@@ -6606,7 +7465,8 @@ async function dressProceduralCoastalPackAsync(pack, heights, port, elevationSou
     city: builtCity,
     board: country?.board ?? null,
     inlandWater: country?.inlandWater ?? null,
-    herds: country?.herds ?? null,
+    herds: coastalHerds,
+    sceneManifest,
     surveyHeights: country?.board ? surveyHeights : null,
     biome,
     albedo,
@@ -8093,16 +8953,13 @@ function create1550TerritoryBuilder(basePack, options = {}) {
               continue;
             }
           }
-          // Natural 1550 headland/inland relief with sharpened bluffs and old-growth canopy domes (bounded so steep
-          // DEM edges never amplify into vertical razor needles).
-          const rawCliffSharp =
-            localSlope > 0.22 && localSlope < 2.2
-              ? (h - 0.25 * (baseHeights[j * n + il] + baseHeights[j * n + ir] + baseHeights[jd * n + i] + baseHeights[ju * n + i])) * 0.85
-              : 0;
-          const cliffSharpener = Math.max(-14, Math.min(14, rawCliffSharp));
+          // Natural 1550 headland/inland relief: preserve authentic real-world coastal bluff profiles and tabletop
+          // ridges without Laplacian unsharp-mask Gibbs overshoot (which spiked flat cliff corners +9..14 m into
+          // sharp beige pyramids across Havana Bay and other harbour channels).
+          const ridgeScale = localSlope > 0.45 ? 0.32 : localSlope > 0.28 ? 0.55 : 0.75;
           const reliefBoost =
             h > 7.5
-              ? ridgeDetail * (localSlope > 0.28 ? 1.45 : 0.85) + cliffSharpener
+              ? Math.max(-2.2, Math.min(2.2, ridgeDetail * ridgeScale))
               : Math.max(-0.25, ridgeDetail * Math.min(0.45, Math.max(0.06, (h - 1.5) * 0.07)));
           carvedDem[k] = Math.max(0.45, Math.min(895, h + reliefBoost));
         } else {
@@ -9502,6 +10359,16 @@ function synthContinuousCoastalHeights({ baseRegion, secX, secZ, secWorldX, secW
   };
 
   const hasAnyProfile = Boolean(westProfile || eastProfile || northProfile || southProfile);
+  if (baseRegion.coastalArchetype === 'river-corridor') {
+    for (let j = 0; j < size; j++) {
+      const z = secWorldZ + (j / (size - 1) - 0.5) * span;
+      for (let i = 0; i < size; i++) {
+        const x = secWorldX + (i / (size - 1) - 0.5) * span;
+        heights[j * size + i] = evaluateRiverCorridorHeight(baseRegion, x, z);
+      }
+    }
+    return heights;
+  }
   const rad = (baseRegion.shoreBearing ?? 112) * COASTAL_DEG_TO_RAD;
   const shoreDirX = Math.sin(rad);
   const shoreDirZ = -Math.cos(rad);
@@ -9661,7 +10528,7 @@ export function buildMockCoastalSection(
     });
   }
   stitchCoastalSectionBorders(stitched, sectionRegion, secX, secZ, lookupNeighbor, {
-    taperUnconnectedOuter,
+    taperUnconnectedOuter: baseRegion.coastalArchetype === 'river-corridor' ? false : taperUnconnectedOuter,
     isRealDemSection,
     isMock: true,
   });
@@ -9853,7 +10720,7 @@ export async function generateCoastalNeighborSection(
     taperOuterBorders: false,
   });
   stitchCoastalSectionBorders(stitched, sectionRegion, secX, secZ, lookupNeighbor, {
-    taperUnconnectedOuter,
+    taperUnconnectedOuter: baseRegion.coastalArchetype === 'river-corridor' ? false : taperUnconnectedOuter,
     isRealDemSection,
     isMock: false,
   });

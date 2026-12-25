@@ -111,11 +111,16 @@ function waterfrontDeckIndex(waterfront) {
     const inst = waterfront[i];
     if (!inst || inst.deck == null) continue;
     const hw = (inst.width || 0) * 0.5 + 0.16;
-    const hl = (inst.length || 0) * 0.5 + 0.18;
+    const hlRaw = (inst.length || 0) * 0.5;
+    const hl = hlRaw + 0.18;
+    const isQuay = inst.kind === 'quay';
+    const rampRun = isQuay ? Math.min(4.8, hlRaw * 0.80) : 0;
+    const flatEndZ = hlRaw - rampRun;
+    const rampDrop = 1.05;
     const r = hw + hl;
     const x = inst.x || 0, z = inst.z || 0;
     const yaw = inst.yaw ?? 0;
-    const rec = { x, z, hw, hl, r2: r * r, c: Math.cos(yaw), s: Math.sin(yaw), top: (inst.y || 0) + inst.deck };
+    const rec = { x, z, hw, hl, flatEndZ, rampRun, rampDrop, r2: r * r, c: Math.cos(yaw), s: Math.sin(yaw), top: (inst.y || 0) + inst.deck };
     if (x - r < minX) minX = x - r;
     if (x + r > maxX) maxX = x + r;
     if (z - r < minZ) minZ = z - r;
@@ -136,7 +141,7 @@ function waterfrontDeckIndex(waterfront) {
   waterfrontDeckCache.set(waterfront, cached);
   return cached;
 }
-// Walkable architectural top height of any stone quay or timber pier in `waterfront` at `(x, z)`, or -Infinity if none.
+// Walkable architectural top height of any stone quay (including its 2.8 m landward stone apron ramp) or timber pier in `waterfront` at `(x, z)`, or -Infinity if none.
 export function waterfrontDeckYAt(x, z, waterfront) {
   if (!waterfront?.length) return -Infinity;
   const idx = waterfrontDeckIndex(waterfront);
@@ -149,7 +154,11 @@ export function waterfrontDeckYAt(x, z, waterfront) {
     const dx = x - rec.x, dz = z - rec.z;
     if (dx * dx + dz * dz > rec.r2) continue;
     const lx = dx * rec.c - dz * rec.s, lz = dx * rec.s + dz * rec.c;
-    if (Math.abs(lx) <= rec.hw && Math.abs(lz) <= rec.hl && rec.top > best) best = rec.top;
+    if (Math.abs(lx) > rec.hw || lz < -rec.hl || lz > rec.hl) continue;
+    const y = (rec.rampRun > 0 && lz > rec.flatEndZ)
+      ? rec.top - Math.min(1, (lz - rec.flatEndZ) / rec.rampRun) * rec.rampDrop
+      : rec.top;
+    if (y > best) best = y;
   }
   return best;
 }
@@ -263,11 +272,11 @@ const PAUSE_SHARE = 0.3;
 // places in the open, where someone arriving stays in view rather than going indoors.
 // A quay's turn (its wedge between two sections) is quay: walked on, doorless, its face behind the same parapet.
 const QUAY_KINDS = new Set(['quay', 'quay-turn']);
-const NOT_WALKED_ON = new Set(['pier', ...QUAY_KINDS]);
+const NOT_WALKED_ON = new Set(['pier', 'plaza', ...QUAY_KINDS]);
 const WITHOUT_DOORS = new Set([...QUAY_KINDS]);
-const OPEN_AIR = new Set(['pier', ...QUAY_KINDS, 'canoe']);
+const OPEN_AIR = new Set(['pier', 'plaza', ...QUAY_KINDS, 'canoe']);
 // How often people have business at a place. Anything else counts for two.
-const PLACE_BUSINESS = Object.freeze({ pier: 2, slipway: 3, careening: 2 });
+const PLACE_BUSINESS = Object.freeze({ pier: 3, slipway: 3, careening: 3, plaza: 4, house: 2 });
 // People abroad at once at each size of town, before those indoors are taken off.
 const TOWNSFOLK_BY_STAGE = Object.freeze({
   'citadel-metropolis': 520, 'fortified-port': 360, settlement: 220, outpost: 110,
@@ -1472,6 +1481,43 @@ const VENDOR_SURNAMES = Object.freeze([
   'Esteves', 'Fernandes', 'Ferreira', 'Gomes', 'Gonçalves', 'Lopes', 'Machado', 'Martins',
   'Mendes', 'Monteiro', 'Nunes', 'Oliveira', 'Pereira', 'Pires', 'Ribeiro', 'Rodrigues', 'Silva', 'Sousa', 'Teixeira', 'Vieira',
 ]);
+const VENDOR_NAMES_BY_CULTURE = Object.freeze({
+  spanish: Object.freeze({
+    male: ['Alonso', 'Andrés', 'Bartolomé', 'Cristóbal', 'Diego', 'Esteban', 'Felipe', 'Francisco', 'Gaspar', 'Gonzalo', 'Hernán', 'Juan', 'Lorenzo', 'Luis', 'Martín', 'Mateo', 'Miguel', 'Pedro', 'Rodrigo', 'Sebastián'],
+    female: ['Ana', 'Beatriz', 'Catalina', 'Clara', 'Constanza', 'Elena', 'Elvira', 'Francisca', 'Inés', 'Isabel', 'Juana', 'Leonor', 'Lucía', 'Magdalena', 'María', 'Marta', 'Mencía', 'Teresa'],
+    surname: ['Aguilar', 'Álvarez', 'Castillo', 'Castro', 'Delgado', 'Díaz', 'Fernández', 'García', 'Gómez', 'González', 'Gutiérrez', 'Hernández', 'Jiménez', 'López', 'Martín', 'Mendoza', 'Morales', 'Moreno', 'Muñoz', 'Navarro', 'Ortiz', 'Pérez', 'Ramírez', 'Ruiz', 'Sánchez', 'Torres', 'Vargas'],
+  }),
+  english: Object.freeze({
+    male: ['Arthur', 'Edward', 'Francis', 'George', 'Henry', 'Hugh', 'James', 'John', 'Nicholas', 'Peter', 'Richard', 'Robert', 'Roger', 'Thomas', 'Walter', 'William'],
+    female: ['Agnes', 'Alice', 'Anne', 'Bridget', 'Catherine', 'Dorothy', 'Eleanor', 'Elizabeth', 'Hannah', 'Jane', 'Joan', 'Margaret', 'Martha', 'Mary', 'Sarah', 'Susanna'],
+    surname: ['Baker', 'Bennett', 'Carter', 'Clarke', 'Cooper', 'Fletcher', 'Fuller', 'Green', 'Harris', 'Miller', 'Parker', 'Smith', 'Taylor', 'Turner', 'Walker', 'Wright'],
+  }),
+  dutch: Object.freeze({
+    male: ['Adriaen', 'Barent', 'Claes', 'Cornelis', 'Dirck', 'Frans', 'Gerrit', 'Hendrick', 'Jacob', 'Jan', 'Joost', 'Laurens', 'Pieter', 'Willem'],
+    female: ['Aeltje', 'Annetje', 'Catalina', 'Cornelia', 'Geertje', 'Grietje', 'Hendrickje', 'Jannetje', 'Lysbeth', 'Machteld', 'Maritje', 'Neeltje', 'Trijntje'],
+    surname: ['Bakker', 'Brouwer', 'de Vries', 'Jansen', 'Koster', 'Kuiper', 'Meijer', 'Mulder', 'Smit', 'van Dijk', 'Vermeer', 'Visser'],
+  }),
+  french: Object.freeze({
+    male: ['Antoine', 'Charles', 'Claude', 'Étienne', 'François', 'Guillaume', 'Henri', 'Jacques', 'Jean', 'Louis', 'Mathieu', 'Nicolas', 'Pierre', 'René'],
+    female: ['Anne', 'Catherine', 'Charlotte', 'Claire', 'Françoise', 'Hélène', 'Isabelle', 'Jeanne', 'Louise', 'Madeleine', 'Marguerite', 'Marie', 'Suzanne'],
+    surname: ['Bernard', 'Blanc', 'Chevalier', 'Dubois', 'Dupont', 'Faure', 'Fournier', 'Girard', 'Laurent', 'Lefèvre', 'Mercier', 'Moreau', 'Roux'],
+  }),
+  italian: Object.freeze({
+    male: ['Alessandro', 'Andrea', 'Antonio', 'Bartolomeo', 'Bernardo', 'Domenico', 'Francesco', 'Giacomo', 'Giovanni', 'Lorenzo', 'Marco', 'Matteo', 'Niccolò', 'Pietro', 'Tommaso'],
+    female: ['Agnese', 'Beatrice', 'Bianca', 'Caterina', 'Chiara', 'Elena', 'Elisabetta', 'Francesca', 'Giovanna', 'Isabella', 'Laura', 'Lucrezia', 'Maddalena', 'Maria'],
+    surname: ['Barbarigo', 'Contarini', 'Dandolo', 'Falier', 'Foscari', 'Grimani', 'Loredan', 'Marcello', 'Mocenigo', 'Morosini', 'Pesaro', 'Tiepolo', 'Venier'],
+  }),
+});
+
+function vendorNamesForKey(seedKey) {
+  const k = String(seedKey ?? '').toLowerCase();
+  if (/sevill|cadiz|sanlucar|huelva|palos|coruna|las-palmas|tenerife|santo-domingo|havana|habana|san-juan|cartagena|veracruz|campeche|santa-marta|cumana|coro|panama|acapulco|trujillo|callao|st-augustine|portobelo|manila|iberian|castil|spain/.test(k)) return VENDOR_NAMES_BY_CULTURE.spanish;
+  if (/jamestown|plymouth|boston|philadelphia|charleston|bridgetown|port-royal|nassau|bermuda|st-kitts|anglo|england|bristol|london/.test(k)) return VENDOR_NAMES_BY_CULTURE.english;
+  if (/new-amsterdam|curacao|batavia|cape-town|antwerp|amsterdam|dutch|nether/.test(k)) return VENDOR_NAMES_BY_CULTURE.dutch;
+  if (/quebec|tortuga|martinique|cap-francois|dieppe|bordeaux|french|france/.test(k)) return VENDOR_NAMES_BY_CULTURE.french;
+  if (/venice|venezia|genoa|italian|venetian/.test(k)) return VENDOR_NAMES_BY_CULTURE.italian;
+  return { male: VENDOR_MALE_NAMES, female: VENDOR_FEMALE_NAMES, surname: VENDOR_SURNAMES };
+}
 const MARKET_VENDOR_TRADES = new Set([
   'merchant', 'baker', 'butcher', 'weaver', 'tailor', 'potter', 'brewer', 'cobbler',
   'chandler', 'tanner', 'fisher', 'vintner', 'draper', 'mercer', 'spicer', 'miller',
@@ -1615,9 +1661,10 @@ export function buildMarketVendorSeeds(furniture, {
       delete soul.mounted;
     } else {
       const isFemale = vendorHashUnit(seed, 5) < 0.44;
-      const firstList = isFemale ? VENDOR_FEMALE_NAMES : VENDOR_MALE_NAMES;
+      const pool = vendorNamesForKey(`${seedKey ?? ''} ${stall.place ?? ''}`);
+      const firstList = isFemale ? pool.female : pool.male;
       const fn = firstList[Math.floor(vendorHashUnit(seed, 7) * firstList.length) % firstList.length];
-      const sn = VENDOR_SURNAMES[Math.floor(vendorHashUnit(seed, 11) * VENDOR_SURNAMES.length) % VENDOR_SURNAMES.length];
+      const sn = pool.surname[Math.floor(vendorHashUnit(seed, 11) * pool.surname.length) % pool.surname.length];
       const age = 22 + Math.floor(vendorHashUnit(seed, 13) * 34);
       const placeLabel = stall.place ? ` at ${stall.place} market` : ' at the market';
       soul = {
@@ -1718,6 +1765,12 @@ function resample(points, step) {
 
 function chooseDoor(inst, grid, towards) {
   const hw = inst.width * 0.5, hl = inst.length * 0.5;
+  if (inst.kind === 'plaza') {
+    const cell = nearestFreeCell(grid, inst.x, inst.z);
+    if (cell < 0) return null;
+    const pt = { x: grid.x(cell), z: grid.z(cell) };
+    return { inst, cell, outside: pt, inside: pt };
+  }
   if (inst.kind === 'pier') {
     // People walk out along the pier deck, stopping clear of the pierhead capstan and Padrão beacon plinth.
     const reach = Math.max(2.0, hl - 8.2);
@@ -1796,10 +1849,135 @@ function starPolyEdge(poly, x, z) {
   return d - r;
 }
 
+function boxEdge(box, x, z) {
+  const dx = x - box.x, dz = z - box.z;
+  const lx = Math.abs(dx * box.c - dz * box.s) - box.hw;
+  const lz = Math.abs(dx * box.s + dz * box.c) - box.hd;
+  if (lx > 0 && lz > 0) return Math.hypot(lx, lz);
+  return Math.max(lx, lz);
+}
+
+function collectContactAoBoxes(lots, waterfront, works) {
+  const out = [];
+  for (const lot of lots || []) {
+    if (!lot || lot.isWharf || !Number.isFinite(lot.x) || !Number.isFinite(lot.z) || !(lot.w > 0) || !(lot.d > 0)) continue;
+    const hw = lot.w * 0.5, hd = lot.d * 0.5;
+    const c = Number.isFinite(lot.c) ? lot.c : Math.cos(lot.yaw ?? 0);
+    const s = Number.isFinite(lot.s) ? lot.s : Math.sin(lot.yaw ?? 0);
+    out.push({ x: lot.x, z: lot.z, hw, hd, c, s, R: Math.hypot(hw, hd) });
+  }
+  for (const w of works || []) {
+    if (!w || !Number.isFinite(w.x) || !Number.isFinite(w.z)) continue;
+    const hw = (w.width || w.w || 6) * 0.5, hd = (w.length || w.d || 6) * 0.5;
+    const yaw = w.yaw ?? w.rotY ?? 0;
+    out.push({ x: w.x, z: w.z, hw, hd, c: Math.cos(yaw), s: Math.sin(yaw), R: Math.hypot(hw, hd) });
+  }
+  for (const wf of waterfront || []) {
+    if (!wf || wf.kind !== 'quay' || !Number.isFinite(wf.x) || !Number.isFinite(wf.z)) continue;
+    const hw = (wf.width || 8) * 0.5, hd = (wf.length || 8) * 0.5;
+    const yaw = wf.yaw ?? 0;
+    out.push({ x: wf.x, z: wf.z, hw, hd, c: Math.cos(yaw), s: Math.sin(yaw), R: Math.hypot(hw, hd) });
+  }
+  return out;
+}
+
+function buildUrbanApronWays({ lots, waterfront, paving } = {}) {
+  const ways = [];
+  const pVal = Number.isFinite(paving?.plazaPavedVal) ? paving.plazaPavedVal : 0.90;
+  const courtyardM = Number.isFinite(paving?.courtyardApronM) ? paving.courtyardApronM : 4.2;
+  const quayApronM = Number.isFinite(paving?.quayApronM) ? paving.quayApronM : 16.0;
+  if (pVal < 0.65) return ways;
+  let qSumX = 0, qSumZ = 0, qCount = 0;
+  // 1. Broad cobbled landing promenade inland behind every stone quay so waterfront plazas read as crisp stone setts.
+  if (quayApronM > 1) {
+    for (const wf of waterfront || []) {
+      if (!wf || wf.kind !== 'quay' || wf.arches || !Number.isFinite(wf.x) || !Number.isFinite(wf.z)) continue;
+      const yaw = wf.yaw ?? 0, c = Math.cos(yaw), s = Math.sin(yaw);
+      const qLen = wf.length || 8, qWid = wf.width || 10;
+      const hw = qWid * 0.5 + 4.5;
+      const hd = quayApronM * 0.5 + 1.5;
+      // Local +Z = (s, c) points inland behind the stone quay face.
+      const shift = qLen * 0.5 + quayApronM * 0.5 - 1.5;
+      const cx = wf.x + s * shift, cz = wf.z + c * shift;
+      ways.push({ box: { x: cx, z: cz, hw, hd, c, s, R: Math.hypot(hw, hd) }, paved: pVal });
+      qSumX += wf.x; qSumZ += wf.z; qCount++;
+    }
+  }
+  // 2. Paved stone courtyard & front-stoop aprons around urban core masonry lots (within 420 m of waterfront/seat)
+  // so gaps between waterfront facades & market blocks stay cleanly cobbled without bloating rural farmsteads.
+  if (courtyardM > 0.5) {
+    const coreX = qCount > 0 ? qSumX / qCount : null;
+    const coreZ = qCount > 0 ? qSumZ / qCount : null;
+    for (const lot of lots || []) {
+      if (!lot || lot.isWharf || lot.earthen || !Number.isFinite(lot.x) || !Number.isFinite(lot.z) || !(lot.w > 0) || !(lot.d > 0)) continue;
+      if (coreX !== null && Math.hypot(lot.x - coreX, lot.z - coreZ) > 420) continue;
+      const hw = lot.w * 0.5 + courtyardM;
+      const hd = lot.d * 0.5 + courtyardM;
+      const c = Number.isFinite(lot.c) ? lot.c : Math.cos(lot.yaw ?? 0);
+      const s = Number.isFinite(lot.s) ? lot.s : Math.sin(lot.yaw ?? 0);
+      ways.push({ box: { x: lot.x, z: lot.z, hw, hd, c, s, R: Math.hypot(hw, hd) }, paved: pVal });
+    }
+  }
+  return ways;
+}
+
+function stampContactAoField(aoField, size, window, boxes, reachM = 2.8) {
+  aoField.fill(255);
+  if (!boxes?.length || !(reachM > 0.1)) return aoField;
+  const texel = window.span / size, x0 = window.x - window.span * 0.5, z0 = window.z - window.span * 0.5;
+  const x1 = x0 + window.span, z1 = z0 + window.span;
+  for (let bIdx = 0; bIdx < boxes.length; bIdx++) {
+    const b = boxes[bIdx];
+    const reach = b.R + reachM + texel;
+    if (b.x + reach < x0 || b.x - reach > x1 || b.z + reach < z0 || b.z - reach > z1) continue;
+    const i0 = Math.max(0, Math.floor((b.x - reach - x0) / texel));
+    const i1 = Math.min(size - 1, Math.ceil((b.x + reach - x0) / texel));
+    const j0 = Math.max(0, Math.floor((b.z - reach - z0) / texel));
+    const j1 = Math.min(size - 1, Math.ceil((b.z + reach - z0) / texel));
+    for (let j = j0; j <= j1; j++) {
+      const z = z0 + (j + 0.5) * texel;
+      const dz = z - b.z;
+      for (let i = i0; i <= i1; i++) {
+        const x = x0 + (i + 0.5) * texel;
+        const dx = x - b.x;
+        const lx = Math.abs(dx * b.c - dz * b.s) - b.hw;
+        const lz = Math.abs(dx * b.s + dz * b.c) - b.hd;
+        const d = lx > 0 && lz > 0 ? Math.hypot(lx, lz) : Math.max(lx, lz);
+        if (d < reachM) {
+          const t = Math.max(0, Math.min(1, d / reachM));
+          const s = t * t * (3 - 2 * t);
+          // Deepest ambient occlusion right at the stone/plaster plinth foot (0.34 -> 1.0 over 2.8 m).
+          const v = Math.round((0.34 + 0.66 * s) * 255);
+          const k = j * size + i;
+          if (v < aoField[k]) aoField[k] = v;
+        }
+      }
+    }
+  }
+  return aoField;
+}
+
 function stampField(field, size, window, ways) {
   const texel = window.span / size, x0 = window.x - window.span * 0.5, z0 = window.z - window.span * 0.5;
   const edges = new Float32Array(size * size).fill(STREET_FIELD_RANGE_M - STREET_FIELD_EDGE_M);
   for (const way of ways) {
+    if (way.box) {
+      const box = way.box, reach = box.R + 4, pVal = Math.round((way.paved ?? 0.9) * 255);
+      const i0 = Math.max(0, Math.floor((box.x - reach - x0) / texel)), i1 = Math.min(size - 1, Math.ceil((box.x + reach - x0) / texel));
+      const j0 = Math.max(0, Math.floor((box.z - reach - z0) / texel)), j1 = Math.min(size - 1, Math.ceil((box.z + reach - z0) / texel));
+      for (let j = j0; j <= j1; j++) {
+        const z = z0 + (j + 0.5) * texel;
+        for (let i = i0; i <= i1; i++) {
+          const x = x0 + (i + 0.5) * texel;
+          const edge = boxEdge(box, x, z), k = j * size + i;
+          if (edge < edges[k]) {
+            edges[k] = edge;
+            field[k * 2 + 1] = pVal;
+          }
+        }
+      }
+      continue;
+    }
     if (way.poly) {
       const poly = way.poly, reach = poly.R + 8, pVal = Math.round((way.paved ?? 1) * 255);
       const i0 = Math.max(0, Math.floor((poly.x - reach - x0) / texel)), i1 = Math.min(size - 1, Math.ceil((poly.x + reach - x0) / texel));
@@ -1849,6 +2027,21 @@ export function buildWayGrid(ways, cellM = 64) {
   const key = (i, j) => `${i},${j}`;
   const range = STREET_FIELD_RANGE_M;
   for (const way of ways || []) {
+    if (way.box) {
+      const box = way.box, reach = box.R + range;
+      const entry = { way, box };
+      const i0 = Math.floor((box.x - reach) / cellM), i1 = Math.floor((box.x + reach) / cellM);
+      const j0 = Math.floor((box.z - reach) / cellM), j1 = Math.floor((box.z + reach) / cellM);
+      for (let j = j0; j <= j1; j++) {
+        for (let i = i0; i <= i1; i++) {
+          const k = key(i, j);
+          let list = cells.get(k);
+          if (!list) cells.set(k, list = []);
+          list.push(entry);
+        }
+      }
+      continue;
+    }
     if (way.poly) {
       const poly = way.poly, reach = poly.R + range;
       const entry = { way, poly };
@@ -1892,7 +2085,9 @@ export function buildWayGrid(ways, cellM = 64) {
       for (let idx = 0; idx < list.length; idx++) {
         const s = list[idx];
         let edge;
-        if (s.poly) {
+        if (s.box) {
+          edge = boxEdge(s.box, x, z);
+        } else if (s.poly) {
           edge = starPolyEdge(s.poly, x, z);
         } else {
           const t = Math.max(0, Math.min(1, ((x - s.ax) * s.dx + (z - s.az) * s.dz) / s.lengthSq));
@@ -1921,19 +2116,30 @@ export function buildWayGrid(ways, cellM = 64) {
 // How far outside a way this point lies, in metres; negative is on it. Used to keep plants off.
 // Add a city's streets and squares to a port's paving field: when the network fits inside a single
 // high-resolution window it is stamped once; across a multi-settlement board an 800 m window roams at ~0.78 m/texel.
-export function paveCityStreets(streets, cityWays, { mostFieldSize = MOST_FIELD_SIZE } = {}) {
+export function paveCityStreets(streets, cityWays, { mostFieldSize = MOST_FIELD_SIZE, lots = null, waterfront = null, works = null, paving = null } = {}) {
   if (!cityWays?.length) return streets;
   if (!streets) {
     streets = {
       window: { x: 0, z: 0, span: ROAMING_FIELD_SPAN_M },
-      field: null, size: Math.min(mostFieldSize, ROAMING_FIELD_SIZE),
+      field: null, contactAoField: null, size: Math.min(mostFieldSize, ROAMING_FIELD_SIZE),
       ways: [], doors: [], samples: new Float32Array(0), walkers: new Float32Array(0), people: 0,
       stats: { fieldBytes: 0 },
     };
   }
-  const all = [...(streets.ways || []), ...cityWays];
+  const hasAprons = cityWays.some((w) => Boolean(w?.box));
+  const apronWays = (!hasAprons && (lots || waterfront)) ? buildUrbanApronWays({ lots, waterfront, paving }) : [];
+  const mergedCityWays = apronWays.length ? [...cityWays, ...apronWays] : cityWays;
+  const all = [...(streets.ways || []), ...mergedCityWays];
+  const aoBoxes = (lots || waterfront || works) ? collectContactAoBoxes(lots, waterfront, works) : [];
+  const aoReachM = Number.isFinite(paving?.buildingContactAoM) ? paving.buildingContactAoM : 2.8;
   let lowX = Infinity, highX = -Infinity, lowZ = Infinity, highZ = -Infinity;
   for (const way of all) {
+    if (way.box) {
+      const b = way.box;
+      lowX = Math.min(lowX, b.x - b.R); highX = Math.max(highX, b.x + b.R);
+      lowZ = Math.min(lowZ, b.z - b.R); highZ = Math.max(highZ, b.z + b.R);
+      continue;
+    }
     if (way.poly) {
       const p = way.poly;
       lowX = Math.min(lowX, p.x - p.R); highX = Math.max(highX, p.x + p.R);
@@ -1955,26 +2161,29 @@ export function paveCityStreets(streets, cityWays, { mostFieldSize = MOST_FIELD_
     streets.window = { x: (lowX + highX) * 0.5, z: (lowZ + highZ) * 0.5, span: fullSpan };
     streets.size = size;
     streets.field = stampField(new Uint8Array(size * size * 2), size, streets.window, all);
+    streets.contactAoField = aoBoxes.length ? stampContactAoField(new Uint8Array(size * size), size, streets.window, aoBoxes, aoReachM) : null;
   } else {
     const size = Math.min(mostFieldSize, ROAMING_FIELD_SIZE);
     const seedWay = cityWays[0];
-    const seedPt = seedWay?.poly ? [seedWay.poly.x, seedWay.poly.z] : seedWay?.points?.[0];
+    const seedPt = seedWay?.box ? [seedWay.box.x, seedWay.box.z] : seedWay?.poly ? [seedWay.poly.x, seedWay.poly.z] : seedWay?.points?.[0];
     const initX = Number.isFinite(streets.window?.x) && (streets.ways?.length ?? 0) > 0 ? streets.window.x : (seedPt?.[0] ?? (lowX + highX) * 0.5);
     const initZ = Number.isFinite(streets.window?.z) && (streets.ways?.length ?? 0) > 0 ? streets.window.z : (seedPt?.[1] ?? (lowZ + highZ) * 0.5);
     streets.roaming = true;
     streets.size = size;
     streets.field = new Uint8Array(size * size * 2);
+    streets.contactAoField = aoBoxes.length ? new Uint8Array(size * size) : null;
     streets.stampAt = (cx, cz) => {
       if (!Number.isFinite(cx) || !Number.isFinite(cz)) return false;
       const half = ROAMING_FIELD_SPAN_M * 0.5 + STREET_FIELD_RANGE_M + 8;
       streets.window = { x: cx, z: cz, span: ROAMING_FIELD_SPAN_M };
       streets.field.fill(0);
       stampField(streets.field, size, streets.window, streets.wayGrid.waysInBox(cx - half, cz - half, cx + half, cz + half));
+      if (streets.contactAoField) stampContactAoField(streets.contactAoField, size, streets.window, aoBoxes, aoReachM);
       return true;
     };
     streets.stampAt(initX, initZ);
   }
-  streets.cityWays = cityWays;
+  streets.cityWays = mergedCityWays;
   if (streets.stats) streets.stats.fieldBytes = streets.field.byteLength;
   return streets;
 }
@@ -2630,7 +2839,20 @@ export function layTownStreets(port, groundAt, { townsfolkScale = 1, mostFieldSi
     floats[at + 8] = (count - 1) * ROUTE_STEP_M;
     floats[at + 9] = random(); // How readily they stay out after dark.
     words[at + 10] = Math.floor(random() * 0xffff);
-    words[at + 11] = (w & 1) | (OPEN_AIR.has(trip.a.inst.kind) ? 2 : 0) | (OPEN_AIR.has(trip.b.inst.kind) ? 4 : 0) | (pierTrip ? 8 : 0);
+    // Equip waterfront porters, stevedores, market shoppers, and elders with live GPU carried goods & walking staffs
+    // so non-board ports (including Ancient Giza, colonial outposts, and world harbors) bustle with living work.
+    let workFlags = 0;
+    const workRoll = random();
+    if (pierTrip && workRoll < 0.52) {
+      const carrySlots = [8, 9, 7, 11, 10]; // grain-sacks, cloth-bale, cargo-crate, wicker-basket, oak-barrel
+      workFlags = packWalkerWorkFlags(WALKER_WORK_CLIP.CARRY, carrySlots[w % carrySlots.length], WALKER_PROP_ATTACH.CRADLE, true);
+    } else if (workRoll < 0.24) {
+      const marketSlots = [11, 12, 8, 9]; // wicker-basket, wooden-bucket, grain-sacks, cloth-bale
+      workFlags = packWalkerWorkFlags(WALKER_WORK_CLIP.CARRY, marketSlots[w % marketSlots.length], WALKER_PROP_ATTACH.CRADLE, true);
+    } else if (workRoll < 0.34) {
+      workFlags = packWalkerWorkFlags(WALKER_WORK_CLIP.STAFF, 6, WALKER_PROP_ATTACH.STAFF, true);
+    }
+    words[at + 11] = ((w & 1) | (OPEN_AIR.has(trip.a.inst.kind) ? 2 : 0) | (OPEN_AIR.has(trip.b.inst.kind) ? 4 : 0) | (pierTrip ? 8 : 0) | workFlags) >>> 0;
   }
 
   const mounts = null;

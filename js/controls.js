@@ -59,6 +59,7 @@ export function createHelmControls(boat,onSails,onPropulsionChange=()=>{},battle
   const bowBattery=gunnery?.weapon?.id==='bow';
   const root=document.createElement('section');root.id='helm-controls';root.setAttribute('aria-label','Helm controls');
   root.dataset.battle='false';
+  root.dataset.ordnanceOpen='false';
   root.innerHTML=`<div class="helm-rudder"><div class="helm-label"><label for="boat-rudder"><span class="helm-kicker" id="helm-rudder-kicker">HELM</span>Rudder</label><span class="helm-meta"><output id="rudder-angle" aria-live="off">Centred</output></span></div>
     <div class="rudder-controls"><button id="rudder-port"></button><input type="range" id="boat-rudder" min="-35" max="35" step="0.5" value="${boat.rudderTarget}" aria-label="Rudder"><button id="rudder-centre"></button><button id="rudder-starboard"></button></div></div>
     <div class="helm-sails"><div class="helm-label"><span><span class="helm-kicker" id="helm-sails-kicker">RIG</span>Sails</span><span class="helm-meta" id="helm-sails-meta"><output id="helm-canvas" aria-live="off">Full canvas</output></span></div>
@@ -115,7 +116,7 @@ export function createHelmControls(boat,onSails,onPropulsionChange=()=>{},battle
   const viewToggleBtn=document.createElement('button');
   viewToggleBtn.type='button';viewToggleBtn.id='helm-view-toggle';viewToggleBtn.className='helm-quarters-pill helm-view-pill';
   viewToggleBtn.textContent='View: Deck';
-  viewToggleBtn.title="Switch camera view (Deck / Crow's Nest / Ship orbit · V or B key) · Drag mouse or press ↑↓←→ keys to turn view · W/S/Q/E to walk deck";
+  viewToggleBtn.title="Switch camera view (Deck / Crow's Nest / Ship orbit · V or B key) · Drag mouse or press ↑↓←→ keys to turn view · W/A/S/D to walk deck";
   viewToggleBtn.onclick=()=>{battleContext?.onToggleView?.();update(performance.now(),true);};
 
   const viewResetBtn=document.createElement('button');
@@ -132,6 +133,7 @@ export function createHelmControls(boat,onSails,onPropulsionChange=()=>{},battle
   viewHost.append(viewResetBtn,spyglassBtn,viewToggleBtn);
 
   let battleDeck=null,quartersBtn=null,battleBadge=null,battleTelemetry=null,vitalityPill=null,magazinePill=null;
+  let mobileSummary=null,ordnanceToggleBtn=null;
   let trainTargetBtn=null,steerBearBtn=null,boardBattleBtn=null,aimArcsBtn=null,fireAtWillBtn=null,standDownBtn=null;
   let elevationInput=null,elevationOutput=null,traverseInput=null,traverseOutput=null;
   const batteryCards=[];
@@ -211,11 +213,53 @@ export function createHelmControls(boat,onSails,onPropulsionChange=()=>{},battle
     return false;
   }
 
+  const DRILL_STAGES=['swab','load','ram','runout','prime'];
+  function computeBatteryProgress(side){
+    const guns=gunnery?.state?.guns;
+    if(!Array.isArray(guns)||!guns.length)return null;
+    let activeCount=0,loadingCount=0,loadingSum=0,totalSum=0;
+    for(const g of guns){
+      if(g.disabledByScale||g.dismounted||(g.side&&g.side!==side))continue;
+      activeCount++;
+      if(g.stage==='ready'){
+        totalSum+=1;
+      }else if(g.loading){
+        loadingCount++;
+        let frac=0;
+        const idx=DRILL_STAGES.indexOf(g.stage);
+        if(idx>=0&&g.durations){
+          let totalDur=0,doneDur=0;
+          for(let i=0;i<DRILL_STAGES.length;i++){
+            const d=Number(g.durations[DRILL_STAGES[i]])||0;
+            totalDur+=d;
+            if(i<idx)doneDur+=d;
+            else if(i===idx)doneDur+=Math.min(d,Number.isFinite(g.elapsed)?g.elapsed:(Number(g.progress)||0)*d);
+          }
+          frac=totalDur>0?Math.max(0,Math.min(1,doneDur/totalDur)):0;
+        }else if(Number.isFinite(g.progress)){
+          frac=Math.max(0,Math.min(1,g.progress));
+        }
+        loadingSum+=frac;
+        totalSum+=frac;
+      }
+    }
+    if(!activeCount)return null;
+    return {
+      activeCount,
+      loadingCount,
+      loadingPct:loadingCount>0?Math.round((loadingSum/loadingCount)*100):0,
+      overallPct:Math.round((totalSum/activeCount)*100),
+      anyAdvancing:loadingSum>0.01,
+    };
+  }
+
   function buildBatteryCard(side){
-    const card=document.createElement('div');card.className='helm-battery-card';card.dataset.side=side;
+    const card=document.createElement('div');card.className='helm-battery-card';card.dataset.side=side;card.dataset.state='secured';
     const head=document.createElement('div');head.className='helm-battery-head';
     const title=document.createElement('strong');title.textContent=side==='port'?'Port':'Starboard';
     const status=document.createElement('span');status.className='helm-battery-status';status.id=`helm-guns-${side}-status`;
+    const initSummary=gunnery.summary(side);
+    status.textContent=initSummary.ready>0?`${initSummary.ready} ready`:initSummary.loading>0?(bowBattery?'Nocking…':'Loading…'):`${initSummary.total} secured`;
     head.append(title,status);
 
     const meter=document.createElement('div');meter.className='helm-battery-meter';
@@ -227,7 +271,7 @@ export function createHelmControls(boat,onSails,onPropulsionChange=()=>{},battle
     const notifyGunnery=()=>{battleContext?.onGunneryChange?.();update(performance.now(),true);};
     const prepBtn=document.createElement('button');prepBtn.type='button';prepBtn.id=`helm-prepare-${side}`;
     prepBtn.textContent=bowBattery?'Nock':'Prep';
-    prepBtn.title=bowBattery?`Nock arrows on ${side}`:`Prepare ${side} battery`;
+    prepBtn.title=bowBattery?`Nock arrows on ${side}`:`Man and load ${side} battery`;
     prepBtn.onclick=()=>{gunnery.prepare(side);notifyGunnery();};
 
     const fireBtn=document.createElement('button');fireBtn.type='button';fireBtn.id=`helm-fire-${side}`;
@@ -265,23 +309,37 @@ export function createHelmControls(boat,onSails,onPropulsionChange=()=>{},battle
         '.helm-aim-control input[type=range]{flex:1 1 44px;min-width:40px;max-width:72px;width:auto;}'+
         '.helm-aim-control output{flex:0 0 auto;min-width:34px;text-align:right;font-size:10px;white-space:nowrap;}'+
         '.helm-battery-card{min-width:0;overflow:hidden;}'+
-        '.helm-battery-head{gap:6px;min-width:0;}'+
-        '.helm-battery-status{min-width:0;flex:1 1 auto;}'+
-        '#helm-sails-meta{min-width:0;overflow:hidden;}'+
-        '#helm-canvas{display:inline-block;max-width:195px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom;}';
+        '.helm-battery-head{display:flex;align-items:baseline;justify-content:space-between;gap:6px;min-width:0;width:100%;}'+
+        '.helm-battery-head strong{flex:0 0 auto;}'+
+        '.helm-battery-status{min-width:0;flex:1 1 auto;color:#e6d6bc;font-weight:500;}'+
+        '.helm-battery-card[data-state=loading] .helm-battery-status{color:#f6cf84;}'+
+        '.helm-battery-card[data-state=ready] .helm-battery-status{color:#7ae8a6;font-weight:600;}'+
+        '.helm-battery-card[data-state=firing] .helm-battery-status{color:#ff9b82;font-weight:600;}'+
+        '.helm-battery-card[data-state=stalled] .helm-battery-status{color:#f0ae74;}'+
+        '.helm-battery-meter{height:4px;}'+
+        '.helm-meter-loading{background:linear-gradient(90deg,#c99442,#f4cf86);transition:width .18s linear;}'+
+        '.helm-meter-ready{transition:width .18s linear;}'+
+        '#helm-sails-meta{display:flex;align-items:center;gap:3px;min-width:0;max-width:100%;overflow:hidden;}'+
+        '#helm-sails-meta .helm-quarters-pill{flex:0 0 auto;}'+
+        '#helm-canvas{flex:0 1 auto;min-width:0;max-width:165px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}'+
+        '#helm-controls[data-battle=true] #helm-canvas{max-width:108px;}';
       document.head.append(st);
     }
     const notifyGunnery=()=>{battleContext?.onGunneryChange?.();update(performance.now(),true);};
     quartersBtn=document.createElement('button');
     quartersBtn.type='button';quartersBtn.id='helm-quarters-toggle';quartersBtn.className='helm-quarters-pill';
     quartersBtn.setAttribute('aria-pressed','false');
-    quartersBtn.title='Toggle battle quarters control panel (collapse to inspect ship)';
+    quartersBtn.title='Call hands to battle quarters and man the guns (click again to fold)';
     quartersBtn.textContent='Quarters';
     quartersBtn.onclick=()=>{
       battleOverride=inBattleState?'closed':'open';
       if(battleOverride==='open'){
-        const activeSide=gunnery.selectedSide||battleContext?.broadsideSide||'starboard';
-        const s=gunnery.summary(activeSide);
+        let activeSide=gunnery.selectedSide||preferredTargetBroadside()||battleContext?.broadsideSide||'starboard';
+        let s=gunnery.summary(activeSide);
+        if(s.total===0){
+          const other=activeSide==='starboard'?'port':'starboard';
+          if(gunnery.summary(other).total>0){activeSide=other;s=gunnery.summary(other);}
+        }
         if(!gunnery.selectedSide||(s.ready===0&&s.loading===0&&!gunnery.ordered)){
           gunnery.prepare(activeSide);
         }
@@ -419,7 +477,27 @@ export function createHelmControls(boat,onSails,onPropulsionChange=()=>{},battle
 
     slidersWrap.append(elevLabel,travLabel);
     ordnanceBar.append(ammoGroup,slidersWrap);
-    centerCol.append(topBar,ordnanceBar);
+
+    const mobileBar=document.createElement('div');mobileBar.className='helm-mobile-quarters-bar';
+    mobileSummary=document.createElement('span');mobileSummary.id='helm-mobile-summary';mobileSummary.className='helm-mobile-summary';
+    mobileSummary.textContent='Hull 100%';
+    ordnanceToggleBtn=document.createElement('button');ordnanceToggleBtn.type='button';ordnanceToggleBtn.id='helm-ordnance-toggle';
+    ordnanceToggleBtn.className='helm-chip-btn helm-chip-gold helm-ordnance-toggle';
+    ordnanceToggleBtn.setAttribute('aria-expanded','false');
+    ordnanceToggleBtn.textContent='Ordnance & Aim ▾';
+    ordnanceToggleBtn.title='Show or hide shot types, auto-aim, and elevation/train controls';
+    ordnanceToggleBtn.onclick=()=>{
+      const next=root.dataset.ordnanceOpen!=='true';
+      root.dataset.ordnanceOpen=String(next);
+      ordnanceToggleBtn.setAttribute('aria-expanded',String(next));
+      ordnanceToggleBtn.textContent=next?'Hide ▴':'Ordnance & Aim ▾';
+      update(performance.now(),true);
+    };
+    mobileBar.append(mobileSummary,ordnanceToggleBtn);
+
+    const centerBody=document.createElement('div');centerBody.className='helm-battle-center-body';
+    centerBody.append(topBar,ordnanceBar);
+    centerCol.append(mobileBar,centerBody);
 
     battleDeck.append(portCard,centerCol,stbdCard);
     root.prepend(battleDeck);
@@ -432,6 +510,13 @@ export function createHelmControls(boat,onSails,onPropulsionChange=()=>{},battle
     if(activeBattle!==inBattleState){
       inBattleState=activeBattle;
       root.dataset.battle=String(activeBattle);
+      if(!activeBattle){
+        root.dataset.ordnanceOpen='false';
+        if(ordnanceToggleBtn){
+          ordnanceToggleBtn.setAttribute('aria-expanded','false');
+          ordnanceToggleBtn.textContent='Ordnance & Aim ▾';
+        }
+      }
       if(battleDeck)battleDeck.hidden=!activeBattle;
       document.body.classList.toggle('battle-ui-open',activeBattle);
       if(rudderKicker)rudderKicker.textContent=activeBattle?'BATTLE HELM':'HELM';
@@ -470,8 +555,19 @@ export function createHelmControls(boat,onSails,onPropulsionChange=()=>{},battle
       if(working&&boat.sailHoldReason)holdNotes.unshift(boat.sailHoldReason);
     }
     const canvasLine=holdNotes.length?`${canvasText} · ${holdNotes[0]}`:canvasText,holdText=holdNotes.join(' · ');
-    if(canvas.textContent!==canvasLine)canvas.textContent=canvasLine;
-    if(canvas.title!==holdText)canvas.title=holdText;
+    const pct=Math.round(deployed*100);
+    const battleCanvasLine=boat.propulsion!=='sail'?'Set-speed'
+      :working?`Setting ${pct}%`
+      :uniform&&targetSail===1?'Full'
+      :uniform&&targetSail===0?'Furled'
+      :(deployed>=0.45&&deployed<=0.6)?`Battle · ${pct}%`
+      :`${pct}%`;
+    const shownCanvasLine=inBattleState?battleCanvasLine:canvasLine;
+    const shownCanvasTitle=inBattleState
+      ?[canvasLine,holdText].filter((v,i,a)=>v&&a.indexOf(v)===i).join(' · ')
+      :holdText;
+    if(canvas.textContent!==shownCanvasLine)canvas.textContent=shownCanvasLine;
+    if(canvas.title!==shownCanvasTitle)canvas.title=shownCanvasTitle;
     for(const b of buttons)b.setAttribute('aria-pressed',String(boat.propulsion==='sail'&&uniform&&Math.abs(Number(b.dataset.sail)-targetSail)<.001));
     if(rowingOutput){const effort=boat.rowingEffort??0;rowingOutput.textContent=effort===0?'Rest':Math.round(effort*100)+'% effort';for(const b of rowButtons)b.setAttribute('aria-pressed',String(boat.propulsion==='sail'&&Math.abs(Number(b.dataset.rowing)-effort)<.001));}
 
@@ -601,43 +697,106 @@ export function createHelmControls(boat,onSails,onPropulsionChange=()=>{},battle
     }
 
     if(hasGuns&&inBattleState){
-      let anyReady=false,anyFiring=false;
+      let anyReady=false,anyFiring=false,activeSideState=null;
       for(const b of batteryCards){
         const s=gunnery.summary(b.side),ordered=gunnery.ordered===b.side;
         const rs=ordered?gunnery.rollStatus?.(b.side):null;
         const held=s.ready===s.total?gunnery.blockedReason(b.side):null;
         const stall=gunnery.stallReason?.(b.side)??null;
+        const prog=computeBatteryProgress(b.side);
         const lostTxt=s.dismounted?` · ${s.dismounted} lost`:'';
         const shortStall=stall
-          ?(/awaiting crew|hands at/i.test(stall)?'manning':/powder/i.test(stall)?'no powder':/shot/i.test(stall)?'no shot':/stood down/i.test(stall)?'stood down':/reload/i.test(stall)?'reload':stall)
+          ?(/short-handed/i.test(stall)?'short crew':/bracing/i.test(stall)?'bracing':/awaiting crew|hands at|wait for crew/i.test(stall)?'manning':/powder/i.test(stall)?'no powder':/shot/i.test(stall)?'no shot':/stood down/i.test(stall)?'stood down':/reload/i.test(stall)?'reload':/surrender|struck/i.test(stall)?'struck':/dismount/i.test(stall)?'dismounted':stall)
           :null;
-        const statusTxt=ordered
-          ?(rs?.stage==='firing'?`Give fire!`:rs?.stage==='steady'?`Steady (${formatHelmElevation(rs.worldElevation)})`:`Laying (${formatHelmElevation(rs?.targetElevation??0)})`)
-          :s.queued?`${s.queued} firing`
-          :(s.total===0&&stall)?(shortStall||stall)
-          :s.loading?(shortStall?`${s.ready}/${s.total} · ${shortStall}${lostTxt}`:`${s.ready}/${s.total} · ${s.loading} load${lostTxt}`)
-          :s.ready?`${s.ready}/${s.total} ready${held?' · held':shortStall?` · ${shortStall}`:''}${lostTxt}`
-          :s.spent?`${s.spent} spent${shortStall?` · ${shortStall}`:''}${lostTxt}`
-          :`${s.total} secured${lostTxt}`;
+        const loadVerb=bowBattery?'Nocking':'Loading';
+        let statusTxt='';
+        if(ordered){
+          statusTxt=rs?.stage==='firing'?`Give fire!`:rs?.stage==='steady'?`Steady (${formatHelmElevation(rs.worldElevation)})`:`Laying (${formatHelmElevation(rs?.targetElevation??0)})`;
+        }else if(s.queued){
+          statusTxt=`${s.queued} firing`;
+        }else if(s.total===0){
+          statusTxt=shortStall||stall||(s.dismounted?`${s.dismounted} lost`:'No guns');
+        }else if(s.loading){
+          if(s.ready>0){
+            statusTxt=`${s.ready}/${s.total} ready · ${prog?`${prog.loadingPct}%`:`${s.loading} load`}${lostTxt}`;
+          }else if(prog?.anyAdvancing){
+            statusTxt=shortStall
+              ?`Load ${prog.overallPct}% · ${shortStall}${lostTxt}`
+              :`${loadVerb} ${prog.overallPct}%…${lostTxt}`;
+          }else if(shortStall){
+            statusTxt=`${s.ready}/${s.total} · ${shortStall}${shortStall==='manning'?'…':''}${lostTxt}`;
+          }else{
+            statusTxt=`${loadVerb} ${prog?.overallPct??0}%…${lostTxt}`;
+          }
+        }else if(s.ready){
+          statusTxt=(s.ready===s.total&&!held&&!shortStall&&!lostTxt)
+            ?`${s.ready} ready`
+            :`${s.ready}/${s.total} ready${held?' · held':shortStall?` · ${shortStall}`:''}${lostTxt}`;
+        }else if(s.spent){
+          statusTxt=`${s.spent} spent${shortStall?` · ${shortStall}`:''}${lostTxt}`;
+        }else{
+          statusTxt=`${s.total} secured${lostTxt}`;
+        }
+        if(!statusTxt)statusTxt=`${s.total} secured`;
         if(b.status.textContent!==statusTxt)b.status.textContent=statusTxt;
-        const statusTitle=[held,stall,s.dismounted?`${s.dismounted} gun${s.dismounted>1?'s':''} dismounted by enemy fire`:null].filter(Boolean).join(' · ');
+        const statusTitle=[held,stall,s.dismounted?`${s.dismounted} gun${s.dismounted>1?'s':''} dismounted by enemy fire`:null].filter(Boolean).join(' · ')||statusTxt;
         if(b.status.title!==statusTitle)b.status.title=statusTitle;
         const total=Math.max(1,s.total);
         const readyPct=Math.round((s.ready/total)*100);
-        const loadPct=Math.round((s.loading/total)*100);
+        let loadFillPct=0;
+        if(s.loading>0){
+          if(prog&&prog.activeCount>0){
+            const rawLoadPct=Math.max(0,prog.overallPct-readyPct);
+            loadFillPct=Math.max(prog.anyAdvancing?8:5,Math.min(100-readyPct,rawLoadPct));
+          }else{
+            loadFillPct=Math.min(100-readyPct,Math.round((s.loading/total)*100));
+          }
+        }
         b.readyFill.style.width=`${readyPct}%`;
-        b.loadingFill.style.width=`${loadPct}%`;
+        b.loadingFill.style.width=`${loadFillPct}%`;
         const canFull=gunnery.canFire(b.side);
         const canPart=gunnery.canFireLoaded?.(b.side)??canFull;
         b.fireBtn.disabled=!(canFull||canPart);
         b.fireLoadedBtn.disabled=!canPart;
+        const sideCap=b.side==='port'?'Port':'Starboard';
+        const fireWord=bowBattery?'Loose':'Fire';
+        const prepWord=bowBattery?'Nock':'Prep';
+        const fireBtnLbl=(ordered||s.queued>0)
+          ?(bowBattery?'Loosing…':(rs?.stage==='firing'||s.queued>0?'Firing…':(rs?.stage==='steady'?'Steady…':'Laying…')))
+          :fireWord;
+        if(b.fireBtn.textContent!==fireBtnLbl)b.fireBtn.textContent=fireBtnLbl;
+        const fireTip=(canFull||canPart)
+          ?(bowBattery?`Loose ${s.ready} ready arrow${s.ready===1?'':'s'} to ${b.side}`:`Fire ${b.side} broadside (${s.ready}/${s.total} ready)`)
+          :(ordered||s.queued>0)
+            ?(bowBattery?`Loosing ${b.side} arrows…`:`${sideCap} broadside firing…`)
+            :s.loading
+              ?(stall?`${stall} — ${fireWord} unlocks once loaded`:`${loadVerb} ${b.side} (${prog?.overallPct??0}%) — ${fireWord} unlocks when ready`)
+              :s.spent
+                ?`${sideCap} battery spent — press ${bowBattery?'Nock':'Reload'} to load again`
+                :`${sideCap} battery secured — press ${prepWord} to man and load before firing`;
+        if(b.fireBtn.title!==fireTip)b.fireBtn.title=fireTip;
+        const loadedTip=canPart
+          ?(bowBattery?`Loose ${s.ready} nocked arrow${s.ready===1?'':'s'} immediately`:`Fire ${s.ready} loaded gun${s.ready===1?'':'s'} on ${b.side} immediately`)
+          :(s.loading?`Waiting for ${b.side} battery to finish loading`:`No ${b.side} guns loaded yet — press ${prepWord} to load`);
+        if(b.fireLoadedBtn.title!==loadedTip)b.fireLoadedBtn.title=loadedTip;
         const loadedWord=bowBattery?'Ready':'Loaded',partialLabel=s.ready>0&&s.ready<s.total?`${loadedWord} (${s.ready})`:loadedWord;
         if(b.fireLoadedBtn.textContent!==partialLabel)b.fireLoadedBtn.textContent=partialLabel;
         b.prepBtn.disabled=gunnery.ordered===b.side||!!s.queued||(s.ready+s.loading===s.total&&s.spent===0&&gunnery.selectedSide===b.side);
         const prepLabel=bowBattery?'Nock':s.spent>0&&s.loading===0?'Reload':'Prep';
         if(b.prepBtn.textContent!==prepLabel)b.prepBtn.textContent=prepLabel;
+        const prepTip=(s.loading>0&&gunnery.selectedSide===b.side)
+          ?(stall||`${loadVerb} ${b.side} battery (${prog?.overallPct??0}%)`)
+          :(s.ready===s.total&&gunnery.selectedSide===b.side)
+            ?`${sideCap} battery loaded and ready to ${fireWord.toLowerCase()}`
+            :(bowBattery?`Nock arrows on ${b.side}`:`Man and load ${b.side} battery`);
+        if(b.prepBtn.title!==prepTip)b.prepBtn.title=prepTip;
+        const cardState=(ordered||s.queued>0)?'firing':canPart?'ready':s.loading?(shortStall&&shortStall!=='manning'?'stalled':'loading'):(s.spent>0||(s.total===0&&stall))?'stalled':'secured';
         b.card.dataset.active=String(gunnery.selectedSide===b.side||ordered);
         b.card.dataset.ready=String(canPart);
+        b.card.dataset.state=cardState;
+        if(gunnery.selectedSide===b.side||ordered){
+          activeSideState={side:b.side,label:b.side,labelCap:sideCap,s,prog,stall,shortStall};
+        }
         if(canPart)anyReady=true;
         if(ordered||s.queued>0)anyFiring=true;
       }
@@ -685,13 +844,37 @@ export function createHelmControls(boat,onSails,onPropulsionChange=()=>{},battle
 
       const aim=gunnery.aimSummary;
       const tgt=findNearestCombatTarget();
-      let telemTxt='Batteries at quarters';
+      if(mobileSummary){
+        const crewShort=cas?` · Crew ${cas.able}`:'';
+        const distBit=tgt?` · ${Math.round(tgt.dist)} m`:(aim&&(gunnery.showTrajectory??true)?` · ~${aim.rangeMeters} m`:'');
+        const fireBit=fires?` · ${fires}🔥`:'';
+        const sumTxt=dmg?.surrendered
+          ?`🏳️ Struck · Hull ${hullPct}%${crewShort}`
+          :`Hull ${hullPct}%${crewShort}${distBit}${fireBit}`;
+        if(mobileSummary.textContent!==sumTxt)mobileSummary.textContent=sumTxt;
+      }
+      const loadingCue=activeSideState&&activeSideState.s.ready===0&&activeSideState.s.loading>0&&!gunnery.ordered
+        ?(activeSideState.prog?.anyAdvancing
+          ?`${bowBattery?'Nocking':'Loading'} ${activeSideState.label} ${activeSideState.prog.overallPct}%`
+          :`Manning ${activeSideState.label} guns…`)
+        :null;
+      let telemTxt='Press Prep on Port or Starboard to man the guns';
       if(aim&&(gunnery.showTrajectory??true)){
         const zone=aim.hitKind==='ship'?(aim.hitZone==='rigging'?'Rigging':'Hull'):(aim.hitKind==='building'||aim.hitKind==='terrain')?'Shore':'Splash';
         const trav=Math.abs(aim.targetTraverse??0)>=0.5?` ${formatHelmTraverse(aim.targetTraverse)}`:'';
-        telemTxt=`~${aim.rangeMeters}m (${aim.flightSeconds}s · ${zone}${trav})`;
+        telemTxt=loadingCue&&!gunnery.lastDamageReport
+          ?`${loadingCue} · ~${aim.rangeMeters}m (${zone})`
+          :`~${aim.rangeMeters}m (${aim.flightSeconds}s · ${zone}${trav})`;
       }else if(tgt){
-        telemTxt=`${tgt.name} · ${Math.round(tgt.dist)}m · ${Math.round(tgt.hull*100)}%`;
+        telemTxt=`${tgt.name} · ${Math.round(tgt.dist)}m · ${Math.round(tgt.hull*100)}%${loadingCue&&!gunnery.lastDamageReport?` · ${loadingCue}`:''}`;
+      }else if(activeSideState){
+        if(activeSideState.s.ready>0){
+          telemTxt=`${activeSideState.labelCap} battery ready (${activeSideState.s.ready}/${activeSideState.s.total}) — give fire`;
+        }else if(loadingCue){
+          telemTxt=`${loadingCue} — ${bowBattery?'Loose':'Fire'} unlocks when loaded`;
+        }else if(activeSideState.s.spent>0){
+          telemTxt=`${activeSideState.labelCap} battery spent — press ${bowBattery?'Nock':'Reload'}`;
+        }
       }
       if(gunnery.lastDamageReport?.targetName&&bowBattery){
         const r=gunnery.lastDamageReport,hurt=(r.casualtiesKilled||0)+(r.casualtiesWounded||0);

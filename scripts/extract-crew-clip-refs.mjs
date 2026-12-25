@@ -64,10 +64,23 @@ anim.update();
 const nodeByName = new Map();
 anim.names.forEach((n, i) => { if (n) nodeByName.set(n, i); });
 const glbSegName = (segName) => (segName === 'radius_l' ? 'lowerarm_twist_01_l' : (segName === 'radius_r' ? 'lowerarm_twist_01_r' : segName));
+const quatToMat3 = (q) => {
+  const [x, y, z, w] = q;
+  return [
+    1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y),
+    2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x),
+    2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y),
+  ];
+};
 const restR = new Map();
+const physRestR = new Map();
 for (const s of segs) {
   const ni = nodeByName.get(glbSegName(s.name));
-  if (ni != null) restR.set(s.name, mat3OfWorld(anim.world[ni]));
+  if (ni != null) {
+    const rG = mat3OfWorld(anim.world[ni]);
+    restR.set(s.name, rG);
+    physRestR.set(s.name, s.glbToPhys ? mul(quatToMat3(s.glbToPhys), rG) : rG);
+  }
 }
 
 const restDir = (a, b) => {
@@ -108,8 +121,8 @@ function retargetFrame(clipName, sec) {
   const targets = new Array(segs.length);
   const getDeltaR = (segName) => {
     const ni = nodeByName.get(glbSegName(segName));
-    if (ni == null || !restR.has(segName)) return null;
-    return mul(mat3OfWorld(anim.world[ni]), tr(restR.get(segName)));
+    if (ni == null || !physRestR.has(segName)) return null;
+    return mul(mat3OfWorld(anim.world[ni]), tr(physRestR.get(segName)));
   };
   achieved[0] = getDeltaR('pelvis') || I3();
   targets[0] = achieved[0];
@@ -194,10 +207,10 @@ function extractClip(clipName, symmetricCycle = false) {
   }
   // Enforce exact bilateral symmetry for cyclic gaits: q_sym(phi) = 0.5 * (q(phi) + mirror(q(phi + 0.5))).
   const qs = frames.map((f) => Float32Array.from(f.q));
-  // Align thigh axial twist, forearm pronation, and wrist flexion/deviation medians to body.anatomicalPose
-  // (straight-forward feet, thumbs-forward relaxed hands) while preserving dynamic gait oscillation!
+  // Align forearm pronation and wrist flexion/deviation medians to body.anatomicalPose (thumbs-forward relaxed
+  // hands) while keeping lower-limb angles faithfully retargeted on the straight anatomical legs (zero forced
+  // thigh.twist compensation!).
   const anchorJoints = [
-    'thigh_l.twist', 'thigh_r.twist',
     'radius_l.pronate', 'radius_r.pronate',
     'hand_l.flex', 'hand_r.flex', 'hand_l.deviate', 'hand_r.deviate',
   ];

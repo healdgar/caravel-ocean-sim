@@ -5,9 +5,10 @@
 // compute passes; JavaScript reads back only per-update summaries. Same structure as js/biped-gym-gpu.js.
 import { createHumanBodyGpu } from './human-body-gpu.js';
 import { humanGymWgsl } from './wgsl/human-gym.js';
+import { humanBodyMorphWgsl } from './wgsl/human-body-morph.js';
 
-export function createHumanGymGpu(device, model, spec, { count, horizon, minibatch, statBodies = 1024, solverPasses = 4, poses = null, kinRefs = null, kinRefWeight = 0 }) {
-  const W = humanGymWgsl(model, spec, { kinRefs, kinRefWeight });
+export function createHumanGymGpu(device, model, spec, { count, horizon, minibatch, statBodies = 1024, solverPasses = 4, poses = null, kinRefs = null, kinRefWeight = 0, metabScale = 1.0, garmentOutfits = null }) {
+  const W = humanGymWgsl(model, spec, { kinRefs, kinRefWeight, metabScale, garmentOutfits });
   const N = count, T = horizon, B = minibatch, G = W.G, L = W.L, E = W.E;
   const OBSSTAT_STRIDE = G.OBS_STATE * 2;
   const statN = Math.min(N, statBodies);
@@ -20,6 +21,7 @@ export function createHumanGymGpu(device, model, spec, { count, horizon, minibat
   const buf = {
     gp: device.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | CD }),
     tp: device.createBuffer({ size: 112, usage: GPUBufferUsage.UNIFORM | CD }),
+    mp: device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | CD }),
     P: mk(G.P_TOTAL, SU | CD | CS),
     obsRaw: mk(N * G.RAW, SU | CD | CS),
     obs: mk(T * N * G.OBS, SU | CS),
@@ -48,6 +50,7 @@ export function createHumanGymGpu(device, model, spec, { count, horizon, minibat
   const pScore = device.createComputePipeline({ layout: 'auto', compute: { module: taskModule, entryPoint: 'score' } });
   const pRestart = device.createComputePipeline({ layout: 'auto', compute: { module: taskModule, entryPoint: 'restart' } });
   const pObserve = pipe(W.observe, 'observe'), pGae = pipe(W.gae, 'gae');
+  const pMorph = pipe(humanBodyMorphWgsl(model, { epStride: E.STRIDE, epBioOff: E.BIO, epMbHeadOff: E.MBHEAD, epMbObsOff: E.MBOBS }), 'musculoMorphBody');
   const pRefresh = device.createComputePipeline({ layout: 'auto', compute: { module: phys.module, entryPoint: 'refresh' } });
   const C = phys.buffers.control, S = phys.buffers.state, O = phys.buffers.out;
   const bPolicy = bindOf(pPolicy, [buf.gp, buf.P, buf.obsRaw, buf.obs, buf.acts, buf.logpVal, buf.fa, C]);
@@ -62,10 +65,12 @@ export function createHumanGymGpu(device, model, spec, { count, horizon, minibat
   });
   const bObserve = bindOf(pObserve, [buf.tp, O, buf.ep, buf.obsRaw, C, buf.obsStat]);
   const bGae = bindOf(pGae, [buf.tp, buf.rew, buf.logpVal, buf.advRet, buf.advSum]);
+  const bMorph = bindOf(pMorph, [buf.mp, phys.buffers.model, buf.ep, S, phys.buffers.mb]);
+  device.queue.writeBuffer(buf.mp, 0, new Uint32Array([N, 0, 0, 0]));
   const bRefresh = device.createBindGroup({
     layout: pRefresh.getBindGroupLayout(0),
     // The refresh entry point never touches the articulated-inertia scratch (binding 5).
-    entries: [[0, phys.buffers.params], [1, phys.buffers.model], [2, S], [3, C], [4, O], [6, phys.buffers.xb]].map(([binding, b]) => ({ binding, resource: { buffer: b } })),
+    entries: [[0, phys.buffers.params], [1, phys.buffers.model], [2, S], [3, C], [4, O], [6, phys.buffers.xb], [7, phys.buffers.mb]].map(([binding, b]) => ({ binding, resource: { buffer: b } })),
   });
 
   const nPoses = poses ? Math.floor(poses.length / W.POSE_STRIDE) : 0;
@@ -74,7 +79,7 @@ export function createHumanGymGpu(device, model, spec, { count, horizon, minibat
   const tpData = new ArrayBuffer(112), tpU = new Uint32Array(tpData), tpF = new Float32Array(tpData);
   const hyper = { lrA: 3e-4, lrC: 1e-3, clipEps: 0.2, entCoef: 0.0005, minLs: Math.log(0.05), maxLs: Math.log(0.6), gamma: 0.99, lambda: 0.95, rewardScale: 0.1 };
   // poseLimit: how many of the lowest start poses the pose task draws from (0 = all).
-  const task = { cdf: new Float32Array(8).fill(1), levels: new Float32Array(8), poseLimit: 0, taskMode: 0 };
+  const task = { cdf: new Float32Array(8).fill(1), levels: new Float32Array(8), poseLimit: 0, taskMode: 0, morphFrac: 0 };
   let seed = 0x1234567, adamStep = 0, advMean = 0, advInv = 1;
   const setGp = (o) => {
     gpU[0] = N; gpU[1] = o.tick ?? 0; gpU[2] = seed; gpU[3] = o.mode ?? 0;
@@ -87,11 +92,12 @@ export function createHumanGymGpu(device, model, spec, { count, horizon, minibat
   const setTp = (tick) => {
     tpU[0] = N; tpU[1] = tick; tpU[2] = seed; tpU[3] = T;
     tpF[4] = hyper.rewardScale; tpF[5] = statN; tpF[6] = hyper.gamma; tpF[7] = hyper.lambda;
-    tpU[8] = nPoses; tpU[9] = Math.min(nPoses, task.poseLimit || nPoses); tpU[10] = task.taskMode ?? 0; tpU[11] = 0;
+    tpU[8] = nPoses; tpU[9] = Math.min(nPoses, task.poseLimit || nPoses); tpU[10] = task.taskMode ?? 0; tpF[11] = task.morphFrac ?? 0;
     tpF.set(task.cdf, 12); tpF.set(task.levels, 20);
     device.queue.writeBuffer(buf.tp, 0, tpData);
   };
   const run = (enc, pl, bg, n) => { const p = enc.beginComputePass(); p.setPipeline(pl); p.setBindGroup(0, bg); p.dispatchWorkgroups(Math.ceil(n / 64)); p.end(); };
+  const runMorph = (enc) => { const p = enc.beginComputePass(); p.setPipeline(pMorph); p.setBindGroup(0, bMorph); p.dispatchWorkgroups(N); p.end(); };
   const readInto = async (src, dst, floats, into, srcOff = 0) => {
     const enc = device.createCommandEncoder();
     enc.copyBufferToBuffer(src, srcOff * 4, dst, 0, floats * 4);
@@ -120,7 +126,7 @@ export function createHumanGymGpu(device, model, spec, { count, horizon, minibat
       phys.writeControl(c0);
       setTp(1);
       const enc = device.createCommandEncoder();
-      run(enc, pRestart, bRestart, N); run(enc, pRefresh, bRefresh, N); run(enc, pObserve, bObserve, N);
+      run(enc, pRestart, bRestart, N); runMorph(enc); run(enc, pRefresh, bRefresh, N); run(enc, pObserve, bObserve, N);
       device.queue.submit([enc.finish()]);
     },
     /**
@@ -135,6 +141,7 @@ export function createHumanGymGpu(device, model, spec, { count, horizon, minibat
         run(enc, pPolicy, bPolicy, N);
         phys.encodeStep(enc);
         run(enc, pScore, bScore, N);
+        runMorph(enc);
         run(enc, pRefresh, bRefresh, N);
         run(enc, pObserve, bObserve, N);
         device.queue.submit([enc.finish()]);

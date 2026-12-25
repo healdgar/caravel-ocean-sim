@@ -124,9 +124,14 @@ if (!isMainThread) {
 } else {
   const opt = (k, d) => (process.argv.find((a) => a.startsWith(`--${k}=`)) || '').split('=')[1] || d;
   const json = JSON.parse(fs.readFileSync(BODY, 'utf8')), body = buildHumanBody(json), L = body.layout, M = body.data;
-  const only = opt('muscle', ''), fascia = +opt('fascia', 0.03), K = Math.max(1, Math.min(+opt('workers', Math.max(1, os.cpus().length - 2)), 16));
+  const only = opt('muscle', ''), missingOnly = process.argv.includes('--missing'), fascia = +opt('fascia', 0.03), K = Math.max(1, Math.min(+opt('workers', Math.max(1, os.cpus().length - 2)), 16));
   const lines = [];
-  for (let m = 0; m < L.NM; m++) if (M[L.M_LINE + m * HB_LS + 10] !== 0 && (!only || body.lines[m].name.includes(only))) lines.push(m);
+  for (let m = 0; m < L.NM; m++) {
+    if (M[L.M_LINE + m * HB_LS + 10] === 0) continue;
+    if (missingOnly && json.muscles[body.lines[m].source].route) continue;
+    if (only && !body.lines[m].name.includes(only)) continue;
+    lines.push(m);
+  }
   // Longest jobs first, dealt round the workers.
   const cost = (m) => { let c = 1; const o = L.M_LINE + m * HB_LS, nj = M[o + 7] | 0, j0 = M[o + 8] | 0; const g = new Map(); for (let x = 0; x < nj; x++) { const j = (M[L.M_LJ + (j0 + x) * HB_XS] | 0) - 1, k = body.joints[j].name.split('.')[0]; g.set(k, (g.get(k) || 1) * Math.max(3, Math.ceil((body.joints[j].max - body.joints[j].min) / STEP) + 1)); } for (const v of g.values()) c += v; return c * (M[o + 5] + 4); };
   lines.sort((a, b) => cost(b) - cost(a));
@@ -144,6 +149,6 @@ if (!isMainThread) {
   console.log(`  ${held} of ${edges} neighbouring posture pairs (${(100 * held / edges).toFixed(2)}%) differed by more than the route's distance from the joint allows (a route snapped across a bone) and were held to that limit, in ${results.filter((r) => r.held).length} lines`);
   const worst = results.slice().sort((a, b) => b.depth - a.depth).slice(0, 10);
   console.log('  deepest: ' + worst.map((r) => `${body.lines[r.line].name} ${(r.depth * 1000).toFixed(0)} mm at ${r.depthAt}`).join('; '));
-  if (!process.argv.includes('--dry') && !only) fs.writeFileSync(BODY, JSON.stringify(json));
+  if (!process.argv.includes('--dry') && (!only || process.argv.includes('--update'))) fs.writeFileSync(BODY, JSON.stringify(json));
   if (only) for (const r of results) console.log(`  ${body.lines[r.line].name}: rest length ${r.anatLength.toFixed(4)}, deepest ${(r.depth * 1000).toFixed(1)} mm at ${r.depthAt}, steepest ${r.jump.toFixed(3)}, clashes ${r.clashes}/${r.solves}, joints ${r.groups.map((g) => `${g.joints.join('+')} ${g.n.join('x')}`).join('; ')}`);
 }

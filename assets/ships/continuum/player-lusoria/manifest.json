@@ -6,28 +6,28 @@
  "model": "lusoria",
  "label": "Lusoria Rhenana interpretation · c. 350",
  "source": {
-  "vertices": 33483,
+  "vertices": 33511,
   "indices": 101016,
-  "shards": 59,
-  "key": "63054b1e8160501a88421e793ec665c87c3eb6ac166e91c8007f983f02f5a5cc",
+  "shards": 58,
+  "key": "48c2aef9a0ec3cbc663082789283cdd1c4bd8d891410552ef90a8518fbc5edae",
   "surface": {
-   "area": 187.05076773369098,
+   "area": 187.23484431321504,
    "centroid": [
-    0.0005899623555547267,
-    0.5139863336538885,
-    0.17808887819567507
+    0.0007715630056605106,
+    0.513993082085998,
+    0.18938277030750186
    ],
    "materials": {
-    "0": 30.41180693930037,
-    "1": 63.98506572913951,
+    "0": 30.411733804807785,
+    "1": 63.98501248999224,
     "2": 1.9870576979556271,
     "3": 0.8608466343471274,
     "9": 17.14285835500749,
     "10": 2.5921609398119325,
     "12": 1.5909826434849474,
-    "15": 48.90082150328419,
-    "16": 14.468003994203054,
-    "17": 0.39608524557155944,
+    "15": 48.900741777405536,
+    "16": 14.632854218799135,
+    "17": 0.4155177000183861,
     "19": 0.7991233070851084,
     "25": 0.02070976418349203,
     "29": 3.3991169833012123,
@@ -47,14 +47,14 @@
   "rode": 110
  },
  "clusters": {
-  "count": 937,
-  "triangles": 60299,
+  "count": 936,
+  "triangles": 60312,
   "levels": 12,
-  "roots": 248,
-  "groups": 316,
-  "parts": 199,
+  "roots": 244,
+  "groups": 318,
+  "parts": 196,
   "rootError": 7.1709,
-  "rootTriangles": 7656
+  "rootTriangles": 7645
  },
  "far": {
   "voxel": 0.062,
@@ -63,14 +63,14 @@
     "kind": "rigid",
     "close": 0.3098,
     "grid": [
-     144,
-     172,
+     145,
+     171,
      347
     ],
     "count": 1,
     "dropped": 0,
-    "genus": 6,
-    "surfaceTriangles": 550408
+    "genus": 0,
+    "surfaceTriangles": 546452
    },
    {
     "kind": "canvas",
@@ -87,61 +87,61 @@
    }
   ],
   "baseTriangles": 8000,
-  "baseVertices": 3996,
-  "baseError": 0.1404,
-  "baseGeometric": 0.0913,
-  "steps": 3979,
+  "baseVertices": 4008,
+  "baseError": 0.14,
+  "baseGeometric": 0,
+  "steps": 4003,
   "coreTriangles": 4,
-  "depth": 10,
+  "depth": 13,
   "errorRange": [
-   0.1404,
-   7.9979
+   0.14,
+   13.3353
   ],
   "inflateMax": 0.7054,
-  "euler": -4,
-  "farFirst": 172
+  "euler": 8,
+  "farFirst": 178
  },
  "splat": {
   "centre": [
-   0.0107,
-   4.1657,
-   2.1307
+   0.0094,
+   4.2039,
+   2.1317
   ],
-  "ry": 4.9478,
-  "rxSide": 2.0912,
-  "rxEnd": 1.8575,
+  "ry": 4.9234,
+  "rxSide": 2.1004,
+  "rxEnd": 1.8171,
   "colour": [
-   0.41311,
-   0.31892,
-   0.24333
+   0.40365,
+   0.30958,
+   0.23299
   ]
  },
  "bound": {
   "centre": [
    0,
-   4.171,
+   4.2023,
    2.1352
   ],
-  "radius": 21.9628
+  "radius": 21.9624
  },
  "poses": 7,
  "files": {
   "body.bin": {
-   "bytes": 2068000,
-   "sha256": "d1d6981b8193deaf607f7ebe7935e3fe6f05751f2876461da0636d549494835a",
+   "bytes": 2069724,
+   "sha256": "e8f158024fc9d7f01f80abc47537421f64007dfed98c76144fd7d2c7ab9dce97",
    "gzip": {
     "file": "body.bin.gz",
-    "bytes": 738628,
-    "sha256": "b052a19b6b6f143cb531ad3ef5cffc74cde2737cf0bb2e4c2cca9873b2c35fe7"
+    "bytes": 739600,
+    "sha256": "6d14aa0d0217373a1cee1bc07b2f8843ef99c42d26d8ab92dacba15738b35307"
    }
   },
   "corners.bin": {
    "bytes": 404064,
-   "sha256": "c7ab6609067f91ab1fef5ae3b3d53f6f685778b494f0e470a4731506bb961ce0",
+   "sha256": "af9ed89d6ae67b230b9b3c7b112f951652c9fe733ca3ec3f1c8bd1a441dd19fe",
    "gzip": {
     "file": "corners.bin.gz",
-    "bytes": 110905,
-    "sha256": "0e1e1a7986e682a5907f8a72f1205a7a571d93cb31315287098ccae939a23bcf"
+    "bytes": 111027,
+    "sha256": "d683141868295cb7d1ca040870333c79cb653313e2f05e8a759969cfdf76062c"
    }
   }
  }

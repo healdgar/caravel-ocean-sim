@@ -145,6 +145,29 @@ export const MEADOW_SWARDS = Object.freeze({
       ] },
     ],
   }),
+  desert: Object.freeze({
+    name: 'desert',
+    flower: [0.46, 0.38, 0.20],
+    mixes: [
+      // Arid desert plain: sparse low desert bunchgrass & halophyte saltbush tufts over bare sand
+      { density: 0.22, species: [
+        meadowSpecies(0.48, 0.24, 0.0032, [0.140, 0.108, 0.052], [0.270, 0.215, 0.108], 0.44, 11, { head: 0.26, headColour: [0.30, 0.24, 0.13], headLength: 0.22, dry: 0.88 }),
+        meadowSpecies(0.34, 0.18, 0.0046, [0.092, 0.090, 0.052], [0.172, 0.160, 0.094], 0.56, 9, { dry: 0.74 }),
+        meadowSpecies(0.18, 0.13, 0.0060, [0.118, 0.096, 0.050], [0.220, 0.180, 0.096], 0.68, 8, { dry: 0.86 }),
+      ] },
+      // Stony desert reg & ridge: ultra-sparse sun-cured dry tussocks
+      { density: 0.12, species: [
+        meadowSpecies(0.60, 0.19, 0.0028, [0.148, 0.112, 0.055], [0.280, 0.222, 0.114], 0.38, 12, { head: 0.22, headColour: [0.30, 0.24, 0.13], headLength: 0.20, dry: 0.92 }),
+        meadowSpecies(0.40, 0.14, 0.0042, [0.096, 0.092, 0.054], [0.178, 0.164, 0.096], 0.54, 10, { dry: 0.80 }),
+      ] },
+      // Wadi depression / oasis fringe: dusty desert sage & dry coastal reeds
+      { density: 0.30, species: [
+        meadowSpecies(0.44, 0.30, 0.0040, [0.110, 0.098, 0.050], [0.215, 0.184, 0.094], 0.46, 10, { head: 0.30, headColour: [0.28, 0.23, 0.12], headLength: 0.20, dry: 0.76 }),
+        meadowSpecies(0.36, 0.21, 0.0052, [0.074, 0.088, 0.048], [0.138, 0.148, 0.084], 0.58, 8, { dry: 0.58 }),
+        meadowSpecies(0.20, 0.15, 0.0064, [0.126, 0.102, 0.052], [0.236, 0.194, 0.100], 0.66, 8, { dry: 0.82 }),
+      ] },
+    ],
+  }),
 });
 // The straw a dry blade turns to, foot and tip (js/wgsl/meadow-blades.js MEADOW_STRAW_FOOT and _TIP).
 const MEADOW_STRAW = Object.freeze([[0.092, 0.078, 0.036], [0.215, 0.178, 0.084]]);
@@ -155,7 +178,7 @@ const MEADOW_STRAW = Object.freeze([[0.092, 0.078, 0.036], [0.215, 0.178, 0.084]
 export function packMeadowSward(sward, day = MEADOW_DEFAULT_DAY, litterCalendar = null, climate = null, latitude = climate?.latitude ?? 39, drought = 0) {
   const data = new ArrayBuffer(MEADOW_SWARD_BYTES), f = new Float32Array(data), u = new Uint32Array(data);
   const swardName = typeof sward === 'string' ? sward : sward?.name;
-  const seasonal = swardName === 'portugal' || swardName === 'tropical'
+  const seasonal = swardName === 'portugal' || swardName === 'tropical' || swardName === 'boreal' || swardName === 'desert'
     ? meadowSeasonalWildMixes(swardName, day, climate, latitude, drought)
     : null;
   const wildMixes = seasonal ? seasonal.mixes : sward.mixes;
@@ -293,6 +316,7 @@ export function buildMeadowCoverMap({
   board = null,
   inlandWater = null,
   coast = false,
+  arid = 0,
   size = MEADOW_COVER_DESKTOP,
 }) {
   const cover = new Uint8Array(size * size * 4);
@@ -381,7 +405,19 @@ export function buildMeadowCoverMap({
       let dens = (0.86 + 0.14 * n1) * patch * slopeFade * forestFade * dryFade * swashFade * urbanFade;
       let mixVal = 0;
       let hScale = 176;
-      if (parkBonus) {
+      if (arid > 0.05) {
+        // Arid desert & xeric steppe: leave open dunes/reg plains bare sand, sowing only sparse patchy
+        // clumped bunchgrass & saltbush tufts in sheltered depressions and oasis fringes.
+        const clumpNoise = valueNoise2D(wx * 0.026 - 11.4, wz * 0.026 + 23.7) * 0.62 + n2 * 0.38;
+        const clumpMask = arid >= 0.85
+          ? smooth01(0.56, 0.88, clumpNoise)
+          : smooth01(0.32, 0.78, clumpNoise);
+        const oasisBoost = parkBonus ? 0.55 : (marked >= 55 ? 0.45 : 0);
+        const aridScale = arid >= 0.85 ? 0.34 : 0.62;
+        dens *= Math.min(1, clumpMask * aridScale + oasisBoost * 0.45);
+        mixVal = slope > 0.18 || y > 120 ? 128 : (marked >= 48 || y < 5.0 ? 255 : 0);
+        hScale = arid >= 0.85 ? 96 : 128;
+      } else if (parkBonus) {
         dens = Math.max(dens, 0.94 * dryFade * swashFade);
         mixVal = coast ? 0 : 210;
         hScale = 186;
@@ -941,8 +977,11 @@ export async function createMeadowGrass({
   const frame = land0.get(0)?.buffer;
   if (!frame) throw Error('The meadow is lit by the land\'s frame, and there is none');
   const programs = await requestMeadowBladePrograms(device, shader, format, samples);
-  // A strand for a margin sows it behind the beaches.
+  // A strand for a margin sows it behind the beaches; desert biomes suppress dense meadows & European 3D oats.
   const coast = swardName === 'tropical';
+  const desertKoppen = climate?.koppenCode || '';
+  const isHyperArid = desertKoppen === 'BWh' || desertKoppen === 'BWk' || (climate?.climate === 'arid' && (climate?.annualPrecipMm ?? 999) < 260);
+  const aridLevel = swardName === 'desert' ? (isHyperArid ? 1.0 : 0.62) : (isHyperArid ? 1.0 : (climate?.climate === 'arid' ? 0.55 : 0));
   const mkBuf = (label, size, usage, data = null) => {
     const buf = device.createBuffer({ label, size: Math.max(16, size), usage });
     if (data?.byteLength) device.queue.writeBuffer(buf, 0, data);
@@ -1134,7 +1173,7 @@ export async function createMeadowGrass({
       map = fields;
       clearMeadowLitter(map);
     } else {
-      map = bakeMeadowGroundFields({ region: curRegion, board: curBoard, port: curPort, city: curCity, size: groundSize, tropical });
+      map = bakeMeadowGroundFields({ region: curRegion, board: curBoard, port: curPort, city: curCity, size: groundSize, tropical, arid: aridLevel >= 0.85 });
       fieldsOf = { board: curBoard, region: curRegion, port: curPort, city: curCity };
       let n = 0;
       for (let i = 0; i < map.length; i += 4) if (map[i] !== 0) n++;
@@ -1195,6 +1234,7 @@ export async function createMeadowGrass({
       inlandWater: curInlandWater,
       size: coverSize,
       coast,
+      arid: aridLevel,
     });
     device.queue.writeTexture({ texture: coverTexture }, map, { bytesPerRow: coverSize * 4 }, [coverSize, coverSize]);
     let texels = 0;
@@ -1342,7 +1382,8 @@ export async function createMeadowGrass({
 
   // Attach the compact (~198 KiB gzipped) per-species 3D Botanical Flora Continuum asynchronously so offline mock
   // environments without HTTP asset serving degrade gracefully to the upgraded GPU sward + woven basal thatch.
-  if (elevationView) {
+  // Skip European/Caribbean tall oats & poppies on true arid desert coasts so desert sand stays clean and sparse.
+  if (elevationView && swardName !== 'desert') {
     const initCL = (boundCraters?.lookupTexture ?? fallbackCraterLookup).createView();
     const initCF = (boundCraters?.fieldTexture ?? fallbackCraterField).createView({ dimension: '2d-array' });
     createBotanicalFlora({

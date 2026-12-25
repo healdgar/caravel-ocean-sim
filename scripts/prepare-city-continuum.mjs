@@ -18,7 +18,10 @@ import { Worker, isMainThread, parentPort } from 'node:worker_threads';
 import zlib from 'node:zlib';
 import { buildCityTypeGeometry } from '../js/coastal-world.js';
 import { CITY_BUILDING_TYPES, CITY_TYPE_SLIGHT_FROM, compileCityBuildingType } from '../js/old-world-buildings.js';
-import { CONTINUUM_HEADER, CONTINUUM_ATLAS_VERSION, assembleContinuumAtlas, continuumSourceBytes } from '../js/continuum-format.js';
+import {
+  CONTINUUM_HEADER, CONTINUUM_ATLAS_VERSION, CONTINUUM_BODY_MAGIC, CONTINUUM_BODY_HEAD, CONTINUUM_TYPE, CONTINUUM_TYPE_WORDS,
+  CONTINUUM_CLUSTER_WORDS, CONTINUUM_VERTEX_WORDS, CONTINUUM_STREAMS, assembleContinuumAtlas, continuumSourceBytes,
+} from '../js/continuum-format.js';
 import {
   CITY_CONTINUUM_FORMAT, CITY_CONTINUUM_VERSION, CITY_CONTINUUM_MATERIAL, CITY_CONTINUUM_ASSETS, packCityContinuumBody, validateCityContinuumManifest,
 } from '../js/city-continuum.js';
@@ -27,9 +30,75 @@ import { bakeContinuumBody } from '../js/continuum-bake.js';
 const args = process.argv.slice(2);
 const option = (name, fallback) => args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback;
 const OUT = option('out', path.dirname(CITY_CONTINUUM_ASSETS['manifest.json']));
+const INCREMENTAL = args.includes('--incremental');
 const WORKERS = Math.max(1, Math.min(CITY_BUILDING_TYPES.length, Number(option('workers', Math.max(1, (os.availableParallelism?.() ?? os.cpus().length) - 1)))));
 const asBytes = (typed) => Buffer.from(typed.buffer, typed.byteOffset, typed.byteLength);
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
+
+// Extracts one unchanged packed body cleanly from an existing atlas so `--incremental` only re-bakes new/changed types.
+function extractCachedCityBodies(outDir) {
+  const mPath = path.join(outDir, 'manifest.json'), aPath = path.join(outDir, 'atlas.bin.gz');
+  if (!fs.existsSync(mPath) || !fs.existsSync(aPath)) return new Map();
+  const prevManifest = JSON.parse(fs.readFileSync(mPath, 'utf8'));
+  if (prevManifest?.version !== CITY_CONTINUUM_VERSION) return new Map();
+  const raw = zlib.gunzipSync(fs.readFileSync(aPath));
+  const atlas = new Uint32Array(raw.buffer, raw.byteOffset, raw.byteLength / 4);
+  const H = CONTINUUM_HEADER, F = CONTINUUM_TYPE;
+  const typesAt = atlas[H.typesAt], clustersAt = atlas[H.clustersAt], verticesAt = atlas[H.verticesAt];
+  const indicesAt = atlas[H.indicesAt], chainsAt = atlas[H.chainsAt], mask = atlas[H.streams];
+  const carried = CONTINUUM_STREAMS.filter((s) => mask & s.bit);
+  const streamsAt = Math.min(atlas.length, ...carried.map((s) => atlas[H[s.name]]), atlas[H.groupParts] || atlas.length);
+  const groupPartsAt = atlas[H.groupParts] || 0;
+  const count = atlas[H.typeCount];
+  const cache = new Map();
+  let vertexAt = 0, indexAt = 0;
+  for (let t = 0; t < count; t++) {
+    const entry = prevManifest.types[t];
+    const tOff = typesAt + t * CONTINUUM_TYPE_WORDS;
+    const cFirst = atlas[tOff + F.clusterFirst], cCount = atlas[tOff + F.clusterCount];
+    const chainVertStart = atlas[tOff + F.chainVertices], chainVertCount = atlas[tOff + F.chainVertexCount];
+    const ownVertices = chainVertStart - vertexAt;
+    const vertices = ownVertices + chainVertCount;
+    let indexCount = 0;
+    for (let k = 0; k < cCount; k++) indexCount += (atlas[clustersAt + (cFirst + k) * CONTINUUM_CLUSTER_WORDS + 15] & 255) * 3;
+    const recStart = atlas[tOff + F.records];
+    const recEnd = t + 1 < count ? atlas[typesAt + (t + 1) * CONTINUUM_TYPE_WORDS + F.records] : streamsAt;
+    const chainWords = recEnd - recStart;
+    const streamWords = carried.reduce((n, s) => n + s.words * vertices, 0);
+    const groupWords = groupPartsAt ? cCount : 0;
+    const bodyTypeAt = CONTINUUM_BODY_HEAD;
+    const bodyClustersAt = bodyTypeAt + CONTINUUM_TYPE_WORDS;
+    const bodyVerticesAt = bodyClustersAt + cCount * CONTINUUM_CLUSTER_WORDS;
+    const bodyIndicesAt = bodyVerticesAt + vertices * CONTINUUM_VERTEX_WORDS;
+    const bodyChainAt = bodyIndicesAt + indexCount;
+    const bodyStreamsAt = bodyChainAt + chainWords;
+    const body = new Uint32Array(bodyStreamsAt + streamWords + groupWords);
+    body.set([CONTINUUM_BODY_MAGIC, CONTINUUM_ATLAS_VERSION, cCount, vertices, indexCount, chainWords, entry.sourceTriangles, mask, ownVertices, streamWords, groupWords], 0);
+    body.set(atlas.subarray(tOff, tOff + CONTINUUM_TYPE_WORDS), bodyTypeAt);
+    body[bodyTypeAt + F.clusterFirst] = 0;
+    body[bodyTypeAt + F.chainVertices] = ownVertices;
+    body[bodyTypeAt + F.records] = 0;
+    body[bodyTypeAt + F.triangles] -= recStart;
+    body[bodyTypeAt + F.steps] -= recStart;
+    body.set(atlas.subarray(clustersAt + cFirst * CONTINUUM_CLUSTER_WORDS, clustersAt + (cFirst + cCount) * CONTINUUM_CLUSTER_WORDS), bodyClustersAt);
+    for (let k = 0; k < cCount; k++) body[bodyClustersAt + k * CONTINUUM_CLUSTER_WORDS + 14] -= indexAt;
+    body.set(atlas.subarray(verticesAt + vertexAt * CONTINUUM_VERTEX_WORDS, verticesAt + (vertexAt + vertices) * CONTINUUM_VERTEX_WORDS), bodyVerticesAt);
+    for (let i = 0; i < indexCount; i++) body[bodyIndicesAt + i] = atlas[indicesAt + indexAt + i] - vertexAt;
+    body.set(atlas.subarray(recStart, recEnd), bodyChainAt);
+    let sOut = bodyStreamsAt;
+    for (const s of carried) {
+      const sSrc = atlas[H[s.name]] + vertexAt * s.words;
+      body.set(atlas.subarray(sSrc, sSrc + s.words * vertices), sOut);
+      sOut += s.words * vertices;
+    }
+    if (groupWords) body.set(atlas.subarray(groupPartsAt + cFirst, groupPartsAt + cFirst + cCount), bodyStreamsAt + streamWords);
+    const farTris = (atlas[tOff + F.steps] - atlas[tOff + F.triangles]) / 4;
+    cache.set(`${entry.name}|${entry.fingerprint}`, { words: body, entry, farTriangles: farTris });
+    vertexAt += vertices;
+    indexAt += indexCount;
+  }
+  return cache;
+}
 
 // ------------------------------------------------------------------------------------------------ one type
 // Type `id` built, baked and packed, with what its manifest entry and its line tell of it.
@@ -52,23 +121,43 @@ async function bakeType(id) {
 // ------------------------------------------------------------------------------------------------ main
 async function main() {
   const started = Date.now(), count = CITY_BUILDING_TYPES.length, baked = new Array(count);
-  let next = 0, done = 0;
-  await new Promise((resolve, reject) => {
-    const script = fileURLToPath(import.meta.url);
-    for (let w = 0; w < WORKERS; w++) {
-      const worker = new Worker(script, { argv: args });
-      const give = () => { if (next < count) worker.postMessage(next++); else worker.postMessage(-1); };
-      worker.on('message', (result) => {
-        baked[result.id] = result;
-        console.log(result.line);
-        if (++done === count) resolve();
-        give();
-      });
-      worker.on('error', reject);
-      worker.on('exit', (code) => { if (code !== 0 && done < count) reject(Error(`A bake worker stopped (${code})`)); });
-      give();
+  const cached = INCREMENTAL ? extractCachedCityBodies(OUT) : new Map();
+  const toBake = [];
+  if (cached.size > 0) {
+    for (let id = 0; id < count; id++) {
+      const type = compileCityBuildingType(id, buildCityTypeGeometry);
+      const fp = sha256(continuumSourceBytes(type));
+      const hit = cached.get(`${type.name}|${fp}`);
+      if (hit) {
+        baked[id] = { id, words: hit.words, entry: { ...hit.entry, id }, farTriangles: hit.farTriangles };
+      } else {
+        toBake.push(id);
+      }
     }
-  });
+    console.log(`incremental cache hit ${count - toBake.length}/${count} types; baking ${toBake.length} new/changed types...`);
+  } else {
+    for (let id = 0; id < count; id++) toBake.push(id);
+  }
+  if (toBake.length > 0) {
+    let next = 0, done = 0;
+    const nWorkers = Math.min(WORKERS, toBake.length);
+    await new Promise((resolve, reject) => {
+      const script = fileURLToPath(import.meta.url);
+      for (let w = 0; w < nWorkers; w++) {
+        const worker = new Worker(script, { argv: args });
+        const give = () => { if (next < toBake.length) worker.postMessage(toBake[next++]); else worker.postMessage(-1); };
+        worker.on('message', (result) => {
+          baked[result.id] = result;
+          console.log(result.line);
+          if (++done === toBake.length) resolve();
+          give();
+        });
+        worker.on('error', reject);
+        worker.on('exit', (code) => { if (code !== 0 && done < toBake.length) reject(Error(`A bake worker stopped (${code})`)); });
+        give();
+      }
+    });
+  }
   const atlas = assembleContinuumAtlas(baked.map((b) => b.words)), H = CONTINUUM_HEADER;
   fs.mkdirSync(OUT, { recursive: true });
   const bytes = asBytes(atlas), gz = zlib.gzipSync(bytes, { level: 9 });

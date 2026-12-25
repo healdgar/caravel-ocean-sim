@@ -11,7 +11,7 @@ import { noteBuildingMesh } from './building-fracture.js';
 import { portWorkOfPiece } from './fort-plan.js';
 import {
   CITY_BUILDING_TYPES, CITY_TYPED_FLOATS, CITY_TYPES_PASSABLE, CITY_TYPES_SLIGHT,
-  CITY_TYPES_STONE_SLIGHT, cityTypeGroundSolids, cityTypeTarget, pointInGroundSolid,
+  CITY_TYPES_STONE_SLIGHT, cityTypeGroundSolids, cityTypeTarget, groundSolidHitLocal, pointInGroundSolid,
 } from './old-world-buildings.js';
 
 const CITY_TARGET_CELL_M = 32;
@@ -201,15 +201,59 @@ export function createCityTargets({ city, types, port, onStruck = null }) {
         const rLim = solid.reach + margin;
         if (dx * dx + dz * dz > rLim * rLim) continue;
         const c = turns[index * 2], s = turns[index * 2 + 1], lx = dx * c - dz * s, lz = dx * s + dz * c;
-        if (checkHeight && solid.vaultable) {
+        if (checkHeight) {
           const baseY = typed[o + 1] + (slopes ? lz * slopes[index] : 0);
-          if (footY >= baseY + solid.topY - 0.32) continue;
+          if (solid.vaultable && footY >= baseY + solid.topY - 0.32) continue;
+          if (!solid.vaultable && footY >= baseY + solid.topY + 0.35) continue;
         }
         for (let k = 0; k < solid.shapes.length; k++) {
           if (pointInGroundSolid(solid.shapes[k], lx, lz, margin)) return true;
         }
       }
       return false;
+    },
+    // Pushes a 3D camera position (local tile coords) cleanly outside every solid closed building wall (or lifts it
+    // cleanly over a roof when descending from above) in O(1) spatial hash lookups so no camera clips into hollow walls.
+    resolveCamera(x, y, z, prevX = x, prevY = y, prevZ = z, margin = 0.72) {
+      if (!count) return { x, y, z, hit: false };
+      if (!grid) layOut();
+      let cx = x, cy = y, cz = z, hit = false;
+      for (let iter = 0; iter < 2; iter++) {
+        const list = grid.get(cellKey(Math.floor(cx / CITY_TARGET_CELL_M), Math.floor(cz / CITY_TARGET_CELL_M)));
+        if (!list) break;
+        let moved = false;
+        for (let m = 0; m < list.length; m++) {
+          const index = list[m];
+          const typeId = kinds[index];
+          if (CITY_TYPES_PASSABLE.has(typeId)) continue;
+          const solid = cityTypeGroundSolids(typeId);
+          if (!solid.shapes.length || solid.vaultable) continue;
+          const o = index * F, dx = cx - typed[o], dz = cz - typed[o + 2];
+          const rLim = solid.reach + margin;
+          if (dx * dx + dz * dz > rLim * rLim) continue;
+          const c = turns[index * 2], s = turns[index * 2 + 1];
+          const lx = dx * c - dz * s, lz = dx * s + dz * c;
+          const baseY = typed[o + 1] + (slopes ? lz * slopes[index] : 0);
+          const roofTopY = baseY + solid.topY;
+          if (cy > roofTopY + margin || cy < baseY - 2.0) continue;
+          for (let k = 0; k < solid.shapes.length; k++) {
+            const res = groundSolidHitLocal(solid.shapes[k], lx, lz, margin);
+            if (!res || res.pen <= 0) continue;
+            hit = true;
+            moved = true;
+            // If descending from above the roof, glide over the roofline; otherwise slide cleanly outside the wall.
+            if (Number.isFinite(prevY) && prevY >= roofTopY + margin * 0.25 && cy >= roofTopY - 1.2) {
+              cy = Math.max(cy, roofTopY + margin + 0.02);
+            } else {
+              const push = res.pen + 0.015;
+              cx += (res.nx * c + res.nz * s) * push;
+              cz += (-res.nx * s + res.nz * c) * push;
+            }
+          }
+        }
+        if (!moved) break;
+      }
+      return { x: cx, y: cy, z: cz, hit };
     },
     // What a shot on the line from-to meets among the city's buildings, as `sweepBuilding` (js/gunnery-control.js
     // sweepBuildingSegment) reports any building: the nearest, or null. A real shot's building joins the port.

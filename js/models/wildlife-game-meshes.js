@@ -1,23 +1,26 @@
 // Copyright (c) 2026 Six Cailloux, LLC. MIT License; see LICENSE.
 // Physical, closed-manifold, skinned 16th-century wild game & coastal bird meshes:
-//   0 = deer   (European red deer stag/doe, rigged to the 13-joint quadruped herd rig ANIMAL_JOINT)
-//   1 = rabbit (European wild rabbit, crouched/bounding quadruped rig on ANIMAL_JOINT)
-//   2 = pigeon (Rock dove / dovecote pigeon, 7-joint articulated flight wing & tail rig)
-//   3 = gull   (Coastal harbor seagull, 7-joint articulated soaring/flapping wing & tail rig)
+//   0 = deer    (European red deer stag/doe, rigged to the 13-joint quadruped herd rig ANIMAL_JOINT)
+//   1 = rabbit  (European wild rabbit, crouched/bounding quadruped rig on ANIMAL_JOINT)
+//   2 = pigeon  (Rock dove / dovecote pigeon, 7-joint articulated flight wing & tail rig)
+//   3 = gull    (Coastal harbor seagull, 7-joint articulated soaring/flapping wing & tail rig)
+//   4 = camel   (Arabian dromedary camel, 13-joint quadruped herd rig ANIMAL_JOINT)
+//   5 = parrot  (Tropical Scarlet Macaw parrot, 7-joint articulated flight wing & tail rig)
+//   6 = pelican (Coastal brown pelican, 7-joint articulated soaring/flapping wing & tail rig)
 //
 // Baked offline by scripts/bake-wildlife-game-meshes.py into assets/wildlife/game-1550.bin
 // with 2K->1K Nano Banana 3 de-lit albedo & OpenGL tangent-normal + roughness detail textures
 // under assets/wildlife/game/. Vertex layout matches js/models/livestock-meshes.js (8 floats =
 // 32 bytes: [px, py, pz, nx, ny, nz, part, coat]) plus a Float32Array(vc * 2) UV stream.
 
-export const WILDLIFE_GAME_SPECIES_COUNT = 4;
+export const WILDLIFE_GAME_SPECIES_COUNT = 7;
 export const WILDLIFE_GAME_VERTEX_FLOATS = 8;
 export const WILDLIFE_GAME_MAGIC = 0x4d414757; // 'WGAM' little-endian
 export const WILDLIFE_GAME_VERSION = 1;
 export const WILDLIFE_GAME_POS_SCALE = 0.00025; // 0.25 mm quantization (range ±8.19 m)
 
-export const WILDLIFE_GAME_NAMES = Object.freeze(['deer', 'rabbit', 'pigeon', 'gull']);
-export const WILDLIFE_GAME_SPECIES = Object.freeze({ deer: 0, rabbit: 1, pigeon: 2, gull: 3 });
+export const WILDLIFE_GAME_NAMES = Object.freeze(['deer', 'rabbit', 'pigeon', 'gull', 'camel', 'parrot', 'pelican']);
+export const WILDLIFE_GAME_SPECIES = Object.freeze({ deer: 0, rabbit: 1, pigeon: 2, gull: 3, camel: 4, parrot: 5, pelican: 6 });
 
 // Rig families:
 //   quadruped (0): matches ANIMAL_JOINT (13 joints: body, neck, 4 legs, 4 feet, tail, + 2 unused tack slots)
@@ -35,7 +38,7 @@ export const WILDLIFE_BIRD_JOINT = Object.freeze({
 export const WILDLIFE_BIRD_JOINTS = 7;
 
 // Maximum downward grazing neck pitch (radians) for quadruped wild game (0 for birds).
-export const WILDLIFE_GAME_GRAZE_PITCH = Object.freeze([0.56, 0.32, 0.0, 0.0]);
+export const WILDLIFE_GAME_GRAZE_PITCH = Object.freeze([0.56, 0.32, 0.0, 0.0, 0.46, 0.0, 0.0]);
 
 // Authoritative metric bounds & expected rig metadata per species (Waterworld meters).
 export const WILDLIFE_GAME_SPECS = Object.freeze({
@@ -67,6 +70,27 @@ export const WILDLIFE_GAME_SPECS = Object.freeze({
     wingSpanM: 1.38,
     grazePitch: 0,
   }),
+  camel: Object.freeze({
+    index: 4,
+    rigKind: WILDLIFE_RIG_KIND.quadruped,
+    heightM: 2.12,
+    wingSpanM: 0,
+    grazePitch: 0.46,
+  }),
+  parrot: Object.freeze({
+    index: 5,
+    rigKind: WILDLIFE_RIG_KIND.bird,
+    heightM: 0.22,
+    wingSpanM: 0.94,
+    grazePitch: 0,
+  }),
+  pelican: Object.freeze({
+    index: 6,
+    rigKind: WILDLIFE_RIG_KIND.bird,
+    heightM: 0.34,
+    wingSpanM: 2.08,
+    grazePitch: 0,
+  }),
 });
 
 // Literal asset paths so build.mjs publishes and content-hashes every texture & pack file.
@@ -76,12 +100,18 @@ export const WILDLIFE_GAME_ALBEDO_ASSETS = Object.freeze([
   'assets/wildlife/game/wildlife-rabbit.jpg',
   'assets/wildlife/game/wildlife-pigeon.jpg',
   'assets/wildlife/game/wildlife-gull.jpg',
+  'assets/wildlife/game/wildlife-camel.jpg',
+  'assets/wildlife/game/wildlife-parrot.jpg',
+  'assets/wildlife/game/wildlife-pelican.jpg',
 ]);
 export const WILDLIFE_GAME_DETAIL_ASSETS = Object.freeze([
   'assets/wildlife/game/wildlife-deer-detail.webp',
   'assets/wildlife/game/wildlife-rabbit-detail.webp',
   'assets/wildlife/game/wildlife-pigeon-detail.webp',
   'assets/wildlife/game/wildlife-gull-detail.webp',
+  'assets/wildlife/game/wildlife-camel-detail.webp',
+  'assets/wildlife/game/wildlife-parrot-detail.webp',
+  'assets/wildlife/game/wildlife-pelican-detail.webp',
 ]);
 
 const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);

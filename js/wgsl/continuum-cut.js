@@ -744,9 +744,9 @@ fn continuumTry(slot:u32,i:u32)->u32 {
               // foundations remain cleanly underground with smooth slope continuity down to the horizon splat.
               let hasCards=cardCellSize>0.5&&!continuumFlagged(record,CONTINUUM_STRUCK)&&!isSheared;
               // Nyquist handoff derived directly from attached card cellSize (1.0 for 1-triangle horizon splats;
-              // ~0.33..0.50 * cellSize px for cellSize x cellSize octahedral cards, giving >=2.0x texel supersampling
-              // so tall ships, buildings, and trees never magnify pixelated cards at mid-range).
-              let cardScale=select(1.0,max(cardCellSize*0.095,1.0),hasCards);
+              // ~3x texel supersampling on 64x64 octahedral cards so foreground/mid-range benches, baskets, sacks,
+              // crates, and facades stay razor-sharp 3D clusters until genuinely small on screen).
+              let cardScale=select(1.0,max(cardCellSize*0.068,1.0),hasCards);
               let effCurve=vec4f(continuumView.curve.x,continuumView.curve.y,continuumView.curve.z*cardScale,continuumView.curve.w);
               // Keep both 1-triangle horizon splats and cellSize x cellSize octahedral cards within Nyquist texel
               // density even when the budget governor raises livePixelError (cluster DAG cuts absorb mid-range budget

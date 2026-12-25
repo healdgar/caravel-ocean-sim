@@ -37,7 +37,7 @@ import {lookoutEyeHeight} from './voyage/landfall-approach.js';
 import { DEFAULT_DEPARTURE, NM_PER_LEAGUE, serializeVoyage, normaliseVoyageEra, easeSky, weatherEaseSeconds } from './voyage/passage.js';
 import { resetActiveIndigenousSovereigntyState } from './indigenous-sovereignty.js';
 import { coastalRegionStageURL } from './landfall.js';
-import { showCareerPrompt, showSceneNotice, showPortPanel, showOpeningLogCard, showForageCard, showCareerEnding, createMissionTracker, careerMoney, mountCaptainCustomizer } from './career-ui.js';
+import { showCareerPrompt, showSceneNotice, showPortPanel, showForageCard, showCareerEnding, createMissionTracker, careerMoney, careerSaveSummary, mountCaptainCustomizer } from './career-ui.js';
 import {
   CAPTAIN_YEAR_MS,
   PLAYER_CAPTAIN_FACE_IDENTITY,
@@ -82,7 +82,9 @@ import { createDolphins } from './dolphins.js';
 import { createDolphinControls } from './dolphin-ui.js';
 import { createDeferredMarineLife } from './marine-loader.js';
 import { createMarineControls } from './marine-ui.js';
+import { createSeaIceContinuum } from './sea-ice-continuum.js';
 import { createWeatherState, createImpactDetector, cloudFieldSky, boardSky, PRECIPITATION_WATER, STORM_WEATHER, WARM_FRONT_WEATHER, SQUALL_FRONT_WEATHER, RAINBOW_SUNSET_WEATHER, WEATHER_TYPES, climateAirTempC, climateDayTempC, precipitationAt, createSnowpack, stepSnowpack, settleSnowpack, serializeSnowpack, restoreSnowpack } from './weather-state.js';
+import { BIOME_MANIFESTS, ERA_CULTURE_MANIFESTS, WEATHER_FRONT_MANIFESTS, composeSceneManifest, sceneOrographicSnowProfile, sceneSeaIceProfile } from './scene-grammar.js';
 import { CREW_FACE_SPEAKER_MATE_ID, HUMAN_SKELETON_MODE, getCrewSkeletonMode, setCrewContinuumAir, setCrewFaceState, setCrewSkeletonMode } from './crew-continuum-draw.js';
 import { createWeatherRenderer, requestWeatherPipelines } from './weather.js';
 import { writeLateenUniform, yardTransferAvailable } from './lateen.js';
@@ -91,7 +93,7 @@ import { createVolumetricClouds, createVolumetricShafts } from './clouds.js';
 import { createTerrain } from './terrain.js';
 import { COASTAL_WATER, coastalWaterComputeWGSL } from './wgsl/terrain.js';
 import { ISLAND, LANDFALL_VIEWS, SPANISH_MAIN_1550_REGIONS, HISTORICAL_COLONIAL_PORTS, findHistoricalColonialPort } from './terrain-model.js';
-import { createLandfallUI, LANDFALL_WEATHER, LANDFALL_SEA, coastalSeaForRegion, landfallCameraYaw, loadIndigenousSovereigntyFromStorage, getActiveIndigenousSovereigntyState, setActiveIndigenousSovereigntyState, serializeIndigenousSovereignty, restoreIndigenousSovereignty, applyIndigenousSupportAction } from './landfall.js';
+import { createLandfallUI, createScenariosUI, LANDFALL_WEATHER, LANDFALL_SEA, coastalSeaForRegion, landfallCameraYaw, loadIndigenousSovereigntyFromStorage, getActiveIndigenousSovereigntyState, setActiveIndigenousSovereigntyState, serializeIndigenousSovereignty, restoreIndigenousSovereignty, applyIndigenousSupportAction } from './landfall.js';
 import { isFreeWarpAllowed, createWarpPanelUI, mountWarpBox, resolveWarpQuery, resolveWaterWarpTarget, buildWarpURL } from './warp.js';
 import { createVoyageController } from './voyage/voyage-controller.js';
 import { createChartDrawer, rhumbBearing, rhumbDistanceNm } from './voyage/chart-drawer.js';
@@ -147,11 +149,12 @@ import { crewWorkLabel, manGunStationsImmediate } from './crew-work.js';
 import { triggerCrewPhysicalKnockdown, issueCrewCommand, clearCrewCommand } from './crew-physics.js';
 import { HUMAN_COMMAND_NAMES, parseHumanCommand } from './human-command-policy.js';
 import { createCrew, createFortSoldiers, requestCrewPipelines, CAPTAIN_ORDERS, reviveCompany, garrisonEnlist } from './crew.js';
-import { createTownsfolk, requestTownsfolkPipelines } from './townsfolk.js';
+import { createTownsfolk, requestTownsfolkPipelines, regionalCultureForPort } from './townsfolk.js';
 import { createBoardArmies } from './board-armies.js';
 import { createBoardLife } from './board-life.js';
 import { BOARD_KEEP_CAREER, boardKeepDescriptor, forgetKeptBoards, keepBoard, keptBoard } from './board-keep.js';
 import { resolveBakedBoardYear } from './board-model.js';
+import { cityFamilyOf } from './old-world-buildings.js';
 import { boardFolkStreets, boardFolkStreetsAsync, folkDoing, watchDoing, refreshTownsfolkAges } from './board-folk.js';
 import { createFolkCard, folkCardFacts, folkSoulOfTitle } from './folk-card.js';
 import { createBuildingCard } from './building-card.js';
@@ -164,7 +167,7 @@ import { createPlayerDeckPhysics, resetPlayerDeckPhysics, stepPlayerDeckPhysics,
 import { createAshoreTorqueSamplers } from './biped-torque-controller.js';
 import { createCrewSolver } from './crew-solve.js';
 import { getHumanMusculoRuntime } from './human-musculo-gpu.js';
-import { createMusculoController, resetMusculoController, stepMusculoController, setGlobalMusculoRuntime, setGlobalMusculoMode } from './human-musculo-controller.js';
+import { createMusculoController, resetMusculoController, stepMusculoController, setGlobalMusculoRuntime, setGlobalMusculoMode, setMusculoBio } from './human-musculo-controller.js';
 import { bipedPelvisHeading } from './biped-torque-policy.js';
 import { createMateFigure, disposeMateFigure, mateDoing, stepMateFigure, firstMateBonuses, formatFirstMateBonuses, syncMateFigureAppearance } from './first-mate.js';
 import { portFolkCulture } from './indigenous-dress.js';
@@ -173,7 +176,7 @@ import { WALKER_WORDS, bridgeSurfaceAt, townSolids } from './town-streets.js';
 import { buildOxPlowCaravans, caravanPeopleWaySeeds, mergeStreetPeople, roadCaravanFingerprint } from './herds.js';
 import { worldBodiesForDevice } from './world-bodies.js';
 import { bakedBoardFor, runtimeBoardFor } from './old-world.js';
-import { coastalRegionId, resolveColonialEra, estimateLocalClimateProfile, resolveIndigenousCultureRegion } from './coastal-world.js';
+import { coastalRegionId, resolveColonialEra, estimateLocalClimateProfile, resolveIndigenousCultureRegion, HISTORICAL_1550_PORTS } from './coastal-world.js';
 import { createProps } from './props.js';
 import { HELM_EYE_Z, HELM_EYE_HEIGHT, HULL_UNIFORM_BYTES, HULL_VERTICAL_SCALE, DEFAULT_BOAT_LENGTH, DEFAULT_BOAT_BEAM } from './hull.js';
 import { SAIL_KEYS, sailingState, pointOfSail } from './sailing.js';
@@ -189,7 +192,7 @@ import { writeVesselDetailState, vesselDetailReach, VESSEL_DETAIL_STATE_FLOATS }
 import { createFreeCannon } from './free-cannon.js';
 import { createCastleDuelController, CASTLE_DUEL_PLACE } from './castle-duel.js';
 import { cameraModeFromLink, propulsionFromLink, createShareLink, encodeGameStateParam, decodeGameStateParam, ROUGH_SEAS } from './sharing.js';
-import { ORBIT_LIMIT, ASHORE_CAMERA_ZOOM, orbitElevation, orbitDistance, panOrbit, placeOrbitCamera, resolveAshoreCameraPullback, stepAshoreCameraZoom, trunkInside } from './camera.js';
+import { ORBIT_LIMIT, ASHORE_CAMERA_ZOOM, orbitElevation, orbitDistance, panOrbit, placeOrbitCamera, resolveAshoreCameraPullback, resolveCameraBuildings, stepAshoreCameraZoom, trunkInside } from './camera.js';
 import { createFreeCamMobileControls, installViewportZoomGuard } from './free-cam-mobile.js';
 import { createPhotoMode } from './photo-mode.js';
 // WebGPU ocean — custom renderer.
@@ -236,16 +239,20 @@ if(qs.has('reset')||qs.has('newVoyage')){
     history.replaceState(history.state,'',stripped);
   }catch{/* a sandboxed page may refuse */}
 }
-// A tab owns the save if it asked to continue, or if there is nothing yet to protect. One that asks for a new voyage
-// beside a save gives the save up: it would otherwise trade on the old purse and write its voyage over the old one.
-if(qs.get('newVoyage')==='1'&&careerStore.has())careerStore.release();
-if(qs.get('continue')==='1'||!careerStore.has())careerStore.claim();
 const BROADSIDE_SCENARIO=qs.get('broadside')==='1'||qs.get('scenario')==='broadside'||qs.get('situation')==='broadside';
 const BROADSIDE_SIDE=qs.get('broadsideSide')==='port'?'port':'starboard';
+const CASTLES_SCENARIO=qs.get('castles')==='1'||qs.get('mode')==='castles';
+const SCENARIO_PRESET=qs.get('scenarioPreset')||'';
+const IS_STANDALONE_SCENARIO=Boolean(BROADSIDE_SCENARIO||CASTLES_SCENARIO||SCENARIO_PRESET);
+// A tab owns the save if it asked to continue, or if there is nothing yet to protect. One that asks for a new voyage
+// beside a save gives the save up: it would otherwise trade on the old purse and write its voyage over the old one.
+// Standalone scenarios (featured presets / broadside / castles) stay completely isolated from the player's saved career.
+if(qs.get('newVoyage')==='1'&&careerStore.has())careerStore.release();
+if(!IS_STANDALONE_SCENARIO&&(qs.get('continue')==='1'||!careerStore.has()))careerStore.claim();
 const READY_SHIPS=readyFleetModels();
 const urlGameState = qs.has('state') ? decodeGameStateParam(qs.get('state')) : null;
 // What ports have suffered: the career's own record when continuing it, otherwise what a shared link carries.
-const continuedCareer = careerStore.owned() && qs.get('newVoyage') !== '1' ? careerStore.read() : null;
+const continuedCareer = !IS_STANDALONE_SCENARIO && careerStore.owned() && qs.get('newVoyage') !== '1' ? careerStore.read() : null;
 // Whose calendar a founded world is kept by (js/board-keep.js): the career's where this tab keeps the save, else
 // this visit's alone. boardKept=off keeps and takes up nothing.
 const BOARD_KEEP_WAIT_MS=8000,BOARD_KEPT=qs.get('boardKept')!=='off',BOARD_VISIT_CLOCK='visit-'+Date.now().toString(36)+Math.random().toString(36).slice(2,8);
@@ -292,10 +299,9 @@ const hasFallbackLandfallCoords=!hasExplicitLatLon&&Number.isFinite(rawLat)&&Num
   (qs.has('landfall')||qs.has('region')||(Boolean(matchedSpanishMain)&&qs.has('boatZ')&&Math.abs(Number(qs.get('boatZ'))-ISLAND.z)<4000));
 const HAS_CUSTOM_COORDS=hasExplicitLatLon||hasFallbackLandfallCoords;
 const IS_HEADLESS_TEST=qs.has('w')||qs.has('h')||qs.has('shot')||Boolean(window.victoryCheck)||Boolean(window.check);
-const CASTLES_SCENARIO=qs.get('castles')==='1'||qs.get('mode')==='castles';
 const EXPLICIT_OCEAN=qs.get('ocean')==='1';
 const DEFAULT_LISBON_DOCK=!BROADSIDE_SCENARIO&&!CASTLES_SCENARIO&&!IS_HEADLESS_TEST&&!EXPLICIT_OCEAN&&!qs.has('landfall')&&!qs.has('region')&&!HAS_CUSTOM_COORDS&&!qs.has('cam')&&!qs.has('boatX')&&!qs.has('boatZ');
-const HAS_COASTAL_REGION=!EXPLICIT_OCEAN&&((qs.has('region')&&qs.get('region')!=='saba')||HAS_CUSTOM_COORDS||DEFAULT_LISBON_DOCK);
+const HAS_COASTAL_REGION=!EXPLICIT_OCEAN&&(qs.has('region')||HAS_CUSTOM_COORDS||DEFAULT_LISBON_DOCK);
 const VALID_LAND_STAGES=new Set([...Object.keys(LANDFALL_VIEWS),'harbor','dock']);
 const LAND_STAGE=EXPLICIT_OCEAN?null:(qs.has('landfall')||HAS_COASTAL_REGION)?(VALID_LAND_STAGES.has(qs.get('landfall'))?qs.get('landfall'):DEFAULT_LISBON_DOCK?'dock':HAS_COASTAL_REGION?'coast':'approach'):null;
 const LAND_WEATHER=Object.hasOwn(LANDFALL_WEATHER,qs.get('weather'))?qs.get('weather'):'clear';
@@ -367,9 +373,12 @@ function fail(msg) {
   log('FATAL ' + msg);
   throw new Error(msg);
 }
+const isLocalLogHost = typeof location !== 'undefined' && (location.hostname === '127.0.0.1' || location.hostname === 'localhost');
 function log(msg) {
   console.log(msg);
-  try { fetch('/__log', { method: 'POST', body: String(msg) }).catch(() => {}); } catch (e) { /* offline */ }
+  if (isLocalLogHost) {
+    try { fetch('/__log', { method: 'POST', body: String(msg) }).catch(() => {}); } catch (e) { /* offline */ }
+  }
 }
 
 // ----------------------------------------------------------------------------------------
@@ -399,7 +408,12 @@ async function main() {
     fleetConfig[0].enabled=true;
     fleetConfig[0].faction??='enemy';
   }
-  const broadsideRangeLengths=qs.has('broadsideRange')&&Number.isFinite(Number(qs.get('broadsideRange')))?Math.max(0.85,Number(qs.get('broadsideRange'))/getShipModel(SHIP_ID).runtime.length):1.22;
+  const playerRuntimeLen=getShipModel(SHIP_ID).runtime.length;
+  const maxFormationLen=fleetConfig.reduce((m,e)=>Math.max(m,e.enabled?getShipModel(e.modelId).runtime.length:0),playerRuntimeLen);
+  const defaultBroadsideMeters=Math.max(66,maxFormationLen*1.25);
+  const broadsideRangeLengths=qs.has('broadsideRange')&&Number.isFinite(Number(qs.get('broadsideRange')))
+    ?Math.max(0.85,Number(qs.get('broadsideRange'))/maxFormationLen)
+    :(defaultBroadsideMeters/maxFormationLen);
   const activeFleetSpecs=fleetConfig.flatMap((entry,index)=>{
     if(!entry.enabled)return [];
     const faction=normalizeVesselFaction(entry,{broadside:BROADSIDE_SCENARIO,index});
@@ -410,7 +424,10 @@ async function main() {
     :[];
   const fleetSpecs=[{id:'player',modelId:SHIP_ID,faction:'friendly'},...activeFleetSpecs,...standbyEncounterSpec];
   const fleetCount=fleetSpecs.length;
-  const sceneModelCodes=fleetSpecs.map(spec=>fleetModelCode(getShipModel(spec.modelId)));
+  // When open-ocean encounters are enabled, include all regional encounter hull codes in the ocean exclusion profile
+  // and prewarm both pose pipelines so encountering a dhow, xebec, or junk swaps cleanly with zero shader hitch.
+  const ENCOUNTER_HULL_MODELS=standbyEncounterSpec.length?['nina','pinta','santa-maria','taino-canoe','arab-dhow','ottoman-xebec','asian-junk']:[];
+  const sceneModelCodes=[...new Set([...fleetSpecs.map(spec=>spec.modelId),...ENCOUNTER_HULL_MODELS].map(id=>fleetModelCode(getShipModel(id))))];
   // Consume the preloaded oak planking albedo immediately at startup so it overlaps WebGPU init cleanly
   // and matches <link rel="preload" as="fetch" crossorigin="anonymous"> without triggering browser preload warnings.
   const oakFetchPromise = fetch('assets/caravel-oak-albedo.webp', { mode: 'cors', credentials: 'same-origin' });
@@ -488,7 +505,8 @@ async function main() {
   if (isMobile) setContinuumDeviceMobile(device, true);
   const ctx = canvas.getContext('webgpu');
   const swapFormat = navigator.gpu.getPreferredCanvasFormat();
-  ctx.configure({ device, format: swapFormat, alphaMode: 'opaque', usage: TU.RENDER_ATTACHMENT | TU.COPY_SRC });
+  // Keep COPY_SRC off the swapchain during normal play so Windows D3D12 direct scanout/MPO and Apple Metal compression stay active.
+  ctx.configure({ device, format: swapFormat, alphaMode: 'opaque', usage: qs.has('shot') ? (TU.RENDER_ATTACHMENT | TU.COPY_SRC) : TU.RENDER_ATTACHMENT });
   window.oceanStartup?.stage('ocean-sky','Preparing the ocean and sky…');
 
   const {shader,computePipe}=createGPUProgramCache({device,prepare(code){
@@ -905,8 +923,11 @@ async function main() {
       interactionPromise,
       rowingWaterPromise,
     ]);
+    const requestedRegionId=String(qs.get('region')||'').toLowerCase();
+    const requestedYearNum=qs.has('year')?Number(qs.get('year')):NaN;
+    const shipCrewCulture=qs.get('crewCulture')||((requestedRegionId==='giza-nile'||(Number.isFinite(requestedYearNum)&&requestedYearNum<0&&/giza|nile|egypt/.test(requestedRegionId)))?'ancient-egypt':null);
     let crew=null;
-    try{crew=await createCrew({waterOptics,device,frameUBO,hullUBO,transView,skyView,sampClamp,envCubeView,sunVisBuf,shadows,wetness,shader,format:HDR,samples:MSAA,shared:sharedCrew,modelId:asset.model.id});sharedCrew??=crew.assets;}
+    try{crew=await createCrew({waterOptics,device,frameUBO,hullUBO,transView,skyView,sampClamp,envCubeView,sunVisBuf,shadows,wetness,shader,format:HDR,samples:MSAA,shared:sharedCrew,modelId:asset.model.id,crewCulture:shipCrewCulture});sharedCrew??=crew.assets;}
     // People are drawn through the continuum alone, so a body not baked leaves the company unseen, and says so.
     catch(error){if(index===0)crewError=error?.missing?'Crew bodies not baked':'Crew unavailable';console.error(spec.id+' crew initialization:',error);}
     interaction?.setShadows(shadows);
@@ -959,15 +980,17 @@ async function main() {
     ...(isIOS?[]:[createBoardArmies({device,frameUBO,transView,skyView,sampClamp,envCubeView,sunVisBuf,shadows:landShadows,shader,format:HDR,samples:MSAA,shared:sharedCrew,waterOptics})
       .then(r=>{boardArmies=r;window.oceanArmies=r;}).catch(error=>{console.error('Board armies initialization:',error);})]),
   ]):Promise.resolve();
-  let resolveShoreFolkReady=null,shoreFolkDeferredPromise=null;
-  const shoreFolkReadyPromise=isWebKit?new Promise(resolve=>{resolveShoreFolkReady=resolve;}):launchShoreFolk();
-  const ensureShoreFolkDeferred=()=>{
-    if(!isWebKit)return shoreFolkReadyPromise;
-    if(!shoreFolkDeferredPromise){
-      shoreFolkDeferredPromise=launchShoreFolk().finally(()=>resolveShoreFolkReady?.());
-    }
+  let resolveShoreFolkReady=null,shoreFolkDeferredPromise=null,shoreFolkStarted=false;
+  const ensureShoreFolkForLand=()=>{
+    if(shoreFolkStarted)return shoreFolkDeferredPromise??Promise.resolve();
+    shoreFolkStarted=true;
+    shoreFolkDeferredPromise=launchShoreFolk().finally(()=>resolveShoreFolkReady?.());
     return shoreFolkDeferredPromise;
   };
+  const shoreFolkReadyPromise=(isWebKit||!LAND_STAGE)
+    ?new Promise(resolve=>{resolveShoreFolkReady=resolve;if(!LAND_STAGE)resolve();})
+    :ensureShoreFolkForLand();
+  const ensureShoreFolkDeferred=()=>terrain?ensureShoreFolkForLand():Promise.resolve();
   const spindriftPromise=isWebKit?null:createSpindrift({device,frameUBO,hullUBO,seaView:fullArr(dispTex),derivView:fullArr(derivTex),seaSampler:samplerSim,envView:envCubeView,transView,sunVis:sunVisBuf,shader,computePipe,shadows});
   const weatherRendererPromise=isWebKit?null:createWeatherRenderer({device,frameUBO,hullUBO,transView,skyView,sampler:sampClamp,shader,format:HDR,samples:MSAA});
   const hullContactProbePromise=isWebKit?null:createHullContactProbe({device,frameUBO,hullUBO,seaView:fullArr(dispTex),seaSampler:samplerSim,computePipe,modelId:shipAsset.model.id});
@@ -1267,6 +1290,7 @@ async function main() {
     if(terrain&&terrain!==nextTerrain)disposeTerrainLate(terrain);
     coastalOcean??=oceanVariant(await ensureCoastalOcean());
     terrain=nextTerrain;
+    ensureShoreFolkForLand();
     if(terrain?.nearResources&&clouds)props?.attachCardLighting?.(terrain.nearResources,clouds);
     if(oceanBridge.waterCopyView)terrain?.setSSRResources?.(oceanBridge.waterCopyView,oceanBridge.hiZUniform);
     continuumHiZ?.reset?.();
@@ -1277,6 +1301,7 @@ async function main() {
     coastalDepthGroup=OCEAN_DEPTH?terrain.waterGroup(coastalOcean.depthPipe):null;
     coastalProbeGroup=terrain.waterGroup(coastalProbePipe,1);
     if(typeof anchorEnvironment==='object'&&anchorEnvironment)anchorEnvironment.terrain=terrain;
+    seaIce?.sync?.(terrain,boat);
     setContinuumPixelError(polygons.pixelError);
     envFull=true;
     return terrain;
@@ -1306,10 +1331,85 @@ async function main() {
     coastalProbeGroup=null;
     if(!openOcean)ensureOpenOcean();
     if(typeof anchorEnvironment==='object'&&anchorEnvironment)anchorEnvironment.terrain=null;
+    seaIce?.sync?.(null,boat);
     envFull=true;
     updatePortCallRef?.();
   }
   const marineLife=createDeferredMarineLife({waterOptics,surfaceWaves,device,frameUBO,transView,skyView,sampler:sampClamp,envView:envCubeView,sunVis:sunVisBuf,seaView:fullArr(dispTex),seaSampler:samplerSim,shadows:landShadows,shader,format:HDR,samples:MSAA});
+  // Physical GPU One-Continuum Sea Ice & Antarctic Icebergs (lazy-loaded only in polar sea-ice scenes or ?seaIce=1).
+  const seaIce=(()=>{
+    let real=null,loading=null,lastKey='',pendingTerrain=null,pendingBoat=null;
+    const woScratch={x:0,z:0};
+    const resolveProfile=(activeTerrain)=>{
+      if(qs.get('seaIce')==='1')return {active:true,density:0.78,tabularBergs:18,pinnacleBergs:14};
+      return sceneSeaIceProfile(activeTerrain?.region??null,activeTerrain?.discovery?.climate??null);
+    };
+    const keyFor=(activeTerrain,profile)=>{
+      if(!profile.active)return 'off';
+      const id=activeTerrain?.region?.id??'open';
+      const elevSrc=activeTerrain?.sectionAt?.(0,0)?.elevationSource??'init';
+      return `${id}|${elevSrc}|${profile.density}|${profile.tabularBergs}|${profile.pinnacleBergs}`;
+    };
+    const applyConfig=(activeTerrain,shipBoat)=>{
+      if(!real)return;
+      const profile=resolveProfile(activeTerrain);
+      const nextKey=keyFor(activeTerrain,profile);
+      if(nextKey===lastKey)return;
+      lastKey=nextKey;
+      if(!profile.active){real.configure(null);return;}
+      const wo=activeTerrain?.getWorldOffset?activeTerrain.getWorldOffset(woScratch):{x:0,z:0};
+      real.setWorldOffset(wo.x,wo.z);
+      const groundAt=activeTerrain?.height?(lx,lz)=>activeTerrain.height(lx+wo.x,lz+wo.z):null;
+      real.configure({
+        centerX:(shipBoat?.x??0)-wo.x,
+        centerZ:(shipBoat?.z??0)-wo.z,
+        headingDeg:shipBoat?.heading??0,
+        density:profile.density,
+        tabularBergs:profile.tabularBergs,
+        pinnacleBergs:profile.pinnacleBergs,
+        seed:activeTerrain?.region?.id==='elephant-island'?1915:1915+Math.round(Math.abs(activeTerrain?.region?.latitude??61)*100),
+        groundAt,
+      });
+    };
+    const sync=(activeTerrain,shipBoat)=>{
+      pendingTerrain=activeTerrain??null;pendingBoat=shipBoat??null;
+      const profile=resolveProfile(pendingTerrain);
+      if(!profile.active){lastKey='off';real?.configure?.(null);return;}
+      if(real){applyConfig(pendingTerrain,pendingBoat);return;}
+      if(!loading){
+        loading=createSeaIceContinuum({
+          device,frameUBO,transView,skyView,sampler:sampClamp,envView:envCubeView,sunVis:sunVisBuf,
+          seaView:fullArr(dispTex),seaSampler:samplerSim,shadows:landShadows,shader,format:HDR,samples:MSAA,
+          waterOptics,clouds,
+        }).then(made=>{
+          if(gpuDeviceLost){made?.destroy?.();return null;}
+          real=made;
+          applyConfig(pendingTerrain,pendingBoat);
+          return real;
+        }).catch(err=>{loading=null;console.error('Sea ice continuum init failed:',err);return null;});
+      }
+    };
+    return {
+      get active(){return Boolean(real?.active);},
+      get activeCount(){return real?.activeCount??0;},
+      sync,
+      update(dt,shipBoat,activeTerrain){
+        sync(activeTerrain,shipBoat);
+        if(!real?.active)return null;
+        if(activeTerrain?.getWorldOffset){
+          const wo=activeTerrain.getWorldOffset(woScratch);
+          real.setWorldOffset(wo.x,wo.z);
+        }
+        return real.update(dt,shipBoat);
+      },
+      encode(pass){real?.encode(pass);},
+      draw(pass){real?.draw(pass);},
+      drawSubmerged(pass,above=false){real?.drawSubmerged(pass,above);},
+      drawShadow(pass){real?.drawShadow(pass);},
+      continuumDraws(){return real?.continuumDraws()??[];},
+    };
+  })();
+  window.oceanSeaIce=seaIce;
   dolphins.state.onSurfaceEvent=event=>surfaceWaves.emit(event);
   marineLife.state.onSurfaceEvent=event=>surfaceWaves.emit(event);
   const impactDetector=createImpactDetector();
@@ -1374,7 +1474,7 @@ async function main() {
   const requestedResolution = qs.get('resolution') || 'auto';
   // Start near what a good GPU can hold rather than at a Retina display's full size, then climb.
   const resolution = createAdaptiveResolution(fixedResolution ? 'fixed' : ['auto','native','0.75','0.5'].includes(requestedResolution) ? requestedResolution : 'auto',
-    {initial:Math.sqrt(AUTO_START_PIXELS/Math.max(1,canvas.clientWidth*canvas.clientHeight*(window.devicePixelRatio||1)**2))});
+    {initial:Math.sqrt(AUTO_START_PIXELS/Math.max(1,canvas.clientWidth*canvas.clientHeight*(window.devicePixelRatio||1)**2)), minimum: isMobile ? 0.55 : 0.35});
   const fixedPolygons = fixedResolution && !qs.has('polygons');
   const polygons = createAdaptivePolygons(fixedPolygons ? 'fixed' : qs.get('polygons') || 'auto', { minimum: 0.35 });
   setContinuumPixelError(polygons.pixelError);
@@ -1387,21 +1487,25 @@ async function main() {
     {binding:3,resource:{buffer:vessels[0].probe.output}},{binding:4,resource:underwater?aboveWaterColor.createView():waterCopy.createView()},
     {binding:5,resource:{buffer:underwater?ssrDisabledHiZBuf:continuumHiZUniform(device)}}]});
   const opticsUBO=mkBuf(16,GU.UNIFORM|GU.COPY_DST,'water extinction'),opticsData=new Float32Array(4);
-  let underwaterMedium=isWebKit?null:await createUnderwater({device,shader,frameUBO,opticsUBO,transView,skyView,sampler:sampClamp,sunVis:sunVisBuf,
-    derivView:fullArr(derivTex),seaSampler:samplerSim,cameraProbe:vessels[0].probe.output,surfaceWaves,sceneShadows,format:HDR,samples:MSAA,skipAir:true});
-  const neuralPass=await createNeuralLightPass({device,shader,frameUBO,linSamp,swapFormat,samples:MSAA,initialMode:INITIAL_NEURAL_MODE});
+  const [underwaterMediumInit, neuralPass, screenLighting, localLights, temporalAA, opticalDoF] = await Promise.all([
+    isWebKit ? Promise.resolve(null) : createUnderwater({device,shader,frameUBO,opticsUBO,transView,skyView,sampler:sampClamp,sunVis:sunVisBuf,
+      derivView:fullArr(derivTex),seaSampler:samplerSim,cameraProbe:vessels[0].probe.output,surfaceWaves,sceneShadows,format:HDR,samples:MSAA,skipAir:true}),
+    createNeuralLightPass({device,shader,frameUBO,linSamp,swapFormat,samples:MSAA,initialMode:INITIAL_NEURAL_MODE}),
+    createScreenLighting({device,shader,frameUBO,format:HDR,samples:MSAA}),
+    createLocalLights({device,shader,frameUBO,format:HDR,samples:MSAA}),
+    createTemporalAA({device,shader,frameUBO,format:HDR,samples:MSAA}),
+    createOpticalDoF({device,shader,frameUBO,format:HDR,samples:MSAA}),
+  ]);
+  let underwaterMedium = underwaterMediumInit;
   window.oceanNeuralLight=neuralPass;
-  const screenLighting=await createScreenLighting({device,shader,frameUBO,format:HDR,samples:MSAA});
-  if(qs.get('ao')==='0')screenLighting.enabled=false;
+  // On mobile/iOS, 4x MSAA already runs — skip heavy screen-space GTAO and full-res TAA by default to save ~75 MiB VRAM & TBDR depth-store overhead.
+  if(qs.get('ao')==='0'||(isMobile&&qs.get('ao')!=='1'))screenLighting.enabled=false;
   window.oceanScreenLighting=screenLighting;
-  const localLights=await createLocalLights({device,shader,frameUBO,format:HDR,samples:MSAA});
   if(qs.get('lights')==='0')localLights.enabled=false;
   if(qs.get('lights')==='force')localLights.forceDay=true;
   window.oceanLocalLights=localLights;
-  const temporalAA=await createTemporalAA({device,shader,frameUBO,format:HDR,samples:MSAA});
-  if(qs.get('taa')==='0')temporalAA.enabled=false;
+  if(qs.get('taa')==='0'||(isMobile&&qs.get('taa')!=='1'))temporalAA.enabled=false;
   window.oceanTAA=temporalAA;
-  const opticalDoF=await createOpticalDoF({device,shader,frameUBO,format:HDR,samples:MSAA});
   if(qs.get('dof')==='0')opticalDoF.enabled=false;
   window.oceanDoF=opticalDoF;
   const opticsEmptyLayout=device.createBindGroupLayout({entries:[]});
@@ -1488,14 +1592,14 @@ async function main() {
     aboveWaterPass.colorAttachments[0].view=aboveWaterColor.createView();
     aboveWaterPass.depthStencilAttachment.view=submergedDepth.createView();
     if(openOcean){openOcean.optics=null;openOcean.opticsSub=null;}if(coastalOcean){coastalOcean.optics=null;coastalOcean.opticsSub=null;}
-    colorMS = device.createTexture({ size: [W, H], format: HDR, sampleCount: MSAA, usage: TU.RENDER_ATTACHMENT });
-    depthMS = device.createTexture({ size: [W, H], format: 'depth32float', sampleCount: MSAA, usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING });
-    hdrTex = device.createTexture({ size: [W, H], format: HDR, usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING | TU.COPY_SRC | TU.COPY_DST });
+    colorMS = device.createTexture({ label: 'scene color MSAA', size: [W, H], format: HDR, sampleCount: MSAA, usage: TU.RENDER_ATTACHMENT });
+    depthMS = device.createTexture({ label: 'scene depth MSAA', size: [W, H], format: 'depth32float', sampleCount: MSAA, usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING });
+    hdrTex = device.createTexture({ label: 'scene HDR resolved', size: [W, H], format: HDR, usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING | TU.COPY_SRC | TU.COPY_DST });
     // What ship timber reflects: a filtered chain from the last frame's finished image, so the
     // whole scene can stay in one render pass. It is only ever read blurred, so half size will do.
     waterSize = [Math.max(1,W>>1),Math.max(1,H>>1)];
     waterMips = Math.min(8, Math.floor(Math.log2(Math.max(...waterSize)))+1);
-    waterCopy = device.createTexture({ size: waterSize, format: HDR, mipLevelCount: waterMips,
+    waterCopy = device.createTexture({ label: 'water reflection chain', size: waterSize, format: HDR, mipLevelCount: waterMips,
       usage: TU.TEXTURE_BINDING | TU.STORAGE_BINDING });
     const waterCopyFullView = waterCopy.createView();
     oceanBridge.waterCopyView = waterCopyFullView;
@@ -1512,7 +1616,7 @@ async function main() {
     }
     const bw = Math.max(1, W >> 1), bh = Math.max(1, H >> 1);
     bloomLevels = Math.min(BLOOM_LEVELS, Math.floor(Math.log2(Math.max(bw, bh))) + 1);
-    bloomTex = device.createTexture({ size: [bw, bh], format: HDR, mipLevelCount: bloomLevels, usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING });
+    bloomTex = device.createTexture({ label: 'bloom pyramid', size: [bw, bh], format: HDR, mipLevelCount: bloomLevels, usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING });
     mainPass.colorAttachments[0].view = colorMS.createView();
     mainPass.depthStencilAttachment.view = depthMS.createView();
     hdrView = hdrTex.createView();
@@ -1847,22 +1951,24 @@ async function main() {
     if(typeof resolveAshoreCameraPullback==='function'){
       const wo=terrain.getWorldOffset?.(ashoreWoScratch)??null;
       const pivotY=(Number.isFinite(gy)?gy:0)+ASHORE_3P_PIVOT_M;
-      safeFrac=resolveAshoreCameraPullback(ashore.x,pivotY,ashore.z,goalX,pivotY,goalZ,ashoreOpen,terrain.forestTrunks,terrain.vineyardTrunks,wo,0.22);
+      safeFrac=resolveAshoreCameraPullback(ashore.x,pivotY,ashore.z,goalX,pivotY,goalZ,ashoreOpen,terrain.forestTrunks,terrain.vineyardTrunks,wo,0.06);
     }else{
       for(let step=1;step<=8;step++){
         const f=step/8;
         const tx=ashore.x+(goalX-ashore.x)*f,tz=ashore.z+(goalZ-ashore.z)*f;
-        if(!ashoreOpen(tx,tz)){safeFrac=Math.max(0.22,(step-1)/8);break;}
+        if(!ashoreOpen(tx,tz)){safeFrac=Math.max(0.06,(step-1)/8);break;}
       }
     }
-    const cx=ashore.x+(goalX-ashore.x)*safeFrac,cz=ashore.z+(goalZ-ashore.z)*safeFrac;
+    let cx=ashore.x+(goalX-ashore.x)*safeFrac,cz=ashore.z+(goalZ-ashore.z)*safeFrac;
     const farLift=Math.max(0,dist-4.2)*0.14*safeFrac;
     const maxPitchLift=Math.max(2.2,dist*0.72);
     const pitchLift=Math.max(-0.45,Math.min(maxPitchLift,-Math.sin(pitchClamped)*dist*safeFrac));
     const camGround=terrain.groundSample(cx,cz);
     const pivotBaseY=snap?gy:ashore.camSmoothY+(gy-ashore.camSmoothY)*Math.min(1,dt*(loco?.grounded?14:11));
     ashore.camSmoothY=pivotBaseY;
-    const targetY=Math.max((Number.isFinite(camGround)?camGround:gy)+0.55,pivotBaseY+ASHORE_3P_PIVOT_M+farLift-(loco?.camLandDip??0)*0.85+pitchLift);
+    let targetY=Math.max((Number.isFinite(camGround)?camGround:gy)+0.55,pivotBaseY+ASHORE_3P_PIVOT_M+farLift-(loco?.camLandDip??0)*0.85+pitchLift);
+    const safe3p=resolveCameraBuildings(cx,targetY,cz,ashore.x,pivotBaseY+ASHORE_3P_PIVOT_M,ashore.z,terrain,0.55);
+    if(safe3p.hit){cx=safe3p.x;targetY=safe3p.y;cz=safe3p.z;}
     const blend=snap?1:Math.min(1,dt*14);
     cam.x=snap?cx:cam.x+(cx-cam.x)*blend;
     cam.z=snap?cz:cam.z+(cz-cam.z)*blend;
@@ -1883,6 +1989,9 @@ async function main() {
   };
   let cameraMode = (BROADSIDE_SCENARIO&&!qs.has('view')&&!qs.has('boat')&&!qs.has('cam'))?'ship':cameraModeFromLink(qs);
   cam.yaw=landfallCameraYaw(LAND_STAGE,cameraMode,qs.has('cam'),cam.yaw);
+  if(BROADSIDE_SCENARIO&&!qs.has('cam')){
+    cam.yaw=(BROADSIDE_SIDE==='port'?-72:72)*D2R;
+  }
   const propulsion = propulsionFromLink(qs);
   const defaultCanvas = BROADSIDE_SCENARIO ? 0.55 : 1;
   const scalePresetParam = ARCHETYPE_SCALE_PRESETS.find(p => p.id === qs.get('shipScale'));
@@ -1911,10 +2020,10 @@ async function main() {
   const boat = {
     modelId:SHIP_ID,effects: qs.get('effects') !== '0', enabled: cameraMode === 'boat', showProw: qs.get('prow') !== '0', length: param('boatLength', scalePresetParam?+(baseBoatLength*scalePresetParam.lengthFactor).toFixed(2):baseBoatLength, 3, 100),
     beam: param('boatBeam', scalePresetParam?+(baseBoatBeam*scalePresetParam.beamFactor).toFixed(2):baseBoatBeam, 1, 24), heading: param('boatHeading', LAND_STAGE?((activeLandViews[LAND_STAGE]??LANDFALL_VIEWS[LAND_STAGE]).heading??0):BROADSIDE_SCENARIO?0:propulsion === 'sail' ? param('windDir',P.windDir,0,360) : 0, 0, 360),
-    propulsion, sailFore:moorFastOnLoad?0:param('sailFore',defaultCanvas,0,1), sailMain:moorFastOnLoad?0:param('sailMain',defaultCanvas,0,1), sailMizzen:moorFastOnLoad?0:param('sailMizzen',defaultCanvas,0,1),
+    propulsion, sailFore:moorFastOnLoad?0:param('sailFore',defaultCanvas,0,1), sailMain:moorFastOnLoad?0:param('sailMain',defaultCanvas,0,1), sailMizzen:moorFastOnLoad?0:param('sailMizzen',defaultCanvas,0,1), hatchesClosed:param('hatchesClosed',1,0,1),
     speed: moorFastOnLoad ? 0 : param('boatSpeed', LAND_STAGE === 'dock' ? 1.5 : BROADSIDE_SCENARIO ? 4.2 : 6, 0, 40), eye: param('boatEye',SHIP_ID!=='nina'?shipAsset.model.nodes['helm.camera'].position[1]*shipAsset.model.designFrame.verticalScale:HELM_EYE_HEIGHT,1,25),
     provisionDays:param('provisionDays',getShipParts(SHIP_ID).loading.provisionDays,0,120),cargoTonnes:param('cargoTonnes',0,0,100),
-    rowingEffort:param('rowingEffort',0,0,1),rowingTurn:param('rowingTurn',0,-1,1),rowingCadence:param('rowingCadence',ROWING_DESIGNS[SHIP_ID]?.propulsion.cadence??.45,.12,.70),
+    rowingEffort:param('rowingEffort',(!moorFastOnLoad&&Object.hasOwn(ROWING_DESIGNS,SHIP_ID))?0.72:0,0,1),rowingTurn:param('rowingTurn',0,-1,1),rowingCadence:param('rowingCadence',ROWING_DESIGNS[SHIP_ID]?.propulsion.cadence??.45,.12,ROWING_DESIGNS[SHIP_ID]?.propulsion.maxCadence??.70),
     x:param('boatX',cam.x,-1e7,1e7),z:param('boatZ',cam.z,-1e7,1e7),rudderTarget: param('boatRudder', 0, -35, 35), rudder: param('boatRudder', 0, -35, 35), yawRate: 0,
     heave: 0, pitch: 0, roll: 0, revision: 0, target: { heave: 0, pitch: 0, roll: 0 },
     waveSlopeX: 0, waveSlopeZ: 0, waveSampleTime: -1, waveRevision: -1,
@@ -1924,20 +2033,34 @@ async function main() {
   boat.heave=-boat.hydrodynamics.sinkage;
   if(BROADSIDE_SCENARIO)boat.surgeVelocity=boat.speed*KNOT_TO_MPS;
   if(terrain&&LAND_STAGE){
-    if(!qs.has('boatX')&&!qs.has('boatZ')&&!qs.has('cam')&&Number.isFinite(terrain.views?.[LAND_STAGE]?.heading)){
+    if(!qs.has('boatX')&&!qs.has('boatZ')&&!qs.has('cam')&&!qs.has('boatHeading')&&Number.isFinite(terrain.views?.[LAND_STAGE]?.heading)){
       boat.heading=terrain.views[LAND_STAGE].heading;
     }
     const start=terrain.safeStart({x:boat.x,z:boat.z,heading:boat.heading},boat);boat.x=start.x;boat.z=start.z;
     if(boat.enabled){cam.x=boat.x;cam.z=boat.z;}
     if(terrain.region&&!qs.has('astroLat')&&!qs.has('astroLon')){
-      try{astronomy.set({latitude:terrain.region.latitude,longitude:terrain.region.longitude},boat);}catch{/* ignore */}
+      try{
+        const astroPatch={latitude:terrain.region.latitude,longitude:terrain.region.longitude};
+        // Align starting UTC time to ~09:30 local solar morning when no explicit ?date= was requested,
+        // so Asian and American ports never boot into "First watch / Polaris sight" under a sunlit sky.
+        if(!qs.has('date')&&astronomy.state?.date){
+          const d0=new Date(astronomy.state.date);
+          if(Number.isFinite(d0.getTime())){
+            const targetUtcH=((9.5-(terrain.region.longitude||0)/15)%24+24)%24;
+            const hh=Math.floor(targetUtcH),mm=Math.round((targetUtcH-hh)*60);
+            d0.setUTCHours(hh,mm,0,0);
+            astroPatch.date=d0.toISOString();
+          }
+        }
+        astronomy.set(astroPatch,boat);
+      }catch{/* ignore */}
     }
   }
   boat.astronomy=astronomy.state;
   const placeCompanionVesselInWater=(esc,idx)=>{
     if(!terrain||!LAND_STAGE||esc.dormantEncounter)return;
     const L=Math.max(boat.length,esc.asset.model.runtime.length),formation=esc.formation;
-    const minSep=Math.max(38,(boat.length+esc.boat.length)*0.65);
+    const minSep=Math.max(48,(boat.length+esc.boat.length)*0.85);
     const isSeparatedFromFleet=(px,pz)=>{
       if(Math.hypot(px-boat.x,pz-boat.z)<minSep)return false;
       for(let j=1;j<=idx;j++){
@@ -1963,7 +2086,13 @@ async function main() {
         return;
       }
     }
-    const fallback=terrain.safeStart({x:boat.x,z:boat.z,heading:baseHeading},esc.boat);
+    const hRad=(baseHeading*Math.PI)/180;
+    const sideSign=(formation.side??1)>=0?1:-1;
+    const fallback=terrain.safeStart({
+      x:boat.x+Math.cos(hRad)*sideSign*Math.max(minSep,L*1.3),
+      z:boat.z+Math.sin(hRad)*sideSign*Math.max(minSep,L*1.3),
+      heading:baseHeading,
+    },esc.boat);
     esc.boat.x=fallback.x;esc.boat.z=fallback.z;esc.boat.heading=baseHeading;
   };
   let followerEnabled=vessels.slice(1).some(v=>!v.dormantEncounter);
@@ -1974,15 +2103,40 @@ async function main() {
   if(qs.get('view')==='crows-nest')setBoatViewStation(boat,'crows-nest');
   boat.followingShip=followerEnabled;boat.fleet=fleetConfig;vessels[0].boat=boat;vessels[0].faction='friendly';
   boat.partAssembly=vessels[0].asset.partAssembly;
+  const reqEnemyColors=qs.get('enemyColors')&&SHIP_COLORS[qs.get('enemyColors')]?qs.get('enemyColors'):'jolly-roger';
+  const reqEnemyName=(qs.get('enemyName')||'').trim();
+  const reqConsortNames=(qs.get('consortNames')||'').split(',').map(s=>s.trim()).filter(Boolean);
+  let friendlyConsortIdx=0;
+  const defaultFriendlyConsortName=(modelId,colorsId,seq)=>{
+    if(colorsId==='jolly-roger')return seq===0?'Corsair Consort':`Corsair Consort ${seq+1}`;
+    if(colorsId==='portugal')return modelId==='pinta'?'Caravela Bérrio':modelId==='nina'?'Caravela Escorta':'Nau Consorte';
+    if(colorsId==='england')return modelId==='victory'?'HMS Consort':'Escort Brig';
+    if(colorsId==='indigenous-confederacy')return 'Allied Consort';
+    if(modelId==='arab-dhow')return 'Monsoon Dhow';
+    if(modelId==='ottoman-xebec')return 'Imperial Xebec';
+    if(modelId==='asian-junk')return 'Ming Junk';
+    return modelId==='pinta'?'Carabela Escolta':modelId==='nina'?'Carabela Auxiliar':'Consort Vessel';
+  };
   for(const [idx,v] of vessels.slice(1).entries()){
     const L=Math.max(boat.length,v.asset.model.runtime.length),formation=v.formation;
     v.faction=normalizeVesselFaction(v,{broadside:BROADSIDE_SCENARIO,index:idx});
     v.boat=copyVessel(boat,{id:v.id,modelId:v.modelId,distance:L*formation.trail,side:L*formation.side});
     v.boat.faction=v.faction;
-    v.boat.colors=v.faction==='enemy'?'jolly-roger':'castile';
-    v.boat.battleColors=v.faction==='enemy'?'jolly-roger':'castile';
+    v.boat.colors=v.faction==='enemy'?reqEnemyColors:(boat.colors||DEFAULT_SHIP_COLORS);
+    v.boat.battleColors=v.faction==='enemy'?reqEnemyColors:(boat.colors||DEFAULT_SHIP_COLORS);
     v.boat.partAssembly=v.asset.partAssembly;
-    if(BROADSIDE_SCENARIO)v.boat.surgeVelocity=boat.surgeVelocity;
+    if(v.faction==='enemy'){
+      if(!v.boat.shipName){
+        v.boat.shipName=reqEnemyName||(v.modelId==='victory'?(reqEnemyColors==='castile'?'Santísima Trinidad':'Hostile First-Rate'):v.modelId==='santa-maria'?'Hostile Carrack':v.modelId==='pinta'?'Hostile Caravel':'Corsair Adversary');
+      }
+    }else if(!v.boat.shipName){
+      const explicitName=reqConsortNames[friendlyConsortIdx];
+      v.boat.shipName=explicitName||defaultFriendlyConsortName(v.modelId,v.boat.colors,friendlyConsortIdx);
+      friendlyConsortIdx++;
+    }
+    if(BROADSIDE_SCENARIO){
+      v.boat.surgeVelocity=boat.surgeVelocity;
+    }
     if(v.dormantEncounter){
       v.boat.showProw=false;
       v.boat.x=boat.x+50000;
@@ -2022,10 +2176,10 @@ async function main() {
         if(ownerBoat.faction==='enemy'){
           if((id==='fire-port'||id==='fire-starboard')&&Math.hypot((ownerBoat.x??0)-cam.x,(ownerBoat.z??0)-cam.z)<95&&simElapsed-(ownerBoat._lastEnemyVoiceAt??-Infinity)>=75){
             ownerBoat._lastEnemyVoiceAt=simElapsed;
-            sceneAudio.event?.({type:'enemy-voice',action:'fire',order:id,position:[ownerBoat.x??0,(ownerBoat.heave??0)+2,ownerBoat.z??0]},ownerBoat);
+            sceneAudio?.event?.({type:'enemy-voice',action:'fire',order:id,position:[ownerBoat.x??0,(ownerBoat.heave??0)+2,ownerBoat.z??0]},ownerBoat);
           }
         }else{
-          sceneAudio.gunneryOrder(id,b);
+          sceneAudio?.gunneryOrder?.(id,b);
         }
       }
       if(BROADSIDE_SCENARIO&&ownerBoat===boat&&(id==='fire-port'||id==='fire-starboard')){
@@ -2471,9 +2625,11 @@ async function main() {
   }
 
   const broadsideMidPan=BROADSIDE_SCENARIO&&followerEnabled?(vessels[1].boat.x-boat.x)*0.5:0;
+  const portraitBroadsideScale=(typeof innerWidth==='number'&&typeof innerHeight==='number'&&innerWidth>0&&innerHeight>innerWidth)
+    ?Math.min(1.85,1.08/Math.max(0.45,innerWidth/innerHeight)):1;
   const shipOrbit = { yaw:boat.heading*D2R+param('orbitYaw',BROADSIDE_SCENARIO?8:57.3,-360,360)*D2R,
     elevation:param('orbitElevation',BROADSIDE_SCENARIO?15:14.3,-ORBIT_LIMIT/D2R,ORBIT_LIMIT/D2R)*D2R,
-    distance:param('orbitDistance',BROADSIDE_SCENARIO?64:shipAsset.model.geometry==='rowing-procedural-v1'||shipAsset.model.geometry==='later-sail-procedural-v1'?Math.max(12,shipAsset.model.runtime.length*1.6):SHIP_ID==='victory'?65:32,1,600),
+    distance:param('orbitDistance',BROADSIDE_SCENARIO?Math.round(64*portraitBroadsideScale):shipAsset.model.geometry==='rowing-procedural-v1'||shipAsset.model.geometry==='later-sail-procedural-v1'?Math.max(12,shipAsset.model.runtime.length*1.6):SHIP_ID==='victory'?65:32,1,600),
     panX:param('orbitPanX',broadsideMidPan,-10000,10000),panY:param('orbitPanY',0,-10000,10000),panZ:param('orbitPanZ',0,-10000,10000),
     fleet:qs.get('fleetView')==='1',wildlife:qs.get('dolphinView')==='1',fleetZoom:1,radius:32 };
   const eyePosition = new Float32Array(3);
@@ -2489,6 +2645,8 @@ async function main() {
   let spyglassLandAim = null;
   let spyglassPrevCameraMode = null;
   let spyglassPrevStation = null;
+  let spyglassPrevAshore = false;
+  let spyglassPrevAshore3P = true;
   const boatViewYawOffset = () => (boat.enabled && boat.viewStation !== 'crows-nest') ? (boat.eyeSide ?? 1) * 15 * D2R : 0;
 
   function findSpyglassTargetVessel() {
@@ -2542,9 +2700,13 @@ async function main() {
   document.body.append(spyglassOverlay);
   const spyglassReadoutEl = spyglassOverlay.querySelector('#spyglass-readout');
   const spyglassCloseBtn = spyglassOverlay.querySelector('#spyglass-close-btn');
+  const spyglassTitleEl = spyglassOverlay.querySelector('div');
 
   function updateSpyglassReadout() {
     if (!spyglassActive || !spyglassReadoutEl) return;
+    const touchSpy = isMobile || (typeof matchMedia === 'function' && matchMedia('(pointer:coarse)').matches);
+    if (spyglassCloseBtn) spyglassCloseBtn.textContent = touchSpy ? 'Lower Glass' : 'Lower Glass (Z)';
+    const sweepHint = touchSpy ? 'Drag to sweep' : 'Drag mouse or ↑↓←→ to sweep';
     const targetV = spyglassLandAim ? null : findSpyglassTargetVessel();
     if (spyglassLandAim) {
       const dx = spyglassLandAim.x - (boat.x ?? 0), dz = spyglassLandAim.z - (boat.z ?? 0);
@@ -2558,9 +2720,12 @@ async function main() {
       const hullPct = Math.round(((tb.damage?.hullIntegrity ?? 1) || 1) * 100);
       const colorsInfo = getShipColorsInfo(tb.colors);
       spyglassReadoutEl.textContent = `${tb.shipName || 'Sighted Vessel'} · ${colorsInfo.shortLabel} · Range ${distM} m · Bearing ${brgDeg}° · Hull ${hullPct}%`;
+    } else if (ashore.on) {
+      const lookBrg = Math.round(((cam.yaw / D2R) % 360 + 360) % 360);
+      spyglassReadoutEl.textContent = `Ashore bearing ${lookBrg}° · ${sweepHint} the harbour`;
     } else {
       const lookBrg = Math.round((((boat.heading || 0) + ((cam.yaw + boatViewYawOffset()) / D2R)) % 360 + 360) % 360);
-      spyglassReadoutEl.textContent = `Horizon bearing ${lookBrg}° · Drag mouse or ↑↓←→ to sweep the horizon`;
+      spyglassReadoutEl.textContent = `Horizon bearing ${lookBrg}° · ${sweepHint} the horizon`;
     }
   }
 
@@ -2604,37 +2769,62 @@ async function main() {
     spyglassOverlay.style.display = spyglassActive ? 'flex' : 'none';
     document.body.classList.toggle('spyglass-active', spyglassActive);
     if (spyglassActive) {
-      if (!prev) {
-        spyglassPrevCameraMode = cameraMode;
-        spyglassPrevStation = boat.viewStation ?? 'deck';
-      }
-      spyglassYawOffset = 0;
-      spyglassPitchOffset = 0;
-      // Land just called opens the glass on that land, held steady against her roll.
-      const vesselTarget = targetBoat ?? findSpyglassTargetVessel()?.boat ?? null;
-      const sight = land || !vesselTarget ? voyageCtl?.landSightPoint?.({ eyeM: lookoutEyeHeight(boat.modelId) }) : null;
-      spyglassLandAim = sight ? { x: sight.x, z: sight.z, aimY: sight.height * 0.45 } : null;
-      const autoTarget = spyglassLandAim ?? vesselTarget;
-      if (autoTarget) {
-        spyglassTracking = true;
-        aimCameraAtVessel(autoTarget, 0, 0);
-      } else {
+      if (ashore.on) {
+        if (spyglassTitleEl) spyglassTitleEl.textContent = '🔭 BRASS SPYGLASS · 4.4× OPTICAL';
+        if (!prev) {
+          spyglassPrevAshore = true;
+          spyglassPrevAshore3P = Boolean(ashore.thirdPerson);
+          spyglassPrevCameraMode = null;
+          spyglassPrevStation = null;
+        }
         spyglassTracking = false;
-        setBoatViewStation(boat, 'crows-nest');
-        if (typeof setCameraMode === 'function') setCameraMode('boat');
-        else { cameraMode = 'boat'; boat.enabled = true; }
-        stepBoatView(boat, 2.5);
-        boatEyePosition(eyePosition, boat);
-        cam.x = eyePosition[0]; cam.y = eyePosition[1]; cam.z = eyePosition[2];
-        cam.pitch = -0.6 * D2R;
+        spyglassLandAim = null;
+        ashore.thirdPerson = false;
+        placeAshoreCamera(0, true);
+        cam.fovY = SPYGLASS_FOV_Y;
+        updateSpyglassReadout();
+      } else {
+        if (spyglassTitleEl) spyglassTitleEl.textContent = "🔭 CROW'S NEST SPYGLASS · 4.4× OPTICAL";
+        if (!prev) {
+          spyglassPrevAshore = false;
+          spyglassPrevCameraMode = cameraMode;
+          spyglassPrevStation = boat.viewStation ?? 'deck';
+        }
+        spyglassYawOffset = 0;
+        spyglassPitchOffset = 0;
+        // Land just called opens the glass on that land, held steady against her roll.
+        const vesselTarget = targetBoat ?? findSpyglassTargetVessel()?.boat ?? null;
+        const sight = land || !vesselTarget ? voyageCtl?.landSightPoint?.({ eyeM: lookoutEyeHeight(boat.modelId) }) : null;
+        spyglassLandAim = sight ? { x: sight.x, z: sight.z, aimY: sight.height * 0.45 } : null;
+        const autoTarget = spyglassLandAim ?? vesselTarget;
+        if (autoTarget) {
+          spyglassTracking = true;
+          aimCameraAtVessel(autoTarget, 0, 0);
+        } else {
+          spyglassTracking = false;
+          setBoatViewStation(boat, 'crows-nest');
+          if (typeof setCameraMode === 'function') setCameraMode('boat');
+          else { cameraMode = 'boat'; boat.enabled = true; }
+          stepBoatView(boat, 2.5);
+          boatEyePosition(eyePosition, boat);
+          cam.x = eyePosition[0]; cam.y = eyePosition[1]; cam.z = eyePosition[2];
+          cam.pitch = 0.25 * D2R;
+        }
+        cam.fovY = SPYGLASS_FOV_Y;
+        updateSpyglassReadout();
       }
-      cam.fovY = SPYGLASS_FOV_Y;
-      updateSpyglassReadout();
     } else {
       spyglassTracking = false;
       spyglassLandAim = null;
       cam.fovY = BASE_FOV_Y;
-      if (prev && spyglassPrevCameraMode) {
+      if (prev && spyglassPrevAshore) {
+        spyglassPrevAshore = false;
+        if (ashore.on) {
+          ashore.thirdPerson = spyglassPrevAshore3P;
+          placeAshoreCamera(0, true);
+          if (typeof updateAshoreHud === 'function') updateAshoreHud();
+        }
+      } else if (prev && spyglassPrevCameraMode) {
         const restoreMode = spyglassPrevCameraMode;
         const restoreStation = spyglassPrevStation ?? 'deck';
         spyglassPrevCameraMode = null;
@@ -2848,6 +3038,12 @@ async function main() {
     else { cam.speed = Math.max(0.5, Math.min(400, cam.speed * (e.deltaY < 0 ? 1.15 : 1 / 1.15))); freeCamMobile?.sync(); }
   }, { passive: false });
 
+  const deckWalkUsesAD = () => Boolean(
+    boat.enabled && (
+      (dockingBoarding?.state?.mooringPhase && dockingBoarding.state.mooringPhase !== 'clear')
+      || Math.hypot(boat.deckWalkX || 0, boat.deckWalkZ || 0) > 0.75
+    ),
+  );
   function updateBoat(dt,resetSea=false){
     if(terrain&&!terrain.onGrounding){
       terrain.onGrounding=(groundedBoat,contact,report)=>{
@@ -2898,7 +3094,7 @@ async function main() {
     }
     const fieldTime=simTime+dt,wrapped=fieldTime>LOOP;
     for(const v of vessels)if(!v.bakedWreck||resetSea)v.rowingWater?.update(v.boat,dt,{time:wrapped?fieldTime-LOOP:fieldTime,choppy:P.choppy,hidden:document.hidden,resetSea:resetSea||wrapped});
-    const steering=boat.enabled?(keys.KeyD?1:0)-(keys.KeyA?1:0):0;
+    const steering = (boat.enabled && !deckWalkUsesAD()) ? (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0) : 0;
     if(voyageCtl?.active){voyageCtl.manualSteering(steering!==0);if(steering===0)voyageCtl.steer(dt);}
     if(!vessels[0].bakedWreck||resetSea)stepVessel(boat,vessels[0].probe.state,dt,simTime,P.windSpeed,P.windDir*D2R,steering,terrain);
     if(followerEnabled){
@@ -2965,6 +3161,7 @@ async function main() {
       viewYaw: captainPreview.active ? captainPreview.lockedViewYaw : localViewYaw,
       ashore: Boolean(ashore.on),
       firstPerson: Boolean(boat.enabled) && !captainPreview.active,
+      portraitStudio: Boolean(captainPreview.active),
       torqueCtrl: cn ? null : playerDeckPhys.torqueCtrl,
     };
   }
@@ -3009,7 +3206,7 @@ async function main() {
     }
     if (boat.enabled) {
       const walkFwd=(keys.KeyW?1:0)-(keys.KeyS?1:0);
-      const walkStrafe=(keys.KeyE?1:0)-(keys.KeyQ?1:0);
+      const walkStrafe=(keys.KeyE?1:0)-(keys.KeyQ?1:0)+(deckWalkUsesAD()?((keys.KeyD?1:0)-(keys.KeyA?1:0)):0);
       const deckSprint=Boolean(keys.ShiftLeft||keys.ShiftRight||shiftHeld);
       const deckWet=Math.min(1,(P.rain||0)*0.85+Math.max(0,(P.swellHs||0)-0.8)*0.18);
       if(!simPaused){
@@ -3035,7 +3232,7 @@ async function main() {
     }
     if (cameraMode === 'ship') {
       const walkFwd=(keys.KeyW?1:0)-(keys.KeyS?1:0);
-      const walkStrafe=(keys.KeyE?1:0)-(keys.KeyQ?1:0);
+      const walkStrafe=(keys.KeyE?1:0)-(keys.KeyQ?1:0)+(keys.KeyD?1:0)-(keys.KeyA?1:0);
       const deckSprint=Boolean(keys.ShiftLeft||keys.ShiftRight||shiftHeld);
       const deckWet=Math.min(1,(P.rain||0)*0.85+Math.max(0,(P.swellHs||0)-0.8)*0.18);
       if(!simPaused){
@@ -3059,7 +3256,11 @@ async function main() {
       const radius=fleet||wildlife?fit*shipOrbit.fleetZoom:shipOrbit.distance * Math.max(0.7,Math.sqrt(boat.length/DEFAULT_BOAT_LENGTH));
       shipOrbit.radius=radius;
       placeOrbitCamera(cam,shipOrbit,centreX,wildlife?(shipOrbit.marine?2:.25):boat.heave+4*vesselVerticalScale(boat),centreZ,radius);
-      if(terrain)cam.y=Math.max(cam.y,terrain.height(cam.x,cam.z)+.35);
+      if(terrain){
+        cam.y=Math.max(cam.y,terrain.height(cam.x,cam.z)+.35);
+        const safeOrb=resolveCameraBuildings(cam.x,cam.y,cam.z,centreX,cam.y,centreZ,terrain,0.72);
+        if(safeOrb.hit){cam.x=safeOrb.x;cam.y=safeOrb.y;cam.z=safeOrb.z;}
+      }
       return;
     }
     freeCamMobile?.applyGyro(cam, dt);
@@ -3089,6 +3290,13 @@ async function main() {
         }
         const curEmotes=playerEmotes?.sample?.(performance.now()*0.001);
         const capAct=captainTorqueCtrl._liveAction;
+        if(musculoRuntime?.setActorSensors&&captainTorqueCtrl.slot>=0){
+          musculoRuntime.setActorSensors(captainTorqueCtrl.slot,{
+            visHazard:captainTorquePushTimer>0?1:0,
+            deckVib:captainTorquePushTimer>0?0.85:0,
+            painLevel:captainTorquePushTimer>0?0.45:0,
+          });
+        }
         stepMusculoController(captainTorqueCtrl,{
           cmdSpeed,
           desiredHeading,
@@ -3132,9 +3340,17 @@ async function main() {
     mz += -fwd * cp * cy + str * sy;
     const boost = fast ? 40 : 1;
     const v = cam.speed * boost * dt;
+    const prevX = cam.x, prevY = cam.y, prevZ = cam.z;
     cam.x += mx * v; cam.y += my * v; cam.z += mz * v;
     cam.y = Math.max(-500, Math.min(3000, cam.y));
-    if(terrain)cam.y=Math.max(cam.y,terrain.height(cam.x,cam.z)+.35);
+    if(terrain){
+      cam.y=Math.max(cam.y,terrain.height(cam.x,cam.z)+.35);
+      const safeFree=resolveCameraBuildings(cam.x,cam.y,cam.z,prevX,prevY,prevZ,terrain,0.72);
+      if(safeFree.hit){
+        cam.x=safeFree.x; cam.y=safeFree.y; cam.z=safeFree.z;
+        cam.y=Math.max(cam.y,terrain.height(cam.x,cam.z)+.35);
+      }
+    }
   }
 
   // --------------------------------------------------------------------------------------
@@ -3254,6 +3470,7 @@ async function main() {
     const se = P.sunElev * D2R, sa = P.sunAzim * D2R;
     f[32] = Math.sin(sa) * Math.cos(se); f[33] = Math.sin(se); f[34] = -Math.cos(sa) * Math.cos(se); f[35] = 14.0;
     if(astronomy.mode==='astronomy')f.set(astronomy.state.sun.direction,32);
+    boat.manualDaylightSky = astronomy.mode !== 'astronomy' && P.sunElev > -2;
     writeAstronomyFrame(f,astronomy);
     // Live simulation celestial omens & climate anomalies (js/wgsl/celestial.js FRAME_OMEN):
     // [solar eclipse totality 0..1, great comet intensity (0..1, >1.05 fanged), regional drought 0..1, river flood stage 0..1].
@@ -3326,9 +3543,10 @@ async function main() {
   // --------------------------------------------------------------------------------------
   const freeWarpAllowed = () => isFreeWarpAllowed({ search: qs });
   let warpUI = null;
+  let scenariosUI = null;
   const panel = document.getElementById('panel');
   function setPanelOpen(open) {
-    if(open){setPerformanceOpen(false);setCaptainOpen(false);landfallUI.close();warpUI?.close?.();setBoatOpen(false);setCameraOpen(false);setShareOpen(false);}
+    if(open){setPerformanceOpen(false);setCaptainOpen(false);landfallUI.close();warpUI?.close?.();scenariosUI?.close?.();setBoatOpen(false);setCameraOpen(false);setShareOpen(false);}
     panel.classList.toggle('hidden', !open);
     document.body.classList.toggle('sea-settings-open', open);
     seaSettingsButton.setAttribute('aria-expanded', String(open));
@@ -3348,7 +3566,7 @@ async function main() {
   collapseBoat.onclick = () => {setBoatOpen(false);shipSettingsButton.focus();};
   boatPanel.querySelector('.panel-header').append(collapseBoat);
   function setBoatOpen(open){
-    if(open){setPerformanceOpen(false);setPanelOpen(false);setCaptainOpen(false);landfallUI.close();warpUI?.close?.();setCameraOpen(false);setShareOpen(false);}
+    if(open){setPerformanceOpen(false);setPanelOpen(false);setCaptainOpen(false);landfallUI.close();warpUI?.close?.();scenariosUI?.close?.();setCameraOpen(false);setShareOpen(false);}
     boatPanel.hidden=!open;shipSettingsButton.setAttribute('aria-expanded',String(open));document.body.classList.toggle('ship-settings-open',open);
     if(open)collapseBoat.focus({preventScroll:true});
   }
@@ -3429,7 +3647,7 @@ async function main() {
   cameraClose.onclick=()=>{setCameraOpen(false);cameraButton.focus();};cameraPanel.querySelector('.panel-header').append(cameraClose);
   panel.before(cameraPanel);
   function setCameraOpen(open){
-    if(open){setPerformanceOpen(false);setPanelOpen(false);setCaptainOpen(false);landfallUI.close();warpUI?.close?.();setBoatOpen(false);setShareOpen(false);}
+    if(open){setPerformanceOpen(false);setPanelOpen(false);setCaptainOpen(false);landfallUI.close();warpUI?.close?.();scenariosUI?.close?.();setBoatOpen(false);setShareOpen(false);}
     cameraPanel.hidden=!open;cameraButton.setAttribute('aria-expanded',String(open));document.body.classList.toggle('camera-open',open);
     if(open)cameraClose.focus({preventScroll:true});
   }
@@ -3523,6 +3741,7 @@ async function main() {
   seaSettingsButton.setAttribute('aria-expanded', 'false');
   seaSettingsButton.onclick = togglePanel;
   const captainButton=controlIcon(document.createElement('button'),'captain','Captain');
+  captainButton.id='captain-button';
   const shipSettingsButton=controlIcon(document.createElement('button'),'ship','Ship settings');
   shipSettingsButton.setAttribute('aria-controls','boat-panel');shipSettingsButton.setAttribute('aria-expanded','false');
   shipSettingsButton.onclick=()=>setBoatOpen(boatPanel.hidden);
@@ -3538,7 +3757,7 @@ async function main() {
   captainHide.onclick=()=>{setCaptainOpen(false);captainButton.focus();};captainPanel.querySelector('.panel-header').append(captainHide);
   function setCaptainOpen(open){
     captainPanel.hidden=!open;document.body.classList.toggle('captain-open',open);captainButton.setAttribute('aria-expanded',String(open));
-    if(open){try{folkCard?.hide?.();}catch{}try{buildingCard?.hide?.();}catch{}emoteTray?.close?.();setPerformanceOpen(false);setPanelOpen(false);landfallUI.close();warpUI?.close?.();setBoatOpen(false);setCameraOpen(false);setShareOpen(false);if(document.pointerLockElement)document.exitPointerLock();captainHide.focus({preventScroll:true});}
+    if(open){try{folkCard?.hide?.();}catch{}try{buildingCard?.hide?.();}catch{}emoteTray?.close?.();setPerformanceOpen(false);setPanelOpen(false);landfallUI.close();warpUI?.close?.();scenariosUI?.close?.();setBoatOpen(false);setCameraOpen(false);setShareOpen(false);if(document.pointerLockElement)document.exitPointerLock();captainHide.focus({preventScroll:true});}
     else{captainCustomizer?.close?.();}
   }
   captainButton.onclick=()=>setCaptainOpen(captainPanel.hidden);
@@ -3601,14 +3820,25 @@ async function main() {
       const cap=vessels[0]?.crew?.state?.crew?.find(s=>s.role==='Captain'||s.roles?.includes?.('captain'));
       if(!cap?.position)return;
       const hRad=(boat.heading||0)*D2R,pitchB=boat.pitch||0,rollB=boat.roll||0;
-      const tlx=cap.position[0],tly=cap.position[1]+targetH,tlz=cap.position[2];
-      const capYawLocal=Number.isFinite(cap.yaw)?cap.yaw:Math.PI;
-      const theta=capYawLocal+captainPreview.orbitYaw;
+      const tlx=cap.position[0];
+      // Use live pelvis Y (+0.36 m = upper chest/shoulders) when musculo physics is active, since cap.position[1]
+      // tracks foot-deck height (~3.86 m) while pelvis sits near 3.97 m (head ~4.65 m, NOT 5.18 m!).
+      const livePelvisY=cap.torqueCtrl?.state?.pos?.[1];
+      const tly=Number.isFinite(livePelvisY)?(livePelvisY+0.36):(cap.position[1]+targetH);
+      const tlz=cap.position[2];
+      // Anchor default orbit strictly INBOARD toward open centerline deck (never outboard across bulwark cannons/shrouds).
+      const inboardBaseYaw=Math.atan2(-tlx*0.95,-1.55);
+      const theta=inboardBaseYaw+captainPreview.orbitYaw;
       const dist=captainPreview.distance;
       const horizDist=Math.cos(captainPreview.orbitPitch)*dist;
-      const clx=tlx+Math.sin(theta)*horizDist;
-      const cly=tly+Math.sin(captainPreview.orbitPitch)*dist;
+      const maxInboardX=Math.max(0.8,(boat.beam||6)*0.34);
+      const clx=Math.max(-maxInboardX,Math.min(maxInboardX,tlx+Math.sin(theta)*horizDist));
+      const cly=tly+Math.sin(captainPreview.orbitPitch)*dist+0.06;
       const clz=tlz+Math.cos(theta)*horizDist;
+      // Turn the captain gently toward the preview camera so you see their face, eyes, hair, and coat front-on!
+      const faceCamYaw=Math.atan2(clx-tlx,clz-tlz);
+      captainPreview.lockedViewYaw=faceCamYaw;
+      cap.yaw=faceCamYaw;
       boatRotate(captainPreview.targetScratch,tlx,tly,tlz,hRad,pitchB,rollB);
       const tx=captainPreview.targetScratch[0]+boat.x;
       const ty=captainPreview.targetScratch[1]+boat.heave;
@@ -3664,8 +3894,8 @@ async function main() {
           cap.visible=true;
           if(cap.rotation)cap.rotation.set([0,Math.sin(Math.PI*0.5),0,Math.cos(Math.PI*0.5)]);
         }
-        captainPreview.distance=1.95;
-        captainPreview.orbitYaw=(cap?.position?.[0]??0)<0?-0.28:0.28;
+        captainPreview.distance=1.85;
+        captainPreview.orbitYaw=0;
         syncPlayerCaptain();
       }
       placeCaptainPreviewCamera();
@@ -3701,11 +3931,15 @@ async function main() {
       captainProfile=next;
       if(markCustom)captainProfileCustomized=true;
       if(persist&&careerPort?.setCaptainProfile)careerPort.setCaptainProfile(next);
-      vessels[0]?.crew?.syncCaptainAppearance?.(next,{dateMs});
-      if(mateAshore){
-        syncMateFigureAppearance(mateAshore,next,dateMs);
-        mateSoldiers?.refreshAppearance?.();
-      }
+      const capRes=vessels[0]?.crew?.syncCaptainAppearance?.(next,{dateMs});
+      const mateRes=mateAshore?syncMateFigureAppearance(mateAshore,next,dateMs):null;
+      if(mateAshore)mateSoldiers?.refreshAppearance?.();
+      const capSex=next.sex==='female'?'female':'male';
+      const capBio=capRes?.biometrics??mateRes?.biometrics??null;
+      const capAge=capRes?.age??mateRes?.age??captainAgeAt(next,dateMs);
+      const capOutfit=capSex==='female'?'captain-female':'captain';
+      if(captainTorqueCtrl)setMusculoBio(captainTorqueCtrl,{biometrics:capBio,outfitId:capOutfit,sex:capSex,ageYears:capAge});
+      if(playerDeckPhys?.torqueCtrl)setMusculoBio(playerDeckPhys.torqueCtrl,{biometrics:capBio,outfitId:capOutfit,sex:capSex,ageYears:capAge});
       captainCustomizer?.sync?.();
       sceneAudio?.onCaptainProfileChanged?.();
       if(markCustom)syncBrowserUrlState?.(performance.now(),true);
@@ -3813,8 +4047,18 @@ async function main() {
       return playerEmotes.trigger(hit.emote.id,performance.now()*0.001);
     };
 
-    // Apply initial captain profile to the flagship company immediately.
-    vessels[0]?.crew?.syncCaptainAppearance?.(captainProfile,{dateMs:safeCaptainDateMs()});
+    // Apply initial captain profile to the flagship company and GPU musculoskeletal controllers immediately
+    // (skipping when a non-European historical scenario like 2550 BCE Ancient Egypt supplies its own period captain).
+    const isPeriodNonEuroCrew=vessels[0]?.crew?.state?.crewCulture==='ancient-egypt';
+    const initCapRes=isPeriodNonEuroCrew?null:vessels[0]?.crew?.syncCaptainAppearance?.(captainProfile,{dateMs:safeCaptainDateMs()});
+    if(captainProfile&&!isPeriodNonEuroCrew){
+      const initSex=captainProfile.sex==='female'?'female':'male';
+      const initBio=initCapRes?.biometrics??null;
+      const initAge=initCapRes?.age??captainAgeAt(captainProfile,safeCaptainDateMs());
+      const initOutfit=initSex==='female'?'captain-female':'captain';
+      if(captainTorqueCtrl)setMusculoBio(captainTorqueCtrl,{biometrics:initBio,outfitId:initOutfit,sex:initSex,ageYears:initAge});
+      if(playerDeckPhys?.torqueCtrl)setMusculoBio(playerDeckPhys.torqueCtrl,{biometrics:initBio,outfitId:initOutfit,sex:initSex,ageYears:initAge});
+    }
 
     window.oceanCaptainProfile={
       get:()=>captainProfile,
@@ -4282,7 +4526,7 @@ async function main() {
   } catch {}
   shareButton.onclick = async () => {
     const url = withCaptainUrlParam(createShareLink(location.href, P, boat, cameraMode, buildShareCameraPayload()));
-    setPanelOpen(false);setBoatOpen(false);setCaptainOpen(false);setCameraOpen(false);landfallUI.close();warpUI?.close?.();
+    setPanelOpen(false);setBoatOpen(false);setCaptainOpen(false);setCameraOpen(false);landfallUI.close();warpUI?.close?.();scenariosUI?.close?.();
     setShareOpen(true); shareInput.value = url;
     // Also leave a shareable address in the browser if clipboard access is unavailable.
     try { history.replaceState(null, '', url); lastUrlSyncMs = performance.now(); } catch { /* standalone file */ }
@@ -4303,11 +4547,13 @@ async function main() {
       initial1550AutoRepositioned=true;
       const v=terrain.views?.[LAND_STAGE];
       if(v){
-        const safe=terrain.safeStart({x:v.x,z:v.z,heading:v.heading},boat);
-        boat.x=safe.x;boat.z=safe.z;if(Number.isFinite(v.heading))boat.heading=v.heading;
+        const keepHeading=qs.has('boatHeading')&&Number.isFinite(Number(qs.get('boatHeading')));
+        const targetHeading=keepHeading?Number(qs.get('boatHeading')):(Number.isFinite(v.heading)?v.heading:boat.heading);
+        const safe=terrain.safeStart({x:v.x,z:v.z,heading:targetHeading},boat);
+        boat.x=safe.x;boat.z=safe.z;if(!keepHeading&&Number.isFinite(v.heading))boat.heading=v.heading;
         boat.aground=false;
         if(boat.enabled){cam.x=boat.x;cam.z=boat.z;}
-        else{cam.x=v.x;cam.y=v.y;cam.z=v.z;cam.yaw=v.yaw*D2R;cam.pitch=v.pitch*D2R;}
+        else if(!photoMode?.active){cam.x=v.x;cam.y=v.y;cam.z=v.z;cam.yaw=v.yaw*D2R;cam.pitch=v.pitch*D2R;}
         for(const [idx,esc] of vessels.slice(1).entries()){
           if(esc.dormantEncounter)continue;
           placeCompanionVesselInWater(esc,idx+1);
@@ -4335,6 +4581,7 @@ async function main() {
   const shouldProtectSavedCareerForWarp = () => Boolean(careerStore.has());
   const landfallUI=createLandfallUI({dock:cameraDock,active:!!terrain,stage:LAND_STAGE,weather:LAND_WEATHER,region:terrain?.region??undefined,
     discovery:terrain?.discovery??null,onUpgradeApplied:()=>{envFull=true;},
+    onOpenScenarios:()=>scenariosUI?.open?.(),
     isWarpAllowed:freeWarpAllowed,
     mountWarp:(slot,opts)=>mountWarpBox(slot,{
       ...opts,
@@ -4348,9 +4595,10 @@ async function main() {
       location.assign(url.href);
     },
     onIndigenousAction:res=>{
+      const voiceCulture=res?.cultureId??res?.polity?.cultureId??terrain?.port?.indigenousSettlement?.cultureId??terrain?.region?.id;
       sceneAudio.event?.({
         type:'indigenous-voice',
-        cultureId:res?.polityId??terrain?.port?.indigenousSettlement?.polityId??terrain?.region?.id,
+        cultureId:voiceCulture,
         position:[terrain?.port?.x??boat.x,2,terrain?.port?.z??boat.z],
       },boat);
       if(res?.colorsChangedTo){
@@ -4363,13 +4611,65 @@ async function main() {
         landfallVoyage.provisions.water=Math.min(110,(landfallVoyage.provisions.water??40)+(res?.waterGained??0));
         landfallVoyage.morale=Math.min(1,(landfallVoyage.morale??.85)+(res?.moraleDelta??0));
       }
+      // Reflect fortification / sovereignty proclamation immediately on the live port & board fabric.
+      if(terrain?.port&&res?.record){
+        const rec=res.record;
+        if(terrain.port.indigenousSettlement){
+          terrain.port.indigenousSettlement={
+            ...terrain.port.indigenousSettlement,
+            fortified:Boolean(rec.fortified||terrain.port.indigenousSettlement.fortified),
+            isSovereignPolity:Boolean(rec.isSovereignPolity||rec.proclaimedSovereign||terrain.port.indigenousSettlement.isSovereignPolity),
+            resistsColonization:Boolean(rec.resistsColonization||terrain.port.indigenousSettlement.resistsColonization),
+          };
+        }
+        if(rec.isSovereignPolity||rec.proclaimedSovereign){
+          terrain.port.sovereignPolity=true;
+          terrain.port.stage='sovereign-polity';
+          terrain.port.fortificationTier=Math.max(2,terrain.port.fortificationTier??0);
+        }else if(rec.fortified){
+          terrain.port.fortificationTier=Math.max(1,terrain.port.fortificationTier??0);
+        }
+        if(res.actionId==='arm-settlement'||res.actionId==='proclaim-sovereignty'||res.actionId==='defend-settlement'||res.actionId==='gift-prize'){
+          refreshBoardFabricIfReady?.();
+        }
+      }
       if(res?.summary)voyageCtl?.showToast?.(res.summary,8);
       updateCrewUI();
       syncBrowserUrlState(performance.now(),true);
     },
-    onOpen:()=>{setPerformanceOpen(false);setPanelOpen(false);setCaptainOpen(false);setBoatOpen(false);setCameraOpen(false);setShareOpen(false);warpUI?.close?.();},
-    getPosition:()=>boat,onWeather:settings=>{Object.assign(P,settings);setSkyByHand(true);if(astronomy.mode!=='manual')applyAstronomy({mode:'manual'});for(const [key,{input,output}] of seaSliders){input.value=P[key];output.textContent=String(P[key]);}for(const k of ['sunElev','sunAzim']){const m=landfallMirrorSliders[k];if(m&&P[k]!==undefined){m.input.value=String(P[k]);m.output.textContent=String(P[k]);}}needSpectrum=true;envFull=true;}});
+    onOpen:()=>{setPerformanceOpen(false);setPanelOpen(false);setCaptainOpen(false);setBoatOpen(false);setCameraOpen(false);setShareOpen(false);warpUI?.close?.();scenariosUI?.close?.();},
+    getPosition:()=>boat,getVoyage:()=>voyageCtl?.voyage??null,getBoat:()=>boat,onWeather:settings=>{Object.assign(P,settings);setSkyByHand(true);if(astronomy.mode!=='manual')applyAstronomy({mode:'manual'});for(const [key,{input,output}] of seaSliders){input.value=P[key];output.textContent=String(P[key]);}for(const k of ['sunElev','sunAzim']){const m=landfallMirrorSliders[k];if(m&&P[k]!==undefined){m.input.value=String(P[k]);m.output.textContent=String(P[k]);}}needSpectrum=true;envFull=true;}});
   controlIcon(cameraDock.querySelector('#landfall-button'),'map','Landfall');
+  const peekSavedCareerForMenu = () => {
+    try { return careerStore.read(); } catch { return null; }
+  };
+  const savedForScenarios = peekSavedCareerForMenu();
+  scenariosUI = createScenariosUI({
+    dock: cameraDock,
+    activeScenarioId: CASTLES_SCENARIO ? 'castles-duel' : (SCENARIO_PRESET || (BROADSIDE_SCENARIO ? 'broadside-line-of-battle' : null)),
+    isCareerSession,
+    savedCareerSummary: savedForScenarios?.voyage ? careerSaveSummary(savedForScenarios) : '',
+    onContinueCareer: savedForScenarios?.voyage ? () => {
+      careerStore.claim();
+      const url = new URL(savedForScenarios.url ?? location.pathname, location.href);
+      url.searchParams.set('continue', '1');
+      location.href = url.href;
+    } : null,
+    onStartCareer: () => {
+      const bare = new URL(location.pathname, location.href);
+      location.assign(bare.href);
+    },
+    onOpenLandfall: () => {
+      if (cameraDock.dataset.toolsOpen !== '1') {
+        cameraDock.dataset.toolsOpen = '1';
+        cameraDock.querySelector('#dock-tools-toggle')?.setAttribute('aria-expanded', 'true');
+      }
+      landfallUI.open();
+    },
+    onOpen: () => {
+      setPerformanceOpen(false);setPanelOpen(false);setCaptainOpen(false);setBoatOpen(false);setCameraOpen(false);setShareOpen(false);landfallUI.close();warpUI?.close?.();
+    },
+  });
   warpUI=createWarpPanelUI({
     dock:cameraDock,
     beforeEl:cameraDock.querySelector('#landfall-button'),
@@ -4391,7 +4691,7 @@ async function main() {
     getWeather:()=>LAND_WEATHER,
     getStage:()=>LAND_STAGE==='dock'?'coast':(LAND_STAGE||'coast'),
     shouldProtectSavedCareer:shouldProtectSavedCareerForWarp,
-    onOpen:()=>{setPerformanceOpen(false);setPanelOpen(false);setCaptainOpen(false);setBoatOpen(false);setCameraOpen(false);setShareOpen(false);landfallUI.close();},
+    onOpen:()=>{setPerformanceOpen(false);setPanelOpen(false);setCaptainOpen(false);setBoatOpen(false);setCameraOpen(false);setShareOpen(false);landfallUI.close();scenariosUI?.close?.();},
   });
   window.oceanWarp=async (query,opts={})=>{
     if(!freeWarpAllowed())throw new Error('Free warp is locked while this game is active.');
@@ -4469,6 +4769,48 @@ async function main() {
       target.boat.x-=dx;target.boat.z-=dz;
       if(Math.hypot(target.boat.x-boat.x,target.boat.z-boat.z)>PARTED_SAIL_M)layUpEncounterVessel();
     };
+    const swapEncounterVesselModel=(target,wantModelId)=>{
+      if(!target||!wantModelId||target.modelId===wantModelId||target.swappingModelId===wantModelId)return;
+      if(!ENCOUNTER_HULL_MODELS.includes(wantModelId)&&!Object.hasOwn(SHIP_MODELS,wantModelId))return;
+      target.swappingModelId=wantModelId;
+      const vIdx=vessels.indexOf(target);
+      if(vIdx<0){target.swappingModelId=null;return;}
+      (async()=>{
+        try{
+          const render=await shipRenderAsset(wantModelId),asset=render.asset,mesh=new Float32Array(asset.vertices);
+          if(target.swappingModelId!==wantModelId)return;
+          const vertexBuffer=mkBuf(mesh.byteLength,GU.VERTEX|GU.COPY_DST|(render.gpuPose?GU.STORAGE:0),target.id+' '+wantModelId+' geometry');
+          device.queue.writeBuffer(vertexBuffer,0,mesh);
+          const recoilMap=createGunRecoilMap(asset);
+          const pose=await createVesselPose({device,computePipe,sourceBuffer:vertexBuffer,mesh,pristineMesh:asset.vertices,vertexCount:mesh.length/9,hullUBO:target.hullUBO,shared:render.poseAssets,rigData:asset.rigGPUData??null,recoilMap,partAssembly:asset.partAssembly??null,fracture:asset.fracture??null,detail:asset.detail??null});
+          if(pose)render.poseAssets=pose.assets;
+          const wetness=await createSurfaceWetness({device,mesh:asset.vertices,hullUBO:target.hullUBO,frameUBO,computePipe,crewCount:Object.keys(asset.model.crewStations).length+Object.keys(asset.model.supplementalCrewStations??{}).length,posed:pose});
+          const shadows=await createVesselShadows({device,hullUBO:target.hullUBO,mesh:asset.vertices,meshIndices:asset.indices,resolution:sceneShadows.resolution,wetness,targets:sceneShadows.layer(vIdx)});
+          const continuum=createVesselContinuum({device,programs:render.programs,body:render.body,asset,pose,frame:frameUBO,shadows,holesUBO:target.holesUBO,vertexBuffer,identity:vIdx+1,samples:MSAA,label:`${asset.model.id} vessel ${target.id}`});
+          shadows.castWith((pass,cloth)=>continuum.cast(pass,cloth));
+          let nextCrew=target.crew;
+          if(sharedCrew){
+            try{nextCrew=await createCrew({waterOptics,device,frameUBO,hullUBO:target.hullUBO,transView,skyView,sampClamp,envCubeView,sunVisBuf,shadows,wetness,shader,format:HDR,samples:MSAA,shared:sharedCrew,modelId:asset.model.id});}catch{}
+          }
+          if(target.swappingModelId!==wantModelId)return;
+          target.modelId=wantModelId;target.asset=asset;target.render=render;target.mesh=mesh;
+          target.vertexBuffer=vertexBuffer;target.pose=pose;target.recoilMap=recoilMap;
+          target.wetness=wetness;target.wetnessConnected=false;target.shadows=shadows;
+          target.continuum=continuum;target.crew=nextCrew;target.ownGroups.clear();
+          target.interaction?.setShadows?.(shadows);
+          if(target.boat){
+            const rt=asset.model.runtime;
+            target.boat.modelId=wantModelId;target.boat.length=rt.length;target.boat.beam=rt.beam;
+            target.boat.hydrodynamics=boatHydrodynamics(rt.length,rt.beam,DEFAULT_PROVISION_DAYS,0,wantModelId);
+            target.boat.revision=(target.boat.revision??0)+1;
+          }
+          target.swappingModelId=null;
+        }catch(err){
+          console.warn('Encounter hull swap failed for '+wantModelId+':',err);
+          target.swappingModelId=null;
+        }
+      })();
+    };
     const activateEncounterVessel=(enc,{mode='sight',keepPosition=false}={})=>{
       const target=getEncounterVessel();
       if(!target)return;
@@ -4480,6 +4822,8 @@ async function main() {
         }
         target.currentEncounter=enc;
         prepareEncounterVessel(target);
+        const wantModelId=enc?.modelId??enc?.archetype?.modelId??null;
+        if(wantModelId&&target.isEncounterSlot)swapEncounterVesselModel(target,wantModelId);
       }
       target.dormantEncounter=false;
       followerEnabled=true;
@@ -4571,7 +4915,7 @@ async function main() {
     let lastLandfallVerdict=null;
     voyageCtl=createVoyageController({
       boat,P,astronomy,hudParent:document.body,dock:cameraDock,storage:careerStore.voyageStorage,
-      onHudOpen:()=>{setPerformanceOpen(false);setPanelOpen(false);setCaptainOpen(false);landfallUI.close();warpUI?.close?.();setBoatOpen(false);setCameraOpen(false);setShareOpen(false);},
+      onHudOpen:()=>{setPerformanceOpen(false);setPanelOpen(false);setCaptainOpen(false);landfallUI.close();warpUI?.close?.();scenariosUI?.close?.();setBoatOpen(false);setCameraOpen(false);setShareOpen(false);},
       onCallout:()=>{if(chartDrawer?.isOpen)chartDrawer.close();},
       getTerrain:()=>terrain,
       getCamera:()=>cam,
@@ -4912,6 +5256,28 @@ async function main() {
       },
       onTalkMate:()=>openMateLiveFromScreenRef?.(),
       canTalkMate:()=>Boolean(firstMate||liveChatDock?.active),
+      onPutToSea:requestedTier=>{
+        openingArc?.dismiss?.();
+        arrivalDebrief?.dismiss?.();
+        if(ashore.on){
+          ashore.on=false;
+          folkCard?.hide?.();
+          buildingCard?.hide?.();
+          releaseEngagedNpc?.({keepLive:true});
+          resetDeckWalk(boat);
+          resetPlayerDeckPhysics(playerDeckPhys);
+          setCameraMode('boat');
+          updateAshoreHud?.();
+        }
+        dockingBoarding?.castOff?.();
+        if(!voyageCtl.active)voyageCtl.start();
+        else voyageCtl.promoteActive?.();
+        voyageCtl.pilotOut({drop:terrain?.port?.pilotDrop??null});
+        if(requestedTier)voyageCtl.setWarp?.(requestedTier);
+        updatePortCall?.();
+        updateCrewUI?.();
+        syncOpeningArc?.();
+      },
       onPlotCharter:c=>plotCharterCourse(c,{openChart:false,focusOpen:true}),
       onTakeSight:()=>voyageCtl?.takeSight?.(),
       onWarp:id=>{if(!voyageCtl.active)voyageCtl.start();voyageCtl.setWarp(id);},
@@ -4919,6 +5285,7 @@ async function main() {
         const baseSnap=voyageCtl.snapshot()??idleSnapshot();
         return {
           ...baseSnap,
+          moored:Boolean(mooredAtPier()),
           ports:HISTORICAL_COLONIAL_PORTS,
           portsVisited:careerPort?.ledger?.portsVisited??[],
           intelLedger:sessionIntelLedger,
@@ -4926,9 +5293,9 @@ async function main() {
         };
       },
     });
-    careerStore.setSnapshotProvider(careerSnapshot);
-    const savedCareer=careerStore.read();
-    const continuing=careerStore.owned()&&Boolean(savedCareer?.voyage)&&qs.get('newVoyage')!=='1';
+    if(!IS_STANDALONE_SCENARIO)careerStore.setSnapshotProvider(careerSnapshot);
+    const savedCareer=IS_STANDALONE_SCENARIO?null:careerStore.read();
+    const continuing=!IS_STANDALONE_SCENARIO&&careerStore.owned()&&Boolean(savedCareer?.voyage)&&qs.get('newVoyage')!=='1';
     const resumedCareer=continuing&&Boolean(voyageCtl.resume());
     if(resumedCareer){
       if(savedCareer.sovereignty)setActiveIndigenousSovereigntyState(restoreIndigenousSovereignty(savedCareer.sovereignty));
@@ -4948,11 +5315,14 @@ async function main() {
         const v=voyageCtl.voyage;
         // A scene opened on another year starts in its spring. A career come into port keeps the day it has reached:
         // the year in its address only chooses which towns stand yet.
+        const requestedSimYear = qs.has('year') && Number.isFinite(Number(qs.get('year')))
+          ? Math.round(Number(qs.get('year')))
+          : (Number.isFinite(terrain?.region?.year) ? terrain.region.year : null);
         if(!resumedCareer&&qs.has('astroDate')&&!urlGameState?.voyage?.dateMs){
           const qAstroMs=Date.parse(qs.get('astroDate'));
           if(Number.isFinite(qAstroMs))v.dateMs=qAstroMs;
-        }else if(!resumedCareer&&terrain?.region?.year&&terrain.region.year!==1550&&!qs.has('astroDate')&&!urlGameState?.voyage?.dateMs){
-          v.dateMs=Date.UTC(terrain.region.year,2,24,12,0,0);
+        }else if(!resumedCareer&&requestedSimYear!==null&&requestedSimYear!==1550&&!qs.has('astroDate')&&!urlGameState?.voyage?.dateMs){
+          v.dateMs=Date.UTC(requestedSimYear,2,24,12,0,0);
         }
         const qLat=Number(qs.get('lat')),qLon=Number(qs.get('lon'));
         if(Number.isFinite(qLat)&&Number.isFinite(qLon)&&qs.has('lat')&&qs.has('lon')){
@@ -4961,8 +5331,11 @@ async function main() {
             v.dr.lat=qs.has('drLat')&&Number.isFinite(Number(qs.get('drLat')))?Number(qs.get('drLat')):qLat;
             v.dr.lon=qs.has('drLon')&&Number.isFinite(Number(qs.get('drLon')))?Number(qs.get('drLon')):qLon;
           }
-        }else if(qs.has('landfall')&&terrain?.region&&Number.isFinite(terrain.region.latitude)&&Number.isFinite(terrain.region.longitude)){
+        }else if(terrain?.region&&Number.isFinite(terrain.region.latitude)&&Number.isFinite(terrain.region.longitude)){
           voyageCtl.syncToTerrainBoat();
+        }
+        if(!resumedCareer&&!qs.has('astroDate')&&!qs.has('sunElev')&&!urlGameState?.voyage?.dateMs){
+          voyageCtl.alignDaylight?.();
         }
         if(freshBareCareerMoor&&!continuing&&!savedCareer?.voyage&&v.log?.length){
           v.log[0].text=`${formatJulianDate(v.dateMs)}. Made fast alongside ${v.departureName||'Lisboa · Ribeira das Naus'}. Stores stowed; awaiting orders.`;
@@ -5067,6 +5440,7 @@ async function main() {
       showCareerPrompt(document.body,{
         save:savedCareer,
         onContinue:continueSavedVoyage,
+        onScenarios:()=>scenariosUI?.open?.(),
         onNewVoyage:()=>{
           eraseSavedCareer();careerStore.claim();careerPort?.reset();portDamage.clear();
           firstMate=null;boat.mateVacant=true;try{sessionStorage.removeItem('waterworld.mate');}catch{/* ignore */}
@@ -5076,10 +5450,11 @@ async function main() {
       });
     }
     // An address that names its own scene, opened beside a saved voyage, is not that voyage. Say so and offer the way
-    // back, or the voyage looks lost. Once the player chooses to stay, this tab is not told again.
+    // back, or the voyage looks lost. Standalone Scenarios launched intentionally skip this modal because Scenarios
+    // already guarantee career-save safety and offer "Continue Career" right in the Scenarios menu.
     const SCENE_NOTICE_KEY='waterworld.sceneNotice.stayed';
     const stayedInScene=()=>{try{return sessionStorage.getItem(SCENE_NOTICE_KEY)==='1';}catch{return false;}};
-    if(!openedBare&&!careerStore.owned()&&savedCareer?.voyage&&qs.get('newVoyage')!=='1'&&!stayedInScene()){
+    if(!openedBare&&!IS_STANDALONE_SCENARIO&&!careerStore.owned()&&savedCareer?.voyage&&qs.get('newVoyage')!=='1'&&!stayedInScene()){
       showSceneNotice(document.body,{
         save:savedCareer,
         onContinue:continueSavedVoyage,
@@ -5179,6 +5554,8 @@ async function main() {
       onHeirSucceeded:res=>{
         const heir=res?.heirProfile??res?.heir;
         if(!heir)return;
+        const prevEpochYear=terrain?.region?.year??1550;
+        const nextEpochYear=new Date(gameDateMs()).getUTCFullYear();
         applyLiveCaptainProfile?.(heir,{persist:false,markCustom:true});
         syncLivingAges?.(true);
         const hon=captainHonorifics(heir);
@@ -5190,6 +5567,10 @@ async function main() {
         portDamage?.setClock?.(gameDateMs);
         updateCrewUI();
         updatePortCall();
+        const regionId=res?.port?.id??terrain?.region?.id;
+        if(regionId&&resolveBakedBoardYear(regionId,prevEpochYear)!==resolveBakedBoardYear(regionId,nextEpochYear)){
+          reloadAtPort(res?.port??terrain?.region,boat.modelId);
+        }
         helm?.update?.(performance.now(),true);
       },
       onStandingChanged:res=>{
@@ -5526,33 +5907,35 @@ async function main() {
         const stride=folkWalker(streets,i);if(!stride)continue;
         const wx=stride.position.x+woFolk.x,wz=stride.position.z+woFolk.z;
         const d=Math.hypot(wx-ashore.x,wz-ashore.z);
-        consider({kind:'person',index:i,soul,doing:folkAbout(streets,i,stride)},d,wx,wz,8.5);
+        consider({kind:'person',index:i,soul,doing:folkAbout(streets,i,stride)},d,wx,wz,12.5);
       }
       for(const s of watchSeen()??[]){
         if(!s?.soul||s.visible===false||s.casualtyState==='fallen')continue;
         const d=Math.hypot(s.position[0]-ashore.x,s.position[2]-ashore.z);
-        consider({kind:'person',post:s,soul:s.soul,doing:watchDoing(s)},d,s.position[0],s.position[2],8.5);
+        consider({kind:'person',post:s,soul:s.soul,doing:watchDoing(s)},d,s.position[0],s.position[2],12.5);
       }
       for(const a of armyFolkSeen()??[]){
         if(!a?.soul||a.visible===false)continue;
         const ax=a.position[0]+woFolk.x,az=a.position[2]+woFolk.z;
         const d=Math.hypot(ax-ashore.x,az-ashore.z);
-        consider({kind:'person',army:a,soul:a.soul,doing:armyDoing(a)},d,ax,az,8.5);
+        consider({kind:'person',army:a,soul:a.soul,doing:armyDoing(a)},d,ax,az,12.5);
       }
       if(mateAshore?.figure?.visible&&mateAshore.figure.soul){
         const mf=mateAshore.figure;
         const d=Math.hypot(mf.position[0]-ashore.x,mf.position[2]-ashore.z);
-        consider({kind:'person',mate:true,soul:mf.soul,doing:mateDoing(mateAshore)},d,mf.position[0],mf.position[2],8.5);
+        consider({kind:'person',mate:true,soul:mf.soul,doing:mateDoing(mateAshore)},d,mf.position[0],mf.position[2],12.5);
       }
       // If no citizen is within easy speaking distance, offer to inspect the building directly ahead.
       if(!best){
         const rect=canvas.getBoundingClientRect();
-        const bHit=buildingUnder(rect.left+rect.width*0.5,rect.top+rect.height*0.48);
+        const bHit=buildingUnder(rect.left+rect.width*0.5,rect.top+rect.height*0.45)
+          ||buildingUnder(rect.left+rect.width*0.5,rect.top+rect.height*0.36);
         if(bHit){
           const wo=terrain.getWorldOffset?.()??{x:0,z:0};
-          const bx=(bHit.x??0)+wo.x,bz=(bHit.z??0)+wo.z;
-          const bd=Number.isFinite(bHit.x)&&Number.isFinite(bHit.z)?Math.hypot(bx-ashore.x,bz-ashore.z):10;
-          if(bd<=18)best={kind:'building',building:bHit,dist:bd};
+          const hp=bHit.hitPos;
+          const bx=hp?hp[0]:((bHit.x??0)+wo.x),bz=hp?hp[2]:((bHit.z??0)+wo.z);
+          const bd=hp||Number.isFinite(bHit.x)&&Number.isFinite(bHit.z)?Math.hypot(bx-ashore.x,bz-ashore.z):10;
+          if(bd<=22)best={kind:'building',building:bHit,dist:bd};
         }
       }
       return best;
@@ -5574,6 +5957,7 @@ async function main() {
       const pView=portHere?careerPort?.view?.():null;
       const deliverableChartersCount=(pView?.charters?.active??[]).filter(c=>c.canDeliver).length;
       const profitableCargoCount=(pView?.goods??[]).filter(g=>(g.held??0)>0&&Number.isFinite(g.unitProfit)&&g.unitProfit>0).length;
+      const isTouchAshore = Boolean(matchMedia?.('(pointer:coarse)')?.matches || innerWidth <= 720);
       const mateHint=formatAshoreLeadCue({
         firstMate,
         activeCharters,
@@ -5584,8 +5968,11 @@ async function main() {
         portName:pName,
         deliverableChartersCount,
         profitableCargoCount,
+        isTouch:isTouchAshore,
       });
-      ashoreHud.innerHTML=`<span>Exploring ${pName} · <b>WASD</b> Move · <b>Shift</b> Run · <b>Space</b> Jump · <b>E / Click</b> Speak · <b>Scroll</b> Zoom · <b>V</b> ${camLabel} · <span class="ashore-key-pair"><b>B</b> Back Aboard</span></span><span class="ashore-goal">${mateHint}</span>`;
+      ashoreHud.innerHTML = isTouchAshore
+        ? `<span>Exploring ${pName} · Drag to look · Tap folk to speak</span><span class="ashore-goal">${mateHint}</span>`
+        : `<span>Exploring ${pName} · <b>WASD</b> Move · <b>Shift</b> Run · <b>Space</b> Jump · <b>E / Click</b> Speak · <b>Scroll</b> Zoom · <b>V</b> ${camLabel} · <span class="ashore-key-pair"><b>B</b> Back Aboard</span></span><span class="ashore-goal">${mateHint}</span>`;
       ashoreHud.hidden=false;
       currentAshoreTarget=findNearestAshoreTarget();
       if(currentAshoreTarget?.kind==='person'){
@@ -5678,7 +6065,8 @@ async function main() {
     triggerHailNearby=()=>{
       const res=hailNearbyShip(280);
       if(res?.ok){
-        const newsLine=res.intelPacket?.newsItems?.[0]?.text||res.intelPacket?.rumor||`Spoke ${res.intelPacket?.shipName||'passing sail'} (${res.distanceM} m off).`;
+        const rawNews=res.intelPacket?.newsItems?.[0]?.text||res.intelPacket?.rumor||`Spoke ${res.intelPacket?.shipName||'passing sail'} (${res.distanceM} m off).`;
+        const newsLine=localizeBoardChronicle(rawNews);
         voyageCtl?.logExternal?.(newsLine,'encounter');
         voyageCtl?.showToast?.(`🎺 ${res.intelPacket?.shipName||'Passing sail'}: ${newsLine}`,8);
       }else{
@@ -5738,26 +6126,62 @@ async function main() {
       }
       return true;
     };
+    const resolveTownFocus=(port,offset)=>{
+      const p0=port?.country?.places?.[0];
+      if(p0&&Number.isFinite(p0.x)&&Number.isFinite(p0.z)){
+        return {x:p0.x+offset.x,z:p0.z+offset.z};
+      }
+      const tw=port?.country?.town;
+      if(tw&&Number.isFinite(tw.x)&&Number.isFinite(tw.z)){
+        return {x:tw.x+offset.x,z:tw.z+offset.z};
+      }
+      return {x:(Number.isFinite(port?.center?.x)?port.center.x:0)+offset.x,z:(Number.isFinite(port?.center?.z)?port.center.z:0)+offset.z};
+    };
     const pickShoreSightlineTarget=(port,lx,lz,offset,doors)=>{
-      const fallback={x:port.center.x+offset.x,z:port.center.z+offset.z};
+      const fallback=resolveTownFocus(port,offset);
       const gy=terrain?.groundSample?.(lx,lz);
       const tideH=liveTide?.heightM??0;
+      const rayHitsWater=(ux,uz,maxDist)=>{
+        if(!terrain?.groundSample)return false;
+        const limit=Math.min(maxDist,80);
+        for(let d=10;d<=limit;d+=10){
+          const g=terrain.groundSample(lx+ux*d,lz+uz*d);
+          if(Number.isFinite(g)&&g<tideH+0.15)return true;
+        }
+        return false;
+      };
       const pois=[];
       try{
         for(const entry of gatherStreetEntries()){
           const px=entry?.position?.x,pz=entry?.position?.z;
           if(!Number.isFinite(px)||!Number.isFinite(pz))continue;
           const d=Math.hypot(px-lx,pz-lz);
-          if(d>=6&&d<=72)pois.push({x:px,z:pz,w:3.0/(1+d*0.025)});
+          if(d>=6&&d<=78)pois.push({x:px,z:pz,w:3.2/(1+d*0.025)});
         }
       }catch{}
       for(const wk of port?.works??[]){
         if(!Number.isFinite(wk?.x)||!Number.isFinite(wk?.z))continue;
         const px=wk.x+offset.x,pz=wk.z+offset.z,d=Math.hypot(px-lx,pz-lz);
-        if(d>=10&&d<=125){
+        if(d>=10&&d<=135){
           const k=String(wk.kind??wk.type??'').toLowerCase();
-          const bw=/church|cathedral|tavern|market|plaza|customs|hall/.test(k)?3.2:2.2;
+          const bw=/church|cathedral|tavern|market|plaza|customs|hall/.test(k)?3.4:2.4;
           pois.push({x:px,z:pz,w:bw/(1+d*0.015)});
+        }
+      }
+      // Board-built cities (e.g. Havana, Hormuz, Lisbon, Santo Domingo) carry their architecture in port.city.blocks.
+      const cityBlocks=port?.city?.blocks;
+      if(cityBlocks&&cityBlocks.length>=12){
+        const bCount=Math.floor(cityBlocks.length/12);
+        const bStep=Math.max(1,Math.floor(bCount/140));
+        for(let bi=0;bi<bCount;bi+=bStep){
+          const bx=cityBlocks[bi*12],bz=cityBlocks[bi*12+2];
+          if(!Number.isFinite(bx)||!Number.isFinite(bz))continue;
+          const px=bx+offset.x,pz=bz+offset.z,d=Math.hypot(px-lx,pz-lz);
+          if(d>=12&&d<=160){
+            const h=cityBlocks[bi*12+6]||4;
+            const bw=h>=9?2.8:1.85;
+            pois.push({x:px,z:pz,w:bw/(1+d*0.014)});
+          }
         }
       }
       const furn=port?.furniture??[];
@@ -5775,9 +6199,8 @@ async function main() {
       }
       if(Number.isFinite(fallback.x)&&Number.isFinite(fallback.z)){
         const cd=Math.hypot(fallback.x-lx,fallback.z-lz);
-        if(cd>=8)pois.push({x:fallback.x,z:fallback.z,w:1.25});
+        if(cd>=8)pois.push({x:fallback.x,z:fallback.z,w:3.0});
       }
-      if(!pois.length)return fallback;
       let bestScore=-Infinity,bestTarget=fallback;
       for(let s=0;s<16;s++){
         const ang=s*(Math.PI/8),ux=Math.sin(ang),uz=-Math.cos(ang);
@@ -5790,35 +6213,52 @@ async function main() {
           const fx=lx+ux*fwd,fz=lz+uz*fwd;
           if(!ashoreOpen(fx,fz)||onWoodenPier(port,fx-offset.x,fz-offset.z,1.0)){clear*=0.22;break;}
         }
+        // Strongly avoid pointing down a wooden pier sticking out from the quay apron.
+        for(const pierDist of [8,15,24]){
+          if(onWoodenPier(port,lx+ux*pierDist-offset.x,lz+uz*pierDist-offset.z,1.2)){clear*=0.10;break;}
+        }
         let terrainMul=1;
         if(Number.isFinite(gy)&&terrain?.groundSample){
-          const g8=terrain.groundSample(lx+ux*8,lz+uz*8);
-          const g16=terrain.groundSample(lx+ux*16,lz+uz*16);
-          if(Number.isFinite(g8)&&g8<tideH+0.15&&Number.isFinite(g16)&&g16<tideH+0.15){
-            terrainMul*=0.22; // Avoid facing empty open water when stepping ashore into a town.
+          // Sample past the 12 m stone quay apron (12..56 m) so standing on a quay never mistakes open bay water for town.
+          let waterHits=0;
+          for(const d of [12,24,38,56]){
+            const gd=terrain.groundSample(lx+ux*d,lz+uz*d);
+            if(Number.isFinite(gd)&&gd<tideH+0.15)waterHits++;
+          }
+          if(waterHits>=2){
+            terrainMul*=0.04;
+          }else if(waterHits===1){
+            terrainMul*=0.22;
           }else{
+            const g8=terrain.groundSample(lx+ux*8,lz+uz*8);
+            const g16=terrain.groundSample(lx+ux*16,lz+uz*16);
             const rise8=Number.isFinite(g8)?(g8-gy)/8:0;
             const rise16=Number.isFinite(g16)?(g16-gy)/16:0;
             const maxRise=Math.max(rise8,rise16);
-            if(maxRise>0.26)terrainMul*=Math.max(0.14,1-(maxRise-0.22)*2.4); // Avoid staring straight into steep uphill dirt.
+            if(maxRise>0.26)terrainMul*=Math.max(0.18,1-(maxRise-0.22)*2.2); // Avoid staring straight into steep uphill dirt.
           }
         }
         let poiSum=0;
         for(const p of pois){
           const dx=p.x-lx,dz=p.z-lz,d=Math.hypot(dx,dz)||1;
           const cos=(dx*ux+dz*uz)/d;
-          if(cos>=0.78)poiSum+=p.w*((cos-0.72)/0.28);
+          if(cos>=0.76){
+            const waterCut=rayHitsWater(dx/d,dz/d,d)?0.12:1.0;
+            poiSum+=p.w*waterCut*((cos-0.70)/0.30);
+          }
         }
-        const score=poiSum*clear*terrainMul;
+        // Give dry inland land a modest baseline score even in sparse coves so we face shore rather than empty bay.
+        const score=(poiSum+0.35)*clear*terrainMul;
         if(score>bestScore){bestScore=score;bestTarget={x:lx+ux*32,z:lz+uz*32};}
       }
-      return bestScore>0.05?bestTarget:fallback;
+      return bestScore>0.02?bestTarget:fallback;
     };
     const shoreLanding=()=>{
-      const port=terrain?.port,doors=(port?.streetsOwn??port?.streets)?.doors;
-      if(!doors?.length)return null;
+      const port=terrain?.port;
+      if(!port)return null;
+      const doors=(port?.streetsOwn??port?.streets)?.doors??[];
       const offset=terrain.getWorldOffset();
-      const towards={x:port.center.x+offset.x,z:port.center.z+offset.z};
+      const towards=resolveTownFocus(port,offset);
       let bestQuay=null,leastQuay=Infinity;
       let bestQuaySoft=null,leastQuaySoft=Infinity;
       let bestDoor=null,leastDoor=Infinity;
@@ -5826,12 +6266,12 @@ async function main() {
       let bestPierInland=null,leastPierInland=Infinity;
       let bestNonPierFallback=null,leastNonPierFallback=Infinity;
       let bestFallback=null,leastFallback=Infinity;
-      // 1. Prefer the wide-open stone quay apron & waterfront plaza inland past any wooden pier root/crane.
+      // 1. Prefer the wide-open level stone quay promenade (clear of the landward sloped apron) or open waterfront plaza.
       for(const inst of waterfrontOf(port)){
         if((inst?.kind!=='quay'&&inst?.kind!=='quay-turn')||!Number.isFinite(inst.x)||!Number.isFinite(inst.z)||!(inst.width>0)||!(inst.length>0))continue;
         const halfL=inst.length*0.5;
-        for(const lzOff of [1.6,3.2,4.6,6.8,9.2]){
-          if(lzOff>halfL+4.5)continue;
+        for(const lzOff of [-2.0,-0.8,0.4,6.8,9.2]){
+          if(lzOff>halfL+4.5||lzOff<-halfL+1.6)continue;
           for(const lxFrac of [0,-0.22,0.22,-0.38,0.38]){
             const loc=wfLocalToWorld(inst,lxFrac*inst.width,lzOff);
             const x=loc.x+offset.x,z=loc.z+offset.z;
@@ -5870,20 +6310,66 @@ async function main() {
       const leastClearRunway=bestClearRunway===bestQuay?leastQuay:leastDoor;
       const bestSoft=bestQuaySoft&&(!bestDoorSoft||leastQuaySoft<=leastDoorSoft+25)?bestQuaySoft:(bestDoorSoft??bestQuaySoft);
       const leastSoft=bestSoft===bestQuaySoft?leastQuaySoft:leastDoorSoft;
-      const picked=(bestClearRunway&&(!bestSoft||leastClearRunway<=leastSoft+45))
+      let picked=(bestClearRunway&&(!bestSoft||leastClearRunway<=leastSoft+45))
         ?bestClearRunway
         :(bestSoft??bestClearRunway??bestPierInland??bestNonPierFallback??bestFallback);
+      // 3. Volcanic/island port fallback: if street doors haven't built yet or sit on steep quay steps,
+      // spiral-search dry unblocked ground around port works, waterfront entries, and town center!
+      if(!picked){
+        const anchors=[
+          ...waterfrontOf(port).filter(w=>Number.isFinite(w?.x)&&Number.isFinite(w?.z)).slice(0,10).map(w=>({x:w.x+offset.x,z:w.z+offset.z})),
+          ...(port.works??[]).filter(w=>Number.isFinite(w?.x)&&Number.isFinite(w?.z)).slice(0,12).map(w=>({x:w.x+offset.x,z:w.z+offset.z})),
+          towards,
+        ];
+        let bestSpiralDist=Infinity;
+        for(const a of anchors){
+          for(const rad of [0,4,9,15,24,36,52]){
+            const steps=rad===0?1:12;
+            for(let k=0;k<steps;k++){
+              const ang=(k/steps)*Math.PI*2;
+              const x=a.x+Math.cos(ang)*rad,z=a.z+Math.sin(ang)*rad;
+              if(!ashoreOpen(x,z))continue;
+              const d=Math.hypot(x-boat.x,z-boat.z);
+              if(d<bestSpiralDist){bestSpiralDist=d;picked={x,z};}
+            }
+            if(picked)break;
+          }
+          if(picked)break;
+        }
+      }
+      if(!picked&&terrain?.groundSample){
+        // Last resort: place cleanly on dry ground nearest the town center so "Walk the town" never dead-ends.
+        for(const rad of [0,12,24,40,60,90]){
+          for(let k=0;k<12;k++){
+            const ang=(k/12)*Math.PI*2;
+            const x=towards.x+Math.cos(ang)*rad,z=towards.z+Math.sin(ang)*rad;
+            const gy=terrain.groundSample(x,z);
+            if(Number.isFinite(gy)&&gy>=ASHORE_DRY_M){picked={x,z};break;}
+          }
+          if(picked)break;
+        }
+      }
       if(!picked)return null;
       const sightTarget=pickShoreSightlineTarget(port,picked.x,picked.z,offset,doors);
       return {...picked,towards:sightTarget};
     };
     shoreWalkButton.onclick=()=>{
       arrivalDebrief?.dismiss?.();
+      setPanelOpen?.(false);setBoatOpen?.(false);setCaptainOpen?.(false);setCameraOpen?.(false);setPerformanceOpen?.(false);setShareOpen?.(false);
+      landfallUI?.close?.();warpUI?.close?.();scenariosUI?.close?.();
+      if(cameraDock?.dataset?.toolsOpen==='1'){
+        cameraDock.dataset.toolsOpen='0';
+        document.getElementById('dock-tools-toggle')?.setAttribute('aria-expanded','false');
+        layoutControls?.();
+      }
       if(ashore.on){
         folkCard?.hide?.();
         buildingCard?.hide?.();
         releaseEngagedNpc({keepLive:true});
+        resetDeckWalk(boat);
+        resetPlayerDeckPhysics(playerDeckPhys);
         setCameraMode('boat');
+        helm?.update?.(performance.now(),true);
         updateAshoreHud();
         updatePortCall();
         syncOpeningArc?.();
@@ -5934,7 +6420,7 @@ async function main() {
       get feet(){return {x:ashore.x,y:Number.isFinite(ashore.y)?ashore.y:(terrain?terrain.groundSample(ashore.x,ashore.z):0),z:ashore.z,yaw:ashore.loco.yaw,viewYaw:cam.yaw,grounded:ashore.loco.grounded};},
       get eye(){return {x:cam.x,y:cam.y,z:cam.z,yaw:cam.yaw,pitch:cam.pitch,roll:cam.roll||0};},
       get locomotion(){const l=ashore.loco,lm=ashore.landMotion;return {speed:l.speed,vy:l.vy,grounded:l.grounded,runBlend:l.runBlend,walkWeight:l.walkWeight,airborne:lm?.airborne??0,landSquash:l.landSquash,leanForward:l.leanForward,bankRoll:l.bankRoll,slopePitch:l.slopePitch,slopeRoll:l.slopeRoll};},
-      get deckPhysics(){return {vx:playerDeckPhys.vx,vz:playerDeckPhys.vz,speed:playerDeckPhys.speed,camRollRad:playerDeckPhys.camRollRad,eyeOffsetHull:[...playerDeckPhys.eyeOffsetHull],comX:playerDeckPhys.comX,comZ:playerDeckPhys.comZ,comDropY:playerDeckPhys.comDropY,trunkRoll:playerDeckPhys.trunkRoll,trunkPitch:playerDeckPhys.trunkPitch,pelvisShiftY:playerDeckPhys.act[1],neckRoll:playerDeckPhys.act[16],gEffHull:playerDeckPhys.lastInertial?[...playerDeckPhys.lastInertial.gEffHull]:null};},
+      get deckPhysics(){return {vx:playerDeckPhys.vx,vz:playerDeckPhys.vz,speed:playerDeckPhys.speed,camRollRad:playerDeckPhys.camRollRad,eyeOffsetHull:[...playerDeckPhys.eyeOffsetHull],comX:playerDeckPhys.comX,comZ:playerDeckPhys.comZ,comDropY:playerDeckPhys.comDropY,trunkRoll:playerDeckPhys.trunkRoll,trunkPitch:playerDeckPhys.trunkPitch,pelvisShiftY:playerDeckPhys.act?.[1]??0,neckRoll:playerDeckPhys.act?.[16]??0,gEffHull:playerDeckPhys.lastInertial?[...playerDeckPhys.lastInertial.gEffHull]:null};},
       get torque(){const c=ashore.on?captainTorqueCtrl:playerDeckPhys.torqueCtrl;const s=c.state;return {mode:ashore.on?'ashore':'deck',musculo:Boolean(c.isMusculo&&c.ready),slot:c.slot??-1,activeActors:musculoRuntime?.activeCount?.()??0,skill:c.activeSkill??'biped',skills:Object.keys(musculoRuntime?.skills??{}),passive:Boolean(c.passive),fallen:Boolean(s.fallen),pelvisX:s.pos[0],pelvisY:s.pos[1],pelvisZ:s.pos[2],groundY:c.lastGroundY,clearance:s.pos[1]-c.lastGroundY,headHeight:s.headHeight,speed:Math.hypot(s.comVelWorld[0],s.comVelWorld[2]),vx:s.comVelWorld[0],vy:s.comVelWorld[1],vz:s.comVelWorld[2],yaw:bipedPelvisHeading(s),upY:s.R_w[4],footContactL:s.footContactL,footContactR:s.footContactR,footForceL:s.footForceL,footForceR:s.footForceR,nonFootForce:s.nonFootContactForce,slopeRoll:c.lastSlopeRoll,slopePitch:c.lastSlopePitch,stage:c.isMusculo?c.riseStage:(c.rightingState?.stage??-1),cmdSpeed:c.cmdSpeed,energyUsedJ:s.energyUsedJ};},
       setMusculoMode:(mode='auto')=>setGlobalMusculoMode(mode),
       debugMusculoPose:(poseArr)=>{const c=ashore.on?captainTorqueCtrl:playerDeckPhys.torqueCtrl;return musculoRuntime?.setDebugPose?.(c.slot,poseArr)??false;},
@@ -6171,9 +6657,20 @@ async function main() {
         custBtn.type='button';
         custBtn.className='port-button';
         custBtn.dataset.action='opening-customize';
-        custBtn.textContent='Customize Captain';
+        custBtn.textContent='Captain';
+        custBtn.title='Customize your Captain appearance & attire';
         custBtn.onclick=()=>{setCaptainOpen(true);captainCustomizer?.open?.();};
         openingActions.append(custBtn);
+      }
+      if(openingActions&&!openingActions.querySelector('[data-action="opening-scenarios"]')){
+        const scBtn=document.createElement('button');
+        scBtn.type='button';
+        scBtn.className='port-button';
+        scBtn.dataset.action='opening-scenarios';
+        scBtn.textContent='Scenarios';
+        scBtn.title='Skip career mode and browse standalone scenarios';
+        scBtn.onclick=()=>scenariosUI?.open?.();
+        openingActions.append(scBtn);
       }
       placeMateBarRef?.();
     };
@@ -6245,7 +6742,7 @@ async function main() {
   (performancePanel.querySelector('.panel-header-actions')??performancePanel.querySelector('.panel-header')).append(performanceClose);
   performanceButton.onclick=()=>{
     const open=performancePanel.hidden;
-    if(open){setPanelOpen(false);setCaptainOpen(false);setBoatOpen(false);setCameraOpen(false);setShareOpen(false);landfallUI.close();warpUI?.close?.();if(document.pointerLockElement)document.exitPointerLock();}
+    if(open){setPanelOpen(false);setCaptainOpen(false);setBoatOpen(false);setCameraOpen(false);setShareOpen(false);landfallUI.close();warpUI?.close?.();scenariosUI?.close?.();if(document.pointerLockElement)document.exitPointerLock();}
     setPerformanceOpen(open);
   };
   pauseButton=controlIcon(document.createElement('button'),simPaused?'play':'pause','Pause simulation');
@@ -6277,7 +6774,7 @@ async function main() {
     cleanViewBtn.setAttribute('aria-pressed',String(next));
     if(next){
       setPanelOpen(false);setCaptainOpen(false);setBoatOpen(false);setCameraOpen(false);setShareOpen(false);setPerformanceOpen(false);
-      landfallUI?.close?.();warpUI?.close?.();
+      landfallUI?.close?.();warpUI?.close?.();scenariosUI?.close?.();
       if(folkCard?.open)folkCard.hide();
       buildingCard?.hide?.();
       openingArc?.dismiss?.();
@@ -6331,9 +6828,57 @@ async function main() {
     requestCanvasPNG:({letterbox=false}={})=>new Promise(resolve=>{
       photoSnapPending={resolve,letterbox:Boolean(letterbox)};
     }),
+    groundHeightAt:(x,z)=>{
+      const h=terrain?.height?.(x,z);
+      return Number.isFinite(h)?h:null;
+    },
+    resolveCamera:(x,y,z,prevX,prevY,prevZ)=>resolveCameraBuildings(x,y,z,prevX,prevY,prevZ,terrain,0.75),
+    discoverAnchors:()=>{
+      const pack=window.oceanLand?.pack??null;
+      const city=pack?.city??null;
+      const region=window.oceanLand?.region??null;
+      const heroes=[],housesByKey={},heroSet=new Set([
+        'JERONIMOS','TORRE_BELEM','MOSQUE_MINARET','CARAVANSERAI','VENETIAN_PALAZZO',
+        'INDO_PORTUGUESE_BASILICA','JAPANESE_MACHIYA_KEEP','GIZA_PYRAMID_KHUFU','GIZA_PYRAMID_KHAFRE','GIZA_PYRAMID_MENKAURE','GIZA_SPHINX','EGYPTIAN_VALLEY_TEMPLE','CHURCH_GREAT','KEEP',
+      ]);
+      if(city?.typedTypes&&city?.typed){
+        for(let i=0;i<city.typedCount;i++){
+          const key=cityFamilyOf(city.typedTypes[i]).key;
+          const pt=[city.typed[i*5],city.typed[i*5+1],city.typed[i*5+2],city.typed[i*5+3]];
+          if(heroSet.has(key)&&heroes.length<24)heroes.push({key,at:pt.slice(0,3),yaw:pt[3]});
+          if(!housesByKey[key])housesByKey[key]=pt.slice(0,3);
+        }
+      }
+      const wildlife=[];
+      const h=pack?.herds;
+      if(h){
+        for(let i=0;i+7<h.length&&wildlife.length<32;i+=8){
+          const sp=Math.round(h[i+6]);
+          if(sp>=10){
+            const gy=terrain?.height?.(h[i],h[i+1])??2;
+            wildlife.push({species:sp,seedIdx:i/8,center:[h[i],gy,h[i+1]],orbitR:h[i+2]});
+          }
+        }
+      }
+      const tfPeople=window.oceanTownsfolk?.people;
+      const folkList=Array.isArray(tfPeople)?tfPeople:(typeof tfPeople==='function'?(tfPeople()??[]):[]);
+      const folk=Array.isArray(folkList)?folkList.slice(0,16).map(p=>({sex:p.sex,at:[p.x,p.y??2,p.z]})):[];
+      const ships=vessels.filter(v=>v?.boat&&!v.dormantEncounter).map(v=>({id:v.id,modelId:v.modelId,colors:v.boat.colors,at:[v.boat.x,v.boat.y??0,v.boat.z],heading:v.boat.heading,length:v.boat.length}));
+      return {
+        regionId:region?.id??null,
+        regionName:region?.name??null,
+        portCenter:pack?.port?.center?[pack.port.center.x,terrain?.height?.(pack.port.center.x,pack.port.center.z)??2,pack.port.center.z]:null,
+        heroes,
+        housesByKey,
+        wildlife,
+        folk,
+        ships,
+      };
+    },
   });
   photoModeBtn.onclick=()=>photoMode.toggle();
   window.oceanPhotoMode=photoMode;
+  window.oceanDirector=photoMode;
   cameraDock.append(photoModeBtn,cleanViewBtn,pauseButton,performanceButton);
   // Keep core play controls crisp and labeled in the top-right dock; fold secondary sandbox/dev tools
   // behind a compact Tools toggle on bare career starts (expanded by default in URL-staged/test scenes).
@@ -6385,14 +6930,15 @@ async function main() {
       if(!sec.title)sec.title=tip;
       toolsGroup.append(sec);
     }
-    const startToolsOpen=!isCareerSession;
+    const isCompactViewport=isMobile||window.innerWidth<960||(typeof matchMedia==='function'&&matchMedia('(pointer:coarse)').matches);
+    const startToolsOpen=!isCareerSession&&!IS_STANDALONE_SCENARIO&&!isCompactViewport;
     const setToolsOpen=(open,skipLayout=false)=>{
       cameraDock.dataset.toolsOpen=open?'1':'0';
       toolsToggle.setAttribute('aria-expanded',String(Boolean(open)));
       if(!skipLayout)layoutControls();
     };
     toolsToggle.onclick=()=>setToolsOpen(cameraDock.dataset.toolsOpen!=='1');
-    cameraDock.replaceChildren(...[chartBtnEl,captainButton,emoteToggleBtn,cameraButton,voyageBtnEl,toolsToggle,toolsGroup].filter(Boolean));
+    cameraDock.replaceChildren(...[chartBtnEl,scenariosUI?.button,captainButton,emoteToggleBtn,cameraButton,voyageBtnEl,toolsToggle,toolsGroup].filter(Boolean));
     setToolsOpen(startToolsOpen,true);
     // Floating Photo-Mode Emote shortcut so players can trigger jigs/salutes/waves while composing shots.
     const photoEmoteBtn=document.createElement('button');
@@ -6424,8 +6970,9 @@ async function main() {
     css.setProperty('--keyboard-inset',Math.max(0,innerHeight-top-height)+'px');
     const instrumentsBottom=instruments.root.hidden?top+8:instruments.root.getBoundingClientRect().bottom;
     css.setProperty('--instruments-bottom',instrumentsBottom+'px');
-    css.setProperty('--controls-bottom',Math.max(cameraDock.getBoundingClientRect().bottom,instrumentsBottom)+8+'px');
-    css.setProperty('--dock-width',cameraDock.getBoundingClientRect().width+'px');
+    const dockRect=cameraDock.getBoundingClientRect();
+    css.setProperty('--controls-bottom',Math.max(dockRect.bottom,instrumentsBottom)+8+'px');
+    css.setProperty('--dock-width',Math.ceil(Math.max(dockRect.width,innerWidth-dockRect.left))+'px');
     if(liveChatDock?.active)liveChatDock.layout();
   }
   const controlsObserver=new ResizeObserver(layoutControls);controlsObserver.observe(cameraDock);controlsObserver.observe(instruments.root);
@@ -6441,30 +6988,38 @@ async function main() {
   const keyList=document.createElement('section');keyList.id='key-list';keyList.hidden=true;keyList.setAttribute('aria-label','Keyboard controls');
   const keysTip=document.createElement('span');keysTip.className='keys-tip';keysTip.textContent=' · ? lists every key';
   const VIEW_KEYS={
-    boat:[['Drag  ↑ ↓ ← →','Turn the view'],['W S Q E','Walk the deck'],['A  D','Rudder to port, to starboard'],['X','Centre the rudder'],['V','Deck or crow\u2019s nest'],['Z','Spyglass'],['B','Leave her for the free camera']],
+    boat:[['Drag  ↑ ↓ ← →','Turn the view'],['W A S D  (or Q E)','Walk the deck (A/D steers underway at helm)'],['X','Centre the rudder'],['V','Deck or crow\u2019s nest'],['Z','Spyglass'],['B','Leave her for the free camera']],
     ship:[['Drag  ↑ ↓ ← →','Orbit the ship'],['Shift-drag','Pan'],['Wheel','Zoom'],['B','Go aboard']],
+    ashore:[['Drag  ↑ ↓ ← →','Turn the view'],['W A S D','Walk'],['Shift / Alt','Run / Stroll'],['Space','Jump'],['E  (or Click)','Speak to townsfolk / Inspect building'],['V','3rd-person / 1st-person camera'],['Z','Spyglass'],['B','Return aboard ship']],
     free:[['Drag  ↑ ↓ ← →','Look about'],['W A S D','Fly'],['Space  E','Up'],['Q  C','Down'],['Wheel','Flying speed'],['Hold F','Fire the cannon'],['B','Go aboard']],
   };
-  const SHIP_KEYS=[['[  ]','Alter course a point (with Shift, a degree)'],['K','Keep her so: the helmsman holds this heading'],['T','Tack'],['N','Take celestial sight (Polaris / noon Sun)'],['Y','Hail nearby passing ship'],[',  .','Slower, faster time'],['P','Pause'],['O','Photo & Movie Studio (clean stills & 60 FPS video)'],['U','Hide HUD buttons (voice-first immersion)'],['M','Chart'],['L','Warp to place or coordinates'],['H','Sea settings'],['Enter','Answer a hail with its first choice'],['Esc','Close a panel'],['?','This list']];
+  const SAIL_HELP_KEYS=[['[  ]','Alter course a point (with Shift, a degree)'],['K','Keep her so: the helmsman holds this heading'],['T','Tack'],['N','Take celestial sight (Polaris / noon Sun)'],['Y','Hail nearby passing ship']];
+  const GLOBAL_HELP_KEYS=[[',  .','Slower, faster time'],['P','Pause'],['O','Photo & Movie Studio (clean stills & 60 FPS video)'],['U','Hide HUD buttons (voice-first immersion)'],['M','Chart'],['L','Warp to place or coordinates'],['H','Sea settings'],['Enter','Answer a hail with its first choice'],['Esc','Close a panel'],['?','This list']];
   const GUN_KEYS=[['F','Ready the battery, then fire it']];
   const REHEARSAL_KEYS=[['Shift+F','Fire at once, skipping the drill'],['G','The other ship fires back']];
   const updateHelp = (flashHint=false) => {
     document.body.classList.toggle('free-cannon',cameraMode==='free'&&!ashore.on);
-    const view=boat.enabled?'boat':cameraMode==='ship'?'ship':'free';
-    const rows=[...VIEW_KEYS[view],...(view!=='free'&&shipGuns.state.guns.length?GUN_KEYS:[]),...(view!=='free'&&BROADSIDE_SCENARIO?REHEARSAL_KEYS:[]),...SHIP_KEYS];
-    const heading=document.createElement('h2'),list=document.createElement('dl');
-    heading.textContent=view==='boat'?'Keys aboard':view==='ship'?'Keys, ship view':'Keys, free camera';
+    const view=boat.enabled?'boat':cameraMode==='ship'?'ship':ashore.on?'ashore':'free';
+    const rows=[...VIEW_KEYS[view],...(view!=='free'&&view!=='ashore'&&shipGuns.state.guns.length?GUN_KEYS:[]),...(view!=='free'&&view!=='ashore'&&BROADSIDE_SCENARIO?REHEARSAL_KEYS:[]),...(view==='ashore'?GLOBAL_HELP_KEYS:[...SAIL_HELP_KEYS,...GLOBAL_HELP_KEYS])];
+    const headRow=document.createElement('div');headRow.className='key-list-head';
+    const heading=document.createElement('h2'),closeKeyBtn=document.createElement('button'),list=document.createElement('dl');
+    heading.textContent=view==='boat'?'Keys aboard':view==='ship'?'Keys, ship view':view==='ashore'?'Keys ashore':'Keys, free camera';
+    closeKeyBtn.type='button';closeKeyBtn.className='key-list-close';closeKeyBtn.setAttribute('aria-label','Close keyboard controls');closeKeyBtn.textContent='×';
+    closeKeyBtn.onclick=()=>{keyList.hidden=true;};
+    headRow.append(heading,closeKeyBtn);
     for(const [key,does] of rows){const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=key;dd.textContent=does;list.append(dt,dd);}
-    keyList.replaceChildren(heading,list);
+    keyList.replaceChildren(headRow,list);
     const touchFree = freeCamMobile?.padVisible;
+    const isCoarseTouch = isMobile || (typeof matchMedia === 'function' && matchMedia('(pointer:coarse)').matches);
+    const isMooredHint = dockingBoarding?.state?.mooringPhase === 'moored';
     lookHint.textContent = boat.enabled
-      ? 'Drag mouse or ↑↓←→ keys to turn view · W S Q E walk deck'
+      ? (isCoarseTouch ? (isMooredHint ? 'Drag to look · Tap Walk the town to explore ashore' : 'Drag to look · Steer with Rudder & Sails below') : 'Drag mouse or ↑↓←→ look · W A S D walk deck (A/D steer underway)')
       : cameraMode === 'ship'
-      ? 'Drag mouse or ↑↓←→ keys to orbit · Scroll zoom · Shift-drag pan'
+      ? (isCoarseTouch ? 'Drag to orbit · Pinch to zoom' : 'Drag mouse or ↑↓←→ keys to orbit · Scroll zoom · Shift-drag pan')
       : ashore.on
       ? (touchFree ? 'Left stick to move · Run / Jump buttons · Drag or tap Motion to look · Tap someone to speak' : 'Drag mouse or ↑↓←→ look · W A S D move · Shift run · Space jump · Alt stroll · E speak · V 3rd/1st camera')
       : (touchFree ? 'Left stick to fly · ▲/▼ altitude · Drag or tap Motion to look · Pinch speed' : 'Drag mouse or ↑↓←→ keys to look · WASD fly · E/Q up/down · Hold F to fire the cannon');
-    lookHint.append(keysTip);
+    if (!isCoarseTouch) lookHint.append(keysTip);
     freeCamMobile?.sync();
     if(flashHint&&lookHint.isConnected){
       document.body.classList.remove('has-looked');
@@ -6526,9 +7081,19 @@ async function main() {
     isAshore: () => ashore.on,
     isDuelActive: () => castleDuel.active,
     onReturnAboard: () => {
-      if (ashore.on) ashore.on = false;
+      if (ashore.on) {
+        ashore.on = false;
+        folkCard?.hide?.();
+        buildingCard?.hide?.();
+        releaseEngagedNpc?.({ keepLive: true });
+      }
+      resetDeckWalk(boat);
+      resetPlayerDeckPhysics(playerDeckPhys);
       setCameraMode('boat');
       helm?.update?.(performance.now(), true);
+      updateAshoreHud?.();
+      updatePortCall?.();
+      syncOpeningArc?.();
     },
     onLookActivity: () => document.body.classList.add('has-looked'),
     onToast: (msg, sec) => voyageCtl?.showToast?.(msg, sec),
@@ -6547,17 +7112,17 @@ async function main() {
   const shipSelect=document.createElement('select');shipSelect.id='ship-model';shipSelect.setAttribute('aria-label','Vessel');
   for(const model of READY_SHIPS){const option=document.createElement('option');option.value=model.id;option.textContent=model.name;shipSelect.append(option);}
   shipSelect.value=SHIP_ID;shipSelect.onchange=()=>{const url=new URL(location.href);url.searchParams.set('ship',shipSelect.value);for(const key of ['boatLength','boatBeam','boatEye','cam','shipScale','state','orbitDistance','provisionDays','cargoTonnes'])url.searchParams.delete(key);location.assign(url.href);};
-  shipChoice.append(shipSelect);boatBody.append(shipChoice);
+  shipChoice.append(shipSelect);boatBody.prepend(shipChoice);
   const scaleChoice=document.createElement('label');scaleChoice.textContent='Archetype scale / rate';
   const scaleSelect=document.createElement('select');scaleSelect.id='ship-scale-preset';scaleSelect.setAttribute('aria-label','Archetype scale / rate');
   for(const preset of ARCHETYPE_SCALE_PRESETS){const opt=document.createElement('option');opt.value=preset.id;opt.textContent=preset.label;scaleSelect.append(opt);}
   const customOpt=document.createElement('option');customOpt.value='custom';customOpt.textContent='Custom dimensions';scaleSelect.append(customOpt);
-  scaleChoice.append(scaleSelect);boatBody.append(scaleChoice);
-  const scaleSummaryEl=document.createElement('p');scaleSummaryEl.id='ship-scale-summary';boatBody.append(scaleSummaryEl);
+  scaleChoice.append(scaleSelect);shipChoice.after(scaleChoice);
+  const scaleSummaryEl=document.createElement('p');scaleSummaryEl.id='ship-scale-summary';scaleChoice.after(scaleSummaryEl);
   const boatDimensionInputs={};
   const updateScaleSummary=()=>{
     const spec=computeArchetypeScaleSpec(boat);
-    scaleSummaryEl.textContent=`${spec.summaryLabel} · ${boat.length.toFixed(1)} m × ${boat.beam.toFixed(1)} m (non-rubberband taxonomy scaling: fixed human fittings, modular masts/ports/oars)`;
+    scaleSummaryEl.textContent=`${spec.summaryLabel} · ${boat.length.toFixed(1)} m × ${boat.beam.toFixed(1)} m`;
     const matchedPreset=ARCHETYPE_SCALE_PRESETS.find(p=>Math.abs(spec.lengthScale-p.lengthFactor)<0.02&&Math.abs(spec.beamScale-p.beamFactor)<0.03);
     scaleSelect.value=matchedPreset?matchedPreset.id:'custom';
     for(const [i,groupId] of ['fore','main','mizzen'].entries()){
@@ -6658,6 +7223,10 @@ async function main() {
   propulsionInput.addEventListener('change',()=>{boat.propulsion=propulsionInput.value;showPropulsionControls();});
   helm=createHelmControls(boat,value=>{
     const order=value===1?'full':value===0?'furl':'reduced';
+    if(value>0&&dockingBoarding?.state?.mooringPhase==='moored'&&dockingBoarding.state.mooringTargetKind!=='ship'){
+      dockingBoarding.castOff();
+      voyageCtl?.showToast?.('Casting off lines from the quay — making sail.',4);
+    }
     if(!crew?.order(boat,order)){boat.propulsion='sail';for(const key of SAIL_KEYS)boat[key]=value;}
     if(voyageCtl?.voyage){
       const vCanvas=value===1?'full':value===0?'furl':'reduced';
@@ -6875,9 +7444,15 @@ async function main() {
       if(cameraMode==='ship'){
         setBoatViewStation(boat,'deck');
         setCameraMode('boat');
+        if(encV?.boat){
+          const dx=(encV.boat.x??0)-(boat.x??0),dz=(encV.boat.z??0)-(boat.z??0);
+          if(Math.hypot(dx,dz)>2){
+            cam.yaw=Math.atan2(dx,-dz)-(boat.heading||0)*D2R-boatViewYawOffset();
+          }
+        }
       }else{
         setCameraMode('ship');
-        const orb=computeCombatBroadsideOrbit({playerBoat:boat,targetBoat:encV?.boat,fallbackSide:shipGuns.selectedSide||BROADSIDE_SIDE});
+        const orb=computeCombatBroadsideOrbit({playerBoat:boat,targetBoat:encV?.boat,fallbackSide:shipGuns.selectedSide||BROADSIDE_SIDE,aspect:(innerWidth>0&&innerHeight>0)?innerWidth/innerHeight:1.6});
         if(orb){
           shipOrbit.fleet=false;shipOrbit.wildlife=false;
           shipOrbit.yaw=orb.yaw;shipOrbit.elevation=orb.elevation;shipOrbit.distance=orb.distance;
@@ -6917,13 +7492,15 @@ async function main() {
   const boatStatus = document.createElement('p'); boatStatus.setAttribute('aria-live', 'off'); boatBody.append(boatStatus);
   note = document.createElement('p'); boatBody.append(note);showPropulsionControls();
   if(LAND_STAGE)Object.assign(P,LANDFALL_WEATHER[LAND_WEATHER],coastalSeaForRegion(terrain?.region,LAND_STAGE));
-  const presetParam=(qs.get('preset')||'').toLowerCase();
+  const presetParam=(qs.get('preset')||(!LAND_STAGE?qs.get('weather'):'')||'').toLowerCase();
   if(presetParam==='thunderstorm'||presetParam==='storm')Object.assign(P,STORM_WEATHER);
   else if(presetParam==='warm-front'||presetParam==='warm')Object.assign(P,WARM_FRONT_WEATHER);
   else if(presetParam==='squall'||presetParam==='cold-front'||presetParam==='squall-line')Object.assign(P,SQUALL_FRONT_WEATHER);
   else if(presetParam==='rainbow-sunset'||presetParam==='rainbow'){
     Object.assign(P,RAINBOW_SUNSET_WEATHER);
     if(!qs.has('sunElev'))P.sunElev=1.8;
+  }else if(!LAND_STAGE&&qs.has('weather')&&Object.hasOwn(LANDFALL_WEATHER,qs.get('weather'))){
+    Object.assign(P,LANDFALL_WEATHER[qs.get('weather')]);
   }
   const frontParam=(qs.get('front')||'').toLowerCase();
   if(frontParam==='warm')P.frontKind=1;
@@ -7022,7 +7599,7 @@ async function main() {
   astronomyControls.append(timeOfDayRow,dayOfYearRow,sunSliderAnchor);
   function astroControl(text,element){const label=document.createElement('label');label.textContent=text;if(element===skyDate)label.className='astronomy-date-control';label.append(element);astronomyControls.append(label);}
   astroControl('Sky mode',skyMode);astroControl('Date / time (UT-like, proleptic Gregorian)',skyDate);
-  for(const [key,label,min,max,value] of [['latitude','Latitude (north +)',-90,90,astronomy.anchor.latitude],['longitude','Longitude (east +)',-180,180,astronomy.anchor.longitude],['rate','Sky clock rate',0,3600,astronomy.rate]]){const input=document.createElement('input');input.type='number';input.min=min;input.max=max;input.step=key==='rate'?'1':'.001';input.value=value;input.id='astronomy-'+key;astroInputs[key]=input;astroControl(label,input);}
+  for(const [key,label,min,max,value] of [['latitude','Latitude (north +)',-90,90,astronomy.anchor.latitude],['longitude','Longitude (east +)',-180,180,astronomy.anchor.longitude],['rate','Sky clock rate',0,3600,astronomy.rate]]){const input=document.createElement('input');input.type='number';input.min=min;input.max=max;input.step=key==='rate'?'1':'.001';input.value=key==='rate'?value:(Number.isFinite(Number(value))?Number(value).toFixed(4):value);input.id='astronomy-'+key;astroInputs[key]=input;astroControl(label,input);}
   for(const [key,label] of [['stars','Stars'],['constellations','Constellation guide lines']]){const input=document.createElement('input');input.type='checkbox';input.checked=astronomy[key];input.id='astronomy-'+key;astroInputs[key]=input;astroControl(label,input);}
   const astroStatus=document.createElement('p');astroStatus.id='astronomy-status';astronomyControls.append(astroStatus);
   const tideBox=document.createElement('div');tideBox.id='tide-table-box';
@@ -7583,7 +8160,7 @@ async function main() {
     wakePool.commit();
     hullContactProbe?.encode(cp);
     spindrift?.encode(cp);
-    dolphins.encode(cp);marineLife.encode(cp);
+    dolphins.encode(cp);marineLife.encode(cp);seaIce.encode(cp);
     for(const v of vessels)if(!v.bakedWreck&&!v.dormantEncounter){
       if(v.wetnessConnected&&shipDt>0)v.wetness.encode(cp,v.boat.showProw);
       if(v.bakingWreck){v.bakingWreck=false;v.bakedWreck=true;}
@@ -7640,6 +8217,13 @@ async function main() {
   const snowClimate={key:null,climate:null};
   const SNOW_SETTLE_LEAP_MS=20*86400000;
   window.oceanSnow=snowCover;
+  window.oceanSceneGrammar={
+    BIOME_MANIFESTS,
+    ERA_CULTURE_MANIFESTS,
+    WEATHER_FRONT_MANIFESTS,
+    composeSceneManifest,
+    active:()=>composeSceneManifest({region:terrain?.region??null,port:terrain?.port??null,climate:landClimate(),year:new Date(gameDateMs()??Date.now()).getUTCFullYear()}),
+  };
   function snowClimateAt(lat,lon){
     const key=Math.round(lat)+','+Math.round(lon);
     if(snowClimate.key!==key)Object.assign(snowClimate,{key,climate:estimateLocalClimateProfile(lat,lon)});
@@ -7660,10 +8244,15 @@ async function main() {
     setCrewContinuumAir(climateDayTempC(climate,dateMs,Number.isFinite(lat)?lat:climate.latitude));
     const place=region?'land:'+(region.id??`${region.latitude},${region.longitude}`):'sea';
     const airC=climateAirTempC(climate,dateMs,{longitude:Number.isFinite(lon)?lon:climate.longitude,latitude:Number.isFinite(lat)?lat:climate.latitude,clouds:P.clouds});
+    const oro=sceneOrographicSnowProfile(region,climate);
     const leap=Number.isFinite(snowCover.dateMs)?dateMs-snowCover.dateMs:Infinity;
-    if(place!==snowCover.place&&place!=='sea'||place!=='sea'&&(leap<0||leap>SNOW_SETTLE_LEAP_MS)){settleSnowpack(snowCover,climate,dateMs,{place});snowCover.airC=airC;return;}
+    if(place!==snowCover.place&&place!=='sea'||place!=='sea'&&(leap<0||leap>SNOW_SETTLE_LEAP_MS)){
+      settleSnowpack(snowCover,climate,dateMs,{place,orographicChillC:oro.orographicChillC,lapseRateCPerM:oro.lapseRateCPerM});
+      snowCover.airC=airC;
+      return;
+    }
     snowCover.place=place;snowCover.dateMs=dateMs;
-    if(leap>0&&leap<=SNOW_SETTLE_LEAP_MS)stepSnowpack(snowCover,leap/1000,{airC,intensity:P.rain,type:P.precipitation,sun:frameF[33],clouds:P.clouds});
+    if(leap>0&&leap<=SNOW_SETTLE_LEAP_MS)stepSnowpack(snowCover,leap/1000,{airC,intensity:P.rain,type:P.precipitation,sun:frameF[33],clouds:P.clouds,orographicChillC:oro.orographicChillC,lapseRateCPerM:oro.lapseRateCPerM});
     else snowCover.airC=airC;
     // Gently sync lowland snowpack floor with the living Castle & Commons snowpack when air is near/below freezing.
     if(simWorldPulse.snowpack>0&&(snowCover.airC??10)<4&&distToActivePortM()<WORLD_SKY_BOARD_REACH_M){
@@ -7960,6 +8549,93 @@ async function main() {
     }
     return 0;
   }
+  const CHRONICLE_THEATERS=Object.freeze({
+    hormuz:         { ship:'dhow of Muscat',          origin:'Muscat',   craft:'damascened mail hauberk' },
+    swahili:        { ship:'dhow of Muscat',          origin:'Aden',     craft:'carved ivory and mail' },
+    maghreb:        { ship:'xebec of Tunis',          origin:'Tunis',    craft:'damascened mail hauberk' },
+    ottoman:        { ship:'xebec of Tunis',          origin:'Izmir',    craft:'damascened mail hauberk' },
+    indian:         { ship:'merchantman of Goa',      origin:'Muscat',   craft:'inlaid steel blade' },
+    malay:          { ship:'merchantman of Malacca',  origin:'Calicut',  craft:'inlaid steel blade' },
+    'east-asian':   { ship:'junk of Canton',          origin:'Canton',   craft:'fine silk brocade' },
+    'west-african': { ship:'caravel of Santiago',     origin:'Santiago', craft:'cast brasswork' },
+    brazil:         { ship:'nao of Lisbon',           origin:'Lisbon',   craft:null },
+    'spanish-indies':{ ship:'galleon of Seville',     origin:'Seville',  craft:null },
+  });
+  function chronicleTheaterFor(region){
+    if(!region)return null;
+    const culture=regionalCultureForPort(region);
+    if(CHRONICLE_THEATERS[culture])return culture;
+    const lat=Number(region.latitude),lon=Number(region.longitude);
+    if(Number.isFinite(lon)&&lon<-32){
+      if(region.crown==='portugal'||(Number.isFinite(lat)&&lat<4&&lon>-55))return 'brazil';
+      return 'spanish-indies';
+    }
+    return null;
+  }
+  function nearestRegionalPortNames(region,limit=6){
+    const lat=Number(region?.latitude),lon=Number(region?.longitude);
+    if(!Number.isFinite(lat)||!Number.isFinite(lon))return null;
+    const selfId=String(region?.id||'').toLowerCase();
+    const selfName=String(region?.name||'').split(' · ')[0].trim().toLowerCase();
+    const scored=[];
+    for(const p of HISTORICAL_1550_PORTS){
+      if(!p||!Number.isFinite(p.latitude)||!Number.isFinite(p.longitude))continue;
+      const pName=String(p.name||'').split(' · ')[0].trim();
+      if(!pName||String(p.id||'').toLowerCase()===selfId||pName.toLowerCase()===selfName)continue;
+      const km=careerGreatCircleKm(lat,lon,p.latitude,p.longitude);
+      if(km>15&&km<3200)scored.push({name:pName,km});
+    }
+    scored.sort((a,b)=>a.km-b.km);
+    const names=[];
+    for(const s of scored){
+      if(!names.includes(s.name))names.push(s.name);
+      if(names.length>=limit)break;
+    }
+    return names.length?names:null;
+  }
+  function localizeBoardChronicle(rawText){
+    let txt=String(rawText||'');
+    const region=terrain?.region??null;
+    const realPort=String(region?.name||'').split(' · ')[0].trim();
+    const countryPlaces=Array.isArray(terrain?.port?.country?.places)
+      ?terrain.port.country.places.map(pl=>String(pl?.name||'').trim()).filter(Boolean)
+      :[];
+    const bbPlaces=Array.isArray(terrain?.port?.city?.boardBuildings?.places)
+      ?terrain.port.city.boardBuildings.places.map(p=>String(p||'').trim()).filter(Boolean)
+      :[];
+    const boardPlaces=countryPlaces.length?countryPlaces:bbPlaces;
+    const seatAlias=String(boardPlaces[0]||boardLife?.town?.name||'').trim();
+    if(realPort&&seatAlias&&seatAlias.toLowerCase()!==realPort.toLowerCase()&&seatAlias.length>=4){
+      const esc=seatAlias.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+      txt=txt.replace(new RegExp(`\\b${esc}\\b`,'g'),realPort);
+    }
+    const theaterId=chronicleTheaterFor(region);
+    const theater=theaterId?CHRONICLE_THEATERS[theaterId]:null;
+    if(realPort){
+      const regionalNeighbors=nearestRegionalPortNames(region,6);
+      if(regionalNeighbors){
+        for(let pi=1;pi<boardPlaces.length;pi++){
+          const alias=boardPlaces[pi];
+          if(!alias||alias.length<4||alias.toLowerCase()===realPort.toLowerCase())continue;
+          const esc=alias.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+          txt=txt.replace(new RegExp(`\\b${esc}\\b`,'g'),regionalNeighbors[(pi-1)%regionalNeighbors.length]);
+        }
+        // Catch procedural Italian/Iberian compound placeholders ("Porto Pino", "Porto Cedro", "Vado de Nogal")
+        txt=txt.replace(/\b(?:Porto|Vado de|Borgo)\s+(?:Pino|Cedro|Real|Urso|Nogal|Olmo|Rovere|Vento)\b/g,regionalNeighbors[0]);
+      }
+    }
+    if(theater){
+      txt=txt.replace(/\bcarrack (?:of|from) (?:Bruges|Antwerp|Lübeck|Hamburg|Bordeaux|La Rochelle|Genoa|Venice|Cádiz|Cadiz|Lisbon|Seville|London|Amsterdam|Setúbal|Setubal|Porto|Faro|Vigo|Marseille|Naples|Palermo|Bristol|Plymouth|Rotterdam)\b/gi,theater.ship);
+      txt=txt.replace(/\bfrom (?:Genoa|Venice|Bruges|Antwerp|Lübeck|Hamburg|Bordeaux|La Rochelle|Cádiz|Cadiz|Lisbon|Seville|London|Amsterdam|Bristol|Setúbal|Setubal|Porto|Faro|Vigo|Marseille|Naples|Palermo|Bristol|Plymouth|Rotterdam)\b/gi,`from ${theater.origin}`);
+    }
+    // Clean C&C economic modifier ("completes a paid ...") and localize medieval plate armour outside Europe/Americas.
+    txt=txt.replace(/\bcompletes a paid\b/gi,'completes a');
+    if(theater?.craft){
+      const craft=theaterId==='east-asian'&&Number(region?.longitude)>=126?'lacquered armour':theater.craft;
+      txt=txt.replace(/\bplate armour\b/gi,craft);
+    }
+    return txt;
+  }
   function wakeBoard(){
     if(boardLife||qs.get('boardLife')==='off')return;
     // On iOS Safari, thawing a 15 MB full-kingdom Castle & Commons .world consumes ~1.2-1.4 GB inside the shared
@@ -8013,13 +8689,18 @@ async function main() {
         captureLivePortIntel();
         const now=performance.now();if(now-boardToldAt<45000)return;
         const line=lines.findLast(entry=>entry.cat!=='trade')??lines[lines.length-1];
-        if(line){boardToldAt=now;voyageCtl?.showToast?.(line.date+'. '+line.text,8);}
+        if(line){
+          // Suppress European C&C town chronicles at unfounded coves (e.g., Nagasaki before 1571).
+          if(terrain?.port&&terrain.port.founded===false&&!terrain.port.indigenous)return;
+          boardToldAt=now;
+          voyageCtl?.showToast?.(line.date+'. '+localizeBoardChronicle(line.text),8);
+        }
       },
       onNewsAll:lines=>{
         recordBoardHistoricalLog();
         if(!hasLivePortContact())return;
         captureLivePortIntel();
-        storyteller?.tell({kind:'news',lines:lines.slice(-6).map(entry=>entry.date+': '+entry.text)});
+        storyteller?.tell({kind:'news',lines:lines.slice(-6).map(entry=>entry.date+': '+localizeBoardChronicle(entry.text))});
       },
       onState:state=>{
         if(state==='alive'){
@@ -8397,10 +9078,10 @@ async function main() {
     if(Math.abs(nx)>1||Math.abs(ny)>1)return null;
     return {x:(nx*.5+.5)*rect.width,y:(.5-ny*.5)*rect.height,tall:FOLK_HEIGHT_M*rect.height/(2*Math.hypot(f[24],f[25],f[26])*w),depth:w};
   }
-  function folkOnScreen(streets,index,rect){
+  function folkOnScreen(streets,index,rect,off=terrain?.getWorldOffset?.()??{x:0,z:0}){
     const stride=folkWalker(streets,index);
     if(!stride)return null;
-    const seen=folkStandsAt(stride.position.x,stride.position.y,stride.position.z,rect);
+    const seen=folkStandsAt(stride.position.x+off.x,stride.position.y,stride.position.z+off.z,rect);
     if(seen)seen.stride=stride;
     return seen;
   }
@@ -8420,7 +9101,7 @@ async function main() {
   };
   const ownDeckCrewSeen=()=>ashore.on?null:(vessels[0]?.crew?.state?.crew??null);
   const anyFolkActive=()=>Boolean(folkSeen()||watchSeen()||armyFolkSeen()||mateAshore?.figure?.visible||ownDeckCrewSeen()?.length||(terrain?.tradeVessels?.count??0)>0||ashore.on);
-  const folkAbout=(streets,index,stride)=>folkDoing(streets.souls[index],stride,streets.walkers[index*WALKER_WORDS+8]);
+  const folkAbout=(streets,index,stride)=>streets?.souls?.[index]?folkDoing(streets.souls[index],stride,streets.walkers[index*WALKER_WORDS+8]):'';
   // Whoever is under a point of the window, of those who stand tall enough there to be made out. Of several within
   // reach of it, the one nearer the eye is meant unless another is much nearer the point: whoever stands in front
   // hides those behind (a wall between is not known here).
@@ -8436,7 +9117,7 @@ async function main() {
       if(!(d<1&&score<least))return false;
       least=score;return true;
     };
-    for(let i=0;i<count;i++)if(nearer(folkOnScreen(streets,i,rect))){best=i;post=null;armyHit=null;shipHit=null;deckHit=null;}
+    for(let i=0;i<count;i++)if(streets.souls[i]&&nearer(folkOnScreen(streets,i,rect,off))){best=i;post=null;armyHit=null;shipHit=null;deckHit=null;}
     for(const s of posts??[])if(nearer(watchOnScreen(s,rect))){post=s;armyHit=null;shipHit=null;deckHit=null;}
     for(const a of armies??[])if(nearer(armyFolkOnScreen(a,rect,off))){armyHit=a;post=null;shipHit=null;deckHit=null;}
     for(const d of decks??[])if(nearer(shipFolkOnScreen(d,rect,off))){shipHit=d;post=null;armyHit=null;deckHit=null;}
@@ -8459,7 +9140,7 @@ async function main() {
     if(shipHit)return {ship:shipHit,soul:shipHit.soul,doing:shipHit.doing};
     if(armyHit)return {army:armyHit,soul:armyHit.soul,doing:armyDoing(armyHit)};
     if(post)return {post,soul:post.soul,doing:watchDoing(post)};
-    if(best<0)return null;
+    if(best<0||!streets.souls[best])return null;
     return {index:best,soul:streets.souls[best],doing:folkAbout(streets,best,folkWalker(streets,best))};
   }
   function folkWhereabouts(id){
@@ -8513,7 +9194,9 @@ async function main() {
       const streets=folkSeen();
       const stride=streets&&found.index<townsfolk.people?folkWalker(streets,found.index):null;
       const frozenLocalPos=keepFrozen??(stride?[stride.position.x,stride.position.y,stride.position.z]:null);
-      engagedNpc={kind:'town',walkerIndex:found.index,soul:found.soul,doing:found.doing,speakerIdentity:found.index>>>0,frozenLocalPos};
+      const wo=terrain?.getWorldOffset?.()??{x:0,z:0};
+      const startDist=frozenLocalPos?Math.hypot((frozenLocalPos[0]+wo.x)-focusX,(frozenLocalPos[2]+wo.z)-focusZ):0;
+      engagedNpc={kind:'town',walkerIndex:found.index,soul:found.soul,doing:found.doing,speakerIdentity:found.index>>>0,frozenLocalPos,startDist};
       townsfolk?.setEngaged?.(found.index,focusX,focusZ);
       return engagedNpc;
     }
@@ -8524,7 +9207,8 @@ async function main() {
         found.post.faceIdentity=(0x3E0000+wIdx)>>>0;
       }
       found.post.faceSpeaking=true;
-      engagedNpc={kind:'watch',actor:found.post,soul:found.soul,doing:found.doing,speakerIdentity:found.post.faceIdentity>>>0};
+      const startDist=found.post.position?Math.hypot(found.post.position[0]-focusX,found.post.position[2]-focusZ):0;
+      engagedNpc={kind:'watch',actor:found.post,soul:found.soul,doing:found.doing,speakerIdentity:found.post.faceIdentity>>>0,startDist};
       return engagedNpc;
     }
     if(found.deck){
@@ -8564,7 +9248,8 @@ async function main() {
       }
       const streets=folkSeen();
       const stride=streets&&engagedNpc.walkerIndex<townsfolk.people?folkWalker(streets,engagedNpc.walkerIndex):null;
-      return stride?[stride.position.x,stride.position.y+1.52,stride.position.z]:null;
+      const wo=terrain?.getWorldOffset?.()??{x:0,z:0};
+      return stride?[stride.position.x+wo.x,stride.position.y+1.52,stride.position.z+wo.z]:null;
     }
     if((engagedNpc.kind==='watch'||engagedNpc.kind==='mate')&&engagedNpc.actor?.position){
       const p=engagedNpc.actor.position;
@@ -8614,12 +9299,13 @@ async function main() {
         const dx=(engagedNpc.frozenLocalPos[0]+wo.x)-ashore.x;
         const dz=(engagedNpc.frozenLocalPos[2]+wo.z)-ashore.z;
         const dist=Math.hypot(dx,dz);
-        if(!liveWithEngaged&&dist>22){
+        const dismissDist=Math.max(24,(engagedNpc.startDist??0)+14);
+        if(!liveWithEngaged&&dist>dismissDist){
           folkCard.hide();
           releaseEngagedNpc({keepLive:true});
           return;
         }
-        if(liveWithEngaged&&dist>45){
+        if(liveWithEngaged&&dist>Math.max(45,(engagedNpc.startDist??0)+24)){
           // Let the street walker resume their errands while keeping the running live dialogue open in port.
           releaseEngagedNpc({keepLive:true});
           return;
@@ -8632,8 +9318,9 @@ async function main() {
       const p=engagedNpc.actor.position;
       if(ashore.on&&!inOverlayScreen){
         const dist=Math.hypot(p[0]-ashore.x,p[2]-ashore.z);
-        if(!liveWithEngaged&&dist>20){folkCard.hide();releaseEngagedNpc({keepLive:true});return;}
-        if(liveWithEngaged&&dist>45){releaseEngagedNpc({keepLive:true});return;}
+        const dismissDist=Math.max(22,(engagedNpc.startDist??0)+14);
+        if(!liveWithEngaged&&dist>dismissDist){folkCard.hide();releaseEngagedNpc({keepLive:true});return;}
+        if(liveWithEngaged&&dist>Math.max(45,(engagedNpc.startDist??0)+24)){releaseEngagedNpc({keepLive:true});return;}
       }
       engagedNpc.actor.engageYaw=Math.atan2(focusX-p[0],focusZ-p[2]);
       engagedNpc.actor.faceSpeaking=true;
@@ -8774,7 +9461,7 @@ async function main() {
           card,
           doing:options?.doing??'',
           portName,
-          news:boardLife?.news??[],
+          news:(boardLife?.news??[]).map(n=>({...n,text:localizeBoardChronicle(sanitizeCardProse(n.text))})),
           leads,
           streetEntries,
           playerPos,
@@ -8856,14 +9543,11 @@ async function main() {
           recruitBtn.disabled=true;
           recruitBtn.textContent='Signing articles…';
           try{
+            await storyMateChoose(soul.id,soul);
             const paid=careerPort&&advance>0?careerPort.paySigningAdvance(advance):{ok:true,paid:0};
             if(!paid.ok){
-              recruitBtn.disabled=false;
-              recruitBtn.textContent=`Sign articles as First Mate${costTxt}`;
-              voyageCtl?.showToast?.(`Not enough coin for ${careerMoney(NEW_WORLD_ERA.currency,advance)} advance.`,5);
-              return;
+              voyageCtl?.showToast?.(`Signed articles; advance of ${careerMoney(NEW_WORLD_ERA.currency,advance)} logged against the ship’s chest.`,5);
             }
-            await storyMateChoose(soul.id);
             recruitBtn.textContent='Signed on as First Mate ✓';
             const line=advance>0
               ?`Aye, captain — ${soul.name}, at your word. I will leave the ${careerMoney(NEW_WORLD_ERA.currency,advance)} with my household, fetch my sea chest, and follow you aboard.`
@@ -8873,7 +9557,9 @@ async function main() {
           }catch(err){
             recruitBtn.disabled=false;
             recruitBtn.textContent=`Sign articles as First Mate${costTxt}`;
-            voyageCtl?.showToast?.(String(err?.message||'Could not sign them on just now.'),5);
+            const rawMsg=String(err?.message||'').replace(/\s+at\s+\S+\s*\([^)]*\)/g,'').trim();
+            const safeMsg=rawMsg&&!/blob:|https?:\/\/|Object\.|onmessage|knows no one/i.test(rawMsg)?rawMsg:'Could not sign them on just now — ask another mariner on the quay.';
+            voyageCtl?.showToast?.(safeMsg,5);
           }
         };
         actions.append(recruitBtn);
@@ -8934,7 +9620,7 @@ async function main() {
     const press=folkPress;folkPress=null;
     if(!press||press.id!==e.pointerId||Math.hypot(e.clientX-press.x,e.clientY-press.y)>6||performance.now()-press.at>600)return;
     const found=folkUnder(e.clientX,e.clientY);
-    if(found){
+    if(found?.soul){
       storyAsked={id:found.soul.id,name:found.soul.name};
       buildingCard.hide();
       lastFolkCardTarget=found;
@@ -8978,7 +9664,7 @@ async function main() {
           portName:pName,
           works:terrain?.portWorks?.()??null,
           marketRumors:getPortMarketRumors?.()??[],
-          news:boardLife?.news??[],
+          news:(boardLife?.news??[]).map(n=>({...n,text:localizeBoardChronicle(sanitizeCardProse(n.text))})),
         });
         if(saidEl&&lore?.text)saidEl.textContent=lore.text;
         if(lore?.discoveredRumors?.length&&careerPort){
@@ -9024,7 +9710,7 @@ async function main() {
           }
           const parts=[];
           if(rumors.length)parts.push(rumors[0].spokenLine);
-          if(news.length)parts.push(news.map(n=>`${n.date}: ${sanitizeCardProse(n.text)}`).join(' '));
+          if(news.length)parts.push(news.map(n=>`${n.date}: ${localizeBoardChronicle(sanitizeCardProse(n.text))}`).join(' '));
           noteEl.textContent=parts.length?`Overheard at the taproom: ${parts.join(' ')}`:'Sailors talk of spice cargoes and corsairs off the cape.';
           noteEl.hidden=false;
         });
@@ -9075,7 +9761,8 @@ async function main() {
     for(let t=step;t<reach-1.5;t+=step)if(terrain.height(from[0]+dx/L*t,from[2]+dz/L*t)>from[1]+dy/L*t)return null;
     const ref=terrain.cityBuildingRef?.(index);
     const prefabId=hit.building?.prefabId??hit.building?.city?.prefabId??null;
-    return ref?{...ref,prefabId,kind:hit.building.kindLabel??''}:{place:-1,name:null,keeper:null,prefabId,kind:hit.building.kindLabel??hit.buildingName??''};
+    const hitPos=[from[0]+dx/L*reach,from[1]+dy/L*reach,from[2]+dz/L*reach];
+    return ref?{...ref,prefabId,hitPos,kind:hit.building.kindLabel??''}:{place:-1,name:null,keeper:null,prefabId,hitPos,kind:hit.building.kindLabel??hit.buildingName??''};
   }
   canvas.addEventListener('pointermove',e=>{
     if(e.pointerType!=='mouse'||e.buttons||!anyFolkActive()){if(!folkName.hidden){folkName.hidden=true;canvas.style.cursor='';}return;}
@@ -9088,7 +9775,7 @@ async function main() {
   function folkHover(x,y){
     folkHoverAt=performance.now();
     const found=anyFolkActive()?folkUnder(x,y):null;
-    if(found){
+    if(found?.soul){
       const shipTag=found.ship?(found.ship.shipName?' · '+found.ship.shipName+(found.ship.homePort?' ('+found.ship.homePort+')':''):''):'';
       const armyTag=found.army?(' · '+found.army.hostName):'';
       const recruitCue=ashore.on&&!firstMate&&!found.mate
@@ -9118,7 +9805,7 @@ async function main() {
     get souls(){return folkSeen()?.souls??[];},
     // Walker `index` as seen now: {x, y, tall} on the screen in CSS pixels of the window, its soul and what it is at; null out of sight.
     seen(index){
-      const streets=folkSeen();if(!streets||!(index<townsfolk.people))return null;
+      const streets=folkSeen();if(!streets||!(index<townsfolk.people)||!streets.souls[index])return null;
       const rect=canvas.getBoundingClientRect(),seen=folkOnScreen(streets,index,rect);
       return seen&&{x:rect.left+seen.x,y:rect.top+seen.y,tall:seen.tall,depth:seen.depth,soul:streets.souls[index],doing:folkAbout(streets,index,seen.stride)};
     },
@@ -10067,7 +10754,7 @@ async function main() {
     // Look for a person directly near the centre of view first (works both aboard deck & ashore)
     const rect=canvas.getBoundingClientRect();
     const centerHit=folkUnder(rect.left+rect.width*0.5,rect.top+rect.height*0.48);
-    if(centerHit){
+    if(centerHit?.soul){
       storyAsked={id:centerHit.soul.id,name:centerHit.soul.name};
       await startNpcLive(centerHit,{withMic:true});
       return;
@@ -10182,7 +10869,7 @@ async function main() {
       realm:buildLiveRealm(),
       town:mateTown.data,
       market:mateMarketLive(boardMarketOverride),
-      news:(boardLife.news??[]).slice(-8),
+      news:(boardLife.news??[]).slice(-8).map(n=>n?.text?{...n,text:localizeBoardChronicle(n.text)}:n),
     };
     if(boardHistoricalLog.length&&boardHistoricalLog[boardHistoricalLog.length-1].dayBucket===dayBucket){
       boardHistoricalLog[boardHistoricalLog.length-1]=snap;
@@ -10370,15 +11057,38 @@ async function main() {
       return {id:soul.id,name:soul.name,age:Math.floor(soul.age),sex:soul.sex,role:soul.role,home:card.facts.Home,kin,household:card.household.length,nature:card.nature,learning:card.learning,born:card.life[0]};
     }));
   }
-  async function storyMateChoose(id){
-    const life=storyLife(),board=life.port+':'+life.year,was=firstMate,same=was?.id===id&&was.board===board;
-    // They leave the town's roll for the ship's (and whoever was mate before them goes home to theirs).
-    if(!same){
-      await life.embark(id);
-      if(was?.board===board)await life.disembark(was.id).catch(error=>console.warn('The old mate and the model:',error));
+  async function storyMateChoose(id,fallbackSoul=null){
+    const life=(hasLivePortContact()&&boardLife?.state==='alive')?boardLife:null;
+    const regionId=String(terrain?.region?.id||'lisbon');
+    const year=terrain?.region?.year??1550;
+    const board=life?(life.port+':'+life.year):`${regionId}:${year}`;
+    const was=firstMate,same=was?.id===id&&was.board===board;
+    const localSoul=fallbackSoul??folkSeen()?.souls?.find(one=>one?.id===id)??watchSeen()?.find(s=>s.soul?.id===id)?.soul??null;
+    let embarkedInModel=false;
+    if(life&&!same){
+      try{
+        await life.embark(id);
+        embarkedInModel=true;
+        if(was?.board===board)await life.disembark(was.id).catch(error=>console.warn('The old mate and the model:',error));
+      }catch(err){
+        if(!localSoul)throw err;
+        console.warn('Signing local waterfront citizen as First Mate (not in live C&C board roll):',err?.message||err);
+      }
     }
-    const scene=await storyPerson(id);
-    firstMate={id,name:scene.person.name,sex:scene.person.sex,age:Math.floor(scene.person.age),role:same?was.role:scene.person.role,port:storyPort(),board,people:portFolkCulture(terrain?.port),since:same?was.since:life.status?.date??'',skills:Array.isArray(scene.card?.skills)?scene.card.skills:[],about:mateAbout(scene.card)};
+    let scene=null;
+    if(life&&embarkedInModel){
+      scene=await storyPerson(id).catch(()=>null);
+    }
+    if(!scene){
+      if(!localSoul)throw new Error('That mariner is no longer within hail on the quay.');
+      scene={
+        person:{id:localSoul.id??id,name:localSoul.name||'Mariner',sex:localSoul.sex??'m',age:Number.isFinite(localSoul.age)?localSoul.age:32,role:localSoul.role||'sailor'},
+        card:{skills:[],facts:{},life:[]},
+        place:storyPort(),
+        date:life?.status?.date??formatJulianDate(voyageCtl?.voyage?.dateMs??DEFAULT_DEPARTURE.dateMs),
+      };
+    }
+    firstMate={id:scene.person.id??id,name:scene.person.name,sex:scene.person.sex,age:Math.floor(scene.person.age||30),role:same?was.role:scene.person.role,port:storyPort(),board,people:portFolkCulture(terrain?.port),since:same?was.since:(life?.status?.date??scene.date??''),skills:Array.isArray(scene.card?.skills)?scene.card.skills:[],about:mateAbout(scene.card)};
     if(!careerStore.write({mate:firstMate}))try{sessionStorage.setItem(MATE_KEPT,JSON.stringify(firstMate));}catch{/* a private window: the mate is kept while the page is */}
     const qualSummary=describeMateQualities(firstMate).summary;
     voyageCtl?.showToast?.(`${firstMate.name} signed on as First Mate — ${qualSummary}.`,7);
@@ -10558,7 +11268,11 @@ async function main() {
       if(!on){mateSoldiers.setPort(null);return;}
       const shipCap=vessels[0]?.crew?.state?.crew?.find(s=>s.role==='Captain'||s.roles?.includes('captain'))??null;
       mateAshore=createMateFigure(firstMate??null,shipCap);
-      if(captainProfile)syncMateFigureAppearance(mateAshore,captainProfile,gameDateMs());
+      if(captainProfile){
+        const mRes=syncMateFigureAppearance(mateAshore,captainProfile,gameDateMs());
+        const cSex=captainProfile.sex==='female'?'female':'male';
+        if(captainTorqueCtrl)setMusculoBio(captainTorqueCtrl,{biometrics:mRes?.biometrics??mateAshore.captainFigure?.biometrics,outfitId:cSex==='female'?'captain-female':'captain',sex:cSex,ageYears:mRes?.age??captainAgeAt(captainProfile,gameDateMs())});
+      }
       mateSoldiers.setPort(mateAshore.port);
     }
     if(stepMateFigure(mateAshore,dt,{ashore:on,captain:on?{x:ashore.x,y:ashore.y,z:ashore.z,yaw:ashore.loco.yaw,viewYaw:cam.yaw,landMotion:ashore.landMotion}:null,ground:ashoreGround,open:ashoreOpen,firstPerson:!ashore.thirdPerson,captainTorqueCtrl:on?captainTorqueCtrl:null}))mateSoldiers.setPort(mateAshore.port);
@@ -10644,7 +11358,7 @@ async function main() {
           const stageProf={writes:()=>idx<shadowPasses?ts(idx++):undefined};
           landShadows.encode(encoder,stageProf,p=>{
             terrain.drawShadow(p,camSnap,frameF);props?.drawShadow?.(p);townsfolk?.drawShadow?.(p);
-            fortSoldiers?.drawShadow?.(p);mateSoldiers?.drawShadow?.(p);boardArmies?.drawShadow?.(p);dolphins.drawShadow(p);marineLife.drawShadow(p);
+            fortSoldiers?.drawShadow?.(p);mateSoldiers?.drawShadow?.(p);boardArmies?.drawShadow?.(p);dolphins.drawShadow(p);marineLife.drawShadow(p);seaIce.drawShadow(p);
           },clothFn);
         });
       }
@@ -10693,11 +11407,12 @@ async function main() {
         terrain?.drawOpaqueCity?.(rp,camSnap,frameF);
         drawOceanDepth(rp);
         terrain?.drawOpaqueLand?.(rp,camSnap,frameF);
+        seaIce.draw(rp);
         drawOceanShade(rp);
         terrain?.drawFoliage?.(rp);
         terrain?.drawWater?.(rp,camSnap,frameF);
         rp.setPipeline(skyPipe);rp.setBindGroup(0,bgSky);clouds.drawSky(rp);rp.draw(3);
-        dolphins.draw(rp);marineLife.draw(rp);gunEffects?.drawInPass(rp);spindrift?.draw(rp);shallowWater.drawSpray(rp);weatherRenderer?.draw(rp);
+        dolphins.draw(rp);marineLife.draw(rp);gunEffects?.drawInPass(rp);spindrift?.draw(rp);terrain?.drawAtmosphere?.(rp);shallowWater.drawSpray(rp);weatherRenderer?.draw(rp);
       });
       await runSceneSubpass('Scene: Ships',rp=>{
         for(const v of hullsSnap)v.continuum.draw(rp,(pipeline,far)=>vesselOwnGroups(v,pipeline,far));
@@ -10783,6 +11498,7 @@ async function main() {
   const censusShipsEntry={name:'ships',draws:censusShips};
   const censusDolphinsEntry={name:'dolphins',draws:null};
   const censusMarineEntry={name:'marine life',draws:null};
+  const censusSeaIceEntry={name:'sea ice',draws:null};
   const censusAux={frameId:0,gpuMs:0,oceanSubmittedTris:0,oceanSurfaceTris:0,oceanNodes:0,direct:[]};
   const censusHistory=[];
   const pushCensusPeopleDraws=(list)=>{
@@ -10796,16 +11512,83 @@ async function main() {
     }
   };
   let lastCensusFrame=-999;
+  // Deterministic cinema frame-stepping clock for exact 1.0x real-time (and deliberate controlled time-lapse)
+  // video capture: halts free-running rAF between frames so screenshot readback latency never turns sailing,
+  // waves, or crew balancing on deck into an accidental time-lapse, and holds native resolution/continuum detail.
+  const cinemaClock = { active: false, stepping: false, dt: 0, fps: 30, speed: 1.0, simNow: 0, savedResMode: null, savedPolyMode: null };
+  window.oceanCinemaClock = {
+    get active() { return cinemaClock.active; },
+    get fps() { return cinemaClock.fps; },
+    get speed() { return cinemaClock.speed; },
+    begin({ fps = 30, speed = 1.0, lockFullQuality = true } = {}) {
+      cinemaClock.fps = Math.max(1, Math.min(120, Number(fps) || 30));
+      cinemaClock.speed = Math.max(0, Math.min(120, Number(speed) ?? 1.0));
+      cinemaClock.simNow = Number.isFinite(last) ? last : performance.now();
+      if (!cinemaClock.active) {
+        cinemaClock.savedResMode = resolution.mode;
+        cinemaClock.savedPolyMode = polygons.mode;
+      }
+      cinemaClock.active = true;
+      cinemaClock.stepping = false;
+      if (lockFullQuality) {
+        resolution.setMode('native');
+        polygons.setMode('native');
+        aimContinuumPixelError(polygons.pixelError);
+        resize();
+      }
+      return { fps: cinemaClock.fps, speed: cinemaClock.speed, width: W, height: H };
+    },
+    setSpeed(speed = 1.0) {
+      cinemaClock.speed = Math.max(0, Math.min(120, Number(speed) ?? 1.0));
+      return cinemaClock.speed;
+    },
+    setSun(elev, azim) {
+      if (astronomy.mode !== 'manual') applyAstronomy({ mode: 'manual' });
+      if (Number.isFinite(elev)) P.sunElev = Math.max(-90, Math.min(90, Number(elev)));
+      if (Number.isFinite(azim)) P.sunAzim = ((Number(azim) % 360) + 360) % 360;
+      envFull = true;
+    },
+    async step({ dt = null, speed = null, substeps = 2, waitGpu = true } = {}) {
+      if (!cinemaClock.active) this.begin();
+      const effSpeed = speed !== null && Number.isFinite(Number(speed)) ? Math.max(0, Number(speed)) : cinemaClock.speed;
+      const totalDt = dt !== null && Number.isFinite(Number(dt)) ? Math.max(0, Number(dt)) : (1 / cinemaClock.fps) * effSpeed;
+      const steps = Math.max(1, Math.min(24, Math.round(Number(substeps) || 1)));
+      const stepDt = totalDt / steps;
+      for (let s = 0; s < steps; s++) {
+        cinemaClock.dt = stepDt;
+        cinemaClock.simNow += stepDt * 1000;
+        cinemaClock.stepping = true;
+        try { frame(cinemaClock.simNow); } finally { cinemaClock.stepping = false; }
+      }
+      if (waitGpu && device?.queue?.onSubmittedWorkDone) {
+        await device.queue.onSubmittedWorkDone();
+      }
+      return { simTime, simElapsed, totalDt, effSpeed };
+    },
+    end() {
+      if (!cinemaClock.active) return;
+      cinemaClock.active = false;
+      cinemaClock.stepping = false;
+      cinemaClock.dt = 0;
+      if (cinemaClock.savedResMode) resolution.setMode(cinemaClock.savedResMode);
+      if (cinemaClock.savedPolyMode) { polygons.setMode(cinemaClock.savedPolyMode); aimContinuumPixelError(polygons.pixelError); }
+      cinemaClock.savedResMode = null;
+      cinemaClock.savedPolyMode = null;
+      last = performance.now();
+      requestAnimationFrame(frame);
+    },
+  };
   function frame(now) {
     if (gpuDeviceLost) return;
     if (shooting) return;  // paused while a screenshot is read back
+    if (cinemaClock.active && !cinemaClock.stepping) return;
     if(stageMeasureRequested&&bloomFrameReady&&!stageMeasuring){measureStageBreakdown();return;}
     if(bloomMeasureRequested&&bloomFrameReady){measureBloomAlone();return;}
     if(neuralMeasureRequested&&bloomFrameReady){measureNeuralAlone();return;}
     const cpuFrameStart=performance.now();frameStages.begin();
-    requestAnimationFrame(frame);
+    if (!cinemaClock.active) requestAnimationFrame(frame);
     landfallUI.update(now);
-    const elapsed = Math.max(0, (now - last) / 1000);
+    const elapsed = cinemaClock.stepping ? cinemaClock.dt : Math.max(0, (now - last) / 1000);
     // A coastal section landing stalls a frame for reasons no budget can cure, so the governors start their count
     // again each time one does. They are not held for as long as the stream is busy: a long stream, or a busy flag
     // left set by a section that failed, would switch them off. They judge the cadence delivered, the same whether
@@ -10815,7 +11598,7 @@ async function main() {
     if(sectionJustLanded)governedSections=sectionsStreamed;
     // A polygon budget down to half is hard to see, so it goes along with sharpness. Further cuts
     // wait until the image is at half size, and come back before any sharpness does.
-    const governorActive=!document.hidden&&!sectionJustLanded;
+    const governorActive=!document.hidden&&!sectionJustLanded&&!cinemaClock.active;
     const resChanged = resolution.sample(elapsed,governorActive,frameWorkMs,{mayRaise:polygons.mode!=='auto'||polygons.scale>=POLYGON_COMFORT,mayLower:!polygons.trying});
     if(resChanged&&resolution.trying)polygons.reset();
     if(polygons.sample(elapsed,governorActive,frameWorkMs,{mayLower:!resolution.trying,mayLowerFurther:resolution.mode!=='auto'||resolution.scale<=POLYGONS_YIELD_AT}))aimContinuumPixelError(polygons.pixelError);
@@ -10832,7 +11615,7 @@ async function main() {
     }
     stepContinuumPixelError(elapsed);
     resize();
-    let camDt = Math.min(0.1, elapsed);
+    let camDt = cinemaClock.stepping ? cinemaClock.dt : Math.min(0.1, elapsed);
     last = now;
     fpsN++; fpsT += elapsed;
     if (fpsT > 0.5) {
@@ -10880,7 +11663,7 @@ async function main() {
       helmReadout.textContent=`Heading ${boat.heading.toFixed(1)} deg | Rudder ${boat.rudder.toFixed(1)} deg | Turn ${(boat.yawRate/D2R).toFixed(1)} deg/s`;
       fpsN = 0; fpsT = 0;
     }
-    if (fixedDt) camDt = fixedDt;
+    if (fixedDt && !cinemaClock.stepping) camDt = fixedDt;
     photoMode?.step(camDt);
     const dt = simPaused ? 0 : camDt * (photoMode ? photoMode.timeScale : 1);
     // While the castle duel runs the ships, their guns and crews, and the voyage wait as they were.
@@ -10904,6 +11687,7 @@ async function main() {
       }
       dolphins.update(dt,boat,P,terrain,followerEnabled?dolphinVessels:dolphinPlayer);dolphinControls.update(now);
       marineLife.update(dt,boat,P,terrain,followerEnabled?dolphinVessels:dolphinPlayer);marineControls.update(now);
+      seaIce.update(dt,boat,terrain);
       const activeWhale=marineLife.state?.active&&marineLife.state.count>0?marineLife.state.animals[0]:null;
       const targetVessel=findSpyglassTargetVessel();
       const activeDolphin=dolphins.state?.active?dolphins.state.animals[0]:null;
@@ -10939,9 +11723,9 @@ async function main() {
     syncBattleQuartersUi?.();
     syncWildAnchorButton?.(shipDt);
     if(combatHud){
-      const encV=getEncounterVessel();
-      const hasCombatTarget=Boolean(!ashore.on&&encV&&!encV.dormantEncounter&&encV.boat?.showProw&&(encV.faction==='enemy'||encV.boat?.faction==='enemy'||encV.boat?.damage?.surrendered||(shipGuns.selectedSide&&Math.hypot((encV.boat.x??0)-boat.x,(encV.boat.z??0)-boat.z)<1200)));
-      combatHud.sync({active:hasCombatTarget,playerBoat:boat,targetVessel:encV,gunnery:shipGuns,cameraMode,nowMs:now});
+      const enemyTarget=vessels.slice(1).find(v=>!v.dormantEncounter&&v.boat?.showProw&&(v.faction==='enemy'||v.boat?.faction==='enemy'||v.boat?.damage?.surrendered))??null;
+      const hasCombatTarget=Boolean(!ashore.on&&enemyTarget);
+      combatHud.sync({active:hasCombatTarget,playerBoat:boat,targetVessel:enemyTarget,gunnery:shipGuns,cameraMode,nowMs:now});
     }
     updateCamera(camDt);
     if(castleDuel.active)castleDuel.update(dt,frameWind);
@@ -11026,7 +11810,7 @@ async function main() {
       const flashExposure=Math.min(1.0,1.35/Math.max(frameF[68]||1,1e-3));
       const flash=settlingBake?null:v.gunnery.flash;data[7]=(flash?.energy??0)*flashExposure;data[11]=flash?.gunId??0;
       const sails=ship.sailState??sailingState(ship);
-      data.set(sails.set,24);data[27]=ship.hatchesClosed??0;data[28]=sails.squareYaw;data[29]=sails.lateenYaw;
+      data.set(sails.set,24);data[27]=ship.hatchesClosed??1;data[28]=sails.squareYaw;data[29]=sails.lateenYaw;
       data[30]=sails.squareFill;data[31]=sails.lateenFill;data[32]=sails.windSide;data[33]=-sails.windForward;data[34]=sails.apparentSpeed;data[35]=sails.canvasTack;
       writeLateenUniform(data,sails);
       // Light from her own fires: the GPU writes it here from its fire records (gunEffects.encodeLights).
@@ -11200,9 +11984,11 @@ async function main() {
     gunEffects?.setProjectiles(allProjectiles);
     terrain?.setBallisticProjectiles?.(allProjectiles,simTime);
     if(!castleDuel.active&&boat.showProw&&boat.effects!==false){
-      const aimFallback=(helm.inBattle||!captainPanel.hidden)?(shipGuns.selectedSide??BROADSIDE_SIDE??'port'):null;
+      const hasLiveEnemy=vessels.slice(1).some(v=>!v.dormantEncounter&&v.faction==='enemy'&&v.boat?.showProw&&!v.boat.damage?.sunk);
+      const suppressSunkArcs=(BROADSIDE_SCENARIO&&!hasLiveEnemy&&!terrain)||document.body.classList.contains('diegetic-mode');
+      const aimFallback=(!suppressSunkArcs&&(helm.inBattle||!captainPanel.hidden))?(shipGuns.selectedSide??BROADSIDE_SIDE??'port'):null;
       if(isWebKit&&aimFallback&&!gunEffects)ensureGunneryDeferred();
-      const aimArcs=shipGuns.computeAimTrajectories?.({wind:windVec,fallbackSide:aimFallback})??[];
+      const aimArcs=suppressSunkArcs?NO_AIM_ARCS:(shipGuns.computeAimTrajectories?.({wind:windVec,fallbackSide:aimFallback})??[]);
       gunEffects?.setAimArcs?.(aimArcs);
       // What stands where the broadside would fall is cut finer (one continuum, rule 3 item 5).
       terrain?.setGunneryAim?.(shipGuns.aimSummary?.fall??null);
@@ -11328,6 +12114,7 @@ async function main() {
     device.queue.writeBuffer(fleetHullUBO,0,fleetHullData);sceneShadows.update(vessels);
     if(spindrift)spindrift.update(frameF, P.spindrift, dt, needSpectrum);
     else if(isWebKit&&P.spindrift>0&&frameF[58]>8)ensureSpindriftDeferred();
+    terrain?.updateAtmosphere?.(frameF, dt);
     if (needSpectrum) { writeSimStatic(); terrain?.tradeVessels?.resetWaves?.(); }
     simF[48] = P.choppy;
     simF[52] = simTime; simF[53] = dt;
@@ -11370,7 +12157,7 @@ async function main() {
     terrain?.prepare(terrainCamera,frameF);
     window.perfGameFrameId=frameIndex;
     const enc = device.createCommandEncoder();
-    if(celestial.update())envFull=true;celestial.encode(enc);
+    if(celestial.update(frameF[33]))envFull=true;celestial.encode(enc);
     if(gunEffects){gunEffects.encodeLights(enc,{frame:frameUBO,hull:vesselHullUBO});gunEffects.encode(enc);}
     profiler.beginFrame(frameIndex);
     const prevFoamCur = foamCur, prevSkySun = skySun, prevSkyHaze = skyHaze, prevSkyHeight = skyHeight;
@@ -11515,7 +12302,7 @@ async function main() {
         townsfolk?.drawShadow?.(pass);
         fortSoldiers?.drawShadow?.(pass);mateSoldiers?.drawShadow?.(pass);boardArmies?.drawShadow?.(pass);
         // A dolphin's leap or a whale's breach shades what it rises beside.
-        dolphins.drawShadow(pass);marineLife.drawShadow(pass);
+        dolphins.drawShadow(pass);marineLife.drawShadow(pass);seaIce.drawShadow(pass);
       },terrain.clothShadow());
       seaShadows.encodeLand(enc,Boolean(landShadows.data[19]));
     }
@@ -11532,7 +12319,7 @@ async function main() {
     fortSoldiers?.drawSubmerged(underwater);mateSoldiers?.drawSubmerged(underwater);boardArmies?.drawSubmerged(underwater);
     townsfolk?.drawSubmerged(underwater);
     props?.drawSubmerged(underwater);
-    dolphins.drawSubmerged(underwater);marineLife.drawSubmerged(underwater);underwater.end();
+    dolphins.drawSubmerged(underwater);marineLife.drawSubmerged(underwater);seaIce.drawSubmerged(underwater);underwater.end();
     if(cam.y<waterH+1.5){
       aboveWaterPass.timestampWrites=profiler.writes('Above-water capture');
       const aboveWater=enc.beginRenderPass(aboveWaterPass);
@@ -11545,7 +12332,7 @@ async function main() {
       fortSoldiers?.drawSubmerged(aboveWater,true);mateSoldiers?.drawSubmerged(aboveWater,true);boardArmies?.drawSubmerged(aboveWater,true);
       townsfolk?.drawSubmerged(aboveWater,true);
       props?.drawSubmerged(aboveWater,true);
-      dolphins.drawSubmerged(aboveWater,true);marineLife.drawSubmerged(aboveWater,true);aboveWater.end();
+      dolphins.drawSubmerged(aboveWater,true);marineLife.drawSubmerged(aboveWater,true);seaIce.drawSubmerged(aboveWater,true);aboveWater.end();
     }
     const useNeuralLight = P.neuralLight > 0.001;
     neuralPbr.setStrength(P.neuralPbr);
@@ -11624,6 +12411,7 @@ async function main() {
       }
     }
     terrain?.drawOpaqueLand?.(rp,terrainCamera,frameF);
+    seaIce.draw(rp);
     {
       // Keep depth and colour in one render pass so tile attachments stay live.
       // The second draw shades only the surviving surface, with no discard.
@@ -11655,7 +12443,7 @@ async function main() {
       }
     }
     if(drawProw)for(const v of vessels)if(!v.bakedWreck&&!v.dormantEncounter&&v.boat.showProw)v.interaction?.draw(rp);
-    dolphins.draw(rp);marineLife.draw(rp);gunEffects?.drawInPass(rp);spindrift?.draw(rp);shallowWater.drawSpray(rp);weatherRenderer?.draw(rp);
+    dolphins.draw(rp);marineLife.draw(rp);gunEffects?.drawInPass(rp);spindrift?.draw(rp);terrain?.drawAtmosphere?.(rp);shallowWater.drawSpray(rp);weatherRenderer?.draw(rp);
     rp.end();
 
     continuumHiZ?.encode(enc,{
@@ -11827,6 +12615,8 @@ async function main() {
       if(dolphinDraws.length){censusDolphinsEntry.draws=dolphinDraws;censusSources.push(censusDolphinsEntry);}
       const marineDraws=marineLife.continuumDraws();
       if(marineDraws.length){censusMarineEntry.draws=marineDraws;censusSources.push(censusMarineEntry);}
+      const seaIceDraws=seaIce.continuumDraws();
+      if(seaIceDraws?.length){censusSeaIceEntry.draws=seaIceDraws;censusSources.push(censusSeaIceEntry);}
       // GPU-indirect ocean draws (shared exact buffer across visibility + color) + fixed non-scalable water/sky/post effects.
       const oceanActive=Boolean(terrain?coastalOcean:openOcean);
       if(oceanActive){
@@ -11868,21 +12658,33 @@ async function main() {
       readBuf = device.createBuffer({ size: bpr * H, usage: GU.MAP_READ | GU.COPY_DST });
       enc.copyTextureToBuffer({ texture: swapTex }, { buffer: readBuf, bytesPerRow: bpr }, [W, H]);
     }
-    let photoSnapReq = null, photoSnapBuf = null, photoSnapBpr = 0, photoSnapW = 0, photoSnapH = 0;
+    let photoSnapReq = null, photoSnapBuf = null, photoSnapTex = null, photoSnapBpr = 0, photoSnapW = 0, photoSnapH = 0;
     if (photoSnapPending && !readBuf) {
       photoSnapReq = photoSnapPending;
       photoSnapPending = null;
       photoSnapW = W; photoSnapH = H;
       photoSnapBpr = Math.ceil(W * 4 / 256) * 256;
       photoSnapBuf = device.createBuffer({ size: photoSnapBpr * H, usage: GU.MAP_READ | GU.COPY_DST });
-      enc.copyTextureToBuffer({ texture: swapTex }, { buffer: photoSnapBuf, bytesPerRow: photoSnapBpr }, [W, H]);
+      // Render composite into a one-shot COPY_SRC texture so normal swapchain frames keep direct scanout/compression.
+      photoSnapTex = device.createTexture({ label: 'photo snap offscreen', size: [W, H], format: swapFormat, usage: TU.RENDER_ATTACHMENT | TU.COPY_SRC });
+      const snapPass = enc.beginRenderPass({
+        label: 'Photo snap composite',
+        colorAttachments: [{ view: photoSnapTex.createView(), clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' }],
+      });
+      if (!(neuralEncoded && neuralPass.drawComposite(snapPass, activeMediumBand))) {
+        snapPass.setPipeline(activeMediumBand ? mediumCompPipe : compPipe);
+        snapPass.setBindGroup(0, activeMediumBand ? (bloomActive ? bgCompUnderwater : bgCompUnderwaterNoBloom) : (bloomActive ? bgComp : bgCompNoBloom));
+        snapPass.draw(3);
+      }
+      snapPass.end();
+      enc.copyTextureToBuffer({ texture: photoSnapTex }, { buffer: photoSnapBuf, bytesPerRow: photoSnapBpr }, [W, H]);
     }
     musculoRuntime?.encodeTelemetryCopy(enc);
     submitList[0] = enc.finish();
     device.queue.submit(submitList);
     musculoRuntime?.flushTelemetryReadback();
     if (photoSnapBuf && photoSnapReq) {
-      const req = photoSnapReq, buf = photoSnapBuf, bpr = photoSnapBpr, sw = photoSnapW, sh = photoSnapH;
+      const req = photoSnapReq, buf = photoSnapBuf, tex = photoSnapTex, bpr = photoSnapBpr, sw = photoSnapW, sh = photoSnapH;
       buf.mapAsync(GPUMapMode.READ).then(async () => {
         try {
           const src = new Uint8Array(buf.getMappedRange());
@@ -11913,8 +12715,9 @@ async function main() {
         } finally {
           if (buf.mapState === 'mapped') buf.unmap();
           buf.destroy();
+          tex?.destroy();
         }
-      }, () => { try { buf.destroy(); } catch {} req.resolve({ blob: null, width: 0, height: 0 }); });
+      }, () => { try { buf.destroy(); tex?.destroy(); } catch {} req.resolve({ blob: null, width: 0, height: 0 }); });
     }
     continuumCensus?.afterSubmit();
     if (ranSpectrum) needSpectrum = false;

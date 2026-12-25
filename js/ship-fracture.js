@@ -28,6 +28,9 @@ export function shipMastSpecs(modelId) {
   if (modelId === 'nina') return [['fore', -1.94, 5.1, 1.45], ['main', 2.14, 4.35, 1.35], ['mizzen', 4.86, 3.95, 1.85]];
   if (modelId === 'pinta') return [['fore', -3.18, 4.2, 1.45], ['main', 0.1, 5.2, 1.35], ['mizzen', 3.8, 3.8, 1.75]];
   if (modelId === 'santa-maria') return [['fore', -3.55, 4.6, 1.65], ['main', 0.05, 5.65, 1.45], ['mizzen', 4.51, 4.1, 1.95]];
+  if (modelId === 'arab-dhow') return [['fore', -1.65, 4.8, 1.40], ['main', 2.45, 3.8, 1.55]];
+  if (modelId === 'ottoman-xebec') return [['fore', -3.55, 4.0, 1.30], ['main', -0.14, 4.8, 1.25], ['mizzen', 3.70, 3.5, 1.50]];
+  if (modelId === 'asian-junk') return [['fore', -3.60, 4.1, 1.45], ['main', -0.03, 5.2, 1.40], ['mizzen', 3.70, 3.9, 1.65]];
   if (modelId === 'flying-cloud') return [['fore', -3.31, 5.6, 1.45], ['main', -0.11, 6.1, 1.4], ['mizzen', 3.45, 5.1, 1.55]];
   // Victory's breaks are her real joints: the stump's top, and the doubling at each lower masthead.
   return [['fore', -3.55, 5.72, 1.59], ['main', 0.05, 6.18, 1.55], ['mizzen', 3.53, 5.15, 2.08]];

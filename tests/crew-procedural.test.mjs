@@ -164,3 +164,65 @@ test('Moth work routes clear the actual cockpit coaming with a complete human en
     }
   }
 });
+
+test('rowers keep hands clear of chest with separated knuckles, curled fingers on oar looms, and forward-centered canoe strokes', async () => {
+  const { applyCrewRealism, stepCrewPhysicsState } = await import('../js/crew-physics.js');
+  const bodies = [
+    ['sailor', loadCrewGLB(readFileSync(new URL('../assets/crew/sailor.glb', import.meta.url)))],
+    ['sailor-female', loadCrewGLB(readFileSync(new URL('../assets/crew/sailor-female.glb', import.meta.url)))],
+    ['egyptian-male', loadCrewGLB(readFileSync(new URL('../assets/crew/continuum/egyptian-male/body.glb', import.meta.url)))],
+    ['egyptian-female', loadCrewGLB(readFileSync(new URL('../assets/crew/continuum/egyptian-female/body.glb', import.meta.url)))],
+  ];
+  for (const id of ['lusoria', 'oseberg']) {
+    const boat = crewProposedBoat(id), company = createCompany(undefined, id);
+    boat.rowingState = { phase: 0.44, rate: 0.46, effortPort: 0.82, effortStarboard: 0.82, cadence: 0.46 };
+    for (const phase of [0, 0.22, 0.44, 0.72]) {
+      boat.rowingState.phase = phase;
+      stepCompany(company, boat, 0, 2);
+      const sampleRowers = [company.crew.find(s => s.stationId === 'rower.port.01'), company.crew.find(s => s.stationId === 'rower.starboard.01')];
+      for (const s of sampleRowers) {
+        const pose = crewSeatedPose(s, boat);
+        const shaftSpan = pose.hands[0].map((v, k) => v - pose.hands[1][k]);
+        const shaftLen = Math.hypot(...shaftSpan);
+        assert.ok(shaftLen >= 0.17, `${id} ${s.id} two-hand oar spacing >= 17 cm (got ${(shaftLen * 100).toFixed(1)} cm)`);
+        const shaftDir = shaftSpan.map(v => v / shaftLen);
+        for (const [bname, mesh] of bodies) {
+          const a = mesh.animator;
+          a.sample('Idle', s.time);
+          poseCrewWork(a, s, boat);
+          stepCrewPhysicsState(s, boat, 1 / 60);
+          applyCrewRealism(a, s, boat, 1 / 60, false);
+          const at = (n) => crewProposedWorld(s, Array.from(a.world[a.nodeIndex(n)].subarray(12, 15)));
+          const sp3 = at('spine_03'), hdL = at('hand_l'), hdR = at('hand_r');
+          const mid1L = at('middle_01_l'), mid1R = at('middle_01_r');
+          const mid3L = at('middle_03_l'), mid3R = at('middle_03_r');
+          // Both wrists stay cleanly in front of the sternum/spine centerline (never pulled through the chest!)
+          assert.ok(Math.min(hdL[2], hdR[2]) > sp3[2] + 0.12, `${id} ${bname} phase=${phase}: wrists stay ahead of chest (minZ=${Math.min(hdL[2], hdR[2]).toFixed(3)} vs sp3=${sp3[2].toFixed(3)})`);
+          // Knuckles remain separated (never colliding/crossing through each other!)
+          const knuckleSep = crewProposedDistance(mid1L, mid1R);
+          assert.ok(knuckleSep >= 0.135, `${id} ${bname} phase=${phase}: knuckles stay cleanly separated (${(knuckleSep * 100).toFixed(1)} cm)`);
+          // Palm center & curled fingertips wrap around the real wooden oar centerline
+          const perpDist = (pt, ref) => {
+            const v = pt.map((val, k) => val - ref[k]);
+            const d = v[0] * shaftDir[0] + v[1] * shaftDir[1] + v[2] * shaftDir[2];
+            return Math.hypot(v[0] - shaftDir[0] * d, v[1] - shaftDir[1] * d, v[2] - shaftDir[2] * d);
+          };
+          const palmL = hdL.map((v, k) => 0.5 * (v + mid1L[k])), palmR = hdR.map((v, k) => 0.5 * (v + mid1R[k]));
+          assert.ok(perpDist(palmL, pose.hands[0]) < 0.040 && perpDist(palmR, pose.hands[1]) < 0.040, `${id} ${bname} phase=${phase}: palms press against wooden oar loom`);
+          if (bname.startsWith('egyptian')) {
+            assert.ok(perpDist(mid3L, pose.hands[0]) < 0.065 && perpDist(mid3R, pose.hands[1]) < 0.065, `${id} ${bname} phase=${phase}: curled fingertips wrap snugly around oar shaft`);
+          }
+        }
+      }
+    }
+  }
+  // Taíno canoe paddles sweep ahead of and beside the paddler (never 50+ cm behind the spine!)
+  const canoe = crewProposedBoat('taino-canoe');
+  canoe.rowingState = { phase: 0.44, rate: 0.68, effortPort: 0.85, effortStarboard: 0.85, cadence: 0.68 };
+  for (const st of proceduralDesign('taino-canoe').stations) {
+    const fin = rowingStationPose(canoe, st.id, { phase: 0.44 });
+    for (const h of fin.hands) {
+      assert.ok(h[2] <= fin.seat[2] + 0.16, `taino-canoe ${st.id} finish grip stays beside hip, not behind back (h.z=${h[2].toFixed(3)} vs seat.z=${fin.seat[2].toFixed(3)})`);
+    }
+  }
+});

@@ -48,9 +48,9 @@ const MODE_NAME = str('--mode', 'default');
 const TASK_MODE = HUMAN_GYM_MODES[MODE_NAME] ?? Number(MODE_NAME) ?? 0;
 const cfg = {
   bodies: num('--bodies', 4096), horizon: num('--horizon', 32), minibatch: num('--minibatch', 16384), epochs: num('--epochs', 2), solverPasses: num('--solver-passes', 4),
-  updates: num('--updates', 200), lr: num('--lr', 3e-4), lrMax: num('--lr-max', 1e-3), entCoef: num('--ent', 0.0005),
+  updates: num('--updates', 200), lr: num('--lr', 3e-4), lrMax: num('--lr-max', 1e-3), entCoef: num('--ent', 0.0005), gamma: num('--gamma', 0.99),
   stdTo: num('--std-to', 0), stdOver: num('--std-over', 200), evalOnly: args.includes('--eval'), targetKl: num('--kl', DIRECT_MUSCLE ? 0.045 : 0.016), criticWarmup: num('--critic-warmup', 0), levelMin: num('--level-min', 0), poseSubjects: str('--pose-subjects', null)?.split(',').map(Number) ?? null, initStd: num('--std', 0.35), maxStd: num('--max-std', 0.6), resetStd: num('--reset-std', 0), seed: num('--seed', 20261218),
-  profile: args.includes('--profile'), reportEvery: num('--report', 5), saveEvery: num('--save', 25), taskWeights, resume, levels: null, taskMode: TASK_MODE, directMuscle: DIRECT_MUSCLE, kinRefWeight: num('--kin-ref', 0),
+  profile: args.includes('--profile'), reportEvery: num('--report', 5), saveEvery: num('--save', 25), taskWeights, resume, levels: null, taskMode: TASK_MODE, directMuscle: DIRECT_MUSCLE, getupCore: args.includes('--getup-core'), getupFloor: args.includes('--getup-floor'), getupHk: args.includes('--getup-hk'), getupRise: args.includes('--getup-rise'), getupTripod: args.includes('--getup-tripod'), getupTripodFloor: args.includes('--getup-tripod-floor'), getupTrials: str('--getup-trials', null)?.split(',').filter(Boolean) ?? null, kinRefWeight: num('--kin-ref', 0), metabScale: num('--metab-scale', 1.0), morphDr: args.includes('--morph-dr'), morphRamp: num('--morph-ramp', 150), morphStart: num('--morph-start', 0),
 };
 if (str('--levels', null)) { cfg.levels = new Array(DEV_NUM_TASKS).fill(null); for (const part of str('--levels').split(',')) { const [n, v] = part.split(':'); cfg.levels[DEV_TASK_NAMES.indexOf(n)] = Number(v); } }
 
@@ -103,19 +103,37 @@ function saveCheckpoint(ck) {
 const server = createDevServer();
 server.listen(0, '127.0.0.1');
 await once(server, 'listening');
+const isMac = process.platform === 'darwin';
+const isWin = process.platform === 'win32';
+const defaultChrome = isMac
+  ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+  : isWin
+    ? (fs.existsSync('C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe')
+      ? 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe'
+      : 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe')
+    : undefined;
+const executablePath = process.env.CHROMIUM_PATH || (defaultChrome && fs.existsSync(defaultChrome) ? defaultChrome : undefined);
+const platformGpuArgs = isMac
+  ? ['--use-angle=metal']
+  : isWin
+    ? ['--headless=new', '--ignore-gpu-blocklist']
+    : ['--use-gl=angle', '--use-angle=vulkan', '--enable-features=Vulkan', '--ignore-gpu-blocklist'];
 const browser = await chromium.launch({
-  executablePath: process.env.CHROMIUM_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  ...(executablePath ? { executablePath } : {}),
   headless: true,
-  args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--disable-gpu-watchdog', '--enable-features=WebGPUService', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'],
+  args: ['--enable-unsafe-webgpu', ...platformGpuArgs, '--disable-gpu-watchdog', '--enable-features=WebGPUService', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'],
 });
 try {
   const page = await browser.newPage();
   page.on('console', (m) => { if (m.type() === 'error') console.error('[page]', m.text().slice(0, 500)); });
   page.on('pageerror', (e) => console.error('[page error]', String(e).slice(0, 800)));
   await page.exposeFunction('devReport', (r) => {
-    lastScore = Object.values(r.tasks).reduce((t, x) => t + x.level + 0.5 * x.success, 0);
+    const taskScore = Object.values(r.tasks).reduce((t, x) => t + x.level + 0.5 * x.success, 0);
+    // When morph-DR is ramping, prioritize full-morphology updates so an early easy adult-male peak never freezes -best.json.
+    lastScore = cfg.morphDr ? (r.morphFrac ?? 0) * 10 + taskScore : taskScore;
+    const mTag = cfg.morphDr ? ` morph=${(r.morphFrac ?? 0).toFixed(2)}` : '';
     const t = Object.entries(r.tasks).map(([n, s]) => `${n}[L${s.level.toFixed(2)} n${s.n} ok${(100 * s.success).toFixed(0)}% m${s.metric.toFixed(2)} ret${s.ret.toFixed(1)} len${s.len.toFixed(0)}${s.fell > 0 ? ` fell${(100 * s.fell).toFixed(0)}%` : ''}]`).join(' ');
-    console.log(`[upd ${r.upd}/${r.of} ${r.sec.toFixed(0)}s ${Math.round(r.stepsPerSec / 1000)}k steps/s roll ${r.rollMs.toFixed(0)}ms learn ${r.learnMs.toFixed(0)}ms] kl=${r.kl.toFixed(4)} lr=${r.lr.toExponential(1)} std=${r.std.toFixed(2)} adv=${Number(r.advStd).toExponential(1)} | ${t}`);
+    console.log(`[upd ${r.upd}/${r.of} ${r.sec.toFixed(0)}s ${Math.round(r.stepsPerSec / 1000)}k steps/s roll ${r.rollMs.toFixed(0)}ms learn ${r.learnMs.toFixed(0)}ms] kl=${r.kl.toFixed(4)} lr=${r.lr.toExponential(1)} std=${r.std.toFixed(2)} adv=${Number(r.advStd).toExponential(1)}${mTag} | ${t}`);
     for (const e of r.gpuErrors) console.log('GPU ERROR:', e);
     if (r.gpuErrors.length) { console.log('stopping: the GPU rejected a shader or call, so nothing after it is training'); process.exit(1); }
   });

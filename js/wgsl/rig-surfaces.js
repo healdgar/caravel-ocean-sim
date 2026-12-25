@@ -51,7 +51,27 @@ fn surfaceGpuPose(index:u32)->SurfaceGpuPose {
 fn surfaceGpuRest(surface:SurfaceGpuSurface,uv:vec2f)->vec3f {
   if(surface.info.y<3.5){return surface.a.xyz+(surface.b.xyz-surface.a.xyz)*uv.x+(surface.c.xyz-surface.a.xyz)*uv.y;}
   var p=mix(mix(surface.a.xyz,surface.b.xyz,uv.x),mix(surface.d.xyz,surface.c.xyz,uv.x),uv.y);
-  p.y+=surface.a.w*4.0*uv.x*(1.0-uv.x)*uv.y;return p;
+  p.y+=surface.a.w*4.0*uv.x*(1.0-uv.x)*uv.y;
+  let roach=surface.contact.z;
+  if(roach>0.0){
+    let uc=clamp(uv.x,0.0,1.0);let vc=clamp(uv.y,0.0,1.0);
+    let chord=surfaceGpuUnit(mix(surface.b.xyz-surface.a.xyz,surface.c.xyz-surface.d.xyz,vc));
+    let vArc=select(0.0,sin(3.141592653589793*pow(vc,0.82)),vc>0.0);
+    let ribs=surface.contact.w;
+    let scallop=select(1.0,1.0-0.14*abs(sin(3.141592653589793*vc*(ribs+1.0))),ribs>0.0);
+    let shift=roach*vArc*scallop*uc*uc;
+    p+=chord*shift;
+    p.y+=roach*0.22*sin(3.141592653589793*uc)*(1.0-vc);
+  }
+  return p;
+}
+fn surfaceGpuJunkEnvelope(u:f32,v:f32,ribs:f32)->f32 {
+  let uc=clamp(u,0.0,1.0);let vc=clamp(v,0.0,1.0);
+  let sV=select(0.0,sin(3.141592653589793*vc),vc>0.0&&vc<1.0);
+  let envU=4.0*uc*(1.0-uc)*(1.28-0.52*uc);
+  let envV=select(0.0,pow(sV,0.72),sV>0.0);
+  let pleat=0.78+0.26*abs(sin(3.141592653589793*vc*(ribs+1.0)));
+  return envU*envV*pleat;
 }
 fn surfaceGpuRotateVector(surface:SurfaceGpuSurface,p:vec3f,pose:SurfaceGpuPose)->vec3f {
   if(surface.info.x==2.0||surface.info.x==4.0){return surfaceGpuRotate(p,surface.b.xyz-surface.a.xyz,pose.yaw);}
@@ -186,6 +206,7 @@ fn surfaceGpuSupportsPair(initial:SurfaceGpuVectorPair,reference:SurfaceGpuVecto
 // positions loses the thin furled sheet's tangent in f32. These factored rest
 // differences preserve the original .0005 stencil without changing contacts.
 fn surfaceGpuRestDifference(surface:SurfaceGpuSurface,anchor:vec2f,delta:vec2f)->vec3f {
+  if(surface.contact.z>0.0){return surfaceGpuRest(surface,anchor+delta)-surfaceGpuRest(surface,anchor);}
   let ba=surface.b.xyz-surface.a.xyz;let ca=surface.c.xyz-surface.a.xyz;
   if(surface.info.y<3.5){return ba*delta.x+ca*delta.y;}
   let da=surface.d.xyz-surface.a.xyz;let twist=surface.a.xyz-surface.b.xyz+surface.c.xyz-surface.d.xyz;
@@ -211,10 +232,16 @@ fn surfaceGpuClothDelta(index:u32,anchor:vec2f,uvChange:vec2f)->SurfaceGpuRelati
   var envelope=surfaceGpuPairMultiply(surfaceGpuPairMultiply(U,V),surfaceGpuPositivePair(SurfaceGpuScalarPair(1.0-anchor.x-anchor.y,-uvChange.x-uvChange.y)));
   envelope.value*=27.0;envelope.change*=27.0;
   if(!triangle){
-    var wave=surfaceGpuSinPair(SurfaceGpuScalarPair(3.141592653589793*anchor.y,3.141592653589793*uvChange.y));
-    if(anchor.y<=0.0||anchor.y>=1.0){let next=wave.value+wave.change;wave.value=0.0;wave.change=next;}
-    if(uvChange.y<=-anchor.y||uvChange.y>=1.0-anchor.y){wave.change=-wave.value;}
-    envelope=surfaceGpuPairMultiply(surfaceGpuPairMultiply(U,SurfaceGpuScalarPair(1.0-anchor.x,-uvChange.x)),wave);envelope.value*=4.0;envelope.change*=4.0;
+    if(surface.contact.w>0.0){
+      let e0=surfaceGpuJunkEnvelope(anchor.x,anchor.y,surface.contact.w);
+      let e1=surfaceGpuJunkEnvelope(anchor.x+uvChange.x,anchor.y+uvChange.y,surface.contact.w);
+      envelope=SurfaceGpuScalarPair(e0,e1-e0);
+    }else{
+      var wave=surfaceGpuSinPair(SurfaceGpuScalarPair(3.141592653589793*anchor.y,3.141592653589793*uvChange.y));
+      if(anchor.y<=0.0||anchor.y>=1.0){let next=wave.value+wave.change;wave.value=0.0;wave.change=next;}
+      if(uvChange.y<=-anchor.y||uvChange.y>=1.0-anchor.y){wave.change=-wave.value;}
+      envelope=surfaceGpuPairMultiply(surfaceGpuPairMultiply(U,SurfaceGpuScalarPair(1.0-anchor.x,-uvChange.x)),wave);envelope.value*=4.0;envelope.change*=4.0;
+    }
   }
   let slack=1.0-smoothstep(.2,.85,fill);let flutterScale=min(max(surfaceGpuLive[0].y,0.0)/4.0,1.0)*surface.c.w*slack*slack;
   var flutter=surfaceGpuSinPair(SurfaceGpuScalarPair(surfaceGpuLive[0].x*6.0+anchor.x*17.0+anchor.y*13.0,uvChange.x*17.0+uvChange.y*13.0));

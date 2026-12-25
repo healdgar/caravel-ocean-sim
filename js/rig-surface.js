@@ -47,7 +47,18 @@ export function surfaceRestPoint(surface,u,v){
   const [a,b,c,d]=surface.corners;
   if(!d)return a.map((x,i)=>x+(b[i]-x)*u+(c[i]-x)*v);
   const p=surfaceMix(surfaceMix(a,b,u),surfaceMix(d,c,u),v);
-  p[1]+=(surface.footRise??0)*4*u*(1-u)*v;return p;
+  p[1]+=(surface.footRise??0)*4*u*(1-u)*v;
+  const roach=surface.leechRoach??0;
+  if(roach>0){
+    const uc=surfaceClamp(u),vc=surfaceClamp(v);
+    const chord=surfaceUnit(surfaceMix(surfaceSubtract(b,a),surfaceSubtract(c,d),vc));
+    const vArc=vc>0?Math.sin(Math.PI*Math.pow(vc,.82)):0;
+    const ribs=surface.battens??0;
+    const scallop=ribs>0?1-.14*Math.abs(Math.sin(Math.PI*vc*(ribs+1))):1;
+    const shift=roach*vArc*scallop*uc*uc;
+    p[0]+=chord[0]*shift;p[1]+=chord[1]*shift+roach*.22*Math.sin(Math.PI*uc)*(1-vc);p[2]+=chord[2]*shift;
+  }
+  return p;
 }
 
 // A physical main mast may carry fore-controlled headsails and main canvas.
@@ -293,7 +304,20 @@ export function surfaceClothPoint(surface,u,v,pose,context={},time=0,wind=0){
   else if(triangle){const axis=surfaceSubtract(b,a),along=surfaceDot(surfaceSubtract(rest,a),axis)/surfaceDot(axis,axis);gathered=surfaceMix(a,b,along);}
   else gathered=surfaceRestPoint(surface,u,0);
   const deployed=surfaceClamp(pose.deployed??1),fill=surfaceClamp(pose.fill??0),flat=surfaceMix(gathered,rest,.012+.988*deployed);
-  const envelope=triangle?27*u*v*Math.max(0,1-u-v):4*u*(1-u)*(v<=0||v>=1?0:Math.sin(Math.PI*v));
+  const ribs=surface.battens??0;
+  let envelope;
+  if(triangle){
+    envelope=27*u*v*Math.max(0,1-u-v);
+  }else if(ribs>0){
+    const uc=surfaceClamp(u),vc=surfaceClamp(v);
+    const sV=vc<=0||vc>=1?0:Math.sin(Math.PI*vc);
+    const envU=4*uc*(1-uc)*(1.28-.52*uc);
+    const envV=sV>0?Math.pow(sV,.72):0;
+    const pleat=.78+.26*Math.abs(Math.sin(Math.PI*vc*(ribs+1)));
+    envelope=envU*envV*pleat;
+  }else{
+    envelope=4*u*(1-u)*(v<=0||v>=1?0:Math.sin(Math.PI*v));
+  }
   const slack=1-surfaceSmooth(.2,.85,fill),flutter=Math.min(Math.max(wind,0)/4,1)*(surface.flutter??.035)*slack*slack*Math.sin(time*6+u*17+v*13);
   const sign=surface.kind==='lateen'?pose.side:1;
   const camber=((surface.belly??.2)*(pose.pressure??1)*sign*(.12+.88*fill)+flutter)*envelope*deployed;

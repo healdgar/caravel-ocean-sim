@@ -71,7 +71,7 @@ test('own standard manifests are included once and settle at the declared servic
     near(h.metacentricHeight,beam*M.gmBeamFraction,1e-7);
     near(h.datumDraft,-d.profile.levels[0]*d.frame.verticalScale);
     near(h.draft-h.datumDraft,d.keel.depth*d.frame.verticalScale,1e-7);
-    const sourceDraft=d.id==='pinta'?2.286:1.95;near(h.draft,sourceDraft,1e-7);
+    const sourceDraft=d.references?.[0]?.dimensions?.find(dim=>dim.kind==='draught')?.metres??(d.id==='pinta'?2.286:1.95);near(h.draft,sourceDraft,1e-7);
     assert.equal(h.overloadKg,0);assert.ok(Object.values(h).every(Number.isFinite));
     assert.equal(h.fixedMass>0,true);assert.ok(h.rollInertia>0&&h.pitchInertia>0&&h.rollDamping>0&&h.pitchDamping>0);
   }

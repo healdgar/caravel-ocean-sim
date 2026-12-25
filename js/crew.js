@@ -35,7 +35,7 @@ import { HUMAN_GENOME_WORDS, HUMAN_LOCUS_INDEX, expressHumanPhenotype, packHuman
 import { CAPTAIN_DEFAULT_EPOCH_MS, PLAYER_CAPTAIN_FACE_IDENTITY, ageFromBirthDate, applyCaptainProfileToActor, birthDateForAge } from './captain-profile.js';
 import { computeShipInertialAcceleration, WORLD_GRAVITY_MPS2 } from './world-physics-core.js';
 import { createDeckTorqueSamplers } from './biped-torque-controller.js';
-import { createMusculoController, resetMusculoController, stepMusculoController, releaseMusculoController, getGlobalMusculoRuntime } from './human-musculo-controller.js';
+import { createMusculoController, resetMusculoController, stepMusculoController, releaseMusculoController, getGlobalMusculoRuntime, setMusculoBio } from './human-musculo-controller.js';
 import { bipedPelvisHeading } from './biped-torque-policy.js';
 import { VICTORY_MASTS } from './models/victory.js';
 import { PROCEDURAL_DESIGNS } from './models/procedural.js';
@@ -111,6 +111,50 @@ const INDIGENOUS_NAMES=Object.freeze({
   female:['Anacaona','Higuanamá','Atabey','Guanina','Wawaloam','Awashonks','Weetamoo','Jacaranda','Bartira','Paraguaçu','Cacicazgo','Nita'],
   male:['Agüeybaná','Hatuey','Caonabo','Guarionex','Caguax','Samoset','Tisquantum','Madockawando','Passaconaway','Massasoit','Cunhambebe','Arariboia'],
 });
+// Old Kingdom Ancient Egyptian (2550 BCE) Nile crew & townsfolk heritage, white/flax linen schenti & kalasiris palettes,
+// and authentic clean-shaven / cropped / bobbed grooming masks.
+export const ANCIENT_EGYPT_SHIRTS=Object.freeze([
+  [.84,.81,.74],
+  [.80,.76,.67],
+  [.76,.71,.60],
+  [.87,.84,.78],
+  [.73,.67,.56],
+  [.82,.78,.70],
+]);
+export const ANCIENT_EGYPT_KILTS=Object.freeze([
+  [.85,.82,.75],
+  [.81,.77,.68],
+  [.77,.72,.61],
+  [.88,.85,.79],
+  [.74,.68,.57],
+  [.83,.79,.71],
+]);
+export const ANCIENT_EGYPT_APPEARANCES=Object.freeze([
+  {skin:[176,118,82], hair:[14,12,11], face:[1.02,1.00,.003,.98]},
+  {skin:[162,106,72], hair:[12,11,10], face:[1.03,1.01,.004,.97]},
+  {skin:[186,128,90], hair:[15,13,12], face:[1.01,1.00,.002,.99]},
+  {skin:[144,92,62],  hair:[12,11,10], face:[1.04,1.01,.003,.96]},
+  {skin:[112,70,48],  hair:[12,11,10], face:[1.05,1.02,.002,.96]},
+  {skin:[168,112,78], hair:[14,12,11], face:[1.02,1.01,.003,.98]},
+]);
+const ANCIENT_EGYPT_NAMES=Object.freeze({
+  male:['Khaefra','Hemiunu','Ptahhotep','Merer','Djedi','Sneferu','Ankhhaf','Khufukhaf','Nefermaat','Rahotep','Ti','Idu','Khafra-ankh','Kagemni','Khentika','Weni','Harkhuf','Senedjem','Imhotep','Djoser','Menkaure','Meryra','Niankhkhnum','Khnumhotep'],
+  female:['Hetepheres','Meritites','Khamerernebty','Nofret','Henutsen','Khentkaus','Nebet','Peseshet','Merit','Baket','Iput','Neferhetepes','Rekhetre','Meresankh','Seshseshet','Khenut','Nebt','Ankhesenpepi'],
+});
+// Packs a crew-continuum hair & beard mask for Old Kingdom Ancient Egyptians:
+//   - Men: always clean-shaven (explicitBeard bit 256, beardCode = 0), wearing cropped dark curls (hairCode 2),
+//     cleanly shaven Nile priest/oarsman scalp (hairCode 5), or straight shoulder-length Egyptian bob (hairCode 4).
+//   - Women: sleek jet-black straight Egyptian locks (hairCode 4), braided crown (hairCode 3), or nape bun (hairCode 1).
+export function egyptianGroomCompMask(sex, index = 0) {
+  const female = sex === 'female';
+  const r = Math.abs((Math.imul((index | 0) + 1, 0x9e3779b1) ^ 0x45d9f3b) >>> 0) % 100;
+  if (female) {
+    const hairCode = r < 58 ? 4 : r < 86 ? 3 : 1;
+    return hairCode & 7;
+  }
+  const hairCode = r < 48 ? 2 : r < 80 ? 5 : 4;
+  return (hairCode & 7) | 256;
+}
 export function isPirateVessel(boat){
   if(!boat)return false;
   if(boat.isPirate===true)return true;
@@ -226,10 +270,20 @@ export function createCompany(policy=deckhandDecision,modelId='nina',options={})
   const stationBoat={modelId:model.id,model,length:model.runtime.length,beam:model.runtime.beam};
   const manifestCrew=model.id==='victory'?820:extended?proceduralDesign(model.id).loading.crew:(ADDITIONAL_DESIGNS[model.id]?.loading?.crew??12);
   const initialPirate=Boolean(options?.pirate||isPirateVessel(options?.boat));
-  const initialIndigenous=Boolean(options?.indigenous||model.id==='taino-canoe');
-  return {modelId:model.id,activeControls,representativeWatch:options?.fullWatch?false:stations.length<manifestCrew,order:'watch',revision:0,pending:false,pirateAttire:initialPirate,indigenousAttire:initialIndigenous,crew:stations.map(([key,station],i)=>{
+  const crewCulture=options?.crewCulture??null;
+  const initialEgyptian=crewCulture==='ancient-egypt';
+  const initialIndigenous=Boolean(!initialEgyptian&&(options?.indigenous||model.id==='taino-canoe'));
+  return {modelId:model.id,activeControls,representativeWatch:options?.fullWatch?false:stations.length<manifestCrew,order:'watch',revision:0,pending:false,pirateAttire:initialPirate,indigenousAttire:initialIndigenous,crewCulture,crew:stations.map(([key,station],i)=>{
     const identity=(extended||i>=CREW_ROSTER.length)?crewStationIdentity(key,i):CREW_ROSTER[i],person={...identity,...station,stationKey:key};
-    if(initialIndigenous){
+    if(initialEgyptian){
+      // Old Kingdom Nile rowing benches were manned primarily by bare-chested male oarsmen in pleated white linen schenti,
+      // while officers/passengers/sailing hands include both Egyptian men and women in pleated white linen kalasiris.
+      if(Object.hasOwn(ROWING_DESIGNS,model.id)&&person.stationId){
+        person.sex='male';
+      }
+      const sexPool=ANCIENT_EGYPT_NAMES[person.sex]??ANCIENT_EGYPT_NAMES.male;
+      person.name=sexPool[i%sexPool.length];
+    }else if(initialIndigenous){
       const sexPool=INDIGENOUS_NAMES[person.sex]??INDIGENOUS_NAMES.male;
       person.name=sexPool[i%sexPool.length];
     }
@@ -258,24 +312,34 @@ export function createCompany(policy=deckhandDecision,modelId='nina',options={})
     s.scale.fill((person.sex==='female'?.99:.96)*(1+(i%3-1)*.025));
     Object.assign(s.observation,{sailorId:s.id,role:s.role,captainOrder:'watch',orderRevision:0});
     const indigDress=initialIndigenous?indigenousDress(options?.cultureId??'taino-greater-antilles',person.sex,i,{role:person.role}):null;
-    const look=initialIndigenous?INDIGENOUS_APPEARANCES[i%INDIGENOUS_APPEARANCES.length]:CREW_APPEARANCES[s.identityId??s.id];
-    const pirate=initialPirate&&!initialIndigenous;
-    s.shirt=initialIndigenous?INDIGENOUS_SHIRTS[i%INDIGENOUS_SHIRTS.length]:pirate?PIRATE_SHIRTS[i%PIRATE_SHIRTS.length]:CREW_SHIRTS[i%6];
+    const look=initialEgyptian
+      ?ANCIENT_EGYPT_APPEARANCES[i%ANCIENT_EGYPT_APPEARANCES.length]
+      :initialIndigenous
+        ?INDIGENOUS_APPEARANCES[i%INDIGENOUS_APPEARANCES.length]
+        :CREW_APPEARANCES[s.identityId??s.id];
+    const pirate=initialPirate&&!initialIndigenous&&!initialEgyptian;
+    s.shirt=initialEgyptian
+      ?ANCIENT_EGYPT_SHIRTS[i%ANCIENT_EGYPT_SHIRTS.length]
+      :initialIndigenous?INDIGENOUS_SHIRTS[i%INDIGENOUS_SHIRTS.length]:pirate?PIRATE_SHIRTS[i%PIRATE_SHIRTS.length]:CREW_SHIRTS[i%6];
     s.skin=crewLinearColour(look.skin);
-    s.trousers=initialIndigenous?INDIGENOUS_TROUSERS[i%INDIGENOUS_TROUSERS.length]:pirate?PIRATE_TROUSERS[i%PIRATE_TROUSERS.length]:(i%3?[.095,.12,.15]:[.16,.10,.065]);
-    s.attireTheme=initialIndigenous?'indigenous':pirate?'pirate-brown-black':'standard';
+    s.trousers=initialEgyptian
+      ?ANCIENT_EGYPT_KILTS[i%ANCIENT_EGYPT_KILTS.length]
+      :initialIndigenous?INDIGENOUS_TROUSERS[i%INDIGENOUS_TROUSERS.length]:pirate?PIRATE_TROUSERS[i%PIRATE_TROUSERS.length]:(i%3?[.095,.12,.15]:[.16,.10,.065]);
+    s.attireTheme=initialEgyptian?'ancient-egypt':initialIndigenous?'indigenous':pirate?'pirate-brown-black':'standard';
     s.hair=crewLinearColour(look.hair);
     s.face=initialIndigenous?indigDress.face:[look.face[0],look.face[1],look.face[2],look.face[3]];
-    const fullComp=initialIndigenous?0:crewComponentMaskForActor(s,i,{pirate});
+    const fullComp=(initialIndigenous||initialEgyptian)?0:crewComponentMaskForActor(s,i,{pirate});
     const isCap=isCaptainActor(s);
-    const reconciled=initialIndigenous
-      ?{dress:indigDress.mask,compMask:0}
-      :reconcileColonialGroomAndComp(
-          colonialGroomMask(person.sex,i,{isCaptain:isCap}),
-          fullComp,
-          person.sex,
-          {isCaptain:isCap,explicitBald:!pirate&&!s.soul&&(s.id==='duarte'||s.id==='afonso'),seed:i},
-        );
+    const reconciled=initialEgyptian
+      ?{dress:0,compMask:egyptianGroomCompMask(person.sex,i)}
+      :initialIndigenous
+        ?{dress:indigDress.mask,compMask:0}
+        :reconcileColonialGroomAndComp(
+            colonialGroomMask(person.sex,i,{isCaptain:isCap}),
+            fullComp,
+            person.sex,
+            {isCaptain:isCap,explicitBald:!pirate&&!s.soul&&(s.id==='duarte'||s.id==='afonso'),seed:i},
+          );
     s.compMask=reconciled.compMask;
     s.dress=reconciled.dress;
     const defaultAge=isCap?26:(20+((i*7)%24));
@@ -777,10 +841,53 @@ export function stepDeckhand(s,boat,dt,wind=0,company=null,skipCameraKeepOut=fal
   return s;
 }
 
+function resolveDeckhandMusculoAction(s, boat, rt) {
+  if (!rt?.ready || !rt.hasSkill('walk')) return null;
+  if (s.seatedPose || s.activeCommand || s.overboard?.inWater) return null;
+  if (s.casualtyState === 'fallen' || s.casualtyState === 'wounded' || (s.knockdownTimer ?? 0) > 0) return null;
+  if (Object.hasOwn(ROWING_DESIGNS, boat.modelId)) return null;
+  // Aloft climbing stays on IK until a trained `climb` musculo policy lands.
+  if (s.job?.rung > 0 || s.job?.kind === 'climb' || s.job?.kind === 'aloft') return null;
+
+  const extra = {};
+  if (s.role === 'Helmsman') {
+    // Keep under-poop-deck helmsmen on exact tiller IK unless the helm actually sits on the open top deck.
+    const helmY = s.position?.[1];
+    const topY = modelDeck(boat, s.z ?? 0, s.x ?? 0) * vesselVerticalScale(boat);
+    if (!rt.hasSkill('tiller') || (Number.isFinite(helmY) && Math.abs(topY - helmY) > 0.45)) return null;
+    extra.tillerHelm = Math.max(-1, Math.min(1, Number(boat.rudder) || 0));
+  } else if (s.job) {
+    const jk = String(s.job.kind ?? s.job.type ?? '').toLowerCase();
+    if (jk === 'board' || jk === 'boarding' || s.boardingAction) {
+      if (!rt.hasSkill('sword')) return null;
+      extra.swordPose = Math.floor(((s.time ?? 0) * 1.4) % 6);
+    } else if (jk === 'haul' || jk === 'sheet' || jk === 'halyard' || jk === 'brace' || jk === 'mooring') {
+      if (!rt.hasSkill('haul')) return null;
+      extra.haulTension = Math.max(0.35, Math.min(1.0, Number(s.job.effort) || 0.65));
+    } else if (jk === 'carry' || jk === 'cargo') {
+      if (!rt.hasSkill('carry')) return null;
+      extra.carryMassKg = 18;
+    } else {
+      // Other specialized jobs (gunnery loading/ramming, aloft, etc.) remain on crew-solve IK until trained.
+      return null;
+    }
+  }
+  if (!extra.tillerHelm && !extra.haulTension && !extra.swordPose && !extra.carryMassKg) {
+    const heavyRoll = Math.abs(boat.roll ?? 0) > 0.065 || Math.abs(boat.rollVelocity ?? 0) > 0.10 || (s.brace ?? 0) > 0.30 || (s.firePanic ?? 0) > 0.25;
+    if (heavyRoll && rt.hasSkill('brace')) extra.braceMode = 1;
+    else if ((s.firePanic ?? 0) > 0.25) return null;
+  }
+  if (s.activeEmote?.emoteId > 0 && rt.hasSkill('emote')) {
+    extra.activeEmote = s.activeEmote;
+  }
+  return extra;
+}
+
 function stepDeckhandTorque(s,boat,dt,company,camera=null,allowMusculo=true){
   if(!s||!boat)return;
   const rt=allowMusculo?getGlobalMusculoRuntime():null;
-  const eligible=Boolean(rt?.ready&&rt.hasSkill('walk'))&&!s.job&&!s.seatedPose&&!s.activeCommand&&!s.overboard?.inWater&&s.role!=='Helmsman'&&s.casualtyState!=='fallen'&&s.casualtyState!=='wounded'&&!((s.knockdownTimer??0)>0)&&!((s.firePanic??0)>0.25)&&!Object.hasOwn(ROWING_DESIGNS,boat.modelId)&&dt>1e-5;
+  const actionExtra=dt>1e-5?resolveDeckhandMusculoAction(s,boat,rt):null;
+  const eligible=Boolean(actionExtra);
   const appDist=(eligible&&camera&&s.position)?crewApparentDistance(s.position,boat,camera):0;
   const inRange=eligible&&(s.torqueCtrl?appDist<=54:appDist<=46);
   if(!inRange){
@@ -790,21 +897,57 @@ function stepDeckhandTorque(s,boat,dt,company,camera=null,allowMusculo=true){
   }
   const sx=Math.max(0.25,(boat.beam||3.6)/3.6);
   const sz=Math.max(0.5,(boat.length||12)/12);
-  const wantHx=s.x*sx;
-  let wantHz=s.z*sz;
+  const [hullZMin,hullZMax]=vesselHull(boat).bounds;
+  const minSafeZ=(hullZMin+0.48)*sz+0.16;
+  const maxSafeZ=(hullZMax-0.24)*sz-0.16;
+  let wantHz=Math.max(minSafeZ,Math.min(maxSafeZ,s.z*sz));
+  const maxSafeHalfX=Math.max(0.28,modelDeckWidth(boat,wantHz/sz)*sx-0.56);
+  let wantHx=Math.max(-maxSafeHalfX,Math.min(maxSafeHalfX,s.x*sx));
   const masts=boat.modelId==='victory'?VICTORY_MASTS:Object.hasOwn(PROCEDURAL_DESIGNS,boat.modelId)?(PROCEDURAL_DESIGNS[boat.modelId]?.masts??[]):RIG_MASTS;
+  // Keep standing watch stations cleanly clear of every mast spar so no sailor spawns or brakes against a mast cylinder.
+  for(let mi=0;mi<masts.length;mi++){
+    const m=masts[mi],mzM=m.z*sz,clearM=((m.radius??m.r??0.14)*sx)+0.52;
+    const mdx=wantHx,mdz=wantHz-mzM,md=Math.hypot(mdx,mdz);
+    if(md<clearM){
+      const signX=mdx!==0?Math.sign(mdx):(s.x<0?-1:1);
+      wantHx=Math.max(-maxSafeHalfX,Math.min(maxSafeHalfX,signX*Math.max(Math.abs(wantHx),clearM)));
+    }
+  }
   const samplers=createDeckTorqueSamplers(boat,{modelDeck,modelDeckWidth,vesselHull,vesselVerticalScale,masts,wetDeck:0.15});
   let deckSurf=samplers.sampleSurface(wantHx,wantHz);
+  // Step standing watch posts gently inboard off steep extreme bow/stern sheer (>0.11 grade) onto flatter planking.
+  if(deckSurf&&Math.abs((deckSurf.nz??0)/Math.max(0.2,deckSurf.ny??1))>0.11){
+    const easedZ=Math.max(minSafeZ,Math.min(maxSafeZ,wantHz-Math.sign(wantHz)*0.65));
+    const easedSurf=samplers.sampleSurface(wantHx,easedZ);
+    if(Number.isFinite(easedSurf?.y)&&Math.abs(easedSurf.y-deckSurf.y)<=0.35){
+      wantHz=easedZ;
+      const easedHalfX=Math.max(0.28,modelDeckWidth(boat,wantHz/sz)*sx-0.56);
+      wantHx=Math.max(-easedHalfX,Math.min(easedHalfX,wantHx));
+      deckSurf=samplers.sampleSurface(wantHx,wantHz);
+    }
+  }
   let wantDeckY=Number.isFinite(deckSurf?.y)?deckSurf.y:0;
-  // Keep standing watch stations cleanly back from >0.45 m vertical quarterdeck/forecastle break cliffs!
-  if(wantDeckY-samplers.sampleSurface(wantHx,wantHz-0.40).y>0.45){
-    wantHz+=0.42;
-    deckSurf=samplers.sampleSurface(wantHx,wantHz);
-    wantDeckY=Number.isFinite(deckSurf?.y)?deckSurf.y:wantDeckY;
-  }else if(wantDeckY-samplers.sampleSurface(wantHx,wantHz+0.40).y>0.45){
-    wantHz-=0.42;
-    deckSurf=samplers.sampleSurface(wantHx,wantHz);
-    wantDeckY=Number.isFinite(deckSurf?.y)?deckSurf.y:wantDeckY;
+  // Never lift a crewmember standing under a covered lower deck/poop overhang onto the upper deck roof!
+  if(Number.isFinite(s.position?.[1])&&Math.abs(wantDeckY-s.position[1])>0.55){
+    releaseDeckhandMusculo(s);
+    if(s.torqueCtrl&&!s.torqueCtrl.isMusculo)s.torqueCtrl=null;
+    return;
+  }
+  // Keep standing watch stations cleanly back from BOTH downward cliffs AND upward >0.40 m vertical deck bulkheads!
+  const stepFore = Math.abs(samplers.sampleSurface(wantHx, wantHz - 0.72).y - wantDeckY) > 0.40;
+  const stepAft = Math.abs(samplers.sampleSurface(wantHx, wantHz + 0.72).y - wantDeckY) > 0.40;
+  if(stepFore && !stepAft){
+    const candZ = Math.min(maxSafeZ, wantHz + 0.75);
+    const candSurf = samplers.sampleSurface(wantHx, candZ);
+    if(Number.isFinite(candSurf?.y) && Math.abs(candSurf.y - wantDeckY) <= 0.35){
+      wantHz = candZ; deckSurf = candSurf; wantDeckY = candSurf.y;
+    }
+  }else if(stepAft && !stepFore){
+    const candZ = Math.max(minSafeZ, wantHz - 0.75);
+    const candSurf = samplers.sampleSurface(wantHx, candZ);
+    if(Number.isFinite(candSurf?.y) && Math.abs(candSurf.y - wantDeckY) <= 0.35){
+      wantHz = candZ; deckSurf = candSurf; wantDeckY = candSurf.y;
+    }
   }
   if(!s.torqueCtrl?.isMusculo){
     s._torquePrevRates={
@@ -813,11 +956,12 @@ function stepDeckhandTorque(s,boat,dt,company,camera=null,allowMusculo=true){
       rollAccel:0,pitchAccel:0,heaveAccel:0,swayAccel:0,surgeAccel:0,
     };
     const tc=createMusculoController({
+      actor:s,
       sex:s.sex==='female'?'female':'male',
       x:wantHx,z:wantHz,yaw:s.yaw??0,groundY:wantDeckY,
       allowDeck:true,noFallback:true,reserveSlots:4,
     });
-    resetMusculoController(tc,{x:wantHx,z:wantHz,yaw:s.yaw??0,groundY:wantDeckY,surface:deckSurf});
+    resetMusculoController(tc,{actor:s,x:wantHx,z:wantHz,yaw:s.yaw??0,groundY:wantDeckY,surface:deckSurf});
     if(tc.slot<0){s.torqueCtrl=null;return;}
     s.torqueCtrl=tc;
   }
@@ -835,15 +979,54 @@ function stepDeckhandTorque(s,boat,dt,company,camera=null,allowMusculo=true){
   }
   const inertial=computeShipInertialAcceleration(boat,[tst.pos[0],curDeckY,tst.pos[2]],s._torquePrevRates,dt);
   const dx=wantHx-tst.pos[0], dz=wantHz-tst.pos[2], dist=Math.hypot(dx,dz);
-  if(dist>3.8&&!tst.fallen){
+  const camAnchor=crewTrafficCameraAnchor(boat);
+  const engagedCam=Number.isFinite(s.engageYaw);
+  const camHardM=engagedCam?0.45:Math.max(CREW_CAMERA_HARD_M,0.78);
+  const camUseCone=!engagedCam&&Boolean(camAnchor?.atHelmWatch);
+  const liveCamClear=camAnchor
+    ?crewCameraClearanceState(tst.pos[0],curDeckY+0.028,tst.pos[2],camAnchor,camHardM,camUseCone)
+    :null;
+  if(s._snapMusculo||Math.abs(wantDeckY-curDeckY)>0.45||(dist>3.8&&!tst.fallen)||(liveCamClear?.violated&&!s._musculoCameraSettled&&camAnchor?.atHelmWatch)){
+    s._snapMusculo=false;
     resetMusculoController(tc,{x:wantHx,z:wantHz,yaw:s.yaw??0,groundY:wantDeckY,surface:deckSurf});
+  }else if(liveCamClear?.inCylinder&&!engagedCam&&!tst.fallen){
+    // Never allow a live musculo body's head/shoulder to clip inside the 1st-person lens cylinder:
+    // guide pelvis smoothly toward the cleared deck station, or radially away from the lens if station is close.
+    const pull=Math.min(1,dt*6.5);
+    if(dist>0.12){
+      tst.pos[0]+=dx*pull;
+      tst.pos[2]+=dz*pull;
+    }else if(camAnchor){
+      const odx=tst.pos[0]-camAnchor.x,odz=tst.pos[2]-camAnchor.z,od=Math.hypot(odx,odz)||1;
+      const push=Math.max(0,camHardM+0.08-od)*pull;
+      tst.pos[0]+=(odx/od)*push;
+      tst.pos[2]+=(odz/od)*push;
+    }
   }
+  s._musculoCameraSettled=true;
   const stationYaw=s.yaw??0;
-  // Hold braced sea-legs cleanly at station on rolling waves; only walk when genuinely patrolling or shifted far (>1.35 m)!
-  const shouldWalk=((s.walk??0)>0.25&&dist>0.28)||dist>1.35;
-  const cmdSpeed=shouldWalk?Math.min(1.25,Math.max(0.55,dist*0.95)):0;
+  // Hold braced sea-legs cleanly at station on rolling waves; only trigger walking transitions with clean
+  // distance hysteresis so watch crew never twitch-step 30 cm sideways mid-stride into a bulwark rail!
+  const clearCamWalk=Boolean(liveCamClear?.violated&&dist>0.14);
+  const wasWalking=tc.activeSkill==='walk'||tc.activeSkill==='run';
+  const startWalkDist=clearCamWalk?0.14:((s.walk??0)>0.35?1.05:1.65);
+  const stopWalkDist=clearCamWalk?0.08:0.45;
+  const shouldWalk=wasWalking?(dist>stopWalkDist&&((s.walk??0)>0.15||dist>0.90||clearCamWalk)):(dist>startWalkDist||clearCamWalk);
+  const cmdSpeed=shouldWalk?Math.min(1.25,Math.max(clearCamWalk?0.85:0.65,dist*0.95)):0;
   const desiredHeading=shouldWalk&&dist>0.35?Math.atan2(dx,dz):stationYaw;
+  if(rt?.setActorSensors&&tc.slot>=0){
+    const rollVib=Math.min(1,Math.abs(boat.rollVelocity??0)*0.8+Math.abs(boat.heaveVelocity??0)*0.35);
+    const fireHeat=Math.max(0,Math.min(1,s.firePanic??0));
+    const pain=Math.max(0,Math.min(1,1-(s.health??1)));
+    rt.setActorSensors(tc.slot,{
+      visHazard:Math.max(fireHeat,actionExtra?.swordPose!=null?0.8:0),
+      deckVib:rollVib,
+      tempSkin:fireHeat,
+      painLevel:pain,
+    });
+  }
   stepMusculoController(tc,{
+    actor:s,
     cmdSpeed,
     desiredHeading,
     gazeHeading:desiredHeading,
@@ -851,6 +1034,7 @@ function stepDeckhandTorque(s,boat,dt,company,camera=null,allowMusculo=true){
     seaSwell:0.20,
     sampleSurface:samplers.sampleSurface,
     sampleObstacle:samplers.sampleObstacle,
+    ...(actionExtra||{}),
   },dt);
   void company;
 }
@@ -868,8 +1052,9 @@ function stepPlayerCaptainOnDeck(s,boat,dt){
   }
   const sx=Math.max(0.25,(boat.beam||3.6)/3.6);
   const sz=Math.max(0.5,(boat.length||12)/12);
-  if(pc.torqueCtrl?.state){
+  if(pc.torqueCtrl?.state&&!pc.portraitStudio){
     s.torqueCtrl=pc.torqueCtrl;
+    if(pc.torqueCtrl.isMusculo&&s.biometrics)setMusculoBio(pc.torqueCtrl,{actor:s});
     const tst=pc.torqueCtrl.state;
     const vScale=vesselVerticalScale(boat);
     s.x=tst.pos[0]/sx;
@@ -900,10 +1085,10 @@ function stepPlayerCaptainOnDeck(s,boat,dt){
   s._cachedDeckY=deckY;
   const moving=stepDist>1e-4&&stepDist<4.0;
   if(moving)crewAdvanceWalk(s,stepDist);
-  const lookYaw=Math.atan2(Math.sin(pc.viewYaw||0),-Math.cos(pc.viewYaw||0));
-  const goalYaw=moving?Math.atan2(dxM,dzM):lookYaw;
-  s.yaw=crewTurnTowards(s.yaw??lookYaw,goalYaw,dt,moving?9.5:6.5);
-  s.walk+=(Number(moving)-s.walk)*(1-Math.exp(-dt*10));
+  const lookYaw=pc.portraitStudio?(pc.viewYaw||0):Math.atan2(Math.sin(pc.viewYaw||0),-Math.cos(pc.viewYaw||0));
+  const goalYaw=pc.portraitStudio?lookYaw:(moving?Math.atan2(dxM,dzM):lookYaw);
+  s.yaw=pc.portraitStudio?lookYaw:crewTurnTowards(s.yaw??lookYaw,goalYaw,dt,moving?9.5:6.5);
+  s.walk=pc.portraitStudio?0:(s.walk+(Number(moving)-s.walk)*(1-Math.exp(-dt*10)));
   s.visible=!s.obliterated&&!pc.firstPerson;
   s.position.set([s.x*sx,deckY*vesselVerticalScale(boat)+.028,s.z*sz]);
   const sy=Math.sin(s.yaw/2),cy=Math.cos(s.yaw/2);
@@ -978,17 +1163,18 @@ function loadCrewContinuum({device,shader,format,samples,waterOptics},ids){
     });
 }
 
-export async function createCrew({device,frameUBO,hullUBO,transView,skyView,sampClamp,envCubeView,sunVisBuf,shadows,wetness,shader,format='rgba16float',samples=4,shared=null,modelId='nina',waterOptics=null}) {
-  const B=GPUBufferUsage,state=createCompany(undefined,modelId,{fullWatch:true});
+export async function createCrew({device,frameUBO,hullUBO,transView,skyView,sampClamp,envCubeView,sunVisBuf,shadows,wetness,shader,format='rgba16float',samples=4,shared=null,modelId='nina',waterOptics=null,crewCulture=null}) {
+  const B=GPUBufferUsage,state=createCompany(undefined,modelId,{fullWatch:true,crewCulture});
   // Built now, at loading, rather than the first time anyone has to step aside.
   crewDeckField({modelId,...requirePlayableShipModel(modelId).runtime});
   const buffer=(label,data,usage)=>{const b=device.createBuffer({label,size:data.byteLength,usage:usage|B.COPY_DST});device.queue.writeBuffer(b,0,data);return b;};
   // Authentic 1550 mariner attire for all European ship hands (never medieval village skirts aboard caravels);
-  // load BOTH male ('captain') and female ('captain-female' when registered, else 'villager-female') captain meshes
-  // so toggling captain gender switches physical 3D body live at 60 FPS with zero pipeline rebuild!
-  const capMaleId=state.indigenousAttire?'caribbean-male':'captain';
-  const capFemaleId=state.indigenousAttire?'caribbean-female':femaleCaptainBodyId();
-  const continuumIds=[...(state.indigenousAttire?['caribbean-male','caribbean-female']:['sailor-male','sailor-male']),capMaleId,capFemaleId];
+  // Old Kingdom Ancient Nile vessels wear sculpted Egyptian schenti & kalasiris bodies;
+  // load BOTH male and female captain meshes so toggling captain gender switches physical 3D body live at 60 FPS!
+  const isEgyptian=state.crewCulture==='ancient-egypt';
+  const capMaleId=isEgyptian?'egyptian-male':state.indigenousAttire?'caribbean-male':'captain';
+  const capFemaleId=isEgyptian?'egyptian-female':state.indigenousAttire?'caribbean-female':femaleCaptainBodyId();
+  const continuumIds=[...(isEgyptian?['egyptian-male','egyptian-female']:state.indigenousAttire?['caribbean-male','caribbean-female']:['sailor-male','sailor-male']),capMaleId,capFemaleId];
   const [requested,{bodies,pipelines}]=await Promise.all([requestCrewPipelines({device,shader,format,samples,waterOptics}),loadCrewContinuum({device,shader,format,samples,waterOptics},continuumIds)]);
   const captainTexture=shared?.captainTexture??placeholderCaptainTexture(device);
   // The crew's group 0 names the captain's picture (bindings 13 and 14); the continuum binds it and never reads it.
@@ -1025,12 +1211,14 @@ export async function createCrew({device,frameUBO,hullUBO,transView,skyView,samp
       let g=s.soul?.genome??s.genome??null;
       if(!g){
         const idKey=String(s.identityId??s.id??k);
-        const pool=state.indigenousAttire?'caribbean_taino'
+        const pool=isEgyptian
+          ?(((s.crewIndex??k)%6===4)?'west_central_african':'nile_egyptian')
+          :state.indigenousAttire?'caribbean_taino'
           :(idKey==='duarte'||idKey==='ines'||idKey==='leonor')?'west_central_african'
           :(idKey==='catarina'||idKey==='rui'||idKey==='isabel')?'northern_european'
           :'iberian_atlantic';
         const pid=(s.soul&&Number.isInteger(s.soul.id))?s.soul.id:((s.crewIndex??k)+101);
-        g=sampleFounderHumanGenome(pool,1550+(i*977),{sexXY:s.sex!=='female',personId:pid});
+        g=sampleFounderHumanGenome(pool,(isEgyptian?2550:1550)+(i*977),{sexXY:s.sex!=='female',personId:pid});
       }
       s.genome=g;
       s.biometrics=expressHumanPhenotype(g,{ageYears:s.soul?.age??28,activity:0.75});
@@ -1148,6 +1336,7 @@ export async function createCrew({device,frameUBO,hullUBO,transView,skyView,samp
         return;
       }
       posed=true;poseFrame++;
+      const fpCamAnchor=crewTrafficCameraAnchor(boat);
       for(const b of batches){
         b.clip.begin(b.people.length);b.captainClip?.begin(b.people.length);b.solve.begin();b.captainSolve?.begin();
         for(let i=0;i<b.people.length;i++){
@@ -1162,10 +1351,12 @@ export async function createCrew({device,frameUBO,hullUBO,transView,skyView,samp
           else if(!baked||!clips.loop(i,baked,crewAfloatSeconds(s))){baked=null;clips.off(i);}
           const clipOnly=Boolean(baked);
           // Coming back within reach of their own pose, they take it at once.
+          // Actively rowing oarsmen solve every frame so torso lean & hand-loom IK stay silky-smooth in lockstep with the blades.
+          const activeRowing=Boolean(s.seatedPose&&(s.seatedPose.effort??0)>0);
           const snap=!s.posedOnce||s.pendingWounds?.length||(s.knockdownTimer??0)>0||(s.clipOnly&&!clipOnly);
           s.clipOnly=clipOnly;
           if(clipOnly)s.posedOnce=true;
-          const interval=snap?1:crewPoseInterval(apparent);
+          const interval=(snap||activeRowing)?1:crewPoseInterval(apparent);
           s.poseAge=(s.poseAge??i)+1;
           const due=crewPoseDue(s,clipOnly,snap,interval);
           if(due){
@@ -1204,7 +1395,25 @@ export async function createCrew({device,frameUBO,hullUBO,transView,skyView,samp
           const bodyMatchesSex=own?(b.body?.manifest?.sex===s.sex||Boolean(state.indigenousAttire)):(b.captainBody?.manifest?.sex===s.sex);
           b.actors.set(s.face,offset+32);b.actors[offset+35]=packCrewFaceW(s.face[3],s.compMask??0,Boolean(s.indigenous));b.actors[offset+27]=crewBodyKind(s,bodyMatchesSex)+bandageSeed;
           // Fractional part of shirt.w (< 0.5) carries wound severity to the crew shader.
-          b.actors[offset+19]=!s.visible?1.0:(woundAmt*0.45);
+          // Hide any non-captain deckhand whose live rendered torso is inside the 1st-person lens near-plane (< 0.88 m;
+          // 0.40 m when directly engaged in dialogue so an interlocutor stays visible up close), OR crowding the
+          // Captain Identity & Appearance portrait studio preview (< 2.8 m from the captain's live deck position).
+          let hideLensClip=false;
+          if(s.visible&&!isCaptainActor(s)){
+            const px=s.torqueCtrl?.state?.pos?.[0]??s.position[0];
+            const py=s.torqueCtrl?.state?.pos?.[1]??s.position[1];
+            const pz=s.torqueCtrl?.state?.pos?.[2]??s.position[2];
+            if(fpCamAnchor&&Math.abs(py-fpCamAnchor.y)<=1.25){
+              const minR=Number.isFinite(s.engageYaw)?0.40:0.88;
+              if(Math.hypot(px-fpCamAnchor.x,pz-fpCamAnchor.z)<minR)hideLensClip=true;
+            }
+            if(!hideLensClip&&boat.playerCaptain?.portraitStudio){
+              const capRef=state.crew.find(isCaptainActor);
+              const cx=capRef?.position?.[0],cz=capRef?.position?.[2];
+              if(Number.isFinite(cx)&&Number.isFinite(cz)&&Math.hypot(px-cx,pz-cz)<2.8)hideLensClip=true;
+            }
+          }
+          b.actors[offset+19]=(!s.visible||hideLensClip)?1.0:(woundAmt*0.45);
           // trousers.w carries soot/scorch (< 0.45).
           b.actors[offset+23]=scorchAmt*0.42;
           const localMoistureBase=(wetness.crewOffset-moistureProbeAlignOffset)+(s.crewIndex??state.crew.indexOf(s))*4;
@@ -3449,7 +3658,29 @@ export async function createFortSoldiers({
   let worldOffsetX = 0, worldOffsetZ = 0;
   const localCamScratch = { x: 0, y: 0, z: 0, zoom: 1, fov: 55 };
 
+  function releaseFortMusculo() {
+    if (garrison?.soldiers) {
+      for (const s of garrison.soldiers) {
+        if (s?.torqueCtrl?.isMusculo && s._fortOwnedTorque) {
+          releaseMusculoController(s.torqueCtrl);
+          s.torqueCtrl = null;
+          s._fortOwnedTorque = false;
+        }
+      }
+    }
+    for (const b of batches) {
+      for (const s of b.people) {
+        if (s?.torqueCtrl?.isMusculo && s._fortOwnedTorque) {
+          releaseMusculoController(s.torqueCtrl);
+          s.torqueCtrl = null;
+          s._fortOwnedTorque = false;
+        }
+      }
+    }
+  }
+
   function syncPort(nextPort) {
+    if (garrison && (!nextPort || nextPort.garrison !== garrison)) releaseFortMusculo();
     activePort = nextPort;
     posesDirty = true;
     // A port's posts are its works and walls; a party that brings its own garrison (the mate and captain ashore,
@@ -3636,14 +3867,66 @@ export async function createFortSoldiers({
           b.actors[offset + 27] = crewBodyKind(s, own || (b.captainBody?.manifest?.sex === s.sex)) + bandageSeed;
           // Only someone close enough to see their hands needs a skeleton solved for them.
           const away = localCam ? Math.hypot(s.position[0] - localCam.x, (s.position[1] ?? 0) - (localCam.y ?? 0), s.position[2] - localCam.z) / crewLensZoom(localCam) : 0;
+          // Lease live 807-muscle slots for the nearest healthy fort soldiers (reserving 24 slots for Captain/Mate/deck crew).
+          // Externally driven actors (player Captain ashore, First Mate following ashore) own and step their own
+          // musculoskeletal controllers with full player/navigation/obstacle inputs — never overwrite or release them here!
+          const externallyDrivenTorque = s.stationKind === 'captain' || s.stationKind === 'mate'
+            || Boolean(s.torqueCtrl?.isMusculo && !s._fortOwnedTorque);
+          if (!externallyDrivenTorque) {
+            const fortMuscRt = getGlobalMusculoRuntime();
+            const fortMuscEligible = Boolean(fortMuscRt?.ready && fortMuscRt.hasSkill('walk'))
+              && s.visible && s.casualtyState !== 'fallen' && s.casualtyState !== 'wounded'
+              && !((s.knockdownTimer ?? 0) > 0) && dt > 1e-5
+              && (s.torqueCtrl ? away <= 36 : away <= 28);
+            if (fortMuscEligible) {
+              const gx = s.position[0], gy = s.position[1] ?? 0, gz = s.position[2];
+              const fortSurf = { y: gy, slopeX: 0, slopeZ: 0, mu: 0.85 };
+              if (!s.torqueCtrl?.isMusculo) {
+                const tc = createMusculoController({
+                  actor: s,
+                  sex: s.sex === 'female' ? 'female' : 'male',
+                  x: gx, z: gz, yaw: s.yaw ?? 0, groundY: gy,
+                  allowDeck: false, noFallback: true, reserveSlots: 24,
+                });
+                if (tc.slot >= 0) {
+                  resetMusculoController(tc, { actor: s, x: gx, z: gz, yaw: s.yaw ?? 0, groundY: gy, surface: fortSurf });
+                  s.torqueCtrl = tc;
+                  s._fortOwnedTorque = true;
+                }
+              }
+              if (s.torqueCtrl?.isMusculo && s.torqueCtrl.slot >= 0) {
+                const tc = s.torqueCtrl;
+                const dxF = gx - tc.state.pos[0], dzF = gz - tc.state.pos[2];
+                const dF = Math.hypot(dxF, dzF);
+                if (dF > 3.5 && !tc.state.fallen) {
+                  resetMusculoController(tc, { actor: s, x: gx, z: gz, yaw: s.yaw ?? 0, groundY: gy, surface: fortSurf });
+                }
+                const walkOn = ((s.walk ?? 0) > 0.25 && dF > 0.25) || dF > 1.25;
+                const spdF = walkOn ? Math.min(1.35, Math.max(0.55, dF * 0.95)) : 0;
+                const headF = walkOn && dF > 0.3 ? Math.atan2(dxF, dzF) : (s.yaw ?? 0);
+                stepMusculoController(tc, {
+                  actor: s,
+                  cmdSpeed: spdF,
+                  desiredHeading: headF,
+                  gazeHeading: headF,
+                  sampleSurface: () => fortSurf,
+                }, dt);
+              }
+            } else if (s.torqueCtrl?.isMusculo && s._fortOwnedTorque) {
+              releaseMusculoController(s.torqueCtrl);
+              s.torqueCtrl = null;
+              s._fortOwnedTorque = false;
+            }
+          }
+          const fortMuscActive = Boolean(s.torqueCtrl?.isMusculo && s.torqueCtrl.ready);
           const stirred = !s._poseReady && s.poseWasReady !== false;
           s.poseWasReady = s._poseReady;
-          if (crewClipOnly(away, s)) {
+          if (!fortMuscActive && crewClipOnly(away, s)) {
             clips.set(i, s.time, s.walkTime, s.walk);
             continue;
           }
           clips.off(i);
-          if (fortPoseDue(s, shouldSamplePoses, everyone, stirred)) {
+          if (fortMuscActive || fortPoseDue(s, shouldSamplePoses, everyone, stirred)) {
             // A shot that has just struck him is matched to a bone on a skeleton posed here, this once.
             if (s.pendingWounds?.length) resolveCrewWoundsOnSkeleton(a, s, null, false);
             if (!solve.add(i, s, null, dt, i, { work: false })) {
@@ -3690,6 +3973,7 @@ export async function createFortSoldiers({
     // For the continuum census: each run's indirect draws.
     continuumDraws() { return drawEnabled ? batches.flatMap(b => [...(b.soldierCut?.continuumDraws() ?? []), ...(b.captainCut?.continuumDraws() ?? [])]) : []; },
     destroy() {
+      releaseFortMusculo();
       fortHullUBO.destroy();
       dryMoistureBuf.destroy();
       if (!shared?.captainTexture) captainTexture?.destroy?.();

@@ -4,7 +4,7 @@
 // powder/shot economics, salvaged timber jury-rig repairs, intact prize bonuses,
 // and uncharted coast foraging. Pure, deterministic, zero DOM/GPU dependencies.
 
-export const CAREER_CROWNS = Object.freeze(['spain', 'portugal', 'england', 'france', 'netherlands']);
+export const CAREER_CROWNS = Object.freeze(['spain', 'portugal', 'england', 'france', 'netherlands', 'venice']);
 export const FLEET_MAX_CONSORTS = 3;
 export const FORAGE_COOLDOWN_DAYS = 7;
 
@@ -20,6 +20,8 @@ const CFS_COLOR_TO_CROWN = Object.freeze({
   france: 'france',
   netherlands: 'netherlands',
   dutch: 'netherlands',
+  venice: 'venice',
+  venetian: 'venice',
 });
 
 export function crownFromShipColors(colors) {
@@ -29,7 +31,7 @@ export function crownFromShipColors(colors) {
 }
 
 export function standingDefaults() {
-  return { spain: 0, portugal: 0, england: 0, france: 0, netherlands: 0 };
+  return { spain: 0, portugal: 0, england: 0, france: 0, netherlands: 0, venice: 0 };
 }
 
 export function normalizeStanding(raw) {

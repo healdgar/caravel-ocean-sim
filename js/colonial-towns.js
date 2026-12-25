@@ -43,9 +43,9 @@ export const COLONIAL_TOWNS = Object.freeze([
   { id: 'salvador', name: 'São Salvador', port: 'salvador-da-bahia', latitude: -12.9725, longitude: -38.5145, ...COLONIAL_PORTUGAL, founded: 1549, people: [[1550, 1000]], seat: 0.22, settled: 0.15 },
   { id: 'sao-vicente', name: 'São Vicente', port: 'sao-vicente', latitude: -23.9636, longitude: -46.3919, ...COLONIAL_PORTUGAL, founded: 1532, people: [[1550, 600]], seat: 0.13, settled: 0.25 },
   { id: 'olinda', name: 'Olinda', port: 'olinda', latitude: -8.0170, longitude: -34.8530, ...COLONIAL_PORTUGAL, founded: 1535, people: [[1550, 2500]], seat: 0.56, settled: 0.3 },
-  { id: 'pangim', name: 'Pangim', port: 'goa', latitude: 15.4990, longitude: 73.8270, ...COLONIAL_PORTUGAL, founded: 1510, people: [[1550, 600]], seat: 0.13, settled: 0.6 },
+  { id: 'pangim', name: 'Velha Goa · Pangim', port: 'goa', latitude: 15.4990, longitude: 73.8270, ...COLONIAL_PORTUGAL, founded: 1510, people: [[1550, 12000]], seat: 1.5, settled: 0.6 },
   { id: 'malaca', name: 'Malaca', port: 'malacca', latitude: 2.1948, longitude: 102.2480, ...COLONIAL_PORTUGAL, founded: 1511, people: [[1550, 6000], [1600, 8000]], seat: 1.33, settled: 0.5, walls: { capital: 1, town: 0, village: 0 } },
-  { id: 'nagasaki', name: 'Nagasaki', port: 'nagasaki', latitude: 32.7480, longitude: 129.8780, ...COLONIAL_PORTUGAL, founded: 1543, people: [[1550, 800], [1580, 5000]], seat: 0.18, settled: 0.4 },
+  { id: 'nagasaki', name: 'Nagasaki', port: 'nagasaki', latitude: 32.7480, longitude: 129.8780, ...COLONIAL_PORTUGAL, founded: 1571, people: [[1571, 1500], [1580, 5000]], seat: 0.25, settled: 0.4 },
   { id: 'jamestown', name: 'Jamestown', port: 'jamestown', latitude: 37.2088, longitude: -76.7778, culture: 'anglo', founded: 1607, people: [[1607, 104], [1620, 400], [1690, 800]], seat: 0.05, settled: 0.08 },
 ].map((town) => Object.freeze({ walls: COLONIAL_OPEN, places: [], ...town, colonial: true, people: Object.freeze(town.people.map(Object.freeze)) })));
 const COLONIAL_METRES_PER_DEGREE = 111195;
@@ -62,6 +62,38 @@ export function colonialTownHeld(region) {
     const x = (town.longitude - region.longitude) * COLONIAL_METRES_PER_DEGREE * cos * scale, z = (region.latitude - town.latitude) * COLONIAL_METRES_PER_DEGREE * scale;
     if (Math.abs(x) >= half || Math.abs(z) >= half) continue;
     if (Math.hypot(x, z) < least) { least = Math.hypot(x, z); best = town; }
+  }
+  return best;
+}
+
+// Major non-Iberian 1550s global maritime cities (Mediterranean, Ottoman, Maghreb, West & East Africa, Arabian Sea,
+// Malabar, and East Asia) so every global port can found a full living board with authentic regional architecture & landmarks.
+export const GLOBAL_HISTORIC_CITIES = Object.freeze([
+  { id: 'venice', name: 'Venezia', port: 'venice', latitude: 45.4342, longitude: 12.3388, culture: 'italian', archStyle: 'venetian', founded: 800, people: [[1550, 150000]], seat: 1.8, settled: 0.8 },
+  { id: 'istanbul', name: 'Konstantiniyye · Istanbul', port: 'istanbul', latitude: 41.0165, longitude: 28.9702, culture: 'ottoman', archStyle: 'islamic', founded: 330, people: [[1550, 400000]], seat: 2.0, settled: 0.85, walls: { capital: 1, town: 0, village: 0 } },
+  { id: 'algiers', name: 'Al-Jaza’ir · Algiers', port: 'algiers', latitude: 36.7848, longitude: 3.0638, culture: 'maghreb', archStyle: 'islamic', founded: 960, people: [[1550, 50000]], seat: 1.35, settled: 0.6, walls: { capital: 1, town: 0, village: 0 } },
+  { id: 'alexandria', name: 'Al-Iskandariyya · Alexandria', port: 'alexandria', latitude: 31.2015, longitude: 29.8978, culture: 'levant', archStyle: 'islamic', founded: 1000, people: [[1550, 45000]], seat: 1.3, settled: 0.65, walls: { capital: 1, town: 0, village: 0 } },
+  { id: 'goree', name: 'Ilha da Palma · Gorée', port: 'goree', latitude: 14.6672, longitude: -17.3982, culture: 'west-african', archStyle: 'islamic', founded: 1444, people: [[1550, 1800]], seat: 0.25, settled: 0.25 },
+  { id: 'elmina', name: 'São Jorge da Mina · Elmina', port: 'elmina', latitude: 5.0830, longitude: -1.3480, culture: 'west-african', archStyle: 'monsoon', founded: 1482, people: [[1550, 4500]], seat: 0.55, settled: 0.35 },
+  { id: 'kilwa', name: 'Kilwa Kisiwani', port: 'kilwa', latitude: -8.9600, longitude: 39.5060, culture: 'swahili', archStyle: 'islamic', founded: 1000, people: [[1550, 12000]], seat: 1.0, settled: 0.45 },
+  { id: 'mombasa', name: 'Mombasa · Mvita', port: 'mombasa', latitude: -4.0590, longitude: 39.6775, culture: 'swahili', archStyle: 'islamic', founded: 1000, people: [[1550, 14000]], seat: 1.1, settled: 0.45 },
+  { id: 'hormuz', name: 'Jarun · Hormuz', port: 'hormuz', latitude: 27.0952, longitude: 56.4545, culture: 'persian-gulf', archStyle: 'islamic', founded: 1300, people: [[1550, 40000]], seat: 1.4, settled: 0.55 },
+  { id: 'calicut', name: 'Kozhikode · Calicut', port: 'calicut', latitude: 11.2498, longitude: 75.7718, culture: 'malabar', archStyle: 'monsoon', founded: 1100, people: [[1550, 45000]], seat: 1.45, settled: 0.6 },
+  { id: 'macau', name: 'Cidade do Santo Nome de Deus · Macau', port: 'macau', latitude: 22.1970, longitude: 113.5420, culture: 'portuguese', archStyle: 'monsoon', founded: 1557, people: [[1557, 3000], [1580, 12000]], seat: 0.85, settled: 0.5 },
+  { id: 'cape-town', name: 'Kaapstad · Cape Town', port: 'cape-town', latitude: -33.9242, longitude: 18.4232, culture: 'dutch', founded: 1652, people: [[1652, 200], [1679, 1800], [1750, 6500]], seat: 0.65, settled: 0.35 },
+].map((city) => Object.freeze({ walls: COLONIAL_OPEN, places: [], ...city, globalCity: true, people: Object.freeze(city.people.map(Object.freeze)) })));
+
+export function globalHistoricCityHeld(region) {
+  if (!region || !Number.isFinite(region.latitude) || !Number.isFinite(region.longitude)) return null;
+  const span = Number.isFinite(region.span) ? region.span : 8000;
+  const year = region.year ?? 1550, geoSpan = region.demGeoSpan || (span < 4000 ? 6800 : span), scale = span / geoSpan, half = span / 2;
+  const cos = Math.max(0.1, Math.cos(region.latitude * Math.PI / 180));
+  let best = null, least = Infinity;
+  for (const city of GLOBAL_HISTORIC_CITIES) {
+    if (region.id && region.id !== city.port || year < city.founded) continue;
+    const x = (city.longitude - region.longitude) * COLONIAL_METRES_PER_DEGREE * cos * scale, z = (region.latitude - city.latitude) * COLONIAL_METRES_PER_DEGREE * scale;
+    if (Math.abs(x) >= half || Math.abs(z) >= half) continue;
+    if (Math.hypot(x, z) < least) { least = Math.hypot(x, z); best = city; }
   }
   return best;
 }

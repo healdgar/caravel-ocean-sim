@@ -50,7 +50,7 @@ export function rockArchetypeFromSeed(seed,group=seed>.5?1:0){
   return Math.max(0,Math.min(ROCK_ARCHETYPES-1,Math.floor((f-Math.floor(f))*ROCK_ARCHETYPES)));
 }
 // A patch's rocks, in two groups by their seed: root x, y, z, radius, height, seed and the ground's slope x, z.
-export function groundCoverInstances(patch,sampleHeight,mayLieAt=null,rockinessAt=null){
+export function groundCoverInstances(patch,sampleHeight,mayLieAt=null,rockinessAt=null,arid=false){
   if(patch.instances)return patch.instances;
   const rand=random(patch.seed),groups=[[],[]],span=GROUND_COVER.patchSpan;
   // Quick corner/center check: only spend waterline retries on patches that actually cross the coastal rim (-4..+14 m)
@@ -98,17 +98,20 @@ export function groundCoverInstances(patch,sampleHeight,mayLieAt=null,rockinessA
     const sx=(sampleHeight(x+.5,z)-sampleHeight(x-.5,z)),sz=(sampleHeight(x,z+.5)-sampleHeight(x,z-.5)),slope=Math.hypot(sx,sz);
     if(slope>1.75)continue;
     if(i<5){
-      // Habitat 1: Scattered woodland & pasture mossy fieldstones / glacial erratics
-      if(h<5||density>0.38+slope*0.34)continue;
-      const radius=0.58+size*1.65,height=Math.min(1.95,Math.max(0.34,radius*(0.38+tall*0.28)));
-      groups[seed>.5?1:0].push(x,h,z,radius,height,seed,sx,sz);
+      // Habitat 1: Scattered woodland/pasture fieldstones, or desert wind-scoured rock slabs protruding through sand
+      const prob=arid?(0.48+slope*0.42):(0.38+slope*0.34);
+      if(h<5||density>prob)continue;
+      const radius=arid?(0.85+size*2.35):(0.58+size*1.65);
+      const height=Math.min(2.25,Math.max(0.34,radius*(arid?(0.30+tall*0.24):(0.38+tall*0.28))));
+      groups[seed>.5?1:0].push(x,h-(arid?0.18:0),z,radius,height,seed,sx,sz);
     }else if(i<13){
-      // Habitat 2: Highland crags & bedrock tor outcrops on steep hillsides & ridge shoulders
-      if(h<12||slope<0.24||slope>1.65)continue;
-      const prob=Math.min(0.88,0.22+(slope-0.24)*0.82);
+      // Habitat 2: Highland crags & bedrock tor outcrops on steep hillsides, dune crests & desert rocky ridges
+      const minSlope=arid?0.13:0.24;
+      if(h<(arid?8:12)||slope<minSlope||slope>1.65)continue;
+      const prob=Math.min(0.92,(arid?0.36:0.22)+(slope-minSlope)*(arid?0.95:0.82));
       if(density>prob)continue;
-      const radius=Math.min(4.6,1.65+size*2.75),height=Math.min(2.55,Math.max(0.75,radius*(0.32+tall*0.26)));
-      groups[seed>.5?1:0].push(x,h,z,radius,height,seed,sx,sz);
+      const radius=Math.min(4.8,1.65+size*(arid?3.05:2.75)),height=Math.min(2.85,Math.max(0.75,radius*(0.32+tall*0.28)));
+      groups[seed>.5?1:0].push(x,h-(arid?0.22:0),z,radius,height,seed,sx,sz);
     }else{
       // Habitat 3: Cliff-toe talus & scree boulder aprons below escarpments and rocky slopes
       if(slope<0.34||slope>1.72)continue;

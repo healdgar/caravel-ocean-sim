@@ -63,7 +63,11 @@ test('every building type is written in Cairn and compiles to a mesh of the size
     'CHURCH_LEFT','CHURCH_RIGHT','CHURCH_GREAT','WALL_TOWER','KEEP','GATE','CURTAIN',
     'BASTION','CORNER_BASTION','GUN_TOWER_ROUND','GUN_TOWER_SQUARE','BATTERY','EARTH_BATTERY','EARTH_BULWARK','WATCHTOWER',
     'HALL','PENTICE','SIGN','SIGN_PICTURE','ALE_STAKE','STALL','MARKET_CROSS','WELL',
-    'QUAY','QUAY_ARCH','QUAY_TURN','PIER','SLIPWAY','CAREENING_SHED','CUSTOMHOUSE','ARSENAL','WAREHOUSE','LONJA','JERONIMOS','TORRE_BELEM','AQUEDUCT','WINDMILL',
+    'QUAY','QUAY_ARCH','QUAY_TURN','PIER','SLIPWAY','CAREENING_SHED','CUSTOMHOUSE','ARSENAL','WAREHOUSE','LONJA','JERONIMOS','TORRE_BELEM','AQUEDUCT',
+    'MOSQUE_MINARET','CARAVANSERAI','VENETIAN_PALAZZO','INDO_PORTUGUESE_BASILICA','JAPANESE_MACHIYA_KEEP',
+    'ISLAMIC_COURTYARD_HOUSE','ISLAMIC_BADGIR_HOUSE','VENETIAN_TOWNHOUSE','MONSOON_VERANDA_HOUSE','MACHIYA_TOWNHOUSE',
+    'GIZA_PYRAMID_KHUFU','GIZA_PYRAMID_KHAFRE','GIZA_PYRAMID_MENKAURE','GIZA_QUEEN_PYRAMID','GIZA_SPHINX',
+    'EGYPTIAN_VALLEY_TEMPLE','EGYPTIAN_OBELISK','EGYPTIAN_MUDBRICK_HOUSE','WINDMILL',
   ]);
   assert.equal(CITY_TYPE_SLIGHT_FROM,cityFamilyOf(CITY_TYPE.FENCE_RAIL).from);assert.ok(CITY_HOUSE_TYPES>2*CITY_HOUSE_STOREYS);
   for(const key of Object.keys(CITY_TYPE))if(!key.startsWith('HOUSE_'))assert.equal(cityFamilyOf(CITY_TYPE[key]).canonical,CITY_TYPE[key],key);
@@ -83,7 +87,7 @@ test('every building type is written in Cairn and compiles to a mesh of the size
     const bridge=['FOOTBRIDGE','STONE_BRIDGE','STONE_BRIDGE_SPAN','FOOTBRIDGE_RAMP','STONE_BRIDGE_RAMP'].includes(key);
     const street=['PENTICE','SIGN','SIGN_PICTURE','ALE_STAKE','STALL','MARKET_CROSS','WELL'].includes(key)||id>=CITY_TYPE_SLIGHT_FROM;
     const minTris=quayTurn||key==='FENCE_POST'?20:(curtain||street?40:300);
-    const maxTris=key==='JERONIMOS'?24000:(bridge?3000:(key==='SIGN_PICTURE'?1600:(key==='PALISADE'?1000:(street?600:12000))));
+    const maxTris=(key==='JERONIMOS'||key==='INDO_PORTUGUESE_BASILICA'||key==='MOSQUE_MINARET'||key==='CARAVANSERAI'||key==='VENETIAN_PALAZZO'||key==='JAPANESE_MACHIYA_KEEP')?24000:(bridge||key==='SCAFFOLD'?3000:(key==='SIGN_PICTURE'?1600:(key==='PALISADE'?1000:(street?600:12000))));
     assert.ok(type.triangles>=minTris&&type.triangles<maxTris,`${type.name}: ${type.triangles} triangles`);
     const lo=[Infinity,Infinity,Infinity],hi=[-Infinity,-Infinity,-Infinity],kinds=new Set();
     for(let k=0;k<type.vertices.length;k+=8){

@@ -13,7 +13,7 @@ import { vesselHull, modelDeck, modelDeckWidth, vesselVerticalScale } from './hu
 import { VICTORY_MASTS } from './models/victory.js';
 import { PROCEDURAL_DESIGNS } from './models/procedural.js';
 import { RIG_MASTS } from './rigging.js';
-import { helmDesignStation, boatSpring } from './boat.js';
+import { helmDesignStation, deckCameraDesignPosition, boatSpring } from './boat.js';
 import {
   WORLD_GRAVITY_MPS2,
   DECK_FRICTION_DRY,
@@ -34,6 +34,7 @@ import {
   resetMusculoController,
   stepMusculoController,
   getMusculoHeadEyeWorld,
+  getGlobalMusculoRuntime,
 } from './human-musculo-controller.js';
 import { BIPED_BODY } from './biped-torque-sim.js';
 
@@ -154,8 +155,10 @@ export function stepPlayerDeckPhysics(st, boat, input = {}, rawDt = 1 / 60) {
   const scaleZ = Math.max(0.5, (boat.length || 12) / 12);
   let walkX = boat.deckWalkX || 0;
   let walkZ = boat.deckWalkZ || 0;
-  let curX = baseX + walkX;
-  let curZ = baseZ + walkZ;
+  const atHelmIdle = Math.hypot(walkX, walkZ) <= 1e-4 && Math.hypot(fwdRaw, strRaw) <= 1e-4;
+  const anchorPos = atHelmIdle ? deckCameraDesignPosition(boat) : null;
+  let curX = anchorPos ? anchorPos.x : (baseX + walkX);
+  let curZ = anchorPos ? anchorPos.z : (baseZ + walkZ);
   const rx = curX * scaleX;
   const rz = curZ * scaleZ;
   const ry = modelDeck(boat, curZ, curX) * vesselVerticalScale(boat);
@@ -231,12 +234,22 @@ export function stepPlayerDeckPhysics(st, boat, input = {}, rawDt = 1 / 60) {
     const curDeckY = modelDeck(boat, curZ, curX) * vScale;
     const boatChanged = st._placedBoatId !== (boat.modelId ?? 'nina');
     if (!st.torquePlaced || boatChanged || (!tc.getUpActive && Math.hypot(tc.state.pos[0] - rx, tc.state.pos[2] - rz) > 2.8)) {
-      const initSurf = samplers.sampleSurface(rx, rz);
-      const initGy = Number.isFinite(initSurf?.y) ? initSurf.y : curDeckY;
+      let placeX = rx, placeZ = rz;
+      let initSurf = samplers.sampleSurface(placeX, placeZ);
+      let initGy = Number.isFinite(initSurf?.y) ? initSurf.y : curDeckY;
+      // Nudge spawn cleanly clear of quarterdeck/forecastle break railings, bulwarks, or masts so the captain never spawns under obstacle pushback.
+      for (let oi = 0; oi < 3; oi++) {
+        const obs0 = samplers.sampleObstacle(placeX, initGy + 0.9, placeZ, 0.34);
+        if (!obs0 || obs0.pen <= 0) break;
+        placeX += obs0.nx * (obs0.pen + 0.08);
+        placeZ += obs0.nz * (obs0.pen + 0.08);
+        initSurf = samplers.sampleSurface(placeX, placeZ);
+        initGy = Number.isFinite(initSurf?.y) ? initSurf.y : curDeckY;
+      }
       if (tc.isMusculo) {
-        resetMusculoController(tc, { x: rx, z: rz, yaw: actorYaw, groundY: initGy, surface: initSurf, gravity: inertial.gEffHull, seaSwell: 0.20 });
+        resetMusculoController(tc, { x: placeX, z: placeZ, yaw: actorYaw, groundY: initGy, surface: initSurf, gravity: inertial.gEffHull, seaSwell: 0.20 });
       } else {
-        initDeckTorqueStance(tc, { x: rx, z: rz, yaw: actorYaw, groundY: initGy, surface: initSurf, gravity: inertial.gEffHull, seaSwell: 0.20 });
+        initDeckTorqueStance(tc, { x: placeX, z: placeZ, yaw: actorYaw, groundY: initGy, surface: initSurf, gravity: inertial.gEffHull, seaSwell: 0.20 });
       }
       st.torquePlaced = true;
       st._placedBoatId = boat.modelId ?? 'nina';
@@ -258,6 +271,8 @@ export function stepPlayerDeckPhysics(st, boat, input = {}, rawDt = 1 / 60) {
       st._torqueBlastTimer = Math.max(0, st._torqueBlastTimer - dt);
       extForce = st._torqueBlastForce;
     }
+    const nearHelm = wantSpd < 0.12 && Math.hypot(curX - helmX, curZ - helmZ) < 1.15 && Math.abs(boat.rudder ?? 0) > 0.04;
+    const heavyDeckMotion = Math.abs(boat.roll ?? 0) > 0.18 || (st._torqueBlastTimer ?? 0) > 0;
     const stepInput = {
       cmdSpeed: wantSpd,
       desiredHeading,
@@ -268,22 +283,50 @@ export function stepPlayerDeckPhysics(st, boat, input = {}, rawDt = 1 / 60) {
       sampleSurface: samplers.sampleSurface,
       sampleObstacle: samplers.sampleObstacle,
       externalForcePelvis: extForce,
+      ...(nearHelm ? { tillerHelm: Math.max(-1, Math.min(1, Number(boat.rudder) || 0)) } : {}),
+      ...(heavyDeckMotion && wantSpd < 0.16 ? { braceMode: 1 } : {}),
+      ...(input.activeEmote ? { activeEmote: input.activeEmote } : {}),
+      ...(input.actor ? { actor: input.actor } : {}),
+      ...(input.biometrics !== undefined ? { biometrics: input.biometrics } : {}),
+      ...(input.outfitId !== undefined ? { outfitId: input.outfitId } : {}),
     };
-    if (tc.isMusculo) stepMusculoController(tc, stepInput, dt);
+    if (tc.isMusculo) {
+      const rtDeck = getGlobalMusculoRuntime();
+      if (rtDeck?.setActorSensors && tc.slot >= 0) {
+        rtDeck.setActorSensors(tc.slot, {
+          visHazard: (st._torqueBlastTimer ?? 0) > 0 ? 1 : 0,
+          deckVib: Math.min(1, Math.abs(boat.rollVelocity ?? 0) * 0.8 + ((st._torqueBlastTimer ?? 0) > 0 ? 0.9 : 0)),
+          tempSkin: Math.min(1, (boat.damage?.fires?.length ?? 0) * 0.3),
+        });
+      }
+      stepMusculoController(tc, stepInput, dt);
+    }
     else stepBipedTorqueController(tc, stepInput, dt);
 
     const tst = tc.state;
-    // Sync hull deckWalk directly from real Featherstone floating-base pelvis position!
-    curX = tst.pos[0] / scaleX;
-    curZ = tst.pos[2] / scaleZ;
     const [zMin, zMax] = vesselHull(boat).bounds;
-    curZ = fpClamp(curZ, zMin + 0.52, zMax - 0.36);
-    const maxHalfX = Math.max(0.18, modelDeckWidth(boat, curZ) - 0.14);
-    curX = fpClamp(curX, -maxHalfX, maxHalfX);
-    walkX = boat.deckWalkX = curX - baseX;
-    walkZ = boat.deckWalkZ = curZ - baseZ;
-    const targetY = (modelDeck(boat, curZ, curX) - modelDeck(boat, helmZ, helmX)) * vScale;
-    boat.deckWalkY = targetY;
+    const deckHalfW = modelDeckWidth(boat, curZ);
+    if (!atHelmIdle) {
+      // Sync hull deckWalk directly from real Featherstone floating-base pelvis position
+      // only once the player has actively walked away from the helm station.
+      curX = tst.pos[0] / scaleX;
+      curZ = tst.pos[2] / scaleZ;
+      curZ = fpClamp(curZ, zMin + 0.58, zMax - 0.42);
+      const walkDeckHalfW = modelDeckWidth(boat, curZ);
+      const maxHalfX = Math.max(0.14, walkDeckHalfW - 0.34);
+      curX = fpClamp(curX, -maxHalfX, maxHalfX);
+      walkX = boat.deckWalkX = curX - baseX;
+      walkZ = boat.deckWalkZ = curZ - baseZ;
+      const targetY = (modelDeck(boat, curZ, curX) - modelDeck(boat, helmZ, helmX)) * vScale;
+      boat.deckWalkY = targetY;
+    } else {
+      // Gently keep the standing physics body near the active windward/moored helm anchor
+      // without mutating deckWalkX/Z off 0 (so stepBoatView and moored shroud-clearance stay live).
+      if (Math.hypot(tst.pos[0] - rx, tst.pos[2] - rz) > 0.65 && !tc.getUpActive) {
+        tst.pos[0] += (rx - tst.pos[0]) * Math.min(1, dt * 6);
+        tst.pos[2] += (rz - tst.pos[2]) * Math.min(1, dt * 6);
+      }
+    }
 
     st.vx = tst.comVelWorld[0];
     st.vz = tst.comVelWorld[2];
@@ -301,9 +344,13 @@ export function stepPlayerDeckPhysics(st, boat, input = {}, rawDt = 1 / 60) {
     const rawOffY = eyeW.y - nominalEyeY;
     const rawOffZ = eyeW.z - curZ * scaleZ;
     const fell = tst.fallen || tc.passive;
-    st.eyeOffsetHull[0] = fpClamp(rawOffX, -0.45, 0.45);
-    st.eyeOffsetHull[1] = fpClamp(rawOffY, fell ? -1.48 : -0.35, 0.25);
-    st.eyeOffsetHull[2] = fpClamp(rawOffZ, -0.45, 0.45);
+    // Keep the first-person camera comfortably inside the bulwarks and above the sheer rail
+    // even during a deck stumble so walking never clips outside the hull planks or under a pier.
+    const hullSafeHalfX = Math.max(0.18, deckHalfW * scaleX - 0.24);
+    const clampedEyeWorldX = fpClamp(curX * scaleX + fpClamp(rawOffX, -0.35, 0.35), -hullSafeHalfX, hullSafeHalfX);
+    st.eyeOffsetHull[0] = clampedEyeWorldX - curX * scaleX;
+    st.eyeOffsetHull[1] = fpClamp(rawOffY, fell ? -0.52 : -0.32, 0.24);
+    st.eyeOffsetHull[2] = fpClamp(rawOffZ, -0.35, 0.35);
 
     const uBalActor = hullVecToActorLocal(inertial.uBalanceHull, actorYaw);
     st.comX = fpClamp(tst.comWorld[0] - curX * scaleX, -0.25, 0.25);
@@ -326,10 +373,10 @@ export function stepPlayerDeckPhysics(st, boat, input = {}, rawDt = 1 / 60) {
     // Physical vestibulo-ocular horizon roll driven by ship roll + Featherstone skull trim
     const horizonLevelRoll = computeDeckHorizonLevelRoll(boat, viewYaw);
     const skullRightUp = Math.cos(viewYaw) * eyeW.upX + Math.sin(viewYaw) * eyeW.upZ;
-    const skullRoll = fpClamp(-Math.atan2(skullRightUp, Math.max(0.25, eyeW.upY)), -0.65, 0.65);
+    const skullRoll = fpClamp(-Math.atan2(skullRightUp, Math.max(0.25, eyeW.upY)), -0.32, 0.32);
     const headTrim = fpClamp((skullRoll - horizonLevelRoll) * 0.14, -0.05, 0.05);
     const targetRoll = fell
-      ? fpClamp(skullRoll, -0.85, 0.85)
+      ? fpClamp(horizonLevelRoll * PLAYER_FP_VESTIBULO_GAIN + skullRoll * 0.35, -PLAYER_FP_MAX_DECK_ROLL_RAD, PLAYER_FP_MAX_DECK_ROLL_RAD)
       : fpClamp(horizonLevelRoll * PLAYER_FP_VESTIBULO_GAIN + headTrim + st.blastRoll, -PLAYER_FP_MAX_DECK_ROLL_RAD, PLAYER_FP_MAX_DECK_ROLL_RAD);
     st.camRollRad += (targetRoll - st.camRollRad) * (1 - Math.exp(-dt * 12));
     return st;

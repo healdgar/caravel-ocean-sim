@@ -566,12 +566,13 @@ async function bake(type) {
 
 async function main() {
   const started = Date.now();
-  const [deerMesh, rabbitMesh, pigeonMesh, gullMesh] = getWildlifeGameMeshes();
+  const [deerMesh, rabbitMesh, pigeonMesh, gullMesh, camelMesh, parrotMesh, pelicanMesh] = getWildlifeGameMeshes();
   const types = [
     ...[...getLivestockMeshes(), ...getVehicleMeshes()].map((mesh, id) => herdType(id, mesh)),
     seaType(7, 'dolphin', createDolphinMesh()), seaType(8, 'shark', createMarineMesh('shark')), whaleType(9),
     herdType(10, deerMesh), herdType(11, rabbitMesh), birdType(12, pigeonMesh), birdType(13, gullMesh),
     herdType(14, getWoodenPlowMesh()),
+    herdType(15, camelMesh), birdType(16, parrotMesh), birdType(17, pelicanMesh),
   ];
   const baked = [];
   for (const type of types) baked.push(await bake(type));

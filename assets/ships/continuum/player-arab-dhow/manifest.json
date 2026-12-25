@@ -1,0 +1,153 @@
+{
+ "format": "waterworld.ship-continuum",
+ "version": 3,
+ "id": "player-arab-dhow",
+ "family": "player",
+ "model": "arab-dhow",
+ "label": "Arab Baghlah Dhow · 1550",
+ "source": {
+  "vertices": 52777,
+  "indices": 129267,
+  "shards": 251,
+  "key": "1342b86edafb714da6f4ee52ba8f2c99352f31fa0479bca2676a69632245899c",
+  "surface": {
+   "area": 304.60956847206694,
+   "centroid": [
+    -0.001117669524396168,
+    1.632421079608551,
+    0.9566241746095837
+   ],
+   "materials": {
+    "0": 53.99257591793017,
+    "1": 55.009262839759856,
+    "2": 8.222814866169214,
+    "3": 3.7591877256039337,
+    "4": 0.03940775067990354,
+    "6": 0.4644646041259648,
+    "7": 0.3078439481304032,
+    "10": 13.150078886585257,
+    "12": 1.738967036689525,
+    "13": 48.579999693667695,
+    "14": 2.9711769768455243,
+    "15": 73.06717368142587,
+    "16": 13.062614463963872,
+    "17": 18.638288202847143,
+    "18": 2.1738569725116497,
+    "19": 3.049641312945422,
+    "25": 0.12200141130016358,
+    "29": 5.452040236506832,
+    "30": 0.8081719443709616
+   }
+  },
+  "designScale": [
+   1.5,
+   1.625,
+   1.625
+  ]
+ },
+ "detail": {
+  "clusters": 14,
+  "ironTriangles": 284,
+  "lineVertices": 4200,
+  "rode": 200
+ },
+ "clusters": {
+  "count": 1279,
+  "triangles": 71413,
+  "levels": 11,
+  "roots": 532,
+  "groups": 388,
+  "parts": 409,
+  "rootError": 11.1901,
+  "rootTriangles": 20067
+ },
+ "far": {
+  "voxel": 0.0746,
+  "pieces": [
+   {
+    "kind": "rigid",
+    "close": 0.2983,
+    "grid": [
+     88,
+     268,
+     331
+    ],
+    "count": 1,
+    "dropped": 0,
+    "genus": -1,
+    "surfaceTriangles": 715036
+   },
+   {
+    "kind": "canvas",
+    "close": 0.1491,
+    "grid": [
+     10,
+     206,
+     341
+    ],
+    "count": 3,
+    "dropped": 0,
+    "genus": 0,
+    "surfaceTriangles": 433620
+   }
+  ],
+  "baseTriangles": 8000,
+  "baseVertices": 4010,
+  "baseError": 0.2203,
+  "baseGeometric": 0,
+  "steps": 4006,
+  "coreTriangles": 4,
+  "depth": 12,
+  "errorRange": [
+   0.2568,
+   23.0331
+  ],
+  "inflateMax": 0.8423,
+  "euler": 10,
+  "farFirst": 0
+ },
+ "splat": {
+  "centre": [
+   -0.003,
+   7.718,
+   2.2584
+  ],
+  "ry": 9.6126,
+  "rxSide": 7.7682,
+  "rxEnd": 1.0913,
+  "colour": [
+   0.57038,
+   0.49222,
+   0.39259
+  ]
+ },
+ "bound": {
+  "centre": [
+   0,
+   9.0636,
+   2.2749
+  ],
+  "radius": 26.1722
+ },
+ "poses": 7,
+ "files": {
+  "body.bin": {
+   "bytes": 2718256,
+   "sha256": "80b42bd58ad9388074b24c7027981966883323907e10ff8630104773fc06dbea",
+   "gzip": {
+    "file": "body.bin.gz",
+    "bytes": 897377,
+    "sha256": "e5fc5db118a2be6dd136b202288c05cd4c8c5f07abc670e8a608c3f86b74db9f"
+   }
+  },
+  "corners.bin": {
+   "bytes": 517068,
+   "sha256": "548485aee76802ca9f69f1510b8d9ed3e380055cce0114657d3a19b225c8a758",
+   "gzip": {
+    "file": "corners.bin.gz",
+    "bytes": 159207,
+    "sha256": "43145282261e1c49915143aa7fbbccdff35aebfadfcf4a9495f00ea63bc74019"
+   }
+  }
+ }
+}

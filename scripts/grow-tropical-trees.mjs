@@ -429,8 +429,10 @@ function bakeFromSaba(protoIndex, maxWoodComponents, targetLeaflets, leafInflate
   };
 }
 
+// NOTE: Ceiba pentandra is canonically baked directly from forestmodeler's genomic ColonizingGrower
+// via `scripts/bake-forest-ceiba.py` (never overwrite with the legacy Saba Red Oak proxy below).
 function growCeiba() {
-  return bakeFromSaba(0, 90, 4400, 1.50, [0.95, 0.94, 0.88], [0.98, 1.02, 0.94], { maxLeafWoodDist: 0.70, clearTrunkBelowY: 2.0, clearTrunkMaxR: 0.55 });
+  throw Error('Ceiba is baked genomically via scripts/bake-forest-ceiba.py — do not overwrite with Saba oak proxy');
 }
 
 function growMangrove() {

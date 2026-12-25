@@ -3,7 +3,7 @@ import {rowingDesign} from './models/rowing.js';
 import {ROWING_WATER_QUERY} from './wgsl/rowing-water.js';
 import {coupleSurfaceHeight} from './wgsl/surface-coupling.js';
 
-export const ROWING_WATER_LIMITS=Object.freeze({columns:32,rows:64,staleSeconds:.25,maxDt:.100001,readEvery:2});
+export const ROWING_WATER_LIMITS=Object.freeze({columns:32,rows:64,staleSeconds:1.5,maxDt:.35,readEvery:1});
 const rowingWaterFiniteDomain=d=>d?.length===4&&d.every(Number.isFinite)&&d[2]>0&&d[3]>0;
 const rowingWaterFiniteAxes=a=>a?.length===4&&a.every(Number.isFinite)&&Math.abs(a[0]*a[3]-a[1]*a[2]-1)<1e-5;
 export function createRowingWaterConsumer({staleSeconds=ROWING_WATER_LIMITS.staleSeconds}={}){

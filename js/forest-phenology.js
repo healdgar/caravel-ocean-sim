@@ -29,7 +29,7 @@ export const FOREST_PHENOLOGY = Object.freeze({
   maple: { days: [118, 138, 262, 292], floor: 0, autumn: [[0.38, 0.045, 0.025], [0.45, 0.16, 0.03]] },
   elm: { days: [118, 142, 270, 296], floor: 0, autumn: [[0.45, 0.36, 0.06], [0.38, 0.27, 0.05]] },
   larch: { days: [120, 140, 285, 315], floor: 0, autumn: [[0.44, 0.30, 0.06], [0.40, 0.22, 0.05]] },
-  ceiba: { days: [95, 118, 310, 340], floor: 0.25, autumn: [[0.32, 0.27, 0.07], [0.26, 0.19, 0.06]], tropical: true },
+  ceiba: { days: [22, 48, 345, 360], floor: 0.65, autumn: [[0.32, 0.27, 0.07], [0.26, 0.19, 0.06]], tropical: true },
 });
 // The reference the dates are placed for: Harvard Forest at Petersham, Massachusetts, its monthly mean air, °C
 // (approximate recent normals).

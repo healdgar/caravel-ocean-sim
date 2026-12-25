@@ -531,13 +531,13 @@ test('waterfront wharves chain continuously along shoreline contours and roadsid
   assert.match(CITY_SELECT, /splatScale=continuumProfileThin\(span,/);
 });
 
-test('all 47 baked boards match current game.js, have zero freestanding wallhouse perimeter rings, and no collapsed Old World capitals', () => {
+test('all 58 baked boards match current game.js, have zero freestanding wallhouse perimeter rings, and no collapsed Old World capitals', () => {
   const programHash = createHash('sha256')
     .update(readFileSync(new URL('../assets/board/game.js', import.meta.url), 'utf8'))
     .digest('hex');
   const nativeLayouts = new Set(['square', 'rows', 'dispersed', 'plaza', 'compound', 'circle', 'cluster']);
   const keys = Object.keys(BAKED_BOARDS);
-  assert.equal(keys.length, 47);
+  assert.equal(keys.length, 58);
 
   for (const key of keys) {
     const baked = JSON.parse(readFileSync(new URL('../' + BAKED_BOARDS[key], import.meta.url), 'utf8'));

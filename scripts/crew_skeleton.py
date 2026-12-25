@@ -81,7 +81,7 @@ def face_landmarks(points, head_weight, head_joint):
     # The face is read from every vertex in front of the head, whatever carries it: a rig may give the lips and chin
     # to the neck. The nose tip may sit anywhere from level with the head joint to well above it.
     hy = float(head_joint[1])
-    face = points[(points[:, 1] > hy - 0.11 * scale) & (points[:, 1] < top + 0.005) & (np.abs(points[:, 0] - float(head_joint[0])) < 0.10 * scale) & (points[:, 2] > back)]
+    face = points[(points[:, 1] > hy - 0.11 * scale) & (points[:, 1] < top + 0.005) & (np.abs(points[:, 0] - float(head_joint[0])) < 0.10 * scale) & (points[:, 2] > mid_z)]
     # The face's own midline runs through its nose tip, which need not be over the head joint.
     cx = float(head_joint[0])
     nose_band = face[(np.abs(face[:, 0] - cx) < 0.03 * scale) & (face[:, 1] > hy - 0.01 * scale) & (face[:, 1] < hy + 0.55 * span)]
@@ -136,7 +136,11 @@ def face_landmarks(points, head_weight, head_joint):
             elif not kept or abs(fine_z[i] - fine_z[kept[-1][0]]) >= 0.0005 * scale:
                 kept.append((i, kind))
         dips = [i for i, kind in kept if kind < 0]
-        if len(dips) >= 2 and nose_y - fine[dips[1]] < 0.050 * scale:
+        # Anatomically the oral fissure (stomion) lies at least 20 mm below the nose tip (never in the subnasale nostril crease).
+        mouth_dips = [i for i in dips if 0.020 * scale <= (nose_y - fine[i]) < 0.050 * scale]
+        if mouth_dips:
+            mouth_y = float(fine[mouth_dips[0]])
+        elif len(dips) >= 2 and 0.018 * scale <= (nose_y - fine[dips[1]]) < 0.050 * scale:
             mouth_y = float(fine[dips[1]])
     if mouth_y is None:
         # Fall back on the deepest point of the profile 18 to 45 mm below the nose tip, nearest 30 mm below it.

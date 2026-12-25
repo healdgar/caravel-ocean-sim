@@ -550,9 +550,9 @@ fn gunneryShadowDensity(local:vec3f,age:f32,seed:f32,localFbm:f32)->f32{
 // one cloud, and the cloud blows downwind whole. world is where; local is the same place in the volume's own
 // measure, 1 at its edge. erode runs from about a half (fresh) to nearly one (about to go).
 fn gunnerySmokeField(world:vec3f)->vec3f{return world-gunnerySmokeState.drift.xyz-vec3f(0.0,gunnerySmokeState.roll.x,0.0);}
-fn gunnerySmokeCarve(billow:f32,erode:f32)->f32{return .04+(1.0-billow)*(.14+erode*.6+smoothstep(.74,.95,erode)*.55);}
-// An edge is hard on fresh smoke and softens as it thins.
-fn gunnerySmokeSoft(erode:f32)->f32{return mix(.1,.5,smoothstep(.5,.95,erode));}
+fn gunnerySmokeCarve(billow:f32,erode:f32)->f32{return .06+(1.0-billow)*(.20+erode*.64+smoothstep(.70,.95,erode)*.58);}
+// Keep edges naturally soft and billowing even on fresh black-powder clouds, softening further as wisps disperse.
+fn gunnerySmokeSoft(erode:f32)->f32{return mix(.24,.62,smoothstep(.42,.95,erode));}
 // The billows a volume is carved from suit its size: grain.x is 1 for a puff a few metres through, grain.y 1
 // for a bank tens of metres through. grain.z is how coarsely the walk through it steps, as a level of the
 // broadest billows' field: each level up is billows twice the size, and a finer field is that many levels on.
@@ -584,14 +584,14 @@ fn gunnerySmoke(world:vec3f,local:vec3f,erode:f32,grain:vec4f)->vec2f{
     if(grain.x<=0.0&&body<=gunnerySmokeCarve(billow,erode)){return vec2f(0.0);}
   }
   // The small billows climb past the large ones, bent by the smooth field, so an edge never holds its shape.
-  let fine=textureSampleLevel(gunneryNoise,gunneryNoiseSampler,gunnerySmokeSmall(q)+bend*.3*(1.0-grain.x),clamp(grain.z+2.0,0.0,3.0)).g;
+  let fine=textureSampleLevel(gunneryNoise,gunneryNoiseSampler,gunnerySmokeSmall(q)+bend*.42*(1.0-grain.x),clamp(grain.z+2.0,0.0,3.0)).g;
   billow=mix(billow,fine,grain.x);
   // A jet fresh from the muzzle is smaller than those billows: it is torn by ones half their size again.
   if(grain.w>0.0){
     let tiny=textureSampleLevel(gunneryNoise,gunneryNoiseSampler,gunnerySmokeSmall(q)*2.3+vec3f(.61,.29,.83),clamp(grain.z+3.2,0.0,3.0)).g;
-    billow=mix(billow,billow*.4+tiny*.6,grain.w);
+    billow=mix(billow,billow*.36+tiny*.64,grain.w);
   }
-  let stand=body-gunnerySmokeCarve(billow,erode)-(1.0-fine)*(.05+.13*erode)*(1.0-grain.x);
+  let stand=body-gunnerySmokeCarve(billow,erode)-(1.0-fine)*(.11+.19*erode)*(1.0-grain.x);
   return vec2f(smoothstep(0.0,gunnerySmokeSoft(erode),stand),billow);
 }
 // Metres from a place inside a volume to its edge, along a world direction given in the volume's measure.
@@ -670,8 +670,8 @@ struct GunneryVolumeVertex{@builtin(position)position:vec4f,@location(0)world:ve
   let erode=fract(volume.optical.w);let smallest=min(volume.axisX.w,min(volume.axisY.w,volume.axisZ.w));
   let grain=vec4f(1.0-smoothstep(2.6,5.6,smallest),smoothstep(5.0,12.0,smallest),log2(max(stepSize,.01))-.2,1.0-smoothstep(1.3,2.6,smallest));let skyLocal=gunneryVolumeRay(volume,vec3f(0.0,1.0,0.0));
   let nearLook=clamp(smallest*.11,.45,1.7);let seaSoft=.28+smallest*.05;
-  // Fresh from the gun it is a dirty grey-yellow; within a few seconds it is the white of the bank.
-  let powderAlbedo=mix(vec3f(.9,.9,.91),vec3f(.68,.64,.58),exp(-age*.75)*.8);
+  // Fresh black-powder smoke carries warm sulphur-soot ochre-grey before dispersing into soft silver-grey wisps.
+  let powderAlbedo=mix(vec3f(.84,.84,.85),vec3f(.60,.55,.49),exp(-age*.55)*.86);
   // Powder smoke is thick enough that one step into it can be all a pixel shows, and how deep that step fell
   // would show as grain. So where a walk first meets smoke it goes back by halves, from the last place it found
   // clear, to the billow's face, and takes its first look a set short way inside that: found, and how far back
@@ -726,7 +726,7 @@ struct GunneryVolumeVertex{@builtin(position)position:vec4f,@location(0)world:ve
       let throat=max(0.0,1.0-length(local-vec3f(0.0,-.05,-.28))*1.45);
       let glow=vec3f(2.4,.42,.03)*(emberFactor*throat*throat*thickness)*selfExposure;
       let light=powderAlbedo*(ambient+sunlight*sunLit*phase*.66)+glow;
-      let opacity=1.0-exp(-volume.optical.x*thickness*stepSize*share);
+      let opacity=1.0-exp(-volume.optical.x*0.76*thickness*stepSize*share);
       radiance+=transmittance*opacity*light;transmittance*=1.0-opacity;
       if(transmittance<.03){break;}
       continue;

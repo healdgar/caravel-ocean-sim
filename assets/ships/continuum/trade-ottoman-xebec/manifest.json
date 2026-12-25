@@ -1,0 +1,164 @@
+{
+ "format": "waterworld.ship-continuum",
+ "version": 3,
+ "id": "trade-ottoman-xebec",
+ "family": "trade",
+ "archetype": 8,
+ "label": "Ottoman Barbary Xebec",
+ "source": {
+  "vertices": 61743,
+  "indices": 150933,
+  "shards": 229,
+  "key": "098788df1e177f208f5aa7ae3e02bcdfdb3e7dc9d976af96a05702e51f3951ec",
+  "surface": {
+   "area": 320.4657622479328,
+   "centroid": [
+    0.19624992986804177,
+    1.711575818883677,
+    0.6007340501118077
+   ],
+   "materials": {
+    "0": 50.378618506562944,
+    "1": 53.43982055399132,
+    "2": 12.077684540904468,
+    "3": 4.271590487670128,
+    "4": 0.03940757773602632,
+    "6": 0.42918424035644875,
+    "7": 0.2251862413958938,
+    "10": 18.73536931580224,
+    "11": 0.1550205872312049,
+    "12": 2.6600917027718562,
+    "13": 64.22358819642972,
+    "14": 2.3728506007356263,
+    "15": 69.84553127564718,
+    "16": 14.002241478256089,
+    "17": 15.29905794799426,
+    "18": 1.9325771253665032,
+    "19": 4.251796324143673,
+    "23": 0.5007226748015586,
+    "25": 0.26232053709963804,
+    "29": 4.673298376789489,
+    "30": 0.6898039562516551
+   }
+  },
+  "designScale": [
+   1.444444,
+   1.833333,
+   1.833333
+  ]
+ },
+ "detail": {
+  "clusters": 0,
+  "ironTriangles": 0,
+  "lineVertices": 0,
+  "rode": 0
+ },
+ "clusters": {
+  "count": 1383,
+  "triangles": 82751,
+  "levels": 12,
+  "roots": 574,
+  "groups": 408,
+  "parts": 398,
+  "rootError": 8.5558,
+  "rootTriangles": 24246
+ },
+ "far": {
+  "voxel": 0.0905,
+  "pieces": [
+   {
+    "kind": "rigid",
+    "close": 0.2714,
+    "grid": [
+     75,
+     241,
+     338
+    ],
+    "count": 1,
+    "dropped": 0,
+    "genus": 6,
+    "surfaceTriangles": 623812
+   },
+   {
+    "kind": "canvas",
+    "close": 0.1809,
+    "grid": [
+     43,
+     190,
+     341
+    ],
+    "count": 5,
+    "dropped": 0,
+    "genus": 0,
+    "surfaceTriangles": 533932
+   }
+  ],
+  "baseTriangles": 8000,
+  "baseVertices": 4000,
+  "baseError": 0.5531,
+  "baseGeometric": 0.5531,
+  "steps": 3989,
+  "coreTriangles": 4,
+  "depth": 14,
+  "errorRange": [
+   0.5531,
+   12.9639
+  ],
+  "inflateMax": 1.0127,
+  "euler": 0,
+  "farFirst": 0
+ },
+ "splat": {
+  "centre": [
+   0.0918,
+   8.8079,
+   0.9846
+  ],
+  "ry": 10.5333,
+  "rxSide": 9.3169,
+  "rxEnd": 1.7199,
+  "colour": [
+   0.57749,
+   0.50142,
+   0.40197
+  ]
+ },
+ "bound": {
+  "centre": [
+   0.0988,
+   8.8505,
+   0.9603
+  ],
+  "radius": 17.147
+ },
+ "poses": 15,
+ "files": {
+  "body.bin": {
+   "bytes": 2968624,
+   "sha256": "1e1e64784c58c248522f3132b0170bfaf1e127ce316e14607ca51278f4bd7089",
+   "gzip": {
+    "file": "body.bin.gz",
+    "bytes": 1017402,
+    "sha256": "a3225e7c4cebea90b4b9c0d9bfe1e327a736b26e11a7fef87c7871b18dbdfbbc"
+   }
+  },
+  "vertices.bin": {
+   "bytes": 2222748,
+   "sha256": "439fdf544b73e9708f93e518b6ee751d10d18cb358c57865bde4c08dc08facc7",
+   "gzip": {
+    "file": "vertices.bin.gz",
+    "bytes": 677340,
+    "sha256": "e602992772b716a5bb0994871219c4959e2b124fb634cd736834e6d0341a0dc1"
+   }
+  },
+  "shards.bin": {
+   "bytes": 246972,
+   "sha256": "54b2bae6abd25b9b0eb3819a15c75d2444c8e9df48e4fcbb2899a63ea8f32f34",
+   "gzip": {
+    "file": "shards.bin.gz",
+    "bytes": 4981,
+    "sha256": "aa8e28c34c3d83992ce201fafbd38604dcecb920c75828ad1d2c515ebb226981"
+   }
+  }
+ }
+}

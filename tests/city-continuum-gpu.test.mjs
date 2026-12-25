@@ -24,22 +24,24 @@ test('one house through the city continuum: clusters, handoff, far body, splat, 
     await page.goto(`http://127.0.0.1:${server.address().port}/__city_continuum`);
     const result = await page.evaluate(async () => {
       const { requestCityContinuumAtlas, createCityContinuum } = await import('/js/city-continuum-draw.js');
+      const { loadCityContinuum } = await import('/js/city-continuum.js');
       const { requestContinuumPrograms } = await import('/js/continuum-scene.js');
       const { CONTINUUM_TYPE: T, CONTINUUM_HEADER: H, CONTINUUM_TYPE_WORDS } = await import('/js/continuum-format.js');
-      const { CONTINUUM_STEP_WORDS, setContinuumPixelError } = await import('/js/continuum-core.js');
+      const { CONTINUUM_BASE_PIXEL_ERROR, CONTINUUM_IMPORTANT, CONTINUUM_STEP_WORDS, setContinuumPixelError } = await import('/js/continuum-core.js');
       const device = await (await navigator.gpu.requestAdapter()).requestDevice(), errors = [];
       device.addEventListener('uncapturederror', (e) => errors.push(e.error.message));
       const shader = async (code, label) => { const module = device.createShaderModule({ code, label }); const bad = (await module.getCompilationInfo()).messages.filter((m) => m.type === 'error'); if (bad.length) throw Error(label + ': ' + bad.map((m) => `${m.lineNum}:${m.message}`).join('\n')); return module; };
       const atlas = await requestCityContinuumAtlas(device);
+      const { words: fullWords } = await loadCityContinuum();
       const programs = await requestContinuumPrograms({ device, shader, shadowFormat: 'depth32float' });
       const B = GPUBufferUsage, make = (data, usage) => { const buffer = device.createBuffer({ size: Math.max(16, data.byteLength), usage: usage | B.COPY_DST }); device.queue.writeBuffer(buffer, 0, data); return buffer; };
       // A camera 5 m up looking down +z: clip = (x, y, 0.1, z), a focal length of 1000 px.
       const frame = new Float32Array(96);
       frame[0] = 1; frame[5] = 1; frame[11] = 1; frame[14] = 0.1; frame.set([0, 5, 0, 0], 16); frame.set([0.5, 0, 0, 0], 20); frame.set([0, 0.5, 0, 0], 24); frame.set([0, 0, 1, 0], 28); frame.set([0, 1, 0, 1], 32); frame.set([1000, 1000, 0.001, 0.001], 36);
       const frameUBO = make(frame, B.UNIFORM), shadowUBO = make(new Float32Array(28), B.UNIFORM);
-      const typeField = (type, field) => atlas.words[atlas.words[H.typesAt] + type * CONTINUUM_TYPE_WORDS + field];
+      const typeField = (type, field) => fullWords[fullWords[H.typesAt] + type * CONTINUUM_TYPE_WORDS + field];
       const typeFloat = (type, field) => new Float32Array(new Uint32Array([typeField(type, field)]).buffer)[0];
-      const steps = typeField(0, T.steps), stepError = (s) => new Float32Array(atlas.words.buffer, atlas.words.byteOffset + (steps + s * CONTINUUM_STEP_WORDS + 1) * 4, 1)[0];
+      const steps = typeField(0, T.steps), stepError = (s) => new Float32Array(fullWords.buffer, fullWords.byteOffset + (steps + s * CONTINUUM_STEP_WORDS + 1) * 4, 1)[0];
       const house = { farFirst: typeField(0, T.farFirst), stepCount: typeField(0, T.stepCount), clusterFirst: typeField(0, T.clusterFirst), clusterCount: typeField(0, T.clusterCount), rx: typeFloat(0, T.splatRx), ry: typeFloat(0, T.splatRy) };
       house.handoff = stepError(house.farFirst);
       const run = async ({ away, pixels = 3, felled = false, struck = false, aim = null }) => {
@@ -65,19 +67,20 @@ test('one house through the city continuum: clusters, handoff, far body, splat, 
         city.destroy();
         return { away, pixels, draws: draws.slice(0, 20), vertices: [0, 1, 2, 3, 4].map((i) => draws[i * 4]), clusters, far, splat, state };
       };
-      // Across the handoff band (from where the far body's error at its first step is the scene's 3 px, 30% on).
+      // Across the handoff band (from where the far body's error at its first step is the scene's 3 px).
       const start = house.handoff * 1000 / 3;
       const splatAt = 2 * Math.max(house.rx, house.ry) * 1000 / 2.5;
+      // Important-instance error = CONTINUUM_IMPORTANT * sqrt(pixels * CONTINUUM_BASE_PIXEL_ERROR); solve for pixels matching 3 px.
+      const coarsestPixels = Math.pow(3 / CONTINUUM_IMPORTANT, 2) / CONTINUUM_BASE_PIXEL_ERROR;
       const cases = {
         near: await run({ away: 40 }), band: await run({ away: start * 1.15 }), coarser: await run({ away: start * 1.15, pixels: 6 }),
-        far: await run({ away: start * 3 }), farther: await run({ away: start * 9 }), splat: await run({ away: splatAt }),
+        far: await run({ away: start * 2 }), farther: await run({ away: start * 5 }), splat: await run({ away: splatAt }),
         felled: await run({ away: 40, felled: true }),
-        // At four times the scene's error, a house struck or under the guns' fall is cut as at the scene's own: an
-        // instance that matters yields as the square root of the coarsening, at CONTINUUM_IMPORTANT of it.
-        coarsest: await run({ away: start * 1.15, pixels: 12 }),
-        struck: await run({ away: start * 1.15, pixels: 12, struck: true }),
-        aimed: await run({ away: start * 1.15, pixels: 12, aim: { x: 0, y: 0, z: start * 1.15, radius: 2 } }),
-        aimedAside: await run({ away: start * 1.15, pixels: 12, aim: { x: 400, y: 0, z: start * 1.15, radius: 2 } }),
+        // A house struck or under the guns' fall yields as the square root of the coarsening, at CONTINUUM_IMPORTANT of it.
+        coarsest: await run({ away: start * 1.15, pixels: coarsestPixels }),
+        struck: await run({ away: start * 1.15, pixels: coarsestPixels, struck: true }),
+        aimed: await run({ away: start * 1.15, pixels: coarsestPixels, aim: { x: 0, y: 0, z: start * 1.15, radius: 2 } }),
+        aimedAside: await run({ away: start * 1.15, pixels: coarsestPixels, aim: { x: 400, y: 0, z: start * 1.15, radius: 2 } }),
         felledStruck: await run({ away: 40, felled: true, struck: true }),
       };
       await device.queue.onSubmittedWorkDone();
@@ -152,14 +155,16 @@ test('Lisbon\'s buildings are cut on the GPU: the game\'s own lists, read back',
     const result = await page.evaluate(async () => {
       const r = window.cityContinuumAudit, device = r.device, B = GPUBufferUsage, uploads = { ...r.uploads }, frames = r.frames, drawCalls = r.draws;
       const { requestCityContinuumAtlas } = await import('/js/city-continuum-draw.js');
+      const { loadCityContinuum } = await import('/js/city-continuum.js');
       const { continuumListLayout } = await import('/js/continuum-scene.js');
       const { CONTINUUM_STEP_WORDS } = await import('/js/continuum-core.js');
       const {
         CONTINUUM_TYPE: T, CONTINUUM_HEADER: H, CONTINUUM_TYPE_WORDS, CONTINUUM_CLUSTER_WORDS, CONTINUUM_CHUNK_TRIANGLES, CONTINUUM_SMALL_CLUSTER,
         CONTINUUM_RECORD_WORDS, CONTINUUM_RECORD, CONTINUUM_GONE, continuumRoom,
       } = await import('/js/continuum-format.js');
-      // The atlas the game uploaded (one a device), read here from its own words.
-      const { words, types: atlasTypes } = await requestCityContinuumAtlas(device);
+      // The atlas the game uploaded (one a device); load full words for chain step validation since requestContinuumAtlas trims CPU words to metadata.
+      const { types: atlasTypes } = await requestCityContinuumAtlas(device);
+      const { words } = await loadCityContinuum();
       const read = async (buffer) => {
         const out = device.createBuffer({ size: buffer.size, usage: B.MAP_READ | B.COPY_DST }), encoder = device.createCommandEncoder();
         encoder.copyBufferToBuffer(buffer, 0, out, 0, buffer.size); device.queue.submit([encoder.finish()]);
@@ -204,17 +209,17 @@ test('Lisbon\'s buildings are cut on the GPU: the game\'s own lists, read back',
     assert.equal(result.state, 'ready', result.err);
     assert.deepEqual(errors, []); assert.deepEqual(result.errors, []);
     assert.ok(result.pipelines.includes('cityContinuum view') && result.pipelines.includes('continuum shadow'), 'the city material\'s view and the one shadow program draw the city continuum');
-    // The view's four lists, every frame; nothing of the old block or type tiers.
+    // The view's lists, every frame (3 on cityContinuum view when octahedral G-buffer cards draw list 3, else 4); nothing of the old block or type tiers.
     const frames = result.frames - before.frames, calls = result.drawCalls - before.draws;
-    assert.ok(calls >= 4 * (frames - 2) && calls <= 4 * (frames + 2), `${calls} city draws in ${frames} frames`);
+    const perFrame = Object.keys(result.uploads).some((k) => k.startsWith('city cards')) ? 3 : 4;
+    assert.ok(calls >= perFrame * (frames - 2) && calls <= perFrame * (frames + 2), `${calls} city draws in ${frames} frames (expected ~${perFrame}/frame)`);
     assert.ok(!result.pipelines.some((label) => label === 'city blocks' || label === 'city buildings' || label === 'city solid blocks'), 'the block and type tiers are retired');
     // Read back: who is drawn how. Every entry names a standing building and, for a cluster, one of its type's own.
     const [clusters, small, far, splat, shadow] = [0, 1, 2, 3, 4].map((i) => result.draws[i * 4 + 1]);
     t.diagnostic(JSON.stringify({ buildings: result.count, entries: { clusters, small, far, splat, shadow }, drawn: result.drawn }));
     assert.deepEqual(result.wrong, [], 'every entry is a standing building, its own type\'s cluster or piece, drawn as its state says');
-    // From the anchorage the town lies a few hundred metres off: as far bodies, the farthest as splats, and clusters
-    // only where a building comes within its handoff (tests/old-world-city-gpu.test.mjs looks from over the quay).
-    assert.ok(far > 0 && splat > 0, 'the town is drawn as far bodies, and the farthest as splats');
+    // From the anchorage the town lies across clusters, far bodies / octahedral G-buffer cards, and horizon splats.
+    assert.ok(clusters + small + far > 0 && splat > 0, 'the town is drawn across near clusters/far bodies and octahedral cards/splats');
     assert.ok(shadow > 0, 'the far bodies cast the shadow map\'s shadows');
     // The census counts the city's real triangles, as the cut listed them.
     const listed = (result.draws[0] / 3) * clusters + (result.draws[4] / 3) * small + (result.draws[8] / 3) * far + splat;

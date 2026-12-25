@@ -28,10 +28,10 @@ test('deer, rabbit, pigeon, and gull execute 100% on GPU through the One Continu
         ? ['--enable-unsafe-webgpu', '--use-angle=metal', '--disable-gpu-watchdog']
         : ['--enable-unsafe-webgpu', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-gpu-watchdog'],
     });
-    const page = await browser.newPage({ viewport: { width: 1280, height: 960 } });
+    const page = await browser.newPage({ viewport: { width: 1280, height: 1920 } });
     await page.route('**/__wildlife_gpu', (r) => r.fulfill({
       contentType: 'text/html',
-      body: '<!doctype html><html><body style="margin:0;background:#101820"><canvas id="out" width="1280" height="960"></canvas></body></html>',
+      body: '<!doctype html><html><body style="margin:0;background:#101820"><canvas id="out" width="1280" height="1920"></canvas></body></html>',
     }));
     await page.goto(`http://127.0.0.1:${server.address().port}/__wildlife_gpu`);
 
@@ -185,10 +185,11 @@ test('deer, rabbit, pigeon, and gull execute 100% on GPU through the One Continu
 
       // --- Part 1: Step, Continuum Cut, Wing Articulation & worldBodies Partition Verification ---
       // Place: [0]=sheep (near), [1]=deer (near), [2]=rabbit (near), [3]=pigeon (near aloft), [4]=gull (near aloft),
-      //        [5]=deer (650m horizon splat ~2.1px), [6]=gull (650m horizon splat ~1.8px).
-      // Note: createLivestockHerds partitions ground (species < 12) before aerial birds (species >= 12):
-      //   ground slots: 0=sheep, 1=deer(near), 2=rabbit(near), 3=deer(far)
-      //   bird slots:   4=pigeon(near), 5=gull(near), 6=gull(far)
+      //        [5]=deer (650m horizon splat), [6]=gull (650m horizon splat),
+      //        [7]=camel (near ground), [8]=parrot (near aloft), [9]=pelican (near aloft).
+      // createLivestockHerds partitions ground (0..11, 14, 15) before aerial birds (12, 13, 16, 17):
+      //   ground slots: 0=sheep, 1=deer(near), 2=rabbit(near), 3=deer(far), 4=camel(near)
+      //   bird slots:   5=pigeon(near), 6=gull(near), 7=gull(far), 8=parrot(near), 9=pelican(near)
       const initialSeeds = new Float32Array([
         -4, 12, 1.5, 0.2, 0.35, 1.0, ANIMAL_TYPE.sheep, 0.4,
          0, 12, 1.5, 0.4, 0.50, 1.0, ANIMAL_TYPE.deer, 0.3,
@@ -197,6 +198,9 @@ test('deer, rabbit, pigeon, and gull execute 100% on GPU through the One Continu
          0, 26, 20.0, 1.1, 16.0, 1.0, ANIMAL_TYPE.gull, 4.42,
          0, 650, 2.0, 0.1, 0.50, 1.0, ANIMAL_TYPE.deer, 0.0,
          0, 650, 18.0, 0.2, 18.0, 1.0, ANIMAL_TYPE.gull, 4.20,
+        -8, 14, 1.8, 0.3, 0.48, 1.0, ANIMAL_TYPE.camel, 0.2,
+         5, 22, 14.0, 0.7, 13.0, 1.0, ANIMAL_TYPE.parrot, 0.31,
+        -5, 28, 22.0, 0.9, 17.0, 1.0, ANIMAL_TYPE.pelican, 4.55,
       ]);
       const herds = await createLivestockHerds({
         device,
@@ -223,15 +227,15 @@ test('deer, rabbit, pigeon, and gull execute 100% on GPU through the One Continu
         @group(0) @binding(1) var<storage, read_write> out: array<vec4f>;
         const STRIDE: u32 = ${ANIMAL_POSE_VEC4S}u;
         @compute @workgroup_size(1) fn main() {
-          // Pigeon (slot 4): head, leftWingInner (j=2) r0/r1, leftWingOuter (j=3) r0/r1
-          let pBase = 4u * STRIDE;
+          // Pigeon (slot 5): head, leftWingInner (j=2) r0/r1, leftWingOuter (j=3) r0/r1
+          let pBase = 5u * STRIDE;
           out[0] = poses[pBase];
           out[1] = poses[pBase + 1u + 2u * 3u];
           out[2] = poses[pBase + 1u + 2u * 3u + 1u];
           out[3] = poses[pBase + 1u + 3u * 3u];
           out[4] = poses[pBase + 1u + 3u * 3u + 1u];
-          // Gull (slot 5): head, rightWingInner (j=4) r0/r1, rightWingOuter (j=5) r0/r1
-          let gBase = 5u * STRIDE;
+          // Gull (slot 6): head, rightWingInner (j=4) r0/r1, rightWingOuter (j=5) r0/r1
+          let gBase = 6u * STRIDE;
           out[5] = poses[gBase];
           out[6] = poses[gBase + 1u + 4u * 3u];
           out[7] = poses[gBase + 1u + 4u * 3u + 1u];
@@ -304,7 +308,7 @@ test('deer, rabbit, pigeon, and gull execute 100% on GPU through the One Continu
       const snap1 = await stepAt(0.18);
 
       // Verify worldBodies header & slots via a tiny GPU readback pass (worldBodies buffer is STORAGE | COPY_DST):
-      // groundCount === 4 (sheep, deer, rabbit, far deer); aerial birds (indices 4..6) NOT written!
+      // groundCount === 5 (sheep, deer, rabbit, far deer, camel); aerial birds (indices 5..9) NOT written!
       const wb = worldBodiesForDevice(device);
       const wbProbeBuf = device.createBuffer({ size: 64, usage: B.STORAGE | B.COPY_SRC });
       const wbProbeMod = await shader(/* wgsl */ `
@@ -313,7 +317,7 @@ test('deer, rabbit, pigeon, and gull execute 100% on GPU through the One Continu
         @group(0) @binding(1) var<storage, read_write> dst: array<f32>;
         @compute @workgroup_size(1) fn main() {
           dst[0] = src[${BODY_HEADER_SLOT}u].pos.y;
-          for (var i = 0u; i < 7u; i++) {
+          for (var i = 0u; i < 10u; i++) {
             dst[1u + i] = src[${BODY_HERD_BASE}u + i].pos.w;
           }
         }
@@ -336,19 +340,21 @@ test('deer, rabbit, pigeon, and gull execute 100% on GPU through the One Continu
       const wbProbeF = new Float32Array(wbProbeWords.buffer);
       wbProbeBuf.destroy();
       const wbHerdCount = Math.round(wbProbeF[0]);
-      const wbGroundSlotRadii = [0, 1, 2].map((slot) => wbProbeF[1 + slot]);
-      const wbBirdSlotRadii = [4, 5, 6].map((slot) => wbProbeF[1 + slot]);
+      const wbGroundSlotRadii = [0, 1, 2, 3, 4].map((slot) => wbProbeF[1 + slot]);
+      const wbBirdSlotRadii = [5, 6, 7, 8, 9].map((slot) => wbProbeF[1 + slot]);
 
-      // Compare CPU evaluateHerdStateAt against GPU records for pigeon (slot 4) & gull (slot 5) at t = 0.18.
-      // Rebuild partitioned seed array in exact GPU order so evaluateHerdStateAt matches slot indices 4 & 5.
+      // Compare CPU evaluateHerdStateAt against GPU records for pigeon (slot 5) & gull (slot 6) at t = 0.18.
+      // Rebuild partitioned seed array in exact GPU order so evaluateHerdStateAt matches slot indices 5 & 6.
       const cpuPartitioned = new Float32Array([
         ...initialSeeds.subarray(0, 24),
         ...initialSeeds.subarray(40, 48),
+        ...initialSeeds.subarray(56, 64),
         ...initialSeeds.subarray(24, 40),
         ...initialSeeds.subarray(48, 56),
+        ...initialSeeds.subarray(64, 80),
       ]);
-      const cpuPigeon1 = evaluateHerdStateAt(cpuPartitioned, null, null, 4, 0.18, () => 2.0);
-      const cpuGull1 = evaluateHerdStateAt(cpuPartitioned, null, null, 5, 0.18, () => 2.0);
+      const cpuPigeon1 = evaluateHerdStateAt(cpuPartitioned, null, null, 5, 0.18, () => 2.0);
+      const cpuGull1 = evaluateHerdStateAt(cpuPartitioned, null, null, 6, 0.18, () => 2.0);
 
       // --- Part 2: Live MSAA 4x WebGPU Render of All 4 Wildlife Species (Deer, Rabbit, Pigeon, Gull) ---
       const panelW = 640, panelH = 480;
@@ -384,7 +390,7 @@ test('deer, rabbit, pigeon, and gull execute 100% on GPU through the One Continu
       const canvas = document.getElementById('out');
       const ctx = canvas.getContext('2d');
       ctx.fillStyle = '#121a24';
-      ctx.fillRect(0, 0, 1280, 960);
+      ctx.fillRect(0, 0, 1280, 1920);
 
       const renderSpecs = [
         {
@@ -429,6 +435,44 @@ test('deer, rabbit, pigeon, and gull execute 100% on GPU through the One Continu
             const rx = fz, rz = -fx;
             return {
               eye: [p[0] + rx * 1.15 + fx * 0.72, p[1] + 0.65, p[2] + rz * 1.15 + fz * 0.72],
+              target: [p[0], p[1] + 0.08, p[2]],
+            };
+          },
+        },
+        {
+          name: 'camel',
+          title: 'Camel (species 15) — Live WebGPU One Continuum + NB3 PBR',
+          seed: new Float32Array([0, 0, 0.001, 0.0, 0.48, 1.0, ANIMAL_TYPE.camel, 0.35]),
+          time: 12.0,
+          panel: [0, 960],
+          camFor: (p) => ({ eye: [p[0] + 3.4, p[1] + 1.55, p[2] + 2.3], target: [p[0], p[1] + 1.08, p[2]] }),
+        },
+        {
+          name: 'parrot',
+          title: 'Scarlet Macaw (species 16) — Live GPU Wing-Flap + NB3 PBR',
+          seed: new Float32Array([0, 0, 14.0, 0.2, 13.0, 1.0, ANIMAL_TYPE.parrot, 0.31]),
+          time: 0.09,
+          panel: [640, 960],
+          camFor: (p, yaw) => {
+            const fx = Math.sin(yaw), fz = Math.cos(yaw);
+            const rx = fz, rz = -fx;
+            return {
+              eye: [p[0] + rx * 0.85 + fx * 0.56, p[1] + 0.46, p[2] + rz * 0.85 + fz * 0.56],
+              target: [p[0], p[1] + 0.04, p[2]],
+            };
+          },
+        },
+        {
+          name: 'pelican',
+          title: 'Brown Pelican (species 17) — Live GPU Thermal Soar + NB3 PBR',
+          seed: new Float32Array([0, 0, 24.0, 0.5, 16.0, 1.0, ANIMAL_TYPE.pelican, 4.55]),
+          time: 0.14,
+          panel: [0, 1440],
+          camFor: (p, yaw) => {
+            const fx = Math.sin(yaw), fz = Math.cos(yaw);
+            const rx = fz, rz = -fx;
+            return {
+              eye: [p[0] + rx * 1.72 + fx * 1.10, p[1] + 0.92, p[2] + rz * 1.72 + fz * 1.10],
               target: [p[0], p[1] + 0.08, p[2]],
             };
           },
@@ -566,38 +610,41 @@ test('deer, rabbit, pigeon, and gull execute 100% on GPU through the One Continu
       wbGroundSlotRadii: result.wbGroundSlotRadii,
       wbBirdSlotRadii: result.wbBirdSlotRadii,
       panelStats: result.panelStats,
-      pigeonPos0: result.snap0.records[4].at,
-      pigeonPos1: result.snap1.records[4].at,
-      gullPos0: result.snap0.records[5].at,
-      gullPos1: result.snap1.records[5].at,
+      pigeonPos0: result.snap0.records[5].at,
+      pigeonPos1: result.snap1.records[5].at,
+      gullPos0: result.snap0.records[6].at,
+      gullPos1: result.snap1.records[6].at,
     }));
 
     assert.deepEqual(result.errors, [], `WebGPU errors: ${result.errors.join('; ')}`);
-    assert.equal(result.typeCount, 14, 'Animal continuum must contain all 14 types (0..9 + deer, rabbit, pigeon, gull)');
+    assert.equal(result.typeCount, 18, 'Animal continuum must contain all 18 types (0..17 including camel, parrot, pelican)');
 
-    // Verify ground vs bird partitioning in worldBodies
-    assert.equal(result.wbHerdCount, 4, 'worldBodies herd count covers only the 4 ground slots (birds excluded)');
+    // Verify ground vs bird partitioning in worldBodies (5 ground incl. camel, 5 birds incl. parrot & pelican)
+    assert.equal(result.wbHerdCount, 5, 'worldBodies herd count covers only the 5 ground slots (birds excluded)');
     for (const r of result.wbGroundSlotRadii) assert.ok(r > 0.1, `ground slot radius must be active, got ${r}`);
     for (const r of result.wbBirdSlotRadii) assert.equal(r, 0, `aerial bird slot must not write worldBodies, got radius ${r}`);
 
-    // Verify all 4 wildlife species stood with SKINNED kind, exact type IDs, and valid heights
+    // Verify all 7 wildlife species stood with SKINNED kind, exact type IDs, and valid heights
     const r0 = result.snap0.records;
     const r1 = result.snap1.records;
     assert.equal(r0[1].type, 10, 'slot 1 is deer');
     assert.equal(r0[2].type, 11, 'slot 2 is rabbit');
-    assert.equal(r0[4].type, 12, 'slot 4 is pigeon');
-    assert.equal(r0[5].type, 13, 'slot 5 is gull');
+    assert.equal(r0[4].type, 15, 'slot 4 is camel (partitioned in ground slots!)');
+    assert.equal(r0[5].type, 12, 'slot 5 is pigeon');
+    assert.equal(r0[6].type, 13, 'slot 6 is gull');
+    assert.equal(r0[8].type, 16, 'slot 8 is parrot');
+    assert.equal(r0[9].type, 17, 'slot 9 is pelican');
     for (let i = 0; i < r0.length; i++) assert.equal(r0[i].kind, result.skinnedKind, `slot ${i} is SKINNED`);
-    assert.ok(Math.abs(r0[1].at[1] - 2.0) < 0.05 && Math.abs(r0[2].at[1] - 2.0) < 0.05, 'deer & rabbit stand grounded at terrain Y=2 m');
-    assert.ok(r0[4].at[1] > 8.0 && r0[5].at[1] > 10.0, 'pigeon & gull fly well above ground');
+    assert.ok(Math.abs(r0[1].at[1] - 2.0) < 0.05 && Math.abs(r0[2].at[1] - 2.0) < 0.05 && Math.abs(r0[4].at[1] - 2.0) < 0.05, 'deer, rabbit & camel stand grounded at terrain Y=2 m');
+    assert.ok(r0[5].at[1] > 8.0 && r0[6].at[1] > 10.0 && r0[8].at[1] > 8.0 && r0[9].at[1] > 10.0, 'pigeon, gull, parrot & pelican fly well above ground');
 
     // Verify closed-form GPU flight advances smoothly and matches CPU evaluateHerdStateAt
-    const pMove = Math.hypot(r1[4].at[0] - r0[4].at[0], r1[4].at[1] - r0[4].at[1], r1[4].at[2] - r0[4].at[2]);
-    const gMove = Math.hypot(r1[5].at[0] - r0[5].at[0], r1[5].at[1] - r0[5].at[1], r1[5].at[2] - r0[5].at[2]);
+    const pMove = Math.hypot(r1[5].at[0] - r0[5].at[0], r1[5].at[1] - r0[5].at[1], r1[5].at[2] - r0[5].at[2]);
+    const gMove = Math.hypot(r1[6].at[0] - r0[6].at[0], r1[6].at[1] - r0[6].at[1], r1[6].at[2] - r0[6].at[2]);
     assert.ok(pMove > 0.8 && pMove < 4.0, `pigeon moved ${pMove.toFixed(3)} m in 0.18 s`);
     assert.ok(gMove > 1.0 && gMove < 4.5, `gull moved ${gMove.toFixed(3)} m in 0.18 s`);
-    const pCpuDiff = Math.hypot(r1[4].at[0] - result.cpuPigeon1.x, r1[4].at[1] - result.cpuPigeon1.y, r1[4].at[2] - result.cpuPigeon1.z);
-    const gCpuDiff = Math.hypot(r1[5].at[0] - result.cpuGull1.x, r1[5].at[1] - result.cpuGull1.y, r1[5].at[2] - result.cpuGull1.z);
+    const pCpuDiff = Math.hypot(r1[5].at[0] - result.cpuPigeon1.x, r1[5].at[1] - result.cpuPigeon1.y, r1[5].at[2] - result.cpuPigeon1.z);
+    const gCpuDiff = Math.hypot(r1[6].at[0] - result.cpuGull1.x, r1[6].at[1] - result.cpuGull1.y, r1[6].at[2] - result.cpuGull1.z);
     assert.ok(pCpuDiff < 0.01, `pigeon GPU vs CPU drift ${pCpuDiff.toFixed(5)} m`);
     assert.ok(gCpuDiff < 0.01, `gull GPU vs CPU drift ${gCpuDiff.toFixed(5)} m`);
 
@@ -615,19 +662,22 @@ test('deer, rabbit, pigeon, and gull execute 100% on GPU through the One Continu
     assert.ok(pWingDelta > 0.05, `pigeon articulated wing joints must flap across frames (delta=${pWingDelta.toFixed(4)})`);
     assert.ok(gWingDelta > 0.01, `gull articulated wing joints must articulate across frames (delta=${gWingDelta.toFixed(4)})`);
 
-    // Verify One Continuum cut lists: zero wrong entries, near wildlife -> cluster, far wildlife (2600m) -> splat
+    // Verify One Continuum cut lists: zero wrong entries, near wildlife -> cluster, far wildlife -> splat
     assert.deepEqual(result.snap0.wrong, [], 'zero invalid continuum list entries');
     assert.deepEqual(result.snap1.wrong, [], 'zero invalid continuum list entries at t=0.18');
     const { cluster: C, splat: S } = result.entry;
     assert.ok(result.snap0.animalsCut[1].includes(C), 'near deer cuts into cluster list');
     assert.ok(result.snap0.animalsCut[2].includes(C), 'near rabbit cuts into cluster list');
-    assert.ok(result.snap0.animalsCut[4].includes(C), 'near pigeon cuts into cluster list');
-    assert.ok(result.snap0.animalsCut[5].includes(C), 'near gull cuts into cluster list');
+    assert.ok(result.snap0.animalsCut[4].includes(C), 'near camel cuts into cluster list');
+    assert.ok(result.snap0.animalsCut[5].includes(C), 'near pigeon cuts into cluster list');
+    assert.ok(result.snap0.animalsCut[6].includes(C), 'near gull cuts into cluster list');
+    assert.ok(result.snap0.animalsCut[8].includes(C), 'near parrot cuts into cluster list');
+    assert.ok(result.snap0.animalsCut[9].includes(C), 'near pelican cuts into cluster list');
     assert.ok(result.snap0.animalsCut[3].includes(S), 'far 650m deer cuts into horizon splat');
-    assert.ok(result.snap0.animalsCut[6].includes(S), 'far 650m gull cuts into horizon splat');
+    assert.ok(result.snap0.animalsCut[7].includes(S), 'far 650m gull cuts into horizon splat');
 
-    // Verify live MSAA 4x WebGPU rendered pixels for all 4 species
-    for (const name of ['deer', 'rabbit', 'pigeon', 'gull']) {
+    // Verify live MSAA 4x WebGPU rendered pixels for all 7 species (including camel, parrot, pelican)
+    for (const name of ['deer', 'rabbit', 'pigeon', 'gull', 'camel', 'parrot', 'pelican']) {
       const st = result.panelStats[name];
       assert.ok(st && st.fgPixels > 2500, `${name} rendered too few foreground pixels: ${JSON.stringify(st)}`);
       assert.ok(st.stdR > 8, `${name} rendered flat/untextured pixels: ${JSON.stringify(st)}`);

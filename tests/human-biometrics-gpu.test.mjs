@@ -276,7 +276,7 @@ test('WebGPU WGSL humanEvalPhenotype matches JS CPU parity, preserves 24 mm ocul
   let faceRef = select(vec4f(-0.0074, 1.6477, 0.1204, 0.0379), vec4f(-0.0037, 1.5867, 0.0528, 0.0330), female);
   let spareZ = humanMorphPackZ(i + 1u, female);
   let spareW = humanMorphPackW(0.0, 0.0, false) | HUMAN_MORPH_PHENO_TAIL_BIT;
-  var bio = HumanBiometricsGPU(ev[0], ev[1], ev[2], ev[3], ev[4], ev[5], ev[6], ev[7], ev[14], ev[15], faceRef);
+  var bio = HumanBiometricsGPU(ev[0], ev[1], ev[2], ev[3], ev[4], ev[5], ev[6], ev[7], ev[14], ev[15], faceRef, vec4f(0.0), vec4f(0.0), vec4f(0.0), vec4f(0.0));
   bio.p4.z = 1.0; // extreme interocular spacing!
   let pL = humanBiometricsMorphPoint(vec3f(faceRef.x + faceRef.w - 0.012, faceRef.y, faceRef.z), spareZ, spareW, bio);
   let pR = humanBiometricsMorphPoint(vec3f(faceRef.x + faceRef.w + 0.012, faceRef.y, faceRef.z), spareZ, spareW, bio);

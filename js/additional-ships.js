@@ -315,38 +315,60 @@ export function createAdditionalShipMesh(modelId,{groups,parts}={}){
     box([-transW,windowHigh+sheerEnd+.014,transZ-.014],[transW,windowHigh+sheerEnd+.052,transZ+.023],17);
     const wingY=windowLow+sheerEnd-.22,wingW=widthAt(windowLow-.22)*.94,wingZ=point(end,windowLow-.22,0)[2];
     box([-wingW,wingY-.045,wingZ-.014],[wingW,wingY+.045,wingZ+.023],16);
-    // Pairs of leaded cabin windows cleanly flanking the central sternpost (4 on Santa María, 2 on Pinta).
-    const halfCount=modelId==='santa-maria'?2:1;
+    // Stern transom openings flanking the central sternpost: leaded European crown-glass windows (mat 11) on
+    // Santa María / Pinta / Ottoman Xebec; historically authentic recessed dark cabin vents (mat 14) with carved
+    // cedar/teak mashrabiya or louvered shutters (mat 17/16) — zero anachronistic European glass — on Dhow & Ming Junk.
+    const halfCount=(modelId==='santa-maria'||design.family==='dhow'||design.family==='junk')?2:1;
+    const isTimberLattice=design.family==='dhow'||design.family==='junk';
     const w=widthAt(midBase),half=.082,y=windowLow+sheerEnd,Y=windowHigh+sheerEnd;
     for(const side of [-1,1])for(let j=0;j<halfCount;j++){
       const frac=halfCount===2?(.28+j*.38):.42;
       const x=side*frac*w;
       box([x-half-.024,y-.024,transZ-.012],[x+half+.024,Y+.024,transZ+.008],16);
-      quad([x-half,y,transZ+.012],[x+half,y,transZ+.012],[x+half,Y,transZ+.012],[x-half,Y,transZ+.012],11);
-      for(const X of [x-half,x,x+half])tube([X,y,transZ+.017],[X,Y,transZ+.017],.006,17,.006,4);
-      tube([x-half,(y+Y)*.5,transZ+.019],[x+half,(y+Y)*.5,transZ+.019],.005,17,.005,4);
+      if(isTimberLattice){
+        // Deep shadowed wooden transom shutter recess + closely spaced carved teak lattice/louver slats (flush <= +0.024).
+        quad([x-half,y,transZ+.010],[x+half,y,transZ+.010],[x+half,Y,transZ+.010],[x-half,Y,transZ+.010],14);
+        for(const X of [x-half,x-half*.34,x+half*.34,x+half])tube([X,y,transZ+.014],[X,Y,transZ+.014],.0055,17,.0055,4);
+        for(let s=1;s<=3;s++){
+          const sy=y+(Y-y)*(s/4);
+          tube([x-half,sy,transZ+.016],[x+half,sy,transZ+.016],.0045,16,.0045,4);
+        }
+      }else{
+        quad([x-half,y,transZ+.012],[x+half,y,transZ+.012],[x+half,Y,transZ+.012],[x-half,Y,transZ+.012],11);
+        for(const X of [x-half,x,x+half])tube([X,y,transZ+.017],[X,Y,transZ+.017],.006,17,.006,4);
+        tube([x-half,(y+Y)*.5,transZ+.019],[x+half,(y+Y)*.5,transZ+.019],.005,17,.005,4);
+      }
     }
   }
   group('stern.windows','hull',sternStart);
   if(windowHigh>windowLow){
-    // Framed hexagonal brass & crown-glass poop stern lantern on a scrolled wrought-iron crane bracket.
     const lanternStart=out.length,taffY=additionalDeck(modelId,end)+design.barrier+.06;
     const baseZ=end-.02,lZ=end+.17,lBot=taffY+.14,lTop=taffY+.34,rBot=.052,rTop=.068;
-    // Heavy wrought-iron mounting bracket + lower diagonal knee bolted squarely into the center taffrail.
-    tube([0,taffY-.18,baseZ],[0,taffY+.02,baseZ],[.018][0],3,.016,6);
-    tube([0,taffY-.02,baseZ],[0,lBot,lZ],.016,3,.014,6);
-    tube([0,taffY-.16,baseZ],[0,taffY+.08,end+.11],.013,3,.011,6);
-    // Brass base finial, glowing glass core, 6 brass corner ribs, stepped cupola roof & chimney cap.
-    tube([0,lBot-.04,lZ],[0,lBot+.01,lZ],.016,25,rBot+.008,6);
-    tube([0,lBot+.005,lZ],[0,lTop-.005,lZ],rBot*.86,11,rTop*.86,6);
-    for(let k=0;k<6;k++){
-      const a=k*Math.PI/3,ca=Math.cos(a),sa=Math.sin(a);
-      tube([ca*rBot,lBot,lZ+sa*rBot],[ca*rTop,lTop,lZ+sa*rTop],.009,25,.009,4);
+    if(design.family==='dhow'){
+      // Traditional carved cedar/teak sternpost finial & low hammered-bronze oil brazier bowl (zero European glass lantern).
+      tube([0,taffY-.18,baseZ],[0,taffY+.08,baseZ+.02],.028,17,.020,8);
+      tube([0,taffY+.08,baseZ+.02],[0,taffY+.22,baseZ+.05],.022,16,.014,8);
+      tube([0,taffY+.22,baseZ+.05],[0,taffY+.30,baseZ+.07],.034,25,.046,8);
+      ring([0,taffY+.295,baseZ+.07],.045,.009,25,'y',8);
+      tube([0,taffY+.29,baseZ+.07],[0,taffY+.325,baseZ+.07],.028,14,.012,6);
+    }else{
+      // Framed hexagonal brass & crown-glass poop stern lantern on a scrolled wrought-iron crane bracket.
+      // Heavy wrought-iron mounting bracket + lower diagonal knee bolted squarely into the center taffrail.
+      tube([0,taffY-.18,baseZ],[0,taffY+.02,baseZ],[.018][0],3,.016,6);
+      tube([0,taffY-.02,baseZ],[0,lBot,lZ],.016,3,.014,6);
+      tube([0,taffY-.16,baseZ],[0,taffY+.08,end+.11],.013,3,.011,6);
+      // Brass base finial, glowing glass core, 6 brass corner ribs, stepped cupola roof & chimney cap.
+      tube([0,lBot-.04,lZ],[0,lBot+.01,lZ],.016,25,rBot+.008,6);
+      tube([0,lBot+.005,lZ],[0,lTop-.005,lZ],rBot*.86,11,rTop*.86,6);
+      for(let k=0;k<6;k++){
+        const a=k*Math.PI/3,ca=Math.cos(a),sa=Math.sin(a);
+        tube([ca*rBot,lBot,lZ+sa*rBot],[ca*rTop,lTop,lZ+sa*rTop],.009,25,.009,4);
+      }
+      ring([0,lBot+.005,lZ],rBot+.004,.010,25,'y',6);
+      ring([0,lTop-.005,lZ],rTop+.004,.011,25,'y',6);
+      tube([0,lTop,lZ],[0,lTop+.085,lZ],rTop+.008,25,.024,6);
+      tube([0,lTop+.085,lZ],[0,lTop+.135,lZ],.020,25,.006,6);
     }
-    ring([0,lBot+.005,lZ],rBot+.004,.010,25,'y',6);
-    ring([0,lTop-.005,lZ],rTop+.004,.011,25,'y',6);
-    tube([0,lTop,lZ],[0,lTop+.085,lZ],rTop+.008,25,.024,6);
-    tube([0,lTop+.085,lZ],[0,lTop+.135,lZ],.020,25,.006,6);
     group('stern.lantern','hull',lanternStart);
   }
   const frameStart=out.length;
@@ -429,22 +451,79 @@ export function createAdditionalShipMesh(modelId,{groups,parts}={}){
     group('anchor.'+(side<0?'port':'starboard'),'anchor.'+(side<0?'port':'starboard')+'.root',start);
   }
   // The bowsprit heel stands on bitts on the forecastle deck, and the spar is
-  // lashed down over the stem head with a gammoning, as on the Niña.
-  const bowStart=out.length,sprit=design.bowsprit,spritAxis=sub(sprit.b,sprit.a),spritAt=t=>add(sprit.a,mul(spritAxis,t));
-  tube(sprit.a,sprit.b,sprit.radius,10,sprit.radius*.5,16);
-  const bittZ=sprit.a[2]+.02,bittDeck=additionalDeck(modelId,bittZ);
-  for(const x of [-.13,.13])tube([x,bittDeck,bittZ],[x,sprit.a[1]+.05,bittZ],.042,17,.036,8);
-  tube([-.20,sprit.a[1]-.075,bittZ],[.20,sprit.a[1]-.075,bittZ],.04,17,.04,8);
-  const gammon=additionalMeshFrame(spritAxis),gammonT=(begin-sprit.a[2])/spritAxis[2];
-  for(let turn=0;turn<7;turn++){
-    const t=gammonT+(turn-2)*.012,centre=spritAt(t),r=sprit.radius*(1-.5*t)+.006;
-    const around=q=>add(centre,add(mul(gammon.across,r*Math.cos(q*Math.PI/7)),mul(gammon.up,r*Math.sin(q*Math.PI/7))));
-    for(let j=0;j<14;j++)tube(around(j),around(j+1),.012,2,.012,4,undefined,true);
+  // lashed down over the stem head with a gammoning, as on the Niña (omitted on bowspritless dhows and junks).
+  const sprit=design.bowsprit;
+  if(sprit){
+    const bowStart=out.length,spritAxis=sub(sprit.b,sprit.a),spritAt=t=>add(sprit.a,mul(spritAxis,t));
+    tube(sprit.a,sprit.b,sprit.radius,10,sprit.radius*.5,16);
+    const bittZ=sprit.a[2]+.02,bittDeck=additionalDeck(modelId,bittZ);
+    for(const x of [-.13,.13])tube([x,bittDeck,bittZ],[x,sprit.a[1]+.05,bittZ],.042,17,.036,8);
+    tube([-.20,sprit.a[1]-.075,bittZ],[.20,sprit.a[1]-.075,bittZ],.04,17,.04,8);
+    const gammon=additionalMeshFrame(spritAxis),gammonT=(begin-sprit.a[2])/spritAxis[2];
+    for(let turn=0;turn<7;turn++){
+      const t=gammonT+(turn-2)*.012,centre=spritAt(t),r=sprit.radius*(1-.5*t)+.006;
+      const around=q=>add(centre,add(mul(gammon.across,r*Math.cos(q*Math.PI/7)),mul(gammon.up,r*Math.sin(q*Math.PI/7))));
+      for(let j=0;j<14;j++)tube(around(j),around(j+1),.012,2,.012,4,undefined,true);
+    }
+    const hawserC=[-.68,bittDeck+.015,bittZ+.38];
+    for(let turn=0;turn<4;turn++)ring([hawserC[0],hawserC[1]+turn*.016,hawserC[2]],.10+turn*.026,.011,2,'y',18);
+    group('bow.bowsprit','hull',bowStart);
+  }else{
+    const bowStart=out.length,bittZ=-4.55,bittDeck=additionalDeck(modelId,bittZ);
+    for(const x of [-.15,.15])tube([x,bittDeck,bittZ],[x,bittDeck+.36,bittZ],.042,17,.036,8);
+    tube([-.24,bittDeck+.26,bittZ],[.24,bittDeck+.26,bittZ],.038,17,.038,8);
+    const hawserC=[-.58,bittDeck+.015,bittZ+.42];
+    for(let turn=0;turn<4;turn++)ring([hawserC[0],hawserC[1]+turn*.016,hawserC[2]],.10+turn*.026,.011,2,'y',18);
+    if(design.family==='dhow'){
+      // Sweeping carved teak dhow stemhead ornament & sheer rail finials rising proud of the long raked stem.
+      const stTop=hullLoftStem(profile,profile.stemTop+.012);
+      tube(stTop,[0,stTop[1]+.62,stTop[2]-.72],.075,17,.048,8);
+      box([-.085,stTop[1]+.52,stTop[2]-.86],[.085,stTop[1]+.76,stTop[2]-.60],16);
+    }else if(design.family==='junk'){
+      // Heavy bluff-bow crossbeam & side cheek bulwark knees of a Ming Fu-Chuan / Nanyang jong.
+      const bowY=additionalDeck(modelId,begin)+design.barrier,bowW=additionalHullWidth(modelId,begin,bowY)+.08;
+      box([-bowW,bowY-.10,begin-.10],[bowW,bowY+.08,begin+.08],17);
+      for(const sgn of [-1,1])box([sgn*bowW-.05,bowY-.28,begin-.08],[sgn*bowW+.05,bowY+.22,begin+.22],16);
+    }
+    group('bow.structure','hull',bowStart);
   }
-  // Fake hawser anchor-cable coil on the foredeck beside the riding bitts, like Niña.
-  const hawserC=[-.68,bittDeck+.015,bittZ+.38];
-  for(let turn=0;turn<4;turn++)ring([hawserC[0],hawserC[1]+turn*.016,hawserC[2]],.10+turn*.026,.011,2,'y',18);
-  group('bow.bowsprit','hull',bowStart);
+  if(design.family==='dhow'){
+    // Carved baghlah overhanging stern quarter galleries & elevated poop rail balusters.
+    const qStart=out.length,pY=additionalDeck(modelId,5.35);
+    for(const sgn of [-1,1]){
+      const qw=additionalHullWidth(modelId,5.35,pY);
+      box([sgn*(qw-.02),pY-.45,4.75],[sgn*(qw+.18),pY+.08,5.88],17);
+      tube([sgn*(qw+.10),pY+.08,4.78],[sgn*(qw+.10),pY+.42,5.84],.032,16,.028,6);
+    }
+    group('stern.galleries','hull',qStart);
+  }else if(design.family==='xebec'){
+    // Mediterranean xebec quarterdeck slatted pergola canopy (material 15 so it never brails) & stowed waist sweeps.
+    const xStart=out.length,qY=additionalDeck(modelId,4.95)+design.barrier,qw=additionalDeckWidth(modelId,4.95)-.08;
+    for(const sgn of [-1,1]){
+      tube([sgn*qw,qY-.05,4.15],[sgn*qw,qY+.76,4.15],.028,16,.024,6);
+      tube([sgn*qw,qY-.05,5.72],[sgn*qw,qY+.78,5.72],.028,16,.024,6);
+      tube([sgn*qw,qY+.75,4.12],[sgn*qw,qY+.77,5.75],.024,16,.024,6);
+    }
+    quad([-qw,qY+.76,4.14],[qw,qY+.76,4.14],[qw,qY+.78,5.73],[-qw,qY+.78,5.73],15);
+    quad([-qw,qY+.78,5.73],[qw,qY+.78,5.73],[qw,qY+.76,4.14],[-qw,qY+.76,4.14],15);
+    group('stern.canopy','hull',xStart);
+    const swStart=out.length;
+    for(const sgn of [-1,1])for(let k=0;k<6;k++){
+      const zP=-2.25+k*.78,yP=additionalDeck(modelId,zP)+design.barrier-.05,wP=additionalHullWidth(modelId,zP,yP);
+      tube([sgn*(wP-.02),yP+.04,zP-.12],[sgn*(wP+.22),yP-.04,zP+1.15],.022,16,.018,5);
+    }
+    group('rowing.sweeps','hull',swStart);
+  }else if(design.family==='junk'){
+    // Stepped Chinese stern gallery turret cabin & raised pagoda-eave overhang over the poop.
+    const jStart=out.length,pY=additionalDeck(modelId,5.15),pw=additionalDeckWidth(modelId,5.15)-.05;
+    box([-pw*.86,pY,4.55],[pw*.86,pY+.76,5.88],1);
+    box([-pw*.98,pY+.74,4.42],[pw*.98,pY+.88,6.04],17);
+    for(let wi=-2;wi<=2;wi++){
+      const wx=wi*(pw*.34);
+      box([wx-.11,pY+.22,5.87],[wx+.11,pY+.58,5.93],11);
+    }
+    group('stern.galleries','hull',jStart);
+  }
   const coamingStart=out.length,hatchFloor=additionalDeck(modelId,design.hatch.centre[2]),coamingTop=design.hatch.centre[1]+.015;
   for(const x of [hatchLeft,hatchRight]){
     box([x-.025,hatchFloor-.25,hatchFore-.025],[x+.025,coamingTop,hatchAft+.025],1);
@@ -518,6 +597,26 @@ export function createAdditionalShipMesh(modelId,{groups,parts}={}){
     }
     for(const ox of [-.10,.10])tube([ox,gunY-.03,bz0+.20],[ox,gunY-.03,bz1-.20],.012,17,.010,6);
     group('boat.chalupa','deck.main',boatStart);
+  }
+  // Ming Fu-Chuan stern gallery cornice, carved rail brackets & bow oculus bosses on East Asian junks.
+  if(modelId==='asian-junk'){
+    const junkStart=out.length;
+    const poopY=additionalDeck(modelId,5.88);
+    const sternW=additionalHullWidth(modelId,5.88,poopY)+.04;
+    // Projecting Ming stern transom eaves & sculpted gallery posts above the high poop deck
+    box([-sternW-.10,poopY+.38,5.84],[sternW+.10,poopY+.48,6.18],17);
+    box([-sternW-.06,poopY+.48,5.90],[sternW+.06,poopY+.56,6.14],16);
+    for(const gx of [-sternW*.82,-sternW*.42,0,sternW*.42,sternW*.82]){
+      tube([gx,poopY,5.96],[gx,poopY+.42,5.96],.024,17,.022,6);
+    }
+    // Twin carved raised bow oculus ("dragon eyes") mounted on the bluff forward bow cheeks
+    const eyeZ=-4.95,eyeY=additionalDeck(modelId,eyeZ)+.06;
+    for(const side of [-1,1]){
+      const ex=side*(additionalHullWidth(modelId,eyeZ,eyeY)+.012);
+      tube([ex-side*.01,eyeY,eyeZ],[ex+side*.032,eyeY,eyeZ],.13,17,.12,12);
+      tube([ex+side*.012,eyeY,eyeZ],[ex+side*.044,eyeY,eyeZ],.065,16,.060,10);
+    }
+    group('hull.junk-trim','hull',junkStart);
   }
   for(const gun of gunSlots){
     const start=out.length,[x,y,z]=gun.centre,side=gun.sideSign;
@@ -597,7 +696,20 @@ export function createAdditionalShipMesh(modelId,{groups,parts}={}){
     }else for(let i=0;i<n;i++)for(let j=0;j<n;j++)emit([[i/n,j/n],[(i+1)/n,j/n],[(i+1)/n,(j+1)/n],[i/n,(j+1)/n]]);
     group('sail.'+s.name,'sail.'+s.name,start,{type:'surface-cloth',surface:s.id});
     const yardStart=out.length,a=s.corners[0],b=s.corners[1],axis=unit(sub(b,a)),A=add(a,mul(axis,-.12)),B=add(b,mul(axis,.12)),middle=mul(add(a,b),.5);
-    tube(A,middle,.03,tag(10,s.id),.058,12);tube(middle,B,.058,tag(10,s.id),.03,12);
+    if(s.battens>0){
+      // Curved arched bamboo top yard following the junk lugsail's peaked head curve.
+      const ySegs=12;
+      const yPts=[A];
+      for(let i=0;i<=ySegs;i++)yPts.push(surfaceRestPoint(s,i/ySegs,0));
+      yPts.push(B);
+      for(let i=0;i<yPts.length-1;i++){
+        const t0=i/(yPts.length-1),t1=(i+1)/(yPts.length-1);
+        const r0=.028+.028*Math.sin(Math.PI*t0),r1=.028+.028*Math.sin(Math.PI*t1);
+        tube(yPts[i],yPts[i+1],r0,tag(10,s.id),r1,10,undefined,true);
+      }
+    }else{
+      tube(A,middle,.03,tag(10,s.id),.058,12);tube(middle,B,.058,tag(10,s.id),.03,12);
+    }
     group('yard.'+s.name,'yard.'+s.name,yardStart,{type:'surface-yard',surface:s.id});
     // Perimeter stitched bolt-ropes (kind 19) following Niña's sail edging.
     const edgeStart=out.length,edgeMat=tag(19,s.id);
@@ -611,6 +723,25 @@ export function createAdditionalShipMesh(modelId,{groups,parts}={}){
     }else{
       for(let j=0;j<n;j++){emitEdge([0,j/n],[0,(j+1)/n]);emitEdge([1,j/n],[1,(j+1)/n]);}
       for(let i=0;i<n;i++){emitEdge([i/n,1],[(i+1)/n,1]);}
+      // Authentic curved fanning bamboo battens & lower foot boom on East Asian Ming junk lugsails
+      // (move, curve with aerodynamic belly, and brail in lockstep with cloth on GPU & CPU).
+      if(s.battens>0){
+        const bSegs=14;
+        for(let b=1;b<=s.battens;b++){
+          const bv=b/(s.battens+1);
+          for(let i=0;i<bSegs;i++){
+            const u0=i/bSegs,u1=(i+1)/bSegs;
+            const r0=.020+.008*Math.sin(Math.PI*u0),r1=.020+.008*Math.sin(Math.PI*u1);
+            tube(surfaceRestPoint(s,u0,bv),surfaceRestPoint(s,u1,bv),r0,edgeMat,r1,7,[[u0,bv],[u1,bv]],true);
+          }
+        }
+        // Heavier bamboo foot boom along v = 1 swinging and furling with the sail.
+        for(let i=0;i<bSegs;i++){
+          const u0=i/bSegs,u1=(i+1)/bSegs;
+          const r0=.028+.010*Math.sin(Math.PI*u0),r1=.028+.010*Math.sin(Math.PI*u1);
+          tube(surfaceRestPoint(s,u0,1),surfaceRestPoint(s,u1,1),r0,edgeMat,r1,8,[[u0,1],[u1,1]],true);
+        }
+      }
     }
     group('sail.'+s.name+'.edge','sail.'+s.name,edgeStart,{type:'surface-bolt-rope',surface:s.id});
   }

@@ -150,7 +150,7 @@ async function animalUploadAlbedoWithMips(device, texture, layer, size, mipLevel
   }
 }
 
-async function animalUploadDetailWithMips(device, texture, layer, size, mipLevelCount, url, mipPipe, fallbackRgba = [128, 128, 255, 168]) {
+async function animalUploadDetailWithMips(device, texture, layer, size, mipLevelCount, url, mipPipe, fallbackRgba = [128, 128, 255, 168], batch = null) {
   const bmp = await animalDecodeBitmap(url);
   if (!bmp || !mipPipe || typeof device.queue?.copyExternalImageToTexture !== 'function') {
     bmp?.close?.();
@@ -164,6 +164,7 @@ async function animalUploadDetailWithMips(device, texture, layer, size, mipLevel
     format: 'rgba8unorm',
     usage: T.TEXTURE_BINDING | T.COPY_DST | T.RENDER_ATTACHMENT,
   });
+  let ownBatch = !batch;
   try {
     try {
       device.queue.copyExternalImageToTexture({ source: bmp }, { texture: staging }, [bmp.width, bmp.height]);
@@ -176,7 +177,7 @@ async function animalUploadDetailWithMips(device, texture, layer, size, mipLevel
         : { dimension: '2d', baseArrayLayer: layer, arrayLayerCount: 1, baseMipLevel: mip, mipLevelCount: 1 }
     );
     const layout = mipPipe.getBindGroupLayout(0);
-    const encoder = device.createCommandEncoder({ label: 'animal detail mip pyramid' });
+    const encoder = batch ? batch.encoder : device.createCommandEncoder({ label: 'animal detail mip pyramid' });
     const pass = encoder.beginComputePass();
     pass.setPipeline(mipPipe);
     pass.setBindGroup(0, device.createBindGroup({
@@ -192,24 +193,28 @@ async function animalUploadDetailWithMips(device, texture, layer, size, mipLevel
       pass.dispatchWorkgroups(Math.ceil(w / 8), Math.ceil(h / 8));
     }
     pass.end();
-    device.queue.submit([encoder.finish()]);
-    if (typeof device.queue?.onSubmittedWorkDone === 'function') {
-      await device.queue.onSubmittedWorkDone();
+    if (batch) {
+      batch.stagings.push(staging);
+    } else {
+      device.queue.submit([encoder.finish()]);
+      const release = () => staging.destroy();
+      if (typeof device.queue?.onSubmittedWorkDone === 'function') device.queue.onSubmittedWorkDone().then(release, release);
+      else release();
     }
-  } finally {
-    staging.destroy();
+  } catch (err) {
+    if (ownBatch) staging.destroy();
+    throw err;
   }
 }
 
-// Loads all 8 Nano Banana 3 livestock + wildlife de-lit basecolor textures AND packed tangent-normal/roughness
-// detail maps (sheep, cattle, swine, horse, deer, rabbit, pigeon, gull) into two mipmapped texture_2d_arrays using
-// sequential low-RAM decoding, linear-light albedo mipmaps, zero-premultiplication GPU vector-renormalized normal
-// mipmaps, and 256-byte-aligned / zero-origin uploads (iOS Safari / WebKit safe).
-const LIVESTOCK_FALLBACK_ROUGH = [245, 224, 230, 206, 222, 240, 224, 226, 150];
+// Loads all 13 Nano Banana 3 livestock + wildlife + tack + plow + regional fauna de-lit basecolor textures AND packed
+// tangent-normal/roughness detail maps into two mipmapped texture_2d_arrays (512^2 desktop = 34.6 MiB vs 138.6 MiB,
+// single batched GPU submit with zero per-layer pipeline flushes).
+const LIVESTOCK_FALLBACK_ROUGH = [245, 224, 230, 206, 222, 240, 224, 226, 150, 210, 230, 218, 224];
 export function requestLivestockTextures(device, { isMobile = false } = {}) {
   const mobile = animalIsMobileDevice(isMobile);
-  return requestOnce(device, `livestock pbr texture arrays ${mobile ? 256 : 1024}`, async () => {
-    const size = mobile ? 256 : 1024;
+  return requestOnce(device, `livestock pbr texture arrays ${mobile ? 256 : 512}`, async () => {
+    const size = mobile ? 256 : 512;
     const mipLevelCount = Math.floor(Math.log2(size)) + 1;
     const layers = LIVESTOCK_TEXTURE_ASSETS.length;
     const T = GPUTextureUsage;
@@ -234,11 +239,88 @@ export function requestLivestockTextures(device, { isMobile = false } = {}) {
       canvas.height = size;
     }
     const ctx = canvas ? canvas.getContext('2d', { willReadFrequently: true }) : null;
+    const batch = mipPipe ? { encoder: device.createCommandEncoder({ label: 'livestock detail mips' }), stagings: [] } : null;
+    const yieldSlot = () => new Promise((resolve) => setTimeout(resolve, 0));
     try {
+      // Prefetch all compressed PNGs concurrently while staging CPU mip builds one layer per frame slice
+      // so cold-starting coastal seabirds/livestock never freezes the main thread for multi-second stalls.
+      const preAlb = LIVESTOCK_TEXTURE_ASSETS.map((url) => animalDecodeBitmap(url));
+      const preDet = LIVESTOCK_DETAIL_ASSETS.map((url) => animalDecodeBitmap(url));
       for (let layer = 0; layer < layers; layer++) {
-        await animalUploadAlbedoWithMips(device, texture, layer, size, mipLevelCount, LIVESTOCK_TEXTURE_ASSETS[layer], ctx);
-        await animalUploadDetailWithMips(device, detailTexture, layer, size, mipLevelCount, LIVESTOCK_DETAIL_ASSETS[layer], mipPipe, [128, 128, 255, LIVESTOCK_FALLBACK_ROUGH[layer] ?? 168]);
+        const [albBmp, detBmp] = await Promise.all([preAlb[layer], preDet[layer]]);
+        if (albBmp && ctx) {
+          ctx.clearRect(0, 0, size, size);
+          ctx.drawImage(albBmp, 0, 0, size, size);
+          albBmp.close?.();
+          const topDown = ctx.getImageData(0, 0, size, size).data;
+          let cur = new Uint8Array(topDown.buffer, topDown.byteOffset, topDown.byteLength);
+          animalWriteAlignedMip(device, texture, layer, 0, size, size, cur);
+          let w = size, h = size;
+          for (let mip = 1; mip < mipLevelCount; mip++) {
+            const nw = Math.max(1, w >> 1), nh = Math.max(1, h >> 1);
+            const next = new Uint8Array(nw * nh * 4);
+            for (let y = 0; y < nh; y++) {
+              const sy0 = Math.min(h - 1, y * 2), sy1 = Math.min(h - 1, sy0 + 1);
+              for (let x = 0; x < nw; x++) {
+                const sx0 = Math.min(w - 1, x * 2), sx1 = Math.min(w - 1, sx0 + 1);
+                const i00 = (sy0 * w + sx0) * 4, i10 = (sy0 * w + sx1) * 4;
+                const i01 = (sy1 * w + sx0) * 4, i11 = (sy1 * w + sx1) * 4;
+                const r = 0.25 * (SRGB_TO_LINEAR_LUT[cur[i00]] + SRGB_TO_LINEAR_LUT[cur[i10]] + SRGB_TO_LINEAR_LUT[cur[i01]] + SRGB_TO_LINEAR_LUT[cur[i11]]);
+                const g = 0.25 * (SRGB_TO_LINEAR_LUT[cur[i00 + 1]] + SRGB_TO_LINEAR_LUT[cur[i10 + 1]] + SRGB_TO_LINEAR_LUT[cur[i01 + 1]] + SRGB_TO_LINEAR_LUT[cur[i11 + 1]]);
+                const b = 0.25 * (SRGB_TO_LINEAR_LUT[cur[i00 + 2]] + SRGB_TO_LINEAR_LUT[cur[i10 + 2]] + SRGB_TO_LINEAR_LUT[cur[i01 + 2]] + SRGB_TO_LINEAR_LUT[cur[i11 + 2]]);
+                const p = (y * nw + x) * 4;
+                next[p] = linearToSrgbByte(r);
+                next[p + 1] = linearToSrgbByte(g);
+                next[p + 2] = linearToSrgbByte(b);
+                next[p + 3] = 255;
+              }
+            }
+            animalWriteAlignedMip(device, texture, layer, mip, nw, nh, next);
+            cur = next; w = nw; h = nh;
+          }
+        } else {
+          albBmp?.close?.();
+          animalUploadSolidMips(device, texture, layer, size, mipLevelCount, [175, 165, 148, 255]);
+        }
+        if (detBmp && mipPipe && typeof device.queue?.copyExternalImageToTexture === 'function') {
+          const staging = device.createTexture({
+            label: 'animal detail staging',
+            size: [detBmp.width, detBmp.height],
+            format: 'rgba8unorm',
+            usage: T.TEXTURE_BINDING | T.COPY_DST | T.RENDER_ATTACHMENT,
+          });
+          try {
+            device.queue.copyExternalImageToTexture({ source: detBmp }, { texture: staging }, [detBmp.width, detBmp.height]);
+          } finally {
+            detBmp.close?.();
+          }
+          const sliceView = (mip) => detailTexture.createView({ dimension: '2d', baseArrayLayer: layer, arrayLayerCount: 1, baseMipLevel: mip, mipLevelCount: 1 });
+          const layout = mipPipe.getBindGroupLayout(0);
+          const pass = batch.encoder.beginComputePass();
+          pass.setPipeline(mipPipe);
+          pass.setBindGroup(0, device.createBindGroup({ layout, entries: [{ binding: 0, resource: staging.createView() }, { binding: 1, resource: sliceView(0) }] }));
+          pass.dispatchWorkgroups(Math.ceil(size / 8), Math.ceil(size / 8));
+          for (let mip = 1, w = size >> 1, h = size >> 1; mip < mipLevelCount; mip++, w = Math.max(1, w >> 1), h = Math.max(1, h >> 1)) {
+            pass.setBindGroup(0, device.createBindGroup({ layout, entries: [{ binding: 0, resource: sliceView(mip - 1) }, { binding: 1, resource: sliceView(mip) }] }));
+            pass.dispatchWorkgroups(Math.ceil(w / 8), Math.ceil(h / 8));
+          }
+          pass.end();
+          batch.stagings.push(staging);
+        } else {
+          detBmp?.close?.();
+          animalUploadSolidMips(device, detailTexture, layer, size, mipLevelCount, [128, 128, 255, LIVESTOCK_FALLBACK_ROUGH[layer] ?? 168]);
+        }
+        if (layer < layers - 1) await yieldSlot();
       }
+      if (batch) {
+        device.queue.submit([batch.encoder.finish()]);
+        const release = () => { for (const s of batch.stagings) s.destroy(); batch.stagings.length = 0; };
+        if (typeof device.queue?.onSubmittedWorkDone === 'function') device.queue.onSubmittedWorkDone().then(release, release);
+        else release();
+      }
+    } catch (err) {
+      if (batch) for (const s of batch.stagings) s.destroy();
+      throw err;
     } finally {
       if (canvas) {
         canvas.width = 0;

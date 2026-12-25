@@ -13,6 +13,7 @@ const BUILDING_CARD_KEYS = Object.freeze(['Owner', 'Kept by', 'Lives here', 'Hou
 const BUILDING_CARD_CROWD = 6;
 // The model's text puts a space where a link ended ("timber -framed", "Rodrigo Cervejeiro , 31").
 const buildingCardTidy = (text) => String(text ?? '').replace(/(\S) -(\w)/g, '$1-$2').replace(/\s+([,;:])/g, '$1').trim();
+const formatBuildingFactDisplay = (text) => String(text ?? '').replace(/\b(\d+(?:\.\d+)?)\s+g\b/g, (_, n) => `${Number(n) % 1 === 0 ? Math.round(Number(n)) : n} gold`);
 
 // The model's card of a building (plain text: its title, then a line to a fact) as its name, what it is, its facts
 // by name, the households under its roof and whatever else it says.
@@ -61,7 +62,7 @@ export function createBuildingCard({ building, person = null, documentRef = docu
     const facts = make('dl', 'folk-facts');
     for (const [key, value] of Object.entries(card.facts)) {
       const many = key === 'Members' ? value.split('; ').length : 0;
-      facts.append(make('dt', '', key), make('dd', '', many > BUILDING_CARD_CROWD ? `${many} people` : value));
+      facts.append(make('dt', '', key), make('dd', '', many > BUILDING_CARD_CROWD ? `${many} people` : formatBuildingFactDisplay(value)));
     }
     if (facts.childElementCount) el.append(facts);
     if (card.households.length) el.append(make('p', 'folk-house', (card.households.length > 1 ? 'Under its roof: ' : 'Lives here: ') + card.households.join('; ') + '.'));

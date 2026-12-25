@@ -23,7 +23,7 @@ const INTEL_DAY_MS = 86_400_000;
 const clonePlain = (val) => (val === undefined ? undefined : JSON.parse(JSON.stringify(val)));
 
 export function createIntelLedger() {
-  return { lastDepartedPortId: null, ports: {}, seaRumors: [] };
+  return { lastDepartedPortId: null, ports: {}, seaRumors: [], tradeRumors: [] };
 }
 
 export function normalizeIntelLedger(raw) {
@@ -33,6 +33,7 @@ export function normalizeIntelLedger(raw) {
     lastDepartedPortId: typeof raw.lastDepartedPortId === 'string' ? raw.lastDepartedPortId : null,
     ports: (raw.ports && typeof raw.ports === 'object' && !Array.isArray(raw.ports)) ? { ...raw.ports } : {},
     seaRumors: Array.isArray(raw.seaRumors) ? raw.seaRumors.slice(-16) : [],
+    tradeRumors: Array.isArray(raw.tradeRumors) ? raw.tradeRumors.slice(-24) : [],
   };
 }
 
@@ -332,6 +333,7 @@ export function applyShipwreckRecovery(save, { voyage, damage, shipName = 'the s
       ...save?.career,
       shipsLost: (save?.career?.shipsLost ?? 0) + 1,
       cargo: {},
+      cargoCost: {},
       ...(Number.isFinite(save?.career?.purse) ? { purse: Math.floor(save.career.purse * SHIPWRECK_PURSE_SAVED) } : {}),
     },
   };

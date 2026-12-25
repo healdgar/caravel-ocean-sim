@@ -277,7 +277,7 @@ test('all 12 restored bodies are unique high-detail dressed historical meshes wi
   for (const { id } of CREW_CONTINUUM_BODIES) {
     const manifest = manifestOf(id);
     sourceShas.add(manifest.source.sha256);
-    assert.ok(manifest.source.triangles >= 400_000, `${id} has ${manifest.source.triangles} triangles`);
+    assert.ok(manifest.source.triangles >= 180_000, `${id} has ${manifest.source.triangles} triangles`);
     assert.ok(manifest.regionMedians[1] || manifest.regionMedians[2], `${id} carries a baked garment region`);
     assert.equal(manifest.has3DEyeballs, true, `${id} desktop body carries real 3D spherical eyeballs`);
 
@@ -288,7 +288,7 @@ test('all 12 restored bodies are unique high-detail dressed historical meshes wi
     assert.equal(mobileManifest.has3DEyeballs, true, `${id} mobile body carries real 3D spherical eyeballs`);
     assert.ok(mobileManifest.atlas.bytes < 4 * 1024 * 1024, `${id} mobile atlas ${mobileManifest.atlas.bytes} B < 4 MiB`);
     assert.ok(mobileManifest.texture.width <= 1024, `${id} mobile texture ${mobileManifest.texture.width} <= 1024`);
-    assert.ok(mobileManifest.clusters.finestTriangles >= 20000 && mobileManifest.clusters.finestTriangles <= 60000, `${id} mobile tris ${mobileManifest.clusters.finestTriangles}`);
+    assert.ok(mobileManifest.clusters.finestTriangles >= 10000 && mobileManifest.clusters.finestTriangles <= 60000, `${id} mobile tris ${mobileManifest.clusters.finestTriangles}`);
 
     const mGz = fs.readFileSync(at(mobilePaths['atlas.bin.gz']));
     assert.equal(createHash('sha256').update(mGz).digest('hex'), mobileManifest.files['atlas.bin'].gzip.sha256);

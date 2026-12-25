@@ -65,8 +65,8 @@ function workForbidsRaise(work, count, budget) {
   const measured = work.slice(0, count).filter(Number.isFinite);
   return measured.length >= count * .8 && trimmedMean(Float64Array.from(measured), measured.length) > budget * WORK_HEADROOM;
 }
-export function createAdaptiveResolution(mode = 'auto', { initial = 1 } = {}) {
-  const minimum = 0.35, targetFPS = 60, samples = new Float64Array(240), workSamples = new Float64Array(240);
+export function createAdaptiveResolution(mode = 'auto', { initial = 1, minimum: minScale = 0.35 } = {}) {
+  const minimum = Math.max(0.25, Math.min(1, Number(minScale) || 0.35)), targetFPS = 60, samples = new Float64Array(240), workSamples = new Float64Array(240);
   let scale = mode === 'auto' ? Math.max(minimum, Math.min(1, initial)) : mode === 'native' || mode === 'fixed' ? 1 : Number(mode);
   let count = 0, seconds = 0, settle = ADAPTIVE_STARTUP_SETTLE_SECONDS, fps = 0;
   const probe = createHeadroomProbe(3);

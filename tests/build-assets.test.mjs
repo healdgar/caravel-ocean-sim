@@ -7,16 +7,19 @@ const root=new URL('../',import.meta.url);
 
 test('Pages uses versioned, byte-identical runtime assets and excludes inline media',async()=>{
   const html=await readFile(new URL('docs/index.html',root),'utf8');
+  const appMatch=html.match(/<script type="module" src="(assets\/app\.[0-9a-f]{16}\.js)"><\/script>/);
+  assert.ok(appMatch,'docs/index.html loads an external content-hashed app module');
+  const appJs=await readFile(new URL('docs/'+appMatch[1],root),'utf8');
   const manifest=JSON.parse(await readFile(new URL('docs/assets-manifest.json',root),'utf8'));
   assert.ok(Object.keys(manifest).length>40,'all runtime sound/model/terrain assets are represented');
-  // Code and shaders alone reached ~4.5 MiB. This trips before the smallest
-  // crew or wildlife model (over 1.3 MiB as base64) could fit inline.
-  assert.ok(Buffer.byteLength(html)<5.0*1024*1024,'optional media must not return to the initial HTML');
+  // Initial HTML shell stays tiny (~25 KiB) while the content-hashed JS bundle caches immutably.
+  assert.ok(Buffer.byteLength(html)<256*1024,'initial HTML shell must stay lightweight');
   assert.ok(!/data:(audio\/mpeg|model\/gltf-binary|image\/png|image\/webp);base64,/.test(html));
+  assert.ok(!/data:(audio\/mpeg|model\/gltf-binary|image\/png|image\/webp);base64,/.test(appJs));
   for(const [source,record]of Object.entries(manifest)){
     assert.match(source,/^assets\/[a-z0-9/.-]+$/);
     assert.match(record.url,/^assets\/[a-z0-9/.-]+\.[a-f0-9]{16}\.[a-z0-9]+$/);
-    assert.ok(html.includes(record.url),'the copied asset is actually referenced: '+source);
+    assert.ok(appJs.includes(record.url)||html.includes(record.url),'the copied asset is actually referenced: '+source);
     const original=await readFile(new URL(source,root)),copied=await readFile(new URL('docs/'+record.url,root));
     assert.deepEqual(copied,original,'asset fidelity: '+source);
     assert.equal(record.bytes,original.length);
@@ -54,8 +57,10 @@ test('downloads embed sailing and native forest maps; optional mature buffers us
 // bare, or a captain returning to a saved voyage is told the visit is a scene of its own and never asked to continue.
 test('the published page keeps word of a bare address before it writes into it, and the game asks by that word',async()=>{
   const html=await readFile(new URL('docs/index.html',root),'utf8');
-  const kept=html.indexOf('window.oceanOpenedBare=!siteURL.search'),written=html.indexOf('siteURL.searchParams.set("boat","1")'),game=html.indexOf('<script type="module">');
+  const appMatch=html.match(/<script type="module" src="(assets\/app\.[0-9a-f]{16}\.js)"><\/script>/);
+  const appJs=appMatch?await readFile(new URL('docs/'+appMatch[1],root),'utf8'):html;
+  const kept=html.indexOf('window.oceanOpenedBare=!siteURL.search'),written=html.indexOf('siteURL.searchParams.set("boat","1")'),game=html.indexOf('<script type="module"');
   assert.ok(kept>0&&kept<written,'what the address was is kept before it is written to');
   assert.ok(written<game,'and both come before the game reads the address');
-  assert.match(html.slice(game),/window\.oceanOpenedBare\?\?/,'the game asks by it, and by the address itself where the page was not published');
+  assert.match(appJs,/window\.oceanOpenedBare\?\?/,'the game asks by it, and by the address itself where the page was not published');
 });

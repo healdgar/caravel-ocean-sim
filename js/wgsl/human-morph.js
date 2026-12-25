@@ -187,9 +187,9 @@ fn humanBodyUnderClothInset(p:vec3f,n:vec3f,spareZ:u32,spareW:u32)->vec3f {
   let trunkInset=select(0.024,0.028,female)*trunkY*armX;
   let calfMask=humanMorphS5(0.085,0.13,p.y)*(1.0-humanMorphS5(0.50,0.62,p.y))*(1.0-humanMorphS5(0.26,0.34,abs(p.x)));
   let calfInset=select(0.015,0.024,female)*calfMask;
-  let armMaskY=humanMorphS5(1.16,1.25,p.y)*(1.0-humanMorphS5(shY+0.05,shY+0.12,p.y));
-  let armMaskX=humanMorphS5(0.18,0.24,abs(p.x))*(1.0-humanMorphS5(0.42,0.48,abs(p.x)));
-  let armInset=0.012*armMaskX*armMaskY;
+  let armMaskY=humanMorphS5(1.12,1.24,p.y)*(1.0-humanMorphS5(shY+0.06,shY+0.13,p.y));
+  let armMaskX=humanMorphS5(0.16,0.23,abs(p.x))*(1.0-humanMorphS5(0.45,0.52,abs(p.x)));
+  let armInset=0.015*armMaskX*armMaskY;
   let insetAmt=max(trunkInset,max(calfInset,armInset));
   if(insetAmt<0.0002){return p;}
   return p-n*insetAmt;

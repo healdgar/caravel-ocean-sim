@@ -12,6 +12,7 @@ import { ISLAND } from './terrain-model.js';
 import {
   SPANISH_MAIN_1550_REGIONS,
   HISTORICAL_COLONIAL_PORTS,
+  NAMED_LANDMARK_COASTS,
   snapCoordinateToCoastlineRings,
   findNearestCoastlineInRealDEM,
 } from './coastal-world.js';
@@ -327,6 +328,24 @@ export function buildWarpGazetteer() {
       badge: '1550 Port',
       priority: 95,
       aliases: [r.id.replace(/-/g, ' '), ...cityAliases],
+    });
+  }
+
+  // 2b. Iconic Natural Maritime Landmarks (e.g., Cape Horn · Isla Hornos)
+  for (const lm of NAMED_LANDMARK_COASTS) {
+    addEntry({
+      id: lm.id,
+      name: lm.name,
+      subtitle: lm.subtitle || lm.regionGroup || 'Maritime Landmark',
+      latitude: lm.latitude,
+      longitude: lm.longitude,
+      shoreBearing: lm.shoreBearing,
+      regionId: lm.id,
+      year: 1851,
+      kind: 'preset',
+      badge: 'Landmark',
+      priority: 94,
+      aliases: [lm.id.replace(/-/g, ' '), ...(lm.aliases || [])],
     });
   }
 

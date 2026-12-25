@@ -1,0 +1,154 @@
+{
+ "format": "waterworld.ship-continuum",
+ "version": 3,
+ "id": "player-asian-junk",
+ "family": "player",
+ "model": "asian-junk",
+ "label": "East Asian Batten-Sail Junk · 1550",
+ "source": {
+  "vertices": 61591,
+  "indices": 155064,
+  "shards": 264,
+  "key": "b27ed19d4fb2863efa7960a93a3cf34fd09e074b35c6cc6c7ecf1a8ceebd372d",
+  "surface": {
+   "area": 387.69920113843625,
+   "centroid": [
+    0.02914138377450918,
+    1.7597025232764683,
+    1.0019844733858068
+   ],
+   "materials": {
+    "0": 73.50591587784099,
+    "1": 81.32647538840547,
+    "2": 1.07452864959201,
+    "3": 3.398241929509412,
+    "4": 0.03940757827019146,
+    "6": 0.6248968447723655,
+    "7": 0.3409074209803079,
+    "9": 53.46296262821704,
+    "10": 15.50684645527323,
+    "11": 1.2130205487861123,
+    "12": 2.638464094038362,
+    "14": 2.973180136540683,
+    "15": 87.3780683198713,
+    "16": 15.281495205243777,
+    "17": 26.4044699308078,
+    "18": 2.7753771763551924,
+    "19": 12.90630603623649,
+    "25": 0.26232075921854453,
+    "29": 5.735116815314882,
+    "30": 0.8511993431556011
+   }
+  },
+  "designScale": [
+   1.944444,
+   2,
+   2
+  ]
+ },
+ "detail": {
+  "clusters": 11,
+  "ironTriangles": 284,
+  "lineVertices": 2712,
+  "rode": 200
+ },
+ "clusters": {
+  "count": 1477,
+  "triangles": 90158,
+  "levels": 15,
+  "roots": 537,
+  "groups": 434,
+  "parts": 426,
+  "rootError": 11.4531,
+  "rootTriangles": 20576
+ },
+ "far": {
+  "voxel": 0.0882,
+  "pieces": [
+   {
+    "kind": "rigid",
+    "close": 0.2645,
+    "grid": [
+     96,
+     289,
+     324
+    ],
+    "count": 1,
+    "dropped": 0,
+    "genus": 3,
+    "surfaceTriangles": 919740
+   },
+   {
+    "kind": "canvas",
+    "close": 0.1763,
+    "grid": [
+     13,
+     219,
+     336
+    ],
+    "count": 4,
+    "dropped": 0,
+    "genus": 0,
+    "surfaceTriangles": 536108
+   }
+  ],
+  "baseTriangles": 8000,
+  "baseVertices": 4004,
+  "baseError": 0.2935,
+  "baseGeometric": 0,
+  "steps": 3996,
+  "coreTriangles": 4,
+  "depth": 10,
+  "errorRange": [
+   0.2935,
+   46.408
+  ],
+  "inflateMax": 0.9911,
+  "euler": 4,
+  "farFirst": 0
+ },
+ "splat": {
+  "centre": [
+   -0.0096,
+   10.1117,
+   3.6429
+  ],
+  "ry": 12.3768,
+  "rxSide": 9.9621,
+  "rxEnd": 1.7213,
+  "colour": [
+   0.58655,
+   0.50808,
+   0.40621
+  ]
+ },
+ "bound": {
+  "centre": [
+   -0.0281,
+   10.1509,
+   3.6705
+  ],
+  "radius": 33.0464
+ },
+ "poses": 7,
+ "files": {
+  "body.bin": {
+   "bytes": 3125964,
+   "sha256": "d44bb85bbcae9874d6cf46b5d9de722f148c6f387d0a5d95dccf94b592d487e3",
+   "gzip": {
+    "file": "body.bin.gz",
+    "bytes": 1040979,
+    "sha256": "a3cfc8d8ebfcb10f894ebb5fea4edc34b3992d3f03ee225ccf26acc43b19fa2a"
+   }
+  },
+  "corners.bin": {
+   "bytes": 620256,
+   "sha256": "cd6e7cac4147bc2876fe4c45b12bdea55ee4b081a8bb47259fe29a059db28a3d",
+   "gzip": {
+    "file": "corners.bin.gz",
+    "bytes": 186288,
+    "sha256": "098352860438e1c3128ca9ed7b756ea569ed68e8f4a99130a128c48d86193aa6"
+   }
+  }
+ }
+}

@@ -272,12 +272,24 @@ export function writeForestTrunkShapes(shapes) {
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   roomyHeap();
-  const shapes = [];
-  for (const { prototype, vertices, indices } of forestTrunkPrototypes()) {
-    const shape = measureTrunkShape(prototype, vertices, indices);
-    shapes.push(shape);
-    const nodes = (chains) => chains.reduce((n, chain) => n + chain.length / 4, 0);
-    console.log(`${shape.species}: ${shape.trunks.length} trunk chains, ${nodes(shape.trunks)} rings; ${shape.limbs.length} limb chains, ${nodes(shape.limbs)} rings`);
+  const { FOREST_TRUNK_SHAPES } = await import('../js/forest-trunk-shapes.js');
+  const bySpecies = new Map(Object.entries(FOREST_TRUNK_SHAPES).map(([species, data]) => [species, { species, ...data }]));
+  const seen = new Set();
+  for (const set of FOREST_PACK_SETS) {
+    const dir = new URL(`assets/forest-scenery/${set}/`, root);
+    if (!existsSync(new URL('vertices.bin.gz', dir)) || !existsSync(new URL('indices.bin.gz', dir))) {
+      console.log(`skipping ${set} (raw streams not on disk; keeping existing table entries)`);
+      continue;
+    }
+    const { manifest, vertices, indices } = readForestPack(set);
+    for (const prototype of manifest.prototypes) {
+      if (seen.has(prototype.species)) continue;
+      seen.add(prototype.species);
+      const shape = measureTrunkShape(prototype, vertices, indices);
+      bySpecies.set(shape.species, shape);
+      const nodes = (chains) => chains.reduce((n, chain) => n + chain.length / 4, 0);
+      console.log(`${shape.species}: ${shape.trunks.length} trunk chains, ${nodes(shape.trunks)} rings; ${shape.limbs.length} limb chains, ${nodes(shape.limbs)} rings`);
+    }
   }
-  writeForestTrunkShapes(shapes);
+  writeForestTrunkShapes([...bySpecies.values()]);
 }

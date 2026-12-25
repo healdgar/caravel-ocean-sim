@@ -61,9 +61,11 @@ export function computeCombatTelemetry({
   } else if (distM > 540) {
     arcHint = `Closing to cannon range (${distM} m)`;
   } else if (inBroadsideArc) {
-    arcHint = aimOnTarget
-      ? `🎯 ${sideLabel} guns ON TARGET (${distM} m) — give fire!`
-      : `${sideLabel} broadside bears ✓`;
+    arcHint = gunnery?.ordered === broadsideSide
+      ? `🔥 ${sideLabel} broadside laying & bearing — stand by!`
+      : aimOnTarget
+        ? `🎯 ${sideLabel} guns ON TARGET (${distM} m) — give fire!`
+        : `${sideLabel} broadside bears ✓`;
   } else if (Math.abs(relDeg) < 90 - arcHalfDeg) {
     const turnDir = relDeg >= 0 ? 'port' : 'starboard';
     arcHint = `Off the bow — turn ${turnDir} to unmask ${sideLabel.toLowerCase()} guns`;
@@ -154,7 +156,7 @@ export function formatCombatShotEvent(report, { isOwnHit = false, targetName = '
  * straight at the enemy hull (`placeOrbitCamera` sets `camera.yaw = -orbit.yaw`, so
  * `orbit.yaw = -targetBrgRad + sideSign * 0.24` aims directly toward `targetBoat`).
  */
-export function computeCombatBroadsideOrbit({ playerBoat, targetBoat, fallbackSide = 'starboard' } = {}) {
+export function computeCombatBroadsideOrbit({ playerBoat, targetBoat, fallbackSide = 'starboard', aspect = 1.6 } = {}) {
   if (!playerBoat) return null;
   let relDeg = fallbackSide === 'port' ? -90 : 90;
   let distM = 220;
@@ -172,10 +174,13 @@ export function computeCombatBroadsideOrbit({ playerBoat, targetBoat, fallbackSi
   // Negate targetBrgRad to match placeOrbitCamera's `camera.yaw = -orbit.yaw`,
   // then offset slightly aft (+sideSign * 0.24) so our engaged gun deck frames the foreground!
   const yaw = -targetBrgRad + sideSign * 0.24;
+  const portraitScale = (Number.isFinite(aspect) && aspect > 0 && aspect < 1)
+    ? Math.min(1.85, 1.08 / Math.max(0.45, aspect))
+    : 1;
   return {
     yaw,
     elevation: 0.26,
-    distance: chClamp(28 + distM * 0.035, 28, 38),
+    distance: chClamp((28 + distM * 0.035) * portraitScale, 28, 76),
   };
 }
 
@@ -407,22 +412,27 @@ export function createCombatHudController(parent, {
       if (!feedEl.hidden) feedEl.hidden = true;
     }
 
+    const compact = (documentRef.defaultView?.innerWidth ?? globalThis.innerWidth ?? 1200) <= 520;
+    const fullRange = `${tel.distM} m · ${tel.bearingPoint} (${tel.bearingDeg}°)`;
     cName = setText(nameEl, cName, `⚔ ${tel.shipName}`);
-    cRange = setText(rangeEl, cRange, `${tel.distM} m · ${tel.bearingPoint} (${tel.bearingDeg}°)`);
+    cRange = setText(rangeEl, cRange, compact ? `${tel.distM} m · ${tel.bearingPoint}` : fullRange);
+    if (rangeEl.title !== fullRange) rangeEl.title = fullRange;
     cArc = setText(arcEl, cArc, tel.arcHint);
-    const bearFlag = tel.surrendered ? 'victory' : tel.inBroadsideArc ? 'ready' : 'turn';
+    const bearFlag = (tel.surrendered || tel.sunk) ? 'victory' : tel.inBroadsideArc ? 'ready' : 'turn';
     if (cArcBear !== bearFlag) { cArcBear = bearFlag; arcEl.dataset.state = bearFlag; }
 
-    const nextViewLbl = cameraMode === 'ship' ? 'View: Deck' : 'Broadside View';
+    const nextViewLbl = cameraMode === 'ship' ? (compact ? 'Deck' : '⇄ Deck View') : (compact ? 'Broadside' : '⇄ Broadside View');
     cView = setText(viewBtn, cView, nextViewLbl);
-    const nextAutoLbl = tel.autoRangeOn ? 'Auto-Aim: ON' : 'Auto-Aim: OFF';
+    const viewTip = cameraMode === 'ship' ? 'Return to first-person deck view' : 'Switch to elevated broadside tactical view';
+    if (viewBtn.title !== viewTip) viewBtn.title = viewTip;
+    const nextAutoLbl = tel.autoRangeOn ? (compact ? 'Aim: ON' : 'Auto-Aim: ON') : (compact ? 'Aim: OFF' : 'Auto-Aim: OFF');
     cAuto = setText(autoBtn, cAuto, nextAutoLbl);
     if (tel.autoRangeOn) autoBtn.classList?.add?.('is-on');
     else autoBtn.classList?.remove?.('is-on');
     autoBtn.setAttribute('aria-pressed', String(tel.autoRangeOn));
     const hideBoard = !tel.canBoard;
     if (cBoardHidden !== hideBoard) { cBoardHidden = hideBoard; boardBtn.hidden = hideBoard; }
-    const nextBoardLbl = tel.surrendered ? '🏳️ Claim Prize' : '🪝 Board Prize';
+    const nextBoardLbl = tel.surrendered ? (compact ? '🏳️ Prize' : '🏳️ Claim Prize') : (compact ? '🪝 Board' : '🪝 Board Prize');
     cBoardLbl = setText(boardBtn, cBoardLbl, nextBoardLbl);
 
     cHullTxt = setText(hullBar.val, cHullTxt, `${tel.hullPct}%`);

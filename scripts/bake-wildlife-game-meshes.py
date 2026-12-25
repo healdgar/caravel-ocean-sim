@@ -4,10 +4,13 @@
 `assets/wildlife/game-1550.bin` alongside clean 1024x1024 UV pelts for 2K Nano Banana 3 PBR.
 
 Species order (matching `js/models/wildlife-game-meshes.js`):
-  0 = deer   (European red deer stag/doe, height 1.62 m, 13-joint ANIMAL_JOINT quadruped rig)
-  1 = rabbit (European wild rabbit, height 0.34 m, 13-joint ANIMAL_JOINT quadruped rig)
-  2 = pigeon (Rock dove / dovecote pigeon, wingspan 0.66 m, 7-joint articulated bird wing rig)
-  3 = gull   (Coastal harbor seagull, wingspan 1.38 m, 7-joint articulated bird wing rig)
+  0 = deer    (European red deer stag/doe, height 1.62 m, 13-joint ANIMAL_JOINT quadruped rig)
+  1 = rabbit  (European wild rabbit, height 0.34 m, 13-joint ANIMAL_JOINT quadruped rig)
+  2 = pigeon  (Rock dove / dovecote pigeon, wingspan 0.66 m, 7-joint articulated bird wing rig)
+  3 = gull    (Coastal harbor seagull, wingspan 1.38 m, 7-joint articulated bird wing rig)
+  4 = camel   (Arabian dromedary camel, height 2.12 m, 13-joint ANIMAL_JOINT quadruped rig)
+  5 = parrot  (Scarlet macaw / tropical parrot, wingspan 0.94 m, 7-joint articulated bird wing rig)
+  6 = pelican (Coastal brown pelican, wingspan 2.08 m, 7-joint articulated bird wing rig)
 
 Supports two input paths per species:
   1. Tripo 3D H3.1 Ultra GLBs cached under `.tripo/wildlife-game/<species>/**/*.glb` (shared or local):
@@ -69,6 +72,7 @@ def parse_cli():
         "tripo_dir": DEFAULT_TRIPO_DIR,
         "raw_pelt_dir": DEFAULT_RAW_PELT_DIR,
         "export_raw_pelts": False,
+        "merge_existing": False,
         "render_sheet": None,
         "species": None,
         "out_bin": OUT_BIN,
@@ -84,6 +88,9 @@ def parse_cli():
             i += 2
         elif a == "--export-raw-pelts":
             opts["export_raw_pelts"] = True
+            i += 1
+        elif a == "--merge-existing":
+            opts["merge_existing"] = True
             i += 1
         elif a == "--render-sheet" and i + 1 < len(args):
             opts["render_sheet"] = args[i + 1]
@@ -260,7 +267,7 @@ def make_strict_closed_manifold(bm):
 
 
 # ------------------------------------------------------------------ coordinate alignment
-def align_quadruped_waterworld(pts_bl, height, low_frac=0.52):
+def align_quadruped_waterworld(pts_bl, height, low_frac=0.52, species_name=""):
     """Converts Blender (x, y, z) -> Waterworld (x, z, -y), aligns +Z forward via lower-body/hoof
     PCA (ignoring wide antlers/ears), scales to exact metric height, centers X/Z symmetrically,
     and grounds hooves/paws at Y = 0.
@@ -275,11 +282,20 @@ def align_quadruped_waterworld(pts_bl, height, low_frac=0.52):
     _, evecs = np.linalg.eigh((xz.T @ xz) / max(1, len(xz)))
     fw = evecs[:, 1]  # principal horizontal body axis
 
-    # Orient +Z toward taller head/antler/ear end
+    # Orient +Z toward head/neck end: for dromedary camels the dorsal hump can exceed head height,
+    # so compare the mean elevation of the extreme 14% ends (high outstretched head/muzzle vs lower tail/rump).
     proj = pts[:, 0] * fw[0] + pts[:, 2] * fw[1]
-    mid_proj = 0.5 * (float(proj.min()) + float(proj.max()))
-    if float(pts[proj < mid_proj, 1].max()) > float(pts[proj >= mid_proj, 1].max()):
-        fw = -fw
+    p_min, p_max = float(proj.min()), float(proj.max())
+    p_span = max(1e-4, p_max - p_min)
+    if species_name == "camel":
+        hi_end_y = float(np.median(pts[proj > p_max - 0.14 * p_span, 1]))
+        lo_end_y = float(np.median(pts[proj < p_min + 0.14 * p_span, 1]))
+        if lo_end_y > hi_end_y:
+            fw = -fw
+    else:
+        mid_proj = 0.5 * (p_min + p_max)
+        if float(pts[proj < mid_proj, 1].max()) > float(pts[proj >= mid_proj, 1].max()):
+            fw = -fw
 
     rt = np.array([fw[1], -fw[0]], dtype=np.float64)
     scale = height / span_y
@@ -310,7 +326,7 @@ def align_quadruped_waterworld(pts_bl, height, low_frac=0.52):
     return np.column_stack([wx, wy, wz]).astype(np.float32), float(scale)
 
 
-def align_bird_waterworld(pts_bl, target_wingspan):
+def align_bird_waterworld(pts_bl, target_wingspan, species_name=""):
     """Aligns an open-wing flying bird strictly into Waterworld coordinates:
       ±X = wingspan (exact `target_wingspan` meters),
       +Z = beak/head forward, -Z = fanned tail aft,
@@ -330,7 +346,7 @@ def align_bird_waterworld(pts_bl, target_wingspan):
     if e_up[1] < 0.0:
         e_up = -e_up
 
-    # Distinguish narrow pointed beak/head (+Z) from wide flat fanned tail (-Z) along torso centerline
+    # Distinguish head/beak (+Z) from tail (-Z) along torso centerline:
     px = centered @ e_right
     py = centered @ e_up
     pz = centered @ e_fwd
@@ -340,14 +356,21 @@ def align_bird_waterworld(pts_bl, target_wingspan):
     t_pz = pz[torso_m] if np.sum(torso_m) > 40 else pz
     z_lo, z_hi = float(t_pz.min()), float(t_pz.max())
     z_span = max(1e-4, z_hi - z_lo)
-    # Extreme 14% ends: pointed beak is ~3x narrower in |X| than the wide fanned tail feathers!
-    pos_end_x = np.abs(t_px[t_pz > z_hi - 0.14 * z_span])
-    neg_end_x = np.abs(t_px[t_pz < z_lo + 0.14 * z_span])
-    pos_half_w = float(np.percentile(pos_end_x, 95)) if len(pos_end_x) > 4 else 0.0
-    neg_half_w = float(np.percentile(neg_end_x, 95)) if len(neg_end_x) > 4 else 0.0
-    # If +Z end is wider (the fanned tail!), flip e_fwd so pointed beak faces +Z
-    if pos_half_w > neg_half_w:
-        e_fwd = -e_fwd
+    if species_name == "parrot":
+        # Scarlet macaw has a very long slender trailing tail sticking far aft of the wing shoulder chord,
+        # while its compact curved head/beak sits close to the wing leading edge.
+        wing_root_m = (np.abs(px) > 0.14 * span_x) & (np.abs(px) < 0.34 * span_x)
+        wing_z_med = float(np.median(pz[wing_root_m])) if np.any(wing_root_m) else 0.5 * (z_lo + z_hi)
+        if (z_hi - wing_z_med) > (wing_z_med - z_lo):
+            e_fwd = -e_fwd
+    else:
+        # Extreme 14% ends: pointed beak is narrower in |X| than the wide fanned tail feathers!
+        pos_end_x = np.abs(t_px[t_pz > z_hi - 0.14 * z_span])
+        neg_end_x = np.abs(t_px[t_pz < z_lo + 0.14 * z_span])
+        pos_half_w = float(np.percentile(pos_end_x, 95)) if len(pos_end_x) > 4 else 0.0
+        neg_half_w = float(np.percentile(neg_end_x, 95)) if len(neg_end_x) > 4 else 0.0
+        if pos_half_w > neg_half_w:
+            e_fwd = -e_fwd
 
     # Enforce strict right-handed orthonormal frame: X = cross(Y, Z), Y = cross(Z, X)
     e_right = np.cross(e_up, e_fwd)
@@ -439,9 +462,9 @@ def measure_quadruped_rig(bm, height, species_name):
     margin = 0.008 if species_name == "rabbit" else 0.015
     leg_top_y = max(0.06 * height, belly_min_y - margin)
     leg_y = belly_min_y + margin
-    if species_name == "deer":
-        # Red deer have a short tufted tail perched high on the rump behind the hind legs
-        tail_z = min_z + 0.065 * body_len
+    if species_name in ("deer", "camel"):
+        # Red deer & dromedary camel have a tufted tail perched behind the hind legs
+        tail_z = min_z + (0.085 if species_name == "camel" else 0.065) * body_len
     else:
         tail_z = max(min_z + 0.14 * body_len, back_z - 0.16 * height)
 
@@ -1121,10 +1144,10 @@ def import_tripo_wildlife(glb_path, spec, raw_pelt_dir, export_raw_pelts):
     co_flat = np.empty(n_sv * 3, dtype=np.float32)
     src_obj.data.vertices.foreach_get("co", co_flat)
     if spec["rigKind"] == RIG_BIRD:
-        ww_pts, scale = align_bird_waterworld(co_flat.reshape(-1, 3), spec["wingSpan"])
+        ww_pts, scale = align_bird_waterworld(co_flat.reshape(-1, 3), spec["wingSpan"], spec["name"])
     else:
-        low_frac = 0.50 if spec["name"] == "deer" else 0.58
-        ww_pts, scale = align_quadruped_waterworld(co_flat.reshape(-1, 3), spec["height"], low_frac=low_frac)
+        low_frac = 0.48 if spec["name"] == "camel" else (0.50 if spec["name"] == "deer" else 0.58)
+        ww_pts, scale = align_quadruped_waterworld(co_flat.reshape(-1, 3), spec["height"], low_frac=low_frac, species_name=spec["name"])
     src_obj.data.vertices.foreach_set("co", ww_pts.ravel())
     src_obj.data.update()
 
@@ -1450,6 +1473,33 @@ SPECIES_SPECS = [
         "fallbackVoxel": 0.0065,
         "defaultColor": (0.76, 0.77, 0.79),
     },
+    {
+        "name": "camel",
+        "rigKind": RIG_QUADRUPED,
+        "height": 2.12,
+        "wingSpan": 0.0,
+        "targetFaces": 11000,
+        "fallbackVoxel": 0.015,
+        "defaultColor": (0.48, 0.34, 0.20),
+    },
+    {
+        "name": "parrot",
+        "rigKind": RIG_BIRD,
+        "height": 0.22,
+        "wingSpan": 0.94,
+        "targetFaces": 8500,
+        "fallbackVoxel": 0.0055,
+        "defaultColor": (0.64, 0.10, 0.08),
+    },
+    {
+        "name": "pelican",
+        "rigKind": RIG_BIRD,
+        "height": 0.34,
+        "wingSpan": 2.08,
+        "targetFaces": 9500,
+        "fallbackVoxel": 0.0085,
+        "defaultColor": (0.42, 0.37, 0.32),
+    },
 ]
 
 
@@ -1492,12 +1542,45 @@ def build_species(spec, tripo_dir, raw_pelt_dir, export_raw_pelts):
     return {**spec, **rig, "verts": verts, "indices": indices}
 
 
-def pack_wildlife_game_binary(species_list, out_path):
+def read_existing_species_chunks(bin_path):
+    """Reads raw per-species binary chunks from an existing game-1550.bin so incremental merges
+    preserve existing Tripo-baked species bit-for-bit without requiring archived GLBs on disk.
+    """
+    if not os.path.isfile(bin_path):
+        return []
+    raw = open(bin_path, "rb").read()
+    if len(raw) < 16:
+        return []
+    magic, ver, count, _scale = struct.unpack_from("<4sIIf", raw, 0)
+    if magic != GAME_MAGIC or ver != GAME_VERSION:
+        return []
+    off = 16
+    chunks = []
+    for _ in range(count):
+        start = off
+        vc, ic, _rk, idx_flags = struct.unpack_from("<4I", raw, off + 48)
+        off += 64 + vc * 20
+        off += ic * 4 if (idx_flags & 1) else (ic * 2 + ((ic * 2) % 4))
+        chunks.append(raw[start:off])
+    return chunks
+
+
+def pack_wildlife_game_binary(species_list, out_path, existing_by_index=None):
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
-    chunks = [struct.pack("<4sIIf", GAME_MAGIC, GAME_VERSION, len(species_list), POS_SCALE)]
+    name_to_idx = {s["name"]: i for i, s in enumerate(SPECIES_SPECS)}
+    built_by_idx = {name_to_idx[sp["name"]]: sp for sp in species_list if sp["name"] in name_to_idx}
+    total_count = len(SPECIES_SPECS) if existing_by_index else len(species_list)
+    chunks = [struct.pack("<4sIIf", GAME_MAGIC, GAME_VERSION, total_count, POS_SCALE)]
     inv_scale = 1.0 / POS_SCALE
 
-    for sp in species_list:
+    ordered = [built_by_idx.get(i) for i in range(total_count)] if existing_by_index else list(species_list)
+    for idx_pos, sp in enumerate(ordered):
+        if sp is None:
+            if existing_by_index and idx_pos < len(existing_by_index):
+                print(f"[pack] Preserving existing Tripo binary record #{idx_pos} ({SPECIES_SPECS[idx_pos]['name']}, {len(existing_by_index[idx_pos]) / 1024.0:.1f} KB)")
+                chunks.append(existing_by_index[idx_pos])
+                continue
+            raise RuntimeError(f"Missing species #{idx_pos} during wildlife binary pack")
         raw_verts = sp["verts"]
         verts = []
         q_pos = []
@@ -1696,6 +1779,9 @@ def main():
     built = [build_species(spec, opts["tripo_dir"], opts["raw_pelt_dir"], opts["export_raw_pelts"]) for spec in selected]
     if opts["species"] is None:
         pack_wildlife_game_binary(built, opts["out_bin"])
+    elif opts["merge_existing"]:
+        existing = read_existing_species_chunks(opts["out_bin"])
+        pack_wildlife_game_binary(built, opts["out_bin"], existing_by_index=existing)
     if opts["render_sheet"]:
         views_dir = os.path.join(os.path.dirname(opts["render_sheet"]), "_wildlife_views")
         render_turntable_views(built, views_dir)

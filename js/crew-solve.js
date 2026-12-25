@@ -9,7 +9,7 @@ import { gltfSlerp } from './gltf.js';
 import { poseCrewWork, poseRotation } from './crew-pose.js';
 import { applyCrewRealism, ensureCrewRunClip, getCrewMixerMasks } from './crew-physics.js';
 import { applyCrewWounds, CREW_BROKEN_ANGLE, CREW_CRUSHED_SCALE, CREW_ARROW_LENGTH } from './crew-wounds.js';
-import { CREW_JOINT_NAMES } from './crew-skeleton.js';
+import { CREW_JOINT_NAMES, CREW_REST_MALE_PLACES } from './crew-skeleton.js';
 import { HUMAN_MOTOR_WEIGHTS } from './models/human-motor-weights.js';
 import { HUMAN_COMMAND_WEIGHTS } from './models/human-command-weights.js';
 import { GPU_CMD_WEIGHT_OFFSET, GPU_COMBINED_MOTOR_WEIGHT_FLOATS } from './human-command-policy.js';
@@ -18,12 +18,133 @@ import { LAND_IDLE_SWAY_SCALE } from './crew-clip-pose.js';
 
 // The published page is every module in one scope, so each name here says whose it is.
 const CREW_SOLVE_CLIPS = ['Idle', 'Walk', 'Brace', 'Run'], CREW_SOLVE_RATE = 30;
-// The rig table, in 32-bit words: what precedes the joints, each joint, each inverse bind matrix.
-const CREW_RIG_HEAD_WORDS = 68, CREW_RIG_JOINT_WORDS = 20, CREW_RIG_WORDS = CREW_RIG_HEAD_WORDS + CREW_SOLVE_JOINTS * CREW_RIG_JOINT_WORDS + CREW_SOLVE_JOINTS * 16;
+// The rig table, in 32-bit words: what precedes the joints, each joint, each inverse bind matrix,
+// and each joint's canonical musculoskeletal rest quaternion (aligned per-rig to CREW_REST_MALE_PLACES).
+const CREW_RIG_HEAD_WORDS = 68, CREW_RIG_JOINT_WORDS = 20;
+const CREW_RIG_BINDS_WORDS = CREW_SOLVE_JOINTS * 16;
+const CREW_RIG_MUSC_REST_WORDS = CREW_SOLVE_JOINTS * 4;
+const CREW_RIG_WORDS = CREW_RIG_HEAD_WORDS + CREW_SOLVE_JOINTS * CREW_RIG_JOINT_WORDS + CREW_RIG_BINDS_WORDS + CREW_RIG_MUSC_REST_WORDS;
 // One sailor's order is twelve words, and each entry of his list eight. A list is seldom ten entries long, and the
 // longest (a gunner or hauler running the 5-entry GPU neural motor policy) is ~22 entries: room for every sailor.
 const CREW_ORDER_WORDS = 12, CREW_STEP_WORDS = 8, CREW_STEPS_EACH = 36, CREW_STEPS_SPARE = 64;
 const crewClipSeconds = (seconds, duration) => (duration > 0 && Number.isFinite(seconds) ? ((seconds % duration) + duration) % duration : 0);
+
+// Precompute canonical male rest-pose limb directions from CREW_REST_MALE_PLACES (the exact bind pose
+// body-male.json's glbToPhys was built against). Any rig whose rest limbs differ — e.g. straight-legged female
+// rigs (captain-female, villager-female, indigenous-*-female) or 45-deg A-pose rigs (egyptian-male/female) —
+// gets exact per-joint alignment into the male bind frame so musculoPose renders identical hip-width stance,
+// +7 deg foot progression, and collision-free arm hang across every rig without modifying physics assets.
+const crewUnit3 = (v) => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+const crewSub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const crewCross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const crewDot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const crewQmul = (a, b) => [
+  a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+  a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+  a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+  a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
+];
+const crewMat3ToQuat = (m) => {
+  const [r0, r1, r2, r3, r4, r5, r6, r7, r8] = m;
+  const tr = r0 + r4 + r8;
+  let x, y, z, w;
+  if (tr > 0) { const s = Math.sqrt(tr + 1) * 2; w = 0.25 * s; x = (r7 - r5) / s; y = (r2 - r6) / s; z = (r3 - r1) / s; }
+  else if (r0 > r4 && r0 > r8) { const s = Math.sqrt(1 + r0 - r4 - r8) * 2; w = (r7 - r5) / s; x = 0.25 * s; y = (r1 + r3) / s; z = (r2 + r6) / s; }
+  else if (r4 > r8) { const s = Math.sqrt(1 + r4 - r0 - r8) * 2; w = (r2 - r6) / s; x = (r1 + r3) / s; y = 0.25 * s; z = (r5 + r7) / s; }
+  else { const s = Math.sqrt(1 + r8 - r0 - r4) * 2; w = (r3 - r1) / s; x = (r2 + r6) / s; y = (r5 + r7) / s; z = 0.25 * s; }
+  const l = Math.hypot(x, y, z, w) || 1;
+  return [x / l, y / l, z / l, w / l];
+};
+const crewOrthoBasis = (axis, ref) => {
+  const y = crewUnit3(axis);
+  const d = crewDot3(ref, y);
+  let r = [ref[0] - y[0] * d, ref[1] - y[1] * d, ref[2] - y[2] * d];
+  if (Math.hypot(r[0], r[1], r[2]) < 1e-5) r = Math.abs(y[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+  const z = crewUnit3(r);
+  const x = crewCross3(y, z);
+  return [x[0], y[0], z[0], x[1], y[1], z[1], x[2], y[2], z[2]];
+};
+const crewAlignBasisQuat = (fromAxis, fromRef, toAxis, toRef) => {
+  const A = crewOrthoBasis(toAxis, toRef), B = crewOrthoBasis(fromAxis, fromRef);
+  const M = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+  // A * B^T
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) for (let k = 0; k < 3; k++) M[r * 3 + c] += A[r * 3 + k] * B[c * 3 + k];
+  return crewMat3ToQuat(M);
+};
+const CREW_MALE_REF_DIRS = (() => {
+  const mp = (name) => CREW_REST_MALE_PLACES[CREW_JOINT_NAMES.indexOf(name)];
+  const ref = Object.create(null);
+  for (const side of ['l', 'r']) {
+    const th = mp(`thigh_${side}`), ca = mp(`calf_${side}`), fo = mp(`foot_${side}`), ba = mp(`ball_${side}`);
+    const ua = mp(`upperarm_${side}`), la = mp(`lowerarm_${side}`), ha = mp(`hand_${side}`), m3 = mp(`middle_03_${side}`);
+    ref[`thigh_${side}`] = crewUnit3(crewSub3(ca, th));
+    ref[`calf_${side}`] = crewUnit3(crewSub3([fo[0], 0.068, fo[2]], ca));
+    ref[`foot_${side}`] = crewUnit3([ba[0] - fo[0], 0, ba[2] - fo[2]]);
+    ref[`upperarm_${side}`] = crewUnit3(crewSub3(la, ua));
+    ref[`lowerarm_${side}`] = crewUnit3(crewSub3(ha, la));
+    ref[`hand_${side}`] = crewUnit3(crewSub3(m3, ha));
+  }
+  return ref;
+})();
+function computeCrewRigMuscRest(a) {
+  const out = new Float32Array(CREW_SOLVE_JOINTS * 4);
+  const joints = a.joints;
+  const pos = (name) => {
+    const idx = a.nodeIndex(name);
+    if (idx < 0) return null;
+    const m = a.world[idx];
+    return [m[12], m[13], m[14]];
+  };
+  const corr = Object.create(null);
+  const maybeAlign = (key, fromAxis, fromRef, toAxis, toRef, threshDeg) => {
+    if (!fromAxis || !toAxis) return;
+    if (Math.hypot(fromAxis[0], fromAxis[1], fromAxis[2]) < 1e-4) return;
+    const u = crewUnit3(fromAxis), v = crewUnit3(toAxis);
+    const deg = Math.acos(Math.max(-1, Math.min(1, crewDot3(u, v)))) * (180 / Math.PI);
+    if (deg > threshDeg) corr[key] = crewAlignBasisQuat(u, fromRef, v, toRef);
+  };
+  for (const side of ['l', 'r']) {
+    const th = pos(`thigh_${side}`), ca = pos(`calf_${side}`), fo = pos(`foot_${side}`), ba = pos(`ball_${side}`);
+    const ua = pos(`upperarm_${side}`), la = pos(`lowerarm_${side}`), ha = pos(`hand_${side}`), m3 = pos(`middle_03_${side}`);
+    if (th && ca) maybeAlign(`thigh_${side}`, crewSub3(ca, th), [0, 0, 1], CREW_MALE_REF_DIRS[`thigh_${side}`], [0, 0, 1], 1.0);
+    if (ca && fo) maybeAlign(`calf_${side}`, crewSub3([fo[0], 0.068, fo[2]], ca), [0, 0, 1], CREW_MALE_REF_DIRS[`calf_${side}`], [0, 0, 1], 1.0);
+    if (fo && ba) {
+      maybeAlign(`foot_${side}`, [ba[0] - fo[0], 0, ba[2] - fo[2]], [0, 1, 0], CREW_MALE_REF_DIRS[`foot_${side}`], [0, 1, 0], 1.5);
+      if (corr[`foot_${side}`]) corr[`ball_${side}`] = corr[`foot_${side}`];
+    }
+    if (ua && la) maybeAlign(`upperarm_${side}`, crewSub3(la, ua), [0, 0, 1], CREW_MALE_REF_DIRS[`upperarm_${side}`], [0, 0, 1], 4.0);
+    if (la && ha) {
+      maybeAlign(`lowerarm_${side}`, crewSub3(ha, la), [0, 0, 1], CREW_MALE_REF_DIRS[`lowerarm_${side}`], [0, 0, 1], 4.0);
+      if (corr[`lowerarm_${side}`]) {
+        corr[`lowerarm_twist_01_${side}`] = corr[`lowerarm_${side}`];
+        corr[`lowerarm_twist_02_${side}`] = corr[`lowerarm_${side}`];
+      }
+    }
+    if (ha && m3) {
+      maybeAlign(`hand_${side}`, crewSub3(m3, ha), [0, 0, 1], CREW_MALE_REF_DIRS[`hand_${side}`], [0, 0, 1], 4.0);
+      if (corr[`hand_${side}`]) {
+        for (const f of ['index', 'middle', 'ring', 'pinky']) {
+          corr[`${f}_metacarpal_${side}`] = corr[`hand_${side}`];
+          for (const k of ['01', '02', '03']) corr[`${f}_${k}_${side}`] = corr[`hand_${side}`];
+        }
+        for (const k of ['01', '02', '03']) corr[`thumb_${k}_${side}`] = corr[`hand_${side}`];
+      }
+    }
+  }
+  for (let slot = 0; slot < CREW_SOLVE_JOINTS; slot++) {
+    const qRaw = poseRotation(a.world[joints[slot]]);
+    const lRaw = Math.hypot(qRaw[0], qRaw[1], qRaw[2], qRaw[3]) || 1;
+    const qRest = [qRaw[0] / lRaw, qRaw[1] / lRaw, qRaw[2] / lRaw, qRaw[3] / lRaw];
+    const c = corr[CREW_JOINT_NAMES[slot]];
+    const qOut = c ? crewQmul(c, qRest) : qRest;
+    const lOut = Math.hypot(qOut[0], qOut[1], qOut[2], qOut[3]) || 1;
+    out[slot * 4] = qOut[0] / lOut;
+    out[slot * 4 + 1] = qOut[1] / lOut;
+    out[slot * 4 + 2] = qOut[2] / lOut;
+    out[slot * 4 + 3] = qOut[3] / lOut;
+  }
+  return out;
+}
 
 // One channel of a clip at a time within it, as the skeleton's own sampler reads it.
 function crewClipChannelAt(channel, seconds, out) {
@@ -152,6 +273,7 @@ export function crewSolveRig(animator, calmIdle = false) {
     n[at + 18] = side === 'l' ? 1 : 2;
   }));
   f.set(a.inverseBinds, CREW_RIG_HEAD_WORDS + CREW_SOLVE_JOINTS * CREW_RIG_JOINT_WORDS);
+  f.set(computeCrewRigMuscRest(a), CREW_RIG_HEAD_WORDS + CREW_SOLVE_JOINTS * CREW_RIG_JOINT_WORDS + CREW_RIG_BINDS_WORDS);
 
   // Where each clip puts the two feet at each key, for reading the deck under them, and where a body's middle,
   // chest and head are when it stands at rest, for sampling how wet it is.
@@ -393,9 +515,12 @@ export function createCrewSolveBatch(device, solver, model, poses, capacity, cal
       const walk = Math.max(0, Math.min(1, s.walk || 0)), brace = s.brace > 0.001 && !(s.job?.rung > 0) ? Math.min(1, s.brace) : 0;
       recorder.full = false; recorder.slotOf = index;
       recorder.stand(idle, walkSeconds, walk, braceSeconds, brace);
-      if (work) {
+      const musculoOwnsPose = Boolean(s?.torqueCtrl?.isMusculo && s.torqueCtrl.ready);
+      if (work && !musculoOwnsPose) {
         poseCrewWork(recorder, s, boat);
-        ['hand_l', 'hand_r'].forEach((name, side) => { const held = s.grips?.[name]; if (held) recorder.put(CREW_SOLVE_OP.grip, side, held.reached ? 1 : 0, held[0], held[1], held[2]); });
+        if (!s.seatedPose) {
+          ['hand_l', 'hand_r'].forEach((name, side) => { const held = s.grips?.[name]; if (held) recorder.put(CREW_SOLVE_OP.grip, side, held.reached ? 1 : 0, held[0], held[1], held[2]); });
+        }
       }
       applyCrewRealism(recorder, s, boat, dt);
       applyCrewWounds(recorder, s);

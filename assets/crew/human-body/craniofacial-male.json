@@ -1,0 +1,2406 @@
+{
+  "format": "waterworld-craniofacial-v1",
+  "source": "BodyParts3D v4.0 (fitted physics frame) + js/crew-skeleton.js CREW_FACE_JOINT_NAMES",
+  "headSegmentIndex": 8,
+  "headMassKg": 4.2558,
+  "segments": {
+    "jaw": {
+      "index": 65,
+      "parent": 8,
+      "pivotHeadLocal": [
+        0.0,
+        0.02168,
+        0.01672
+      ],
+      "comPivotLocal": [
+        -0.00037,
+        -0.04635,
+        0.03757
+      ],
+      "massKg": 0.1121,
+      "inertiaX": 0.000534,
+      "maxOpenRad": 0.48
+    },
+    "eye_l": {
+      "index": 66,
+      "parent": 8,
+      "pivotHeadLocal": [
+        0.02823,
+        0.03654,
+        0.06979
+      ],
+      "massKg": 0.00746,
+      "volumeCm3": 7.238,
+      "radiusM": 0.012
+    },
+    "eye_r": {
+      "index": 67,
+      "parent": 8,
+      "pivotHeadLocal": [
+        -0.02823,
+        0.03654,
+        0.06979
+      ],
+      "massKg": 0.00746,
+      "volumeCm3": 7.238,
+      "radiusM": 0.012
+    }
+  },
+  "organs": {
+    "teeth": {
+      "count": 28,
+      "upperVolumeCm3": 10.812,
+      "lowerVolumeCm3": 9.124,
+      "totalVolumeCm3": 19.937,
+      "totalMassG": 45.85,
+      "densityKgM3": 2300.0,
+      "items": [
+        {
+          "id": "tooth_u_i1_l",
+          "common": "Upper left central incisor",
+          "arch": "upper",
+          "volume_cm3": 0.575,
+          "mass_g": 1.323
+        },
+        {
+          "id": "tooth_u_i2_l",
+          "common": "Upper left lateral incisor",
+          "arch": "upper",
+          "volume_cm3": 0.597,
+          "mass_g": 1.374
+        },
+        {
+          "id": "tooth_u_c_l",
+          "common": "Upper left canine",
+          "arch": "upper",
+          "volume_cm3": 0.638,
+          "mass_g": 1.467
+        },
+        {
+          "id": "tooth_u_p1_l",
+          "common": "Upper left 1st premolar",
+          "arch": "upper",
+          "volume_cm3": 0.719,
+          "mass_g": 1.655
+        },
+        {
+          "id": "tooth_u_p2_l",
+          "common": "Upper left 2nd premolar",
+          "arch": "upper",
+          "volume_cm3": 0.688,
+          "mass_g": 1.583
+        },
+        {
+          "id": "tooth_u_m1_l",
+          "common": "Upper left 1st molar",
+          "arch": "upper",
+          "volume_cm3": 1.248,
+          "mass_g": 2.87
+        },
+        {
+          "id": "tooth_u_m2_l",
+          "common": "Upper left 2nd molar",
+          "arch": "upper",
+          "volume_cm3": 0.945,
+          "mass_g": 2.173
+        },
+        {
+          "id": "tooth_u_i1_r",
+          "common": "Upper right central incisor",
+          "arch": "upper",
+          "volume_cm3": 0.576,
+          "mass_g": 1.325
+        },
+        {
+          "id": "tooth_u_i2_r",
+          "common": "Upper right lateral incisor",
+          "arch": "upper",
+          "volume_cm3": 0.589,
+          "mass_g": 1.354
+        },
+        {
+          "id": "tooth_u_c_r",
+          "common": "Upper right canine",
+          "arch": "upper",
+          "volume_cm3": 0.637,
+          "mass_g": 1.466
+        },
+        {
+          "id": "tooth_u_p1_r",
+          "common": "Upper right 1st premolar",
+          "arch": "upper",
+          "volume_cm3": 0.72,
+          "mass_g": 1.655
+        },
+        {
+          "id": "tooth_u_p2_r",
+          "common": "Upper right 2nd premolar",
+          "arch": "upper",
+          "volume_cm3": 0.688,
+          "mass_g": 1.583
+        },
+        {
+          "id": "tooth_u_m1_r",
+          "common": "Upper right 1st molar",
+          "arch": "upper",
+          "volume_cm3": 1.247,
+          "mass_g": 2.869
+        },
+        {
+          "id": "tooth_u_m2_r",
+          "common": "Upper right 2nd molar",
+          "arch": "upper",
+          "volume_cm3": 0.944,
+          "mass_g": 2.171
+        },
+        {
+          "id": "tooth_l_i1_l",
+          "common": "Lower left central incisor",
+          "arch": "lower",
+          "volume_cm3": 0.343,
+          "mass_g": 0.788
+        },
+        {
+          "id": "tooth_l_i2_l",
+          "common": "Lower left lateral incisor",
+          "arch": "lower",
+          "volume_cm3": 0.375,
+          "mass_g": 0.862
+        },
+        {
+          "id": "tooth_l_c_l",
+          "common": "Lower left canine",
+          "arch": "lower",
+          "volume_cm3": 0.539,
+          "mass_g": 1.239
+        },
+        {
+          "id": "tooth_l_p1_l",
+          "common": "Lower left 1st premolar",
+          "arch": "lower",
+          "volume_cm3": 0.618,
+          "mass_g": 1.422
+        },
+        {
+          "id": "tooth_l_p2_l",
+          "common": "Lower left 2nd premolar",
+          "arch": "lower",
+          "volume_cm3": 0.537,
+          "mass_g": 1.235
+        },
+        {
+          "id": "tooth_l_m1_l",
+          "common": "Lower left 1st molar",
+          "arch": "lower",
+          "volume_cm3": 1.132,
+          "mass_g": 2.603
+        },
+        {
+          "id": "tooth_l_m2_l",
+          "common": "Lower left 2nd molar",
+          "arch": "lower",
+          "volume_cm3": 1.018,
+          "mass_g": 2.342
+        },
+        {
+          "id": "tooth_l_i1_r",
+          "common": "Lower right central incisor",
+          "arch": "lower",
+          "volume_cm3": 0.343,
+          "mass_g": 0.79
+        },
+        {
+          "id": "tooth_l_i2_r",
+          "common": "Lower right lateral incisor",
+          "arch": "lower",
+          "volume_cm3": 0.376,
+          "mass_g": 0.864
+        },
+        {
+          "id": "tooth_l_c_r",
+          "common": "Lower right canine",
+          "arch": "lower",
+          "volume_cm3": 0.539,
+          "mass_g": 1.24
+        },
+        {
+          "id": "tooth_l_p1_r",
+          "common": "Lower right 1st premolar",
+          "arch": "lower",
+          "volume_cm3": 0.619,
+          "mass_g": 1.424
+        },
+        {
+          "id": "tooth_l_p2_r",
+          "common": "Lower right 2nd premolar",
+          "arch": "lower",
+          "volume_cm3": 0.537,
+          "mass_g": 1.236
+        },
+        {
+          "id": "tooth_l_m1_r",
+          "common": "Lower right 1st molar",
+          "arch": "lower",
+          "volume_cm3": 1.132,
+          "mass_g": 2.603
+        },
+        {
+          "id": "tooth_l_m2_r",
+          "common": "Lower right 2nd molar",
+          "arch": "lower",
+          "volume_cm3": 1.017,
+          "mass_g": 2.339
+        }
+      ]
+    },
+    "gingivaAndTongue": {
+      "upperGingivaCm3": 19.25,
+      "lowerGingivaCm3": 20.06,
+      "tongueCm3": 31.3,
+      "totalMassG": 74.14
+    },
+    "eyes": {
+      "count": 2,
+      "eachVolumeCm3": 7.24,
+      "totalVolumeCm3": 14.48,
+      "totalMassG": 14.91,
+      "ipdM": 0.0565
+    },
+    "ears": {
+      "externalPinnaeVolumeCm3": 18.16,
+      "externalPinnaeMassG": 19.98,
+      "innerVestibularCochlearVolumeCm3": 0.608,
+      "innerVestibularCochlearMassG": 0.91,
+      "vestibularCenterHeadLocalL": [
+        0.044,
+        0.02471,
+        0.00999
+      ],
+      "vestibularCenterHeadLocalR": [
+        -0.044,
+        0.02471,
+        0.00999
+      ]
+    },
+    "nose": {
+      "cartilageCount": 5,
+      "volumeCm3": 2.57,
+      "massG": 2.83
+    },
+    "facialMusclesSummary": {
+      "lineCount": 58,
+      "totalVolumeCm3": 254.48,
+      "totalMassG": 269.74
+    }
+  },
+  "muscles": [
+    {
+      "name": "lateral_rectus_l",
+      "group": "lateral_rectus",
+      "side": "l",
+      "category": "extraocular",
+      "function": "gaze_l",
+      "volume_cm3": 0.459,
+      "mass_g": 0.487,
+      "lopt_cm": 3.6,
+      "fmax_N": 7.65,
+      "radius_mm": 1.6,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            0.008,
+            0.03454,
+            0.03779
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            0.02402,
+            0.03554,
+            0.05579
+          ]
+        },
+        {
+          "seg": 66,
+          "p": [
+            0.0118,
+            0.0,
+            0.004
+          ]
+        }
+      ]
+    },
+    {
+      "name": "lateral_rectus_r",
+      "group": "lateral_rectus",
+      "side": "r",
+      "category": "extraocular",
+      "function": "gaze_r",
+      "volume_cm3": 0.459,
+      "mass_g": 0.487,
+      "lopt_cm": 3.6,
+      "fmax_N": 7.65,
+      "radius_mm": 1.6,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            -0.008,
+            0.03454,
+            0.03779
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            -0.02402,
+            0.03554,
+            0.05579
+          ]
+        },
+        {
+          "seg": 67,
+          "p": [
+            -0.0118,
+            0.0,
+            0.004
+          ]
+        }
+      ]
+    },
+    {
+      "name": "medial_rectus_l",
+      "group": "medial_rectus",
+      "side": "l",
+      "category": "extraocular",
+      "function": "gaze_r",
+      "volume_cm3": 0.397,
+      "mass_g": 0.421,
+      "lopt_cm": 3.6,
+      "fmax_N": 6.62,
+      "radius_mm": 1.6,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            0.007,
+            0.03454,
+            0.03779
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            0.01187,
+            0.03554,
+            0.05629
+          ]
+        },
+        {
+          "seg": 66,
+          "p": [
+            -0.0115,
+            0.0,
+            0.005
+          ]
+        }
+      ]
+    },
+    {
+      "name": "medial_rectus_r",
+      "group": "medial_rectus",
+      "side": "r",
+      "category": "extraocular",
+      "function": "gaze_l",
+      "volume_cm3": 0.397,
+      "mass_g": 0.421,
+      "lopt_cm": 3.6,
+      "fmax_N": 6.62,
+      "radius_mm": 1.6,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            -0.007,
+            0.03454,
+            0.03779
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            -0.01187,
+            0.03554,
+            0.05629
+          ]
+        },
+        {
+          "seg": 67,
+          "p": [
+            0.0115,
+            0.0,
+            0.005
+          ]
+        }
+      ]
+    },
+    {
+      "name": "superior_rectus_l",
+      "group": "superior_rectus",
+      "side": "l",
+      "category": "extraocular",
+      "function": "gaze_u",
+      "volume_cm3": 0.44,
+      "mass_g": 0.466,
+      "lopt_cm": 3.6,
+      "fmax_N": 7.33,
+      "radius_mm": 1.6,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            0.008,
+            0.03754,
+            0.03779
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            0.01812,
+            0.04294,
+            0.05579
+          ]
+        },
+        {
+          "seg": 66,
+          "p": [
+            0.0,
+            0.0118,
+            0.004
+          ]
+        }
+      ]
+    },
+    {
+      "name": "superior_rectus_r",
+      "group": "superior_rectus",
+      "side": "r",
+      "category": "extraocular",
+      "function": "gaze_u",
+      "volume_cm3": 0.44,
+      "mass_g": 0.466,
+      "lopt_cm": 3.6,
+      "fmax_N": 7.33,
+      "radius_mm": 1.6,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            -0.008,
+            0.03754,
+            0.03779
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            -0.01812,
+            0.04294,
+            0.05579
+          ]
+        },
+        {
+          "seg": 67,
+          "p": [
+            0.0,
+            0.0118,
+            0.004
+          ]
+        }
+      ]
+    },
+    {
+      "name": "inferior_rectus_l",
+      "group": "inferior_rectus",
+      "side": "l",
+      "category": "extraocular",
+      "function": "gaze_d",
+      "volume_cm3": 0.554,
+      "mass_g": 0.587,
+      "lopt_cm": 3.6,
+      "fmax_N": 9.23,
+      "radius_mm": 1.6,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            0.008,
+            0.03354,
+            0.03779
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            0.01812,
+            0.02914,
+            0.05579
+          ]
+        },
+        {
+          "seg": 66,
+          "p": [
+            0.0,
+            -0.0118,
+            0.004
+          ]
+        }
+      ]
+    },
+    {
+      "name": "inferior_rectus_r",
+      "group": "inferior_rectus",
+      "side": "r",
+      "category": "extraocular",
+      "function": "gaze_d",
+      "volume_cm3": 0.554,
+      "mass_g": 0.587,
+      "lopt_cm": 3.6,
+      "fmax_N": 9.23,
+      "radius_mm": 1.6,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            -0.008,
+            0.03354,
+            0.03779
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            -0.01812,
+            0.02914,
+            0.05579
+          ]
+        },
+        {
+          "seg": 67,
+          "p": [
+            0.0,
+            -0.0118,
+            0.004
+          ]
+        }
+      ]
+    },
+    {
+      "name": "superior_oblique_l",
+      "group": "superior_oblique",
+      "side": "l",
+      "category": "extraocular",
+      "function": "gaze_d",
+      "volume_cm3": 0.459,
+      "mass_g": 0.486,
+      "lopt_cm": 3.6,
+      "fmax_N": 7.65,
+      "radius_mm": 1.6,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            0.007,
+            0.03954,
+            0.03979
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            0.01723,
+            0.04854,
+            0.07779
+          ]
+        },
+        {
+          "seg": 66,
+          "p": [
+            0.003,
+            0.0112,
+            -0.003
+          ]
+        }
+      ]
+    },
+    {
+      "name": "superior_oblique_r",
+      "group": "superior_oblique",
+      "side": "r",
+      "category": "extraocular",
+      "function": "gaze_d",
+      "volume_cm3": 0.459,
+      "mass_g": 0.486,
+      "lopt_cm": 3.6,
+      "fmax_N": 7.65,
+      "radius_mm": 1.6,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            -0.007,
+            0.03954,
+            0.03979
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            -0.01723,
+            0.04854,
+            0.07779
+          ]
+        },
+        {
+          "seg": 67,
+          "p": [
+            -0.003,
+            0.0112,
+            -0.003
+          ]
+        }
+      ]
+    },
+    {
+      "name": "inferior_oblique_l",
+      "group": "inferior_oblique",
+      "side": "l",
+      "category": "extraocular",
+      "function": "gaze_u",
+      "volume_cm3": 0.35,
+      "mass_g": 0.371,
+      "lopt_cm": 3.6,
+      "fmax_N": 5.83,
+      "radius_mm": 1.6,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            0.016,
+            0.02454,
+            0.07779
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            0.02612,
+            0.02654,
+            0.07179
+          ]
+        },
+        {
+          "seg": 66,
+          "p": [
+            0.008,
+            -0.008,
+            -0.004
+          ]
+        }
+      ]
+    },
+    {
+      "name": "inferior_oblique_r",
+      "group": "inferior_oblique",
+      "side": "r",
+      "category": "extraocular",
+      "function": "gaze_u",
+      "volume_cm3": 0.35,
+      "mass_g": 0.371,
+      "lopt_cm": 3.6,
+      "fmax_N": 5.83,
+      "radius_mm": 1.6,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            -0.016,
+            0.02454,
+            0.07779
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            -0.02612,
+            0.02654,
+            0.07179
+          ]
+        },
+        {
+          "seg": 67,
+          "p": [
+            -0.008,
+            -0.008,
+            -0.004
+          ]
+        }
+      ]
+    },
+    {
+      "name": "levator_palpebrae_l",
+      "group": "levator_palpebrae",
+      "side": "l",
+      "category": "eyelid",
+      "function": "lid_open",
+      "volume_cm3": 0.696,
+      "mass_g": 0.738,
+      "lopt_cm": 3.2,
+      "fmax_N": 13.06,
+      "radius_mm": 1.5,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            0.009,
+            0.03954,
+            0.03979
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            0.02823,
+            0.05054,
+            0.07279
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            0.02823,
+            0.04554,
+            0.08379
+          ]
+        }
+      ]
+    },
+    {
+      "name": "levator_palpebrae_r",
+      "group": "levator_palpebrae",
+      "side": "r",
+      "category": "eyelid",
+      "function": "lid_open",
+      "volume_cm3": 0.696,
+      "mass_g": 0.738,
+      "lopt_cm": 3.2,
+      "fmax_N": 13.06,
+      "radius_mm": 1.5,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            -0.009,
+            0.03954,
+            0.03979
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            -0.02823,
+            0.05054,
+            0.07279
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            -0.02823,
+            0.04554,
+            0.08379
+          ]
+        }
+      ]
+    },
+    {
+      "name": "orbicularis_oculi_upper_l",
+      "group": "orbicularis_oculi_upper",
+      "side": "l",
+      "category": "eyelid",
+      "function": "blink",
+      "volume_cm3": 1.15,
+      "mass_g": 1.219,
+      "lopt_cm": 3.8,
+      "fmax_N": 18.16,
+      "radius_mm": 2.2,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            0.01223,
+            0.03754,
+            0.08579
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            0.02823,
+            0.05054,
+            0.08679
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            0.04623,
+            0.03854,
+            0.08079
+          ]
+        }
+      ]
+    },
+    {
+      "name": "orbicularis_oculi_upper_r",
+      "group": "orbicularis_oculi_upper",
+      "side": "r",
+      "category": "eyelid",
+      "function": "blink",
+      "volume_cm3": 1.15,
+      "mass_g": 1.219,
+      "lopt_cm": 3.8,
+      "fmax_N": 18.16,
+      "radius_mm": 2.2,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            -0.01223,
+            0.03754,
+            0.08579
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            -0.02823,
+            0.05054,
+            0.08679
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            -0.04623,
+            0.03854,
+            0.08079
+          ]
+        }
+      ]
+    },
+    {
+      "name": "orbicularis_oculi_lower_l",
+      "group": "orbicularis_oculi_lower",
+      "side": "l",
+      "category": "eyelid",
+      "function": "blink",
+      "volume_cm3": 0.95,
+      "mass_g": 1.007,
+      "lopt_cm": 3.8,
+      "fmax_N": 15.0,
+      "radius_mm": 2.0,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            0.01223,
+            0.03454,
+            0.08579
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            0.02823,
+            0.02354,
+            0.08579
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            0.04623,
+            0.03554,
+            0.08079
+          ]
+        }
+      ]
+    },
+    {
+      "name": "orbicularis_oculi_lower_r",
+      "group": "orbicularis_oculi_lower",
+      "side": "r",
+      "category": "eyelid",
+      "function": "blink",
+      "volume_cm3": 0.95,
+      "mass_g": 1.007,
+      "lopt_cm": 3.8,
+      "fmax_N": 15.0,
+      "radius_mm": 2.0,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            -0.01223,
+            0.03454,
+            0.08579
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            -0.02823,
+            0.02354,
+            0.08579
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            -0.04623,
+            0.03554,
+            0.08079
+          ]
+        }
+      ]
+    },
+    {
+      "name": "masseter_superficial_l",
+      "group": "masseter_superficial",
+      "side": "l",
+      "category": "mastication",
+      "function": "jaw_close",
+      "volume_cm3": 17.5,
+      "mass_g": 18.55,
+      "lopt_cm": 2.4,
+      "fmax_N": 437.5,
+      "radius_mm": 6.2,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            0.053,
+            0.01341,
+            0.05568
+          ]
+        },
+        {
+          "seg": 65,
+          "p": [
+            0.05,
+            -0.03628,
+            0.02697
+          ]
+        },
+        {
+          "seg": 65,
+          "p": [
+            0.047,
+            -0.06328,
+            0.01797
+          ]
+        }
+      ]
+    },
+    {
+      "name": "masseter_superficial_r",
+      "group": "masseter_superficial",
+      "side": "r",
+      "category": "mastication",
+      "function": "jaw_close",
+      "volume_cm3": 17.5,
+      "mass_g": 18.55,
+      "lopt_cm": 2.4,
+      "fmax_N": 437.5,
+      "radius_mm": 6.2,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            -0.053,
+            0.01341,
+            0.05568
+          ]
+        },
+        {
+          "seg": 65,
+          "p": [
+            -0.05,
+            -0.03628,
+            0.02697
+          ]
+        },
+        {
+          "seg": 65,
+          "p": [
+            -0.047,
+            -0.06328,
+            0.01797
+          ]
+        }
+      ]
+    },
+    {
+      "name": "masseter_deep_l",
+      "group": "masseter_deep",
+      "side": "l",
+      "category": "mastication",
+      "function": "jaw_close",
+      "volume_cm3": 8.5,
+      "mass_g": 9.01,
+      "lopt_cm": 2.1,
+      "fmax_N": 242.86,
+      "radius_mm": 4.8,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            0.056,
+            0.01541,
+            0.03568
+          ]
+        },
+        {
+          "seg": 65,
+          "p": [
+            0.049,
+            -0.03428,
+            0.01397
+          ]
+        },
+        {
+          "seg": 65,
+          "p": [
+            0.047,
+            -0.05528,
+            0.01097
+          ]
+        }
+      ]
+    },
+    {
+      "name": "masseter_deep_r",
+      "group": "masseter_deep",
+      "side": "r",
+      "category": "mastication",
+      "function": "jaw_close",
+      "volume_cm3": 8.5,
+      "mass_g": 9.01,
+      "lopt_cm": 2.1,
+      "fmax_N": 242.86,
+      "radius_mm": 4.8,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            -0.056,
+            0.01541,
+            0.03568
+          ]
+        },
+        {
+          "seg": 65,
+          "p": [
+            -0.049,
+            -0.03428,
+            0.01397
+          ]
+        },
+        {
+          "seg": 65,
+          "p": [
+            -0.047,
+            -0.05528,
+            0.01097
+          ]
+        }
+      ]
+    },
+    {
+      "name": "temporalis_anterior_l",
+      "group": "temporalis_anterior",
+      "side": "l",
+      "category": "mastication",
+      "function": "jaw_close",
+      "volume_cm3": 19.0,
+      "mass_g": 20.14,
+      "lopt_cm": 2.8,
+      "fmax_N": 407.14,
+      "radius_mm": 5.8,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            0.058,
+            0.08441,
+            0.04668
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            0.059,
+            0.05141,
+            0.04368
+          ]
+        },
+        {
+          "seg": 65,
+          "p": [
+            0.044,
+            -0.00928,
+            0.02297
+          ]
+        }
+      ]
+    },
+    {
+      "name": "temporalis_anterior_r",
+      "group": "temporalis_anterior",
+      "side": "r",
+      "category": "mastication",
+      "function": "jaw_close",
+      "volume_cm3": 19.0,
+      "mass_g": 20.14,
+      "lopt_cm": 2.8,
+      "fmax_N": 407.14,
+      "radius_mm": 5.8,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            -0.058,
+            0.08441,
+            0.04668
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            -0.059,
+            0.05141,
+            0.04368
+          ]
+        },
+        {
+          "seg": 65,
+          "p": [
+            -0.044,
+            -0.00928,
+            0.02297
+          ]
+        }
+      ]
+    },
+    {
+      "name": "temporalis_posterior_l",
+      "group": "temporalis_posterior",
+      "side": "l",
+      "category": "mastication",
+      "function": "jaw_close",
+      "volume_cm3": 15.0,
+      "mass_g": 15.9,
+      "lopt_cm": 3.0,
+      "fmax_N": 300.0,
+      "radius_mm": 5.2,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            0.064,
+            0.07741,
+            -0.00432
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            0.062,
+            0.04541,
+            0.01968
+          ]
+        },
+        {
+          "seg": 65,
+          "p": [
+            0.044,
+            -0.00828,
+            0.01997
+          ]
+        }
+      ]
+    },
+    {
+      "name": "temporalis_posterior_r",
+      "group": "temporalis_posterior",
+      "side": "r",
+      "category": "mastication",
+      "function": "jaw_close",
+      "volume_cm3": 15.0,
+      "mass_g": 15.9,
+      "lopt_cm": 3.0,
+      "fmax_N": 300.0,
+      "radius_mm": 5.2,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            -0.064,
+            0.07741,
+            -0.00432
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            -0.062,
+            0.04541,
+            0.01968
+          ]
+        },
+        {
+          "seg": 65,
+          "p": [
+            -0.044,
+            -0.00828,
+            0.01997
+          ]
+        }
+      ]
+    },
+    {
+      "name": "medial_pterygoid_l",
+      "group": "medial_pterygoid",
+      "side": "l",
+      "category": "mastication",
+      "function": "jaw_close",
+      "volume_cm3": 10.2,
+      "mass_g": 10.812,
+      "lopt_cm": 2.2,
+      "fmax_N": 278.18,
+      "radius_mm": 4.5,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            0.024,
+            0.00541,
+            0.04168
+          ]
+        },
+        {
+          "seg": 65,
+          "p": [
+            0.039,
+            -0.05828,
+            0.01297
+          ]
+        }
+      ]
+    },
+    {
+      "name": "medial_pterygoid_r",
+      "group": "medial_pterygoid",
+      "side": "r",
+      "category": "mastication",
+      "function": "jaw_close",
+      "volume_cm3": 10.2,
+      "mass_g": 10.812,
+      "lopt_cm": 2.2,
+      "fmax_N": 278.18,
+      "radius_mm": 4.5,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            -0.024,
+            0.00541,
+            0.04168
+          ]
+        },
+        {
+          "seg": 65,
+          "p": [
+            -0.039,
+            -0.05828,
+            0.01297
+          ]
+        }
+      ]
+    },
+    {
+      "name": "lateral_pterygoid_l",
+      "group": "lateral_pterygoid",
+      "side": "l",
+      "category": "mastication",
+      "function": "jaw_open",
+      "volume_cm3": 7.2,
+      "mass_g": 7.632,
+      "lopt_cm": 2.4,
+      "fmax_N": 180.0,
+      "radius_mm": 3.8,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            0.026,
+            0.01541,
+            0.04568
+          ]
+        },
+        {
+          "seg": 65,
+          "p": [
+            0.046,
+            -0.00428,
+            0.00597
+          ]
+        }
+      ]
+    },
+    {
+      "name": "lateral_pterygoid_r",
+      "group": "lateral_pterygoid",
+      "side": "r",
+      "category": "mastication",
+      "function": "jaw_open",
+      "volume_cm3": 7.2,
+      "mass_g": 7.632,
+      "lopt_cm": 2.4,
+      "fmax_N": 180.0,
+      "radius_mm": 3.8,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            -0.026,
+            0.01541,
+            0.04568
+          ]
+        },
+        {
+          "seg": 65,
+          "p": [
+            -0.046,
+            -0.00428,
+            0.00597
+          ]
+        }
+      ]
+    },
+    {
+      "name": "digastric_anterior_l",
+      "group": "digastric_anterior",
+      "side": "l",
+      "category": "suprahyoid",
+      "function": "jaw_open",
+      "volume_cm3": 3.2,
+      "mass_g": 3.392,
+      "lopt_cm": 3.8,
+      "fmax_N": 50.53,
+      "radius_mm": 3.0,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            0.014,
+            -0.07259,
+            0.03368
+          ]
+        },
+        {
+          "seg": 65,
+          "p": [
+            0.011,
+            -0.07728,
+            0.05097
+          ]
+        }
+      ]
+    },
+    {
+      "name": "digastric_anterior_r",
+      "group": "digastric_anterior",
+      "side": "r",
+      "category": "suprahyoid",
+      "function": "jaw_open",
+      "volume_cm3": 3.2,
+      "mass_g": 3.392,
+      "lopt_cm": 3.8,
+      "fmax_N": 50.53,
+      "radius_mm": 3.0,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            -0.014,
+            -0.07259,
+            0.03368
+          ]
+        },
+        {
+          "seg": 65,
+          "p": [
+            -0.011,
+            -0.07728,
+            0.05097
+          ]
+        }
+      ]
+    },
+    {
+      "name": "mylohyoid_l",
+      "group": "mylohyoid",
+      "side": "l",
+      "category": "suprahyoid",
+      "function": "jaw_open",
+      "volume_cm3": 2.8,
+      "mass_g": 2.968,
+      "lopt_cm": 3.0,
+      "fmax_N": 56.0,
+      "radius_mm": 2.8,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            0.004,
+            -0.07059,
+            0.03968
+          ]
+        },
+        {
+          "seg": 65,
+          "p": [
+            0.031,
+            -0.06428,
+            0.03897
+          ]
+        }
+      ]
+    },
+    {
+      "name": "mylohyoid_r",
+      "group": "mylohyoid",
+      "side": "r",
+      "category": "suprahyoid",
+      "function": "jaw_open",
+      "volume_cm3": 2.8,
+      "mass_g": 2.968,
+      "lopt_cm": 3.0,
+      "fmax_N": 56.0,
+      "radius_mm": 2.8,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            -0.004,
+            -0.07059,
+            0.03968
+          ]
+        },
+        {
+          "seg": 65,
+          "p": [
+            -0.031,
+            -0.06428,
+            0.03897
+          ]
+        }
+      ]
+    },
+    {
+      "name": "frontalis_l",
+      "group": "frontalis",
+      "side": "l",
+      "category": "expression",
+      "function": "brow_raise",
+      "volume_cm3": 3.4,
+      "mass_g": 3.604,
+      "lopt_cm": 5.2,
+      "fmax_N": 39.23,
+      "radius_mm": 2.6,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            0.025,
+            0.11941,
+            0.07568
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            0.025,
+            0.09141,
+            0.09318
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            0.025,
+            0.05741,
+            0.09168
+          ]
+        }
+      ]
+    },
+    {
+      "name": "frontalis_r",
+      "group": "frontalis",
+      "side": "r",
+      "category": "expression",
+      "function": "brow_raise",
+      "volume_cm3": 3.4,
+      "mass_g": 3.604,
+      "lopt_cm": 5.2,
+      "fmax_N": 39.23,
+      "radius_mm": 2.6,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            -0.025,
+            0.11941,
+            0.07568
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            -0.025,
+            0.09141,
+            0.09318
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            -0.025,
+            0.05741,
+            0.09168
+          ]
+        }
+      ]
+    },
+    {
+      "name": "corrugator_supercilii_l",
+      "group": "corrugator_supercilii",
+      "side": "l",
+      "category": "expression",
+      "function": "brow_furrow",
+      "volume_cm3": 0.55,
+      "mass_g": 0.583,
+      "lopt_cm": 2.2,
+      "fmax_N": 15.0,
+      "radius_mm": 1.8,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            0.005,
+            0.05141,
+            0.09468
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            0.024,
+            0.05641,
+            0.09068
+          ]
+        }
+      ]
+    },
+    {
+      "name": "corrugator_supercilii_r",
+      "group": "corrugator_supercilii",
+      "side": "r",
+      "category": "expression",
+      "function": "brow_furrow",
+      "volume_cm3": 0.55,
+      "mass_g": 0.583,
+      "lopt_cm": 2.2,
+      "fmax_N": 15.0,
+      "radius_mm": 1.8,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            -0.005,
+            0.05141,
+            0.09468
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            -0.024,
+            0.05641,
+            0.09068
+          ]
+        }
+      ]
+    },
+    {
+      "name": "nasalis_l",
+      "group": "nasalis",
+      "side": "l",
+      "category": "expression",
+      "function": "nostril_flare",
+      "volume_cm3": 0.45,
+      "mass_g": 0.477,
+      "lopt_cm": 1.8,
+      "fmax_N": 15.0,
+      "radius_mm": 1.5,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            0.015,
+            0.00341,
+            0.09768
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            0.008,
+            0.00541,
+            0.10868
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            0.002,
+            0.01541,
+            0.11268
+          ]
+        }
+      ]
+    },
+    {
+      "name": "nasalis_r",
+      "group": "nasalis",
+      "side": "r",
+      "category": "expression",
+      "function": "nostril_flare",
+      "volume_cm3": 0.45,
+      "mass_g": 0.477,
+      "lopt_cm": 1.8,
+      "fmax_N": 15.0,
+      "radius_mm": 1.5,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            -0.015,
+            0.00341,
+            0.09768
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            -0.008,
+            0.00541,
+            0.10868
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            -0.002,
+            0.01541,
+            0.11268
+          ]
+        }
+      ]
+    },
+    {
+      "name": "levator_labii_superioris_l",
+      "group": "levator_labii_superioris",
+      "side": "l",
+      "category": "expression",
+      "function": "lip_pull",
+      "volume_cm3": 1.35,
+      "mass_g": 1.431,
+      "lopt_cm": 3.4,
+      "fmax_N": 23.82,
+      "radius_mm": 2.3,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            0.024,
+            0.02141,
+            0.08768
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            0.019,
+            0.00141,
+            0.09768
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            0.016,
+            -0.01859,
+            0.10068
+          ]
+        }
+      ]
+    },
+    {
+      "name": "levator_labii_superioris_r",
+      "group": "levator_labii_superioris",
+      "side": "r",
+      "category": "expression",
+      "function": "lip_pull",
+      "volume_cm3": 1.35,
+      "mass_g": 1.431,
+      "lopt_cm": 3.4,
+      "fmax_N": 23.82,
+      "radius_mm": 2.3,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            -0.024,
+            0.02141,
+            0.08768
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            -0.019,
+            0.00141,
+            0.09768
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            -0.016,
+            -0.01859,
+            0.10068
+          ]
+        }
+      ]
+    },
+    {
+      "name": "zygomaticus_major_l",
+      "group": "zygomaticus_major",
+      "side": "l",
+      "category": "expression",
+      "function": "lip_pull",
+      "volume_cm3": 2.1,
+      "mass_g": 2.226,
+      "lopt_cm": 4.8,
+      "fmax_N": 26.25,
+      "radius_mm": 2.7,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            0.05,
+            0.01741,
+            0.06568
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            0.039,
+            -0.00459,
+            0.08568
+          ]
+        },
+        {
+          "seg": 65,
+          "p": [
+            0.027,
+            -0.04728,
+            0.07697
+          ]
+        }
+      ]
+    },
+    {
+      "name": "zygomaticus_major_r",
+      "group": "zygomaticus_major",
+      "side": "r",
+      "category": "expression",
+      "function": "lip_pull",
+      "volume_cm3": 2.1,
+      "mass_g": 2.226,
+      "lopt_cm": 4.8,
+      "fmax_N": 26.25,
+      "radius_mm": 2.7,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            -0.05,
+            0.01741,
+            0.06568
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            -0.039,
+            -0.00459,
+            0.08568
+          ]
+        },
+        {
+          "seg": 65,
+          "p": [
+            -0.027,
+            -0.04728,
+            0.07697
+          ]
+        }
+      ]
+    },
+    {
+      "name": "zygomaticus_minor_l",
+      "group": "zygomaticus_minor",
+      "side": "l",
+      "category": "expression",
+      "function": "lip_pull",
+      "volume_cm3": 0.95,
+      "mass_g": 1.007,
+      "lopt_cm": 3.8,
+      "fmax_N": 15.0,
+      "radius_mm": 2.0,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            0.042,
+            0.01741,
+            0.07568
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            0.03,
+            -0.00259,
+            0.09168
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            0.02,
+            -0.01959,
+            0.09868
+          ]
+        }
+      ]
+    },
+    {
+      "name": "zygomaticus_minor_r",
+      "group": "zygomaticus_minor",
+      "side": "r",
+      "category": "expression",
+      "function": "lip_pull",
+      "volume_cm3": 0.95,
+      "mass_g": 1.007,
+      "lopt_cm": 3.8,
+      "fmax_N": 15.0,
+      "radius_mm": 2.0,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            -0.042,
+            0.01741,
+            0.07568
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            -0.03,
+            -0.00259,
+            0.09168
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            -0.02,
+            -0.01959,
+            0.09868
+          ]
+        }
+      ]
+    },
+    {
+      "name": "buccinator_l",
+      "group": "buccinator",
+      "side": "l",
+      "category": "expression",
+      "function": "cheek_brace",
+      "volume_cm3": 4.2,
+      "mass_g": 4.452,
+      "lopt_cm": 4.2,
+      "fmax_N": 60.0,
+      "radius_mm": 3.6,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            0.038,
+            -0.01059,
+            0.04968
+          ]
+        },
+        {
+          "seg": 65,
+          "p": [
+            0.039,
+            -0.04228,
+            0.05697
+          ]
+        },
+        {
+          "seg": 65,
+          "p": [
+            0.026,
+            -0.04828,
+            0.07597
+          ]
+        }
+      ]
+    },
+    {
+      "name": "buccinator_r",
+      "group": "buccinator",
+      "side": "r",
+      "category": "expression",
+      "function": "cheek_brace",
+      "volume_cm3": 4.2,
+      "mass_g": 4.452,
+      "lopt_cm": 4.2,
+      "fmax_N": 60.0,
+      "radius_mm": 3.6,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            -0.038,
+            -0.01059,
+            0.04968
+          ]
+        },
+        {
+          "seg": 65,
+          "p": [
+            -0.039,
+            -0.04228,
+            0.05697
+          ]
+        },
+        {
+          "seg": 65,
+          "p": [
+            -0.026,
+            -0.04828,
+            0.07597
+          ]
+        }
+      ]
+    },
+    {
+      "name": "orbicularis_oris_upper_l",
+      "group": "orbicularis_oris_upper",
+      "side": "l",
+      "category": "expression",
+      "function": "lip_close",
+      "volume_cm3": 1.85,
+      "mass_g": 1.961,
+      "lopt_cm": 3.5,
+      "fmax_N": 31.71,
+      "radius_mm": 2.6,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            0.001,
+            -0.01859,
+            0.10268
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            0.015,
+            -0.01959,
+            0.10068
+          ]
+        },
+        {
+          "seg": 65,
+          "p": [
+            0.026,
+            -0.04728,
+            0.07697
+          ]
+        }
+      ]
+    },
+    {
+      "name": "orbicularis_oris_upper_r",
+      "group": "orbicularis_oris_upper",
+      "side": "r",
+      "category": "expression",
+      "function": "lip_close",
+      "volume_cm3": 1.85,
+      "mass_g": 1.961,
+      "lopt_cm": 3.5,
+      "fmax_N": 31.71,
+      "radius_mm": 2.6,
+      "points": [
+        {
+          "seg": 8,
+          "p": [
+            -0.001,
+            -0.01859,
+            0.10268
+          ]
+        },
+        {
+          "seg": 8,
+          "p": [
+            -0.015,
+            -0.01959,
+            0.10068
+          ]
+        },
+        {
+          "seg": 65,
+          "p": [
+            -0.026,
+            -0.04728,
+            0.07697
+          ]
+        }
+      ]
+    },
+    {
+      "name": "orbicularis_oris_lower_l",
+      "group": "orbicularis_oris_lower",
+      "side": "l",
+      "category": "expression",
+      "function": "lip_close",
+      "volume_cm3": 1.75,
+      "mass_g": 1.855,
+      "lopt_cm": 3.5,
+      "fmax_N": 30.0,
+      "radius_mm": 2.5,
+      "points": [
+        {
+          "seg": 65,
+          "p": [
+            0.001,
+            -0.05528,
+            0.08097
+          ]
+        },
+        {
+          "seg": 65,
+          "p": [
+            0.015,
+            -0.05328,
+            0.07997
+          ]
+        },
+        {
+          "seg": 65,
+          "p": [
+            0.026,
+            -0.04828,
+            0.07697
+          ]
+        }
+      ]
+    },
+    {
+      "name": "orbicularis_oris_lower_r",
+      "group": "orbicularis_oris_lower",
+      "side": "r",
+      "category": "expression",
+      "function": "lip_close",
+      "volume_cm3": 1.75,
+      "mass_g": 1.855,
+      "lopt_cm": 3.5,
+      "fmax_N": 30.0,
+      "radius_mm": 2.5,
+      "points": [
+        {
+          "seg": 65,
+          "p": [
+            -0.001,
+            -0.05528,
+            0.08097
+          ]
+        },
+        {
+          "seg": 65,
+          "p": [
+            -0.015,
+            -0.05328,
+            0.07997
+          ]
+        },
+        {
+          "seg": 65,
+          "p": [
+            -0.026,
+            -0.04828,
+            0.07697
+          ]
+        }
+      ]
+    },
+    {
+      "name": "depressor_anguli_oris_l",
+      "group": "depressor_anguli_oris",
+      "side": "l",
+      "category": "expression",
+      "function": "chin_tense",
+      "volume_cm3": 1.45,
+      "mass_g": 1.537,
+      "lopt_cm": 3.2,
+      "fmax_N": 27.19,
+      "radius_mm": 2.4,
+      "points": [
+        {
+          "seg": 65,
+          "p": [
+            0.028,
+            -0.07328,
+            0.05697
+          ]
+        },
+        {
+          "seg": 65,
+          "p": [
+            0.027,
+            -0.06028,
+            0.06997
+          ]
+        },
+        {
+          "seg": 65,
+          "p": [
+            0.026,
+            -0.04828,
+            0.07697
+          ]
+        }
+      ]
+    },
+    {
+      "name": "depressor_anguli_oris_r",
+      "group": "depressor_anguli_oris",
+      "side": "r",
+      "category": "expression",
+      "function": "chin_tense",
+      "volume_cm3": 1.45,
+      "mass_g": 1.537,
+      "lopt_cm": 3.2,
+      "fmax_N": 27.19,
+      "radius_mm": 2.4,
+      "points": [
+        {
+          "seg": 65,
+          "p": [
+            -0.028,
+            -0.07328,
+            0.05697
+          ]
+        },
+        {
+          "seg": 65,
+          "p": [
+            -0.027,
+            -0.06028,
+            0.06997
+          ]
+        },
+        {
+          "seg": 65,
+          "p": [
+            -0.026,
+            -0.04828,
+            0.07697
+          ]
+        }
+      ]
+    },
+    {
+      "name": "mentalis_l",
+      "group": "mentalis",
+      "side": "l",
+      "category": "expression",
+      "function": "chin_tense",
+      "volume_cm3": 0.9,
+      "mass_g": 0.954,
+      "lopt_cm": 1.8,
+      "fmax_N": 30.0,
+      "radius_mm": 2.2,
+      "points": [
+        {
+          "seg": 65,
+          "p": [
+            0.009,
+            -0.06028,
+            0.07297
+          ]
+        },
+        {
+          "seg": 65,
+          "p": [
+            0.007,
+            -0.07428,
+            0.07097
+          ]
+        }
+      ]
+    },
+    {
+      "name": "mentalis_r",
+      "group": "mentalis",
+      "side": "r",
+      "category": "expression",
+      "function": "chin_tense",
+      "volume_cm3": 0.9,
+      "mass_g": 0.954,
+      "lopt_cm": 1.8,
+      "fmax_N": 30.0,
+      "radius_mm": 2.2,
+      "points": [
+        {
+          "seg": 65,
+          "p": [
+            -0.009,
+            -0.06028,
+            0.07297
+          ]
+        },
+        {
+          "seg": 65,
+          "p": [
+            -0.007,
+            -0.07428,
+            0.07097
+          ]
+        }
+      ]
+    },
+    {
+      "name": "platysma_l",
+      "group": "platysma",
+      "side": "l",
+      "category": "neck_face",
+      "function": "neck_strain",
+      "volume_cm3": 19.433,
+      "mass_g": 20.599,
+      "lopt_cm": 11.5,
+      "fmax_N": 101.39,
+      "radius_mm": 3.4,
+      "points": [
+        {
+          "seg": 5,
+          "p": [
+            0.056,
+            0.02067,
+            0.07469
+          ]
+        },
+        {
+          "seg": 7,
+          "p": [
+            0.044,
+            -0.03109,
+            0.05731
+          ]
+        },
+        {
+          "seg": 65,
+          "p": [
+            0.034,
+            -0.07228,
+            0.04297
+          ]
+        }
+      ]
+    },
+    {
+      "name": "platysma_r",
+      "group": "platysma",
+      "side": "r",
+      "category": "neck_face",
+      "function": "neck_strain",
+      "volume_cm3": 19.433,
+      "mass_g": 20.599,
+      "lopt_cm": 11.5,
+      "fmax_N": 101.39,
+      "radius_mm": 3.4,
+      "points": [
+        {
+          "seg": 5,
+          "p": [
+            -0.056,
+            0.02067,
+            0.07469
+          ]
+        },
+        {
+          "seg": 7,
+          "p": [
+            -0.044,
+            -0.03109,
+            0.05731
+          ]
+        },
+        {
+          "seg": 65,
+          "p": [
+            -0.034,
+            -0.07228,
+            0.04297
+          ]
+        }
+      ]
+    }
+  ]
+}

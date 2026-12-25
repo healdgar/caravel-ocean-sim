@@ -20,7 +20,7 @@ export function createMuscleTeacher(model) {
   // PLUS parallel-axis m*|u x r|^2) projected onto the joint axis in anatomical posture. Including rotational
   // inertia fixes axial twist joints (head.twist, neck.twist, thigh.twist, upperarm.twist, radius.pronate) whose
   // CoM lies near the axis and would otherwise look 3x-30x lighter than real human anatomy.
-  const st = createHumanState(model);
+  const st = createHumanState(model, null, { skipMorph: true });
   resetHumanState(st, { q: model.anatomicalPose ?? null });
   const inertia = new Float64Array(L.NJ);
   for (let b = 0; b < L.NB; b++) {
@@ -135,10 +135,14 @@ export function createMuscleTeacher(model) {
 export function muscleTeacherStep(teacher, st, target, { iterations = 6, effort = 0.002, stiffness = 1, rate = null } = {}) {
   const { model, kp, kd, cap, exc, tauWant, tauPass, B, res, grad, tone } = teacher;
   const L = model.layout, M = model.data, NJ = L.NJ, NG = L.NG;
+  const mbRaw = st.mb, mbT = mbRaw ? st.mbLayout.MB_TEACH : 0;
+  const mb = (mbRaw && mbRaw[mbT + 2] > 0) ? mbRaw : null;
   for (let j = 0; j < NJ; j++) {
+    const kpj = mb ? mb[mbT + j * 3] : kp[j];
+    const kdj = mb ? mb[mbT + j * 3 + 1] : kd[j];
     // Scale damping by sqrt(stiffness) (exact critical-damping scaling c ~ sqrt(k)) so stance stays rock-solid
     // while relaxed stiffness lets ballistic arms and swing legs glide smoothly on real inertia.
-    tauWant[j] = stiffness * kp[j] * (target[j] - st.q[j]) + Math.sqrt(Math.max(0.05, stiffness)) * kd[j] * ((rate ? rate[j] : 0) - st.qd[j]);
+    tauWant[j] = stiffness * kpj * (target[j] - st.q[j]) + Math.sqrt(Math.max(0.05, stiffness)) * kdj * ((rate ? rate[j] : 0) - st.qd[j]);
     tauPass[j] = 0;
   }
   // Torque of line m at joint j per unit activation of its muscle, and the passive pull that is there regardless.
@@ -147,7 +151,7 @@ export function muscleTeacherStep(teacher, st, target, { iterations = 6, effort 
   for (let m = 0; m < L.NM; m++) {
     const o = L.M_LINE + m * HB_LS, g = M[o] | 0, nj = M[o + 7] | 0, j0 = M[o + 8] | 0;
     for (let x = 0; x < nj; x++) {
-      const j = (M[L.M_LJ + (j0 + x) * HB_XS] | 0) - 1, r = st.arm[j0 + x], w = 1 / cap[j];
+      const j = (M[L.M_LJ + (j0 + x) * HB_XS] | 0) - 1, r = st.arm[j0 + x], capj = mb ? mb[mbT + j * 3 + 2] : cap[j], w = 1 / capj;
       B[j0 + x] = -r * st.lineCap[m] * w;
       tauPass[j] += -r * st.linePassive[m];
       colSq[g] += B[j0 + x] * B[j0 + x];
@@ -156,7 +160,7 @@ export function muscleTeacherStep(teacher, st, target, { iterations = 6, effort 
   void lip;
   // Residual with the current excitations, then coordinate descent: each muscle in turn takes the excitation that
   // best reduces the remaining torque error given all the others (exact for that muscle, clamped to what it can do).
-  for (let j = 0; j < NJ; j++) res[j] = -(tauWant[j] - tauPass[j]) / cap[j];
+  for (let j = 0; j < NJ; j++) res[j] = -(tauWant[j] - tauPass[j]) / (mb ? mb[mbT + j * 3 + 2] : cap[j]);
   for (let m = 0; m < L.NM; m++) {
     const o = L.M_LINE + m * HB_LS, a = exc[M[o] | 0], nj = M[o + 7] | 0, j0 = M[o + 8] | 0;
     for (let x = 0; x < nj; x++) res[(M[L.M_LJ + (j0 + x) * HB_XS] | 0) - 1] += B[j0 + x] * a;

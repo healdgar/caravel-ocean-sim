@@ -49,6 +49,8 @@ export const CREW_CONTINUUM_BODIES = Object.freeze([
   { id: 'maya-female', sex: 'female', role: 'maya' },
   { id: 'andean-male', sex: 'male', role: 'andean' },
   { id: 'andean-female', sex: 'female', role: 'andean' },
+  { id: 'egyptian-male', sex: 'male', role: 'egyptian' },
+  { id: 'egyptian-female', sex: 'female', role: 'egyptian' },
 ].map(Object.freeze));
 // Garments worn over the bodies, put on in the cold: a hide robe furred within for the people of the northern woodlands,
 // a wool cloak for the colonists. Each is cut to its wearer's fit by scripts/prepare-wardrobe.mjs, laid on it standing
@@ -170,6 +172,20 @@ export const CREW_CONTINUUM_ASSETS = Object.freeze({
     'atlas.bin.gz': 'assets/crew/continuum/andean-female/atlas.bin.gz',
     'albedo.bc7.bin.gz': 'assets/crew/continuum/andean-female/albedo.bc7.bin.gz',
     'albedo.astc.bin.gz': 'assets/crew/continuum/andean-female/albedo.astc.bin.gz',
+  }),
+  'egyptian-male': Object.freeze({
+    'manifest.json': 'assets/crew/continuum/egyptian-male/manifest.json',
+    'body.glb': 'assets/crew/continuum/egyptian-male/body.glb',
+    'atlas.bin.gz': 'assets/crew/continuum/egyptian-male/atlas.bin.gz',
+    'albedo.bc7.bin.gz': 'assets/crew/continuum/egyptian-male/albedo.bc7.bin.gz',
+    'albedo.astc.bin.gz': 'assets/crew/continuum/egyptian-male/albedo.astc.bin.gz',
+  }),
+  'egyptian-female': Object.freeze({
+    'manifest.json': 'assets/crew/continuum/egyptian-female/manifest.json',
+    'body.glb': 'assets/crew/continuum/egyptian-female/body.glb',
+    'atlas.bin.gz': 'assets/crew/continuum/egyptian-female/atlas.bin.gz',
+    'albedo.bc7.bin.gz': 'assets/crew/continuum/egyptian-female/albedo.bc7.bin.gz',
+    'albedo.astc.bin.gz': 'assets/crew/continuum/egyptian-female/albedo.astc.bin.gz',
   }),
 });
 // Every file of every garment, as CREW_CONTINUUM_ASSETS is for the bodies (a garment has no body.glb: it is posed by its
@@ -306,6 +322,20 @@ export const CREW_CONTINUUM_MOBILE_ASSETS = Object.freeze({
     'atlas.bin.gz': 'assets/mobile-continuum/crew/andean-female/atlas.bin.gz',
     'albedo.bc7.bin.gz': 'assets/mobile-continuum/crew/andean-female/albedo.bc7.bin.gz',
     'albedo.astc.bin.gz': 'assets/mobile-continuum/crew/andean-female/albedo.astc.bin.gz',
+  }),
+  'egyptian-male': Object.freeze({
+    'manifest.json': 'assets/mobile-continuum/crew/egyptian-male/manifest.json',
+    'body.glb': 'assets/crew/continuum/egyptian-male/body.glb',
+    'atlas.bin.gz': 'assets/mobile-continuum/crew/egyptian-male/atlas.bin.gz',
+    'albedo.bc7.bin.gz': 'assets/mobile-continuum/crew/egyptian-male/albedo.bc7.bin.gz',
+    'albedo.astc.bin.gz': 'assets/mobile-continuum/crew/egyptian-male/albedo.astc.bin.gz',
+  }),
+  'egyptian-female': Object.freeze({
+    'manifest.json': 'assets/mobile-continuum/crew/egyptian-female/manifest.json',
+    'body.glb': 'assets/crew/continuum/egyptian-female/body.glb',
+    'atlas.bin.gz': 'assets/mobile-continuum/crew/egyptian-female/atlas.bin.gz',
+    'albedo.bc7.bin.gz': 'assets/mobile-continuum/crew/egyptian-female/albedo.bc7.bin.gz',
+    'albedo.astc.bin.gz': 'assets/mobile-continuum/crew/egyptian-female/albedo.astc.bin.gz',
   }),
 });
 // People are drawn through the continuum alone: there are no old bodies to stand in. A body that is not baked is an

@@ -86,6 +86,16 @@ export const INDIGENOUS_DRESS = Object.freeze({
     women: [[6, PLAITS], [3, LOOSE_HAIR], [1, PLAITS | SHELL_COLLAR]],
     elite: { men: LOOSE_HAIR | SHELL_COLLAR | HEADBAND, women: PLAITS | SHELL_COLLAR | HEADBAND },
   },
+  // Native Hawaiians (Kānaka Maoli, Jan 1778 Waimea Bay): beaten kapa barkcloth malo & pāʻū dyed with
+  // turmeric ʻōlena gold, ʻalaea iron-oxide red, and charcoal; aliʻi chiefs in crimson-gold feather regalia.
+  'polynesian-hawaii': {
+    upper: [[.76, .66, .48], [.78, .58, .18], [.56, .20, .13]],
+    lower: [[.78, .58, .18], [.56, .20, .13], [.74, .68, .56], [.24, .21, .18]],
+    skin: [[172, 112, 74], [160, 102, 66], [182, 120, 82], [150, 94, 60], [166, 106, 70]],
+    men: [[5, LOOSE_HAIR | BARE_TORSO | BARE_LEGS], [3, LOOSE_HAIR | BARE_TORSO | BARE_LEGS | SHELL_COLLAR], [2, BARE_TORSO | BARE_LEGS | HEADBAND]],
+    women: [[5, LOOSE_HAIR | SHELL_COLLAR], [4, LOOSE_HAIR], [1, LOOSE_HAIR | HEADBAND | SHELL_COLLAR]],
+    elite: { men: LOOSE_HAIR | BARE_TORSO | BARE_LEGS | FEATHER_CROWN | SHELL_COLLAR, women: LOOSE_HAIR | SHELL_COLLAR | HEADBAND | GOLD_COLLAR },
+  },
 });
 // Nothing known of this people, so nothing assumed: plain hair and plain clothes.
 const UNKNOWN_DRESS = Object.freeze({

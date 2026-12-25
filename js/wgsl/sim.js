@@ -307,6 +307,29 @@ fn bubbles(uv: vec2f, period: i32, salt: u32, rmin: f32, rmax: f32) -> f32 {
   return smoothstep(0.8, 1.25, v);
 }
 
+fn pnoise2(p: vec2f, period: vec2i) -> f32 {
+  let i = vec2i(floor(p));
+  let f = p - floor(p);
+  let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  let i00 = ((i % period) + period) % period;
+  let i10 = (((i + vec2i(1, 0)) % period) + period) % period;
+  let i01 = (((i + vec2i(0, 1)) % period) + period) % period;
+  let i11 = (((i + vec2i(1, 1)) % period) + period) % period;
+  let a = dot(hashGrad(i00), f);
+  let b = dot(hashGrad(i10), f - vec2f(1.0, 0.0));
+  let c = dot(hashGrad(i01), f - vec2f(0.0, 1.0));
+  let d = dot(hashGrad(i11), f - vec2f(1.0, 1.0));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+fn pfbm2(p: vec2f, period: vec2i, oct: i32) -> f32 {
+  var s = 0.0; var a = 0.5; var q = p; var per = period;
+  for (var o = 0; o < oct; o++) {
+    s += a * pnoise2(q, per);
+    q *= 2.0; per *= 2; a *= 0.5;
+  }
+  return s;
+}
+
 @compute @workgroup_size(8, 8, 1)
 fn main(@builtin(global_invocation_id) id: vec3u) {
   let uv = (vec2f(id.xy) + 0.5) / SIZE;
@@ -322,7 +345,9 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let fineD = pfbm(uv * 16.0, 16, 3) * 0.5 + 0.5;
   let big = m1 * (0.55 + 0.45 * m2) * (0.75 + 0.25 * b3);
   let fine = 0.45 + 0.55 * b3 * (0.7 + 0.3 * b4);
-  let streak = pfbm(uv * vec2f(4.0, 16.0), 4, 5) * 0.5 + 0.5;
+  // True 2-axis periodic meandering Langmuir windrow noise (never repeats 4x along Y within one tile).
+  let sw = pfbm2(uv * vec2f(3.0, 6.0) + vec2f(4.3, 1.7), vec2i(3, 6), 3);
+  let streak = pfbm2(vec2f(uv.x * 3.0 + sw * 0.45, uv.y * 12.0 + sw * 1.65), vec2i(3, 12), 5) * 0.5 + 0.5;
   textureStore(dst, id.xy, vec4f(clamp(big * 0.6 + dens * 0.4, 0.0, 1.0), clamp(fine * 0.8 + fineD * 0.2, 0.0, 1.0), dens, streak));
 }
 `;

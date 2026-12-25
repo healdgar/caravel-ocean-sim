@@ -229,6 +229,108 @@ export const ANCESTRY_ALLELE_POOLS = Object.freeze({
     x_androgen_receptor: [5.0, 2.1], x_facial_hair_pattern: [2.8, 1.8],
     x_scalp_hairline: [2.8, 1.8],
   }),
+  mediterranean_levantine: Object.freeze({
+    stature_axial: [7.6, 2.3], limb_allometry: [7.4, 2.1],
+    biacromial_clavicula: [7.9, 2.1], thoracic_depth: [7.8, 2.1],
+    cephalic_index: [7.2, 2.2], supraorbital_brow: [8.4, 2.1],
+    interocular_spacing: [7.4, 2.0], canthal_tilt_epicanthus: [3.6, 1.8],
+    nasal_bridge_height: [9.8, 2.0], nasal_dorsum_profile: [9.6, 2.3],
+    nasal_tip_projection: [8.9, 2.0], nasal_alae_width: [6.8, 2.0],
+    zygomatic_prominence: [7.6, 2.0], maxillary_prognathism: [6.4, 1.9],
+    mandibular_breadth: [8.0, 2.1], mental_chin_form: [8.2, 2.1],
+    vermilion_lip_fullness: [7.4, 2.0],
+    skin_eumelanin_a: [6.6, 1.9], skin_eumelanin_b: [6.8, 1.9],
+    skin_pheomelanin_undertone: [8.2, 2.2],
+    iris_eumelanin: [12.8, 2.1], iris_pheomelanin_ring: [7.0, 2.3],
+    hair_eumelanin: [13.4, 1.7], hair_pheomelanin_red: [2.4, 2.2],
+    hair_curl_kink: [6.2, 2.6], hair_caliber_density: [9.2, 2.0],
+    canities_graying_onset: [7.6, 2.3],
+    x_androgen_receptor: [9.8, 2.3], x_facial_hair_pattern: [10.8, 2.3],
+    x_scalp_hairline: [7.8, 2.6],
+  }),
+  nile_egyptian: Object.freeze({
+    stature_axial: [7.4, 2.2], limb_allometry: [8.2, 2.0],
+    brachial_index: [8.2, 1.9], crural_index: [8.4, 1.9],
+    biacromial_clavicula: [8.1, 2.0], thoracic_depth: [7.9, 2.0],
+    mesomorphy_muscle: [8.5, 2.0],
+    cephalic_index: [6.8, 2.1], supraorbital_brow: [8.1, 2.0],
+    interocular_spacing: [7.8, 1.9], palpebral_aperture: [8.5, 1.9],
+    canthal_tilt_epicanthus: [3.8, 1.8],
+    nasal_bridge_height: [9.2, 1.9], nasal_dorsum_profile: [9.0, 2.1],
+    nasal_tip_projection: [8.4, 1.9], nasal_alae_width: [7.8, 2.0],
+    zygomatic_prominence: [8.6, 2.0], maxillary_prognathism: [7.4, 1.9],
+    mandibular_breadth: [8.0, 2.0], mental_chin_form: [8.1, 2.0],
+    vermilion_lip_fullness: [8.6, 1.9],
+    skin_eumelanin_a: [9.2, 1.6], skin_eumelanin_b: [9.0, 1.6],
+    skin_pheomelanin_undertone: [9.6, 1.9],
+    iris_eumelanin: [13.9, 1.2], iris_pheomelanin_ring: [6.6, 2.0],
+    hair_eumelanin: [14.3, 0.9], hair_pheomelanin_red: [1.0, 0.9],
+    hair_curl_kink: [5.4, 2.4], hair_caliber_density: [11.6, 1.8],
+    canities_graying_onset: [8.8, 2.2],
+    x_androgen_receptor: [8.4, 2.2], x_facial_hair_pattern: [6.6, 2.2],
+    x_scalp_hairline: [3.4, 2.0],
+  }),
+  south_asian_monsoon: Object.freeze({
+    stature_axial: [6.9, 2.3], limb_allometry: [8.0, 2.1],
+    biacromial_clavicula: [7.4, 2.1], thoracic_depth: [7.4, 2.0],
+    cephalic_index: [6.8, 2.2], supraorbital_brow: [7.8, 2.1],
+    interocular_spacing: [7.8, 2.0], palpebral_aperture: [8.8, 2.0],
+    canthal_tilt_epicanthus: [3.8, 1.9],
+    nasal_bridge_height: [8.4, 2.0], nasal_dorsum_profile: [8.4, 2.2],
+    nasal_tip_projection: [8.0, 2.0], nasal_alae_width: [8.4, 2.0],
+    zygomatic_prominence: [8.0, 2.0], maxillary_prognathism: [7.4, 1.9],
+    mandibular_breadth: [7.5, 2.1], mental_chin_form: [7.6, 2.0],
+    vermilion_lip_fullness: [8.6, 2.0],
+    skin_eumelanin_a: [10.0, 2.0], skin_eumelanin_b: [9.8, 2.0],
+    skin_pheomelanin_undertone: [8.6, 2.1],
+    iris_eumelanin: [13.6, 1.5], iris_pheomelanin_ring: [6.8, 2.1],
+    hair_eumelanin: [14.1, 1.2], hair_pheomelanin_red: [1.3, 1.3],
+    hair_curl_kink: [4.8, 2.4], hair_caliber_density: [9.8, 2.0],
+    canities_graying_onset: [8.2, 2.3],
+    x_androgen_receptor: [9.0, 2.3], x_facial_hair_pattern: [9.4, 2.4],
+    x_scalp_hairline: [6.8, 2.5],
+  }),
+  east_asian_maritime: Object.freeze({
+    stature_axial: [6.8, 2.2], limb_allometry: [7.0, 2.0],
+    biacromial_clavicula: [7.5, 2.0], thoracic_depth: [7.6, 2.0],
+    cephalic_index: [9.0, 2.1], supraorbital_brow: [6.6, 2.0],
+    interocular_spacing: [8.4, 2.0], palpebral_aperture: [6.4, 1.9],
+    canthal_tilt_epicanthus: [11.2, 2.1],
+    nasal_bridge_height: [6.4, 2.0], nasal_dorsum_profile: [7.0, 2.0],
+    nasal_tip_projection: [7.0, 1.9], nasal_alae_width: [8.2, 2.0],
+    zygomatic_prominence: [10.4, 2.0], maxillary_prognathism: [7.4, 1.9],
+    mandibular_breadth: [8.6, 2.1], mental_chin_form: [7.4, 2.0],
+    vermilion_lip_fullness: [8.2, 2.0],
+    skin_eumelanin_a: [5.4, 1.7], skin_eumelanin_b: [5.2, 1.7],
+    skin_pheomelanin_undertone: [9.6, 2.0],
+    iris_eumelanin: [13.8, 1.3], iris_pheomelanin_ring: [6.5, 2.0],
+    hair_eumelanin: [14.2, 1.1], hair_pheomelanin_red: [1.1, 1.1],
+    hair_curl_kink: [1.4, 1.2], hair_caliber_density: [12.8, 1.6],
+    canities_graying_onset: [9.6, 2.1],
+    x_androgen_receptor: [6.0, 2.2], x_facial_hair_pattern: [4.2, 2.2],
+    x_scalp_hairline: [4.0, 2.2],
+  }),
+  polynesian_hawaii: Object.freeze({
+    stature_axial: [10.4, 2.1], limb_allometry: [8.4, 2.0],
+    biacromial_clavicula: [10.2, 2.1], thoracic_depth: [9.8, 2.0],
+    mesomorphy_muscle: [10.4, 2.0], skeletal_robusticity: [9.6, 2.0],
+    cephalic_index: [8.2, 2.1], supraorbital_brow: [8.8, 2.0],
+    interocular_spacing: [8.2, 2.0], palpebral_aperture: [8.4, 1.9],
+    canthal_tilt_epicanthus: [6.2, 2.2],
+    nasal_bridge_height: [8.0, 2.0], nasal_dorsum_profile: [7.8, 2.1],
+    nasal_tip_projection: [7.6, 2.0], nasal_alae_width: [9.4, 2.0],
+    zygomatic_prominence: [10.2, 2.0], maxillary_prognathism: [7.6, 1.9],
+    mandibular_breadth: [9.2, 2.0], mental_chin_form: [8.6, 2.0],
+    vermilion_lip_fullness: [9.4, 1.9],
+    skin_eumelanin_a: [8.2, 1.6], skin_eumelanin_b: [8.0, 1.6],
+    skin_pheomelanin_undertone: [10.2, 1.9],
+    iris_eumelanin: [13.9, 1.2], iris_pheomelanin_ring: [6.8, 2.0],
+    hair_eumelanin: [14.3, 1.0], hair_pheomelanin_red: [1.1, 1.0],
+    hair_curl_kink: [6.4, 2.5], hair_caliber_density: [12.4, 1.7],
+    canities_graying_onset: [9.0, 2.2],
+    x_androgen_receptor: [7.6, 2.2], x_facial_hair_pattern: [6.0, 2.2],
+    x_scalp_hairline: [3.2, 2.0],
+  }),
 });
 
 // Deterministic path-addressed PRNG (order-independent substreams mirroring forestmodeler rng.py).
@@ -578,8 +680,9 @@ export function expressHumanPhenotype(genome, { ageYears = 28.0, nutrition = 1.0
 }
 
 // Select the founding allele-frequency pool for an unrelated townsperson/sailor given historical port demographics.
-export function foundingPoolForPerson({ personId = 0, familyId = -1, indigenous = false, cultureId = null, africanShare = 0.10, northernShare = 0.0 } = {}) {
+export function foundingPoolForPerson({ personId = 0, familyId = -1, indigenous = false, cultureId = null, africanShare = 0.10, northernShare = 0.0, regionalCulture = 'european' } = {}) {
   if (indigenous) {
+    if (cultureId === 'polynesian-hawaii') return 'polynesian_hawaii';
     if (cultureId === 'caribbean') return 'caribbean_taino';
     if (cultureId === 'maya') return 'mesoamerican_maya';
     if (cultureId === 'andean') return 'andean_quechua';
@@ -588,6 +691,34 @@ export function foundingPoolForPerson({ personId = 0, familyId = -1, indigenous 
   // Key founding ancestry on familyId when present so siblings & parents in the same founding household share lineage coherence!
   const key = familyId >= 0 ? (familyId + 1) : (personId + 1);
   const r = hgHashU32(0x51a7f3, 'pool', key) / 4294967296;
+  if (regionalCulture === 'ancient-egypt') {
+    if (r < 0.18) return 'west_central_african';
+    return 'nile_egyptian';
+  }
+  if (regionalCulture === 'ottoman' || regionalCulture === 'maghreb' || regionalCulture === 'hormuz') {
+    if (r < africanShare) return 'west_central_african';
+    if (r < africanShare + 0.08) return 'iberian_atlantic';
+    return 'mediterranean_levantine';
+  }
+  if (regionalCulture === 'swahili') {
+    if (r < africanShare) return 'west_central_african';
+    return 'mediterranean_levantine';
+  }
+  if (regionalCulture === 'indian') {
+    if (r < africanShare * 0.5) return 'west_central_african';
+    if (r < africanShare * 0.5 + 0.14) return 'iberian_atlantic';
+    if (r < africanShare * 0.5 + 0.24) return 'mediterranean_levantine';
+    return 'south_asian_monsoon';
+  }
+  if (regionalCulture === 'malay') {
+    if (r < 0.10) return 'iberian_atlantic';
+    if (r < 0.55) return 'south_asian_monsoon';
+    return 'east_asian_maritime';
+  }
+  if (regionalCulture === 'east-asian') {
+    if (r < 0.08) return 'iberian_atlantic';
+    return 'east_asian_maritime';
+  }
   if (r < africanShare) return 'west_central_african';
   if (r < africanShare + northernShare) return 'northern_european';
   return 'iberian_atlantic';
@@ -601,6 +732,7 @@ export function resolvePedigreeGenomes(souls, {
   cultureId = null,
   africanShare = 0.10,
   northernShare = 0.0,
+  regionalCulture = 'european',
 } = {}) {
   const byId = new Map();
   for (const s of souls || []) {
@@ -615,7 +747,7 @@ export function resolvePedigreeGenomes(souls, {
     const sexXY = rec ? (rec.sex !== 'f' && rec.sex !== 'female') : (hintSexXY ?? true);
     const fam = rec && Number.isInteger(rec.familyId) ? rec.familyId : hintFamily;
     if (!rec || (!rec.motherId && !rec.fatherId) || visiting.has(id)) {
-      const pool = foundingPoolForPerson({ personId: id, familyId: fam, indigenous, cultureId, africanShare, northernShare });
+      const pool = foundingPoolForPerson({ personId: id, familyId: fam, indigenous, cultureId, africanShare, northernShare, regionalCulture });
       const g = sampleFounderHumanGenome(pool, worldSeed, { sexXY, personId: id });
       cache.set(id, g);
       return g;

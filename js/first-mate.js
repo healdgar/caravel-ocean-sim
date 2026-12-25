@@ -34,7 +34,7 @@ export function createMateFigure(person = null, shipCaptain = null) {
       birthDateMs: Number.isFinite(person.birthDateMs) ? person.birthDateMs : birthDateForAge(person.age ?? 30, person.hiredAtDateMs ?? CAPTAIN_DEFAULT_EPOCH_MS),
       time: 0, walkTime: 0, walk: 0, brace: 0, work: 0, yaw: 0, visible: false, shirt: [...MATE_COAT], trousers: [...MATE_BREECHES], dress: 0, stuck: 0, placed: false });
     garrisonEnlist(figure, { ...person, of: 'mate' });
-    figure.torqueCtrl = createMusculoController({ sex: figure.sex === 'female' ? 'female' : 'male' });
+    figure.torqueCtrl = createMusculoController({ actor: figure, sex: figure.sex === 'female' ? 'female' : 'male' });
   }
   const captainFigure = createDeckhand();
   const capSex = (shipCaptain?.sex === 'm' || shipCaptain?.sex === 'male') ? 'male' : 'female';
@@ -159,11 +159,11 @@ export function stepMateFigure(mate, dt, { ashore, captain, ground, open, firstP
     }
   }
   if (!s) return moved;
-  if (!s.torqueCtrl) s.torqueCtrl = createMusculoController({ sex: s.sex === 'female' ? 'female' : 'male' });
+  if (!s.torqueCtrl) s.torqueCtrl = createMusculoController({ actor: s, sex: s.sex === 'female' ? 'female' : 'male' });
   const resetMateTorque = () => {
     const gy = ground ? ground(s.x, s.z) : 0;
     const faceYaw = Math.atan2(captain.x - s.x, captain.z - s.z);
-    resetMusculoController(s.torqueCtrl, { x: s.x, z: s.z, yaw: Number.isFinite(faceYaw) ? faceYaw : 0, groundY: Number.isFinite(gy) ? gy : 0 });
+    resetMusculoController(s.torqueCtrl, { actor: s, x: s.x, z: s.z, yaw: Number.isFinite(faceYaw) ? faceYaw : 0, groundY: Number.isFinite(gy) ? gy : 0 });
   };
   const place = () => {
     // Beside the captain: behind first, then to either hand, then anywhere about them that is open.
@@ -190,6 +190,7 @@ export function stepMateFigure(mate, dt, { ashore, captain, ground, open, firstP
   const desiredSpd = !s.going ? 0 : (away > 5.0 ? 2.55 : (away > 3.2 ? 1.45 : 1.05));
   const desiredHeading = away > 0.1 ? Math.atan2(dx, dz) : s.yaw;
   stepMusculoController(s.torqueCtrl, {
+    actor: s,
     cmdSpeed: desiredSpd,
     desiredHeading,
     sampleSurface: s._torqueSamplers.sampleSurface,

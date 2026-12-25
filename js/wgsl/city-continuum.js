@@ -37,11 +37,13 @@ fn cityContinuumWorn(kind:vec2f,record:ContinuumRecord,height:f32)->CityContinuu
   out.kind=kind;
   if(abs(material-14.0)>0.5){
     let turn=0.02+0.46*fract((fract(kind.x)-0.02)/0.46+root.w/PI);
+    let sub=floor(max(kind.y-0.02,0.0));
     if(built){out.kind=vec2f(material+turn,kind.y);}
-    else if(abs(material-12.0)<0.5){out.kind=vec2f(19.0+turn,floor(tint)+clamp(tone*kind.y,0.02,0.98));}
+    else if(abs(material-12.0)<0.5&&sub<0.5){out.kind=vec2f(19.0+turn,floor(tint)+clamp(tone*kind.y,0.02,0.98));}
     else if(abs(material-13.0)<0.5||abs(material-15.0)<0.5){
       let rMod=select(1.0,0.85,isWorn||isVacant)*select(1.0,1.08,isRepaired);
-      out.kind=vec2f(material+turn,clamp(kind.y*cityRoofShade(root,tone)*rMod,0.12,1.0));
+      let baseY=select(kind.y,fract(kind.y),sub>=1.0);
+      out.kind=vec2f(material+turn,sub+clamp(baseY*cityRoofShade(root,tone)*rMod,0.12,0.98));
     }else{out.kind=vec2f(material+turn,kind.y);}
   }
   var grain=0.0;
@@ -49,7 +51,9 @@ fn cityContinuumWorn(kind:vec2f,record:ContinuumRecord,height:f32)->CityContinuu
   let baseAge=select(cityRoofAge(root,tone),0.0,built);
   let roofAge=clamp(baseAge+select(0.0,0.34,isWorn||isVacant)-select(0.0,0.42,isRepaired),0.02,0.98);
   let leafX=select(select(roofAge,grain,grain>0.5),-2.0,isVacant&&abs(material-14.0)<0.5);
-  out.leafUV=vec2f(leafX,select(-1.0-max(height,0.0),-1.0,built));
+  // Preserve true vertical height above each prefab's base (even when built == true) so fortress towers,
+  // stone quays, bastions, lighthouses, and pavilions receive physically grounded basal dampness, moss & weathering.
+  out.leafUV=vec2f(leafX,-1.0-max(height,0.0));
   return out;
 }
 // The material block of a type: its splat's roof share, its walls' kind and its roof's.
@@ -163,7 +167,8 @@ fn cityContinuumCardBake(v:ContinuumCardBakeVarying,front:bool)->ContinuumCardSa
   let n=normalize(v.normal+vec3f(0.0,1e-6,0.0));
   let dx=dpdx(v.local);let dy=dpdy(v.local);
   let mat=floor(v.kind.x+0.01);
-  let portShade=clamp(v.kind.y,0.18,1.0);
+  let sub=floor(max(v.kind.y-0.02,0.0));
+  let portShade=clamp(select(v.kind.y,fract(v.kind.y),sub>=1.0&&mat<18.5&&abs(mat-14.0)>0.5),0.18,1.0);
   let shadeAlbedo=0.52+0.48*portShade;
   // Trim buried underground foundation shafts below -2.2 m via sample mask (zero discard) so cards frame tightly
   // around visible facades and downhill stone plinths without wasting texels or poking through slopes.
@@ -222,7 +227,14 @@ fn cityContinuumCardBake(v:ContinuumCardBakeVarying,front:bool)->ContinuumCardSa
     let tLuma=dot(archLin,vec3f(0.299,0.587,0.114));
     albedo=mix(vec3f(tLuma),archLin,0.72)*vec3f(0.93,0.96,1.02)*shadeAlbedo*(0.76+0.24*rawAO);
   }else if(abs(mat-11.0)<0.5){
-    albedo*=vec3f(0.96,0.94,0.90);
+    if(sub>0.5&&sub<1.5){albedo=vec3f(0.24,0.26,0.29)*shadeAlbedo;}
+    else if(sub>1.5&&sub<2.5){albedo=vec3f(0.075,0.245,0.345)*shadeAlbedo;}
+    else if(sub>2.5&&sub<3.5){
+      let courseBand=0.95+0.05*cos(v.local.y*2.6);
+      albedo=vec3f(0.74,0.67,0.54)*courseBand*shadeAlbedo;
+    }
+    else if(sub>3.5){albedo=vec3f(0.12,0.12,0.13)*shadeAlbedo;}
+    else{albedo*=vec3f(0.96,0.94,0.90);}
   }else if(abs(mat-12.0)<0.5||abs(mat-19.0)<0.5){
     // Warm weathered Iberian plaster with damp stone foot & subtle mottling matching landSurface (never pale chalk).
     let damp=smoothstep(0.4,3.8,v.local.y);
@@ -230,14 +242,27 @@ fn cityContinuumCardBake(v:ContinuumCardBakeVarying,front:bool)->ContinuumCardSa
     let mottle=sin(v.local.x*0.95+v.local.z*0.73)*cos(v.local.y*1.15-v.local.x*0.41)*0.055;
     let stLuma=dot(archLin,vec3f(0.299,0.587,0.114));
     let neutralArch=mix(vec3f(stLuma),archLin,0.58);
-    let baseTint=mix(vec3f(0.72,0.69,0.64),vec3f(0.92,0.90,0.86),damp)*mix(1.0,0.66,foot*(1.0-abs(n.y)));
-    albedo=neutralArch*baseTint*shadeAlbedo*(0.78+0.22*rawAO)*(1.0+mottle);
+    if(abs(mat-12.0)<0.5&&sub>0.5&&sub<1.5){
+      albedo=neutralArch*vec3f(0.66,0.39,0.22)*shadeAlbedo*(0.78+0.22*rawAO);
+      matFlag=0.0;
+    }else if(abs(mat-12.0)<0.5&&sub>1.5){
+      albedo=vec3f(0.21,0.21,0.21)*shadeAlbedo*(0.78+0.22*rawAO);
+      matFlag=0.0;
+    }else{
+      let baseTint=mix(vec3f(0.58,0.55,0.50),vec3f(0.75,0.73,0.69),damp)*mix(1.0,0.66,foot*(1.0-abs(n.y)));
+      albedo=neutralArch*baseTint*shadeAlbedo*(0.76+0.24*rawAO)*(1.0+mottle);
+    }
   }else if(abs(mat-13.0)<0.5){
     let rawT=archLin*0.81*shadeAlbedo*(0.76+0.24*rawAO);
     let tLuma=dot(rawT,vec3f(0.299,0.587,0.114));
-    albedo=mix(vec3f(tLuma)*vec3f(1.06,0.89,0.76),rawT*vec3f(0.84,0.88,0.96),0.44);
+    if(sub>0.5){
+      albedo=vec3f(tLuma)*vec3f(0.42,0.45,0.50);
+    }else{
+      albedo=mix(vec3f(tLuma)*vec3f(1.06,0.89,0.76),rawT*vec3f(0.84,0.88,0.96),0.44);
+    }
   }else if(abs(mat-18.0)<0.5){
-    albedo=archLin*0.82*(0.68+0.32*portShade);
+    if(sub>0.5){albedo=vec3f(0.78,0.56,0.16)*(0.74+0.26*portShade);}
+    else{albedo=archLin*0.82*(0.68+0.32*portShade);}
   }
   return ContinuumCardSample(albedo,alpha,n,matFlag);
 }

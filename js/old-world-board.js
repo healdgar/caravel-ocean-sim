@@ -69,8 +69,8 @@ export const BOARD_WORKS = Object.freeze({
   // The houses of the peoples of the Americas (js/native-works.js): far off, a vault is a gable and a dome or a cone a
   // pyramid, each roofed in straw (their seventh word), its walls of bark (17), mats and thatch (15) or cane (10).
   barkLonghouse: ['BARK_LONGHOUSE', CITY_ROOF.GABLE, 17, 3.7, true, false, true], wetu: ['WETU', CITY_ROOF.PYRAMID, 17, 2, false, false, true],
-  arbourHouse: ['ARBOUR_HOUSE', CITY_ROOF.GABLE, 15, 3.6, true, false, true], bohio: ['BOHIO', CITY_ROOF.PYRAMID, 10, 5.2, false, false, true],
-  caney: ['CANEY', CITY_ROOF.GABLE, 10, 5, true, false, true], maloca: ['MALOCA', CITY_ROOF.GABLE, 15, 3, true, false, true],
+  arbourHouse: ['ARBOUR_HOUSE', CITY_ROOF.GABLE, 15, 3.6, true, false, true], bohio: ['BOHIO', CITY_ROOF.PYRAMID, 15, 5.2, false, false, true],
+  caney: ['CANEY', CITY_ROOF.GABLE, 15, 5, true, false, true], maloca: ['MALOCA', CITY_ROOF.GABLE, 15, 3, true, false, true],
   chiefHouse: ['CHIEF_HOUSE', CITY_ROOF.GABLE, 17, 3.6, true, false, true], charnelHouse: ['CHARNEL_HOUSE', CITY_ROOF.GABLE, 15, 3.3, true, false, true],
   sweatLodge: ['SWEAT_LODGE', CITY_ROOF.PYRAMID, 17, 1.1, false, false, true],
 });
@@ -403,6 +403,25 @@ const BOARD_PENTICE_M = 2.75, BOARD_SIGN_M = 3.7, BOARD_STAKE_M = 3.4;
 const BOARD_PALISADE_M = 5.5;
 // How paved the trodden ways of a place built of earth and timber are (a country road is 0.48, trodden earth lanes 0.22).
 const BOARD_EARTH_PAVED = 0.22;
+// Regional vernacular architectural style for global ports (leaves Iberia, Northern Europe, and Americas colonial
+// towns on `'european'` so existing Lisbon/Seville/New World boards remain bit-identical).
+export function regionalArchitectureStyleFor(portId = null, region = null) {
+  const id = String(portId ?? region?.id ?? '').toLowerCase();
+  if (/istanbul|algiers|alexandria|tunis|hormuz|kilwa|mombasa|sofala|zanzibar|goree/.test(id)) return 'islamic';
+  if (/venice|venezia/.test(id)) return 'venetian';
+  if (/nagasaki/.test(id)) return 'east-asian';
+  if (/goa|calicut|malacca|macau|elmina/.test(id)) return 'monsoon';
+  const lat = Number(region?.latitude), lon = Number(region?.longitude);
+  if (Number.isFinite(lat) && Number.isFinite(lon)) {
+    if (lat >= 28 && lat <= 42 && lon >= 122 && lon <= 146) return 'east-asian';
+    if (lat >= -10 && lat <= 25 && lon >= 66 && lon <= 122) return 'monsoon';
+    if (lat >= -18 && lat <= 42 && lon >= 26 && lon <= 65) return 'islamic';
+    if (lat >= 30 && lat <= 37.2 && lon >= -6 && lon <= 26) return 'islamic';
+    if (lat >= 43 && lat <= 46.5 && lon >= 11.5 && lon <= 15) return 'venetian';
+  }
+  return 'european';
+}
+
 const BOARD_HOUSE_TINTS = [0, 0, 0, 0, 0, 0, 1, 1, 2, 3, 4];
 const BOARD_DRY_M = 1.0;
 
@@ -439,7 +458,7 @@ function fillBoardFigure(index, size, points, value) {
  * `distanceTo` the lattice's own readers (js/old-world.js).
  */
 export function buildHerdsFromBoardPlaces({
-  places, fields, uses, town, grid, ox, oz, heightAt, edgeOf, inside, nearPad, streetEdge, LAND, fieldAt, herdsByPlace = null, inlandWaterAt = null,
+  places, fields, uses, town, grid, ox, oz, heightAt, edgeOf, inside, nearPad, streetEdge, LAND, fieldAt, herdsByPlace = null, inlandWaterAt = null, indigenousOnly = false,
 }) {
   const isWetInland = (wx, wz, wy) => {
     if (!inlandWaterAt) return false;
@@ -556,8 +575,9 @@ export function buildHerdsFromBoardPlaces({
       placeFlock(cattlePool, nearWild, scaleCnt(h.cattle || 0), 1, pi * 97 + 2, useCount);
       placeFlock(sheepPool, nearWild, scaleCnt(h.sheep || 0), 0, pi * 97 + 1, useCount);
       placeFlock(swinePool, nearWild, scaleCnt(h.swine || 0), 2, pi * 97 + 3, useCount);
-    } else {
-      // Static pre-baked Day-0 JSON before boardLife wakes: modest starter flocks dealt round-robin across pastures.
+    } else if (!indigenousOnly && !place?.earthen && !places.some((p) => p?.earthen)) {
+      // Static pre-baked Day-0 JSON before boardLife wakes: modest starter flocks dealt round-robin across pastures
+      // (strictly skipped for pre-contact Indigenous / earthen towns, which held no Old World cattle, sheep or swine).
       placeFlock(cattlePool, nearWild, Math.min(8, nearPast.length * 2), 1, pi * 97 + 2, useCount);
       placeFlock(sheepPool, nearWild, Math.min(18, nearPast.length * 3), 0, pi * 97 + 1, useCount);
       placeFlock(swinePool, nearWild, Math.min(6, nearWood.length * 2), 2, pi * 97 + 3, useCount);
@@ -1965,12 +1985,41 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     }
     if (added) fronts++;
   };
+  const regionalArchStyle = regionalArchitectureStyleFor(baked?.port ?? port?.id ?? region?.id, region);
   // A house on its plot `f`: of its storeys, ridge and manner, the size that best fills the plot, fronted on its street.
-  // Its storeys are their own height; a house outside the walls is of one.
+  // Regional global ports (Islamic/Swahili, Venetian, Monsoon Indo-Portuguese, Japanese Machiya) stand their own
+  // vernacular residential types from the City Continuum rather than European gabled houses.
   const standHouse = (k, f, storeys, toStreet, mannered = true, { extraMural = false, royalProximity = false } = {}) => {
-    // A broad front keeps its eaves to the street; a narrow, deep plot more often turns its gable to it.
-    const eaves = boardHashUnit(k, 47) < (f.w >= f.d * 0.8 ? 0.85 : 0.5);
-    const { type, T, at: rawAt } = fit(cityHouseType(extraMural ? 1 : storeys, eaves, (mannered && !extraMural) ? (royalProximity ? 0.85 : boardHashUnit(k, 53)) : 0), f, toStreet);
+    let type, T, rawAt, eaves = false, isRegionalHouse = false;
+    if (regionalArchStyle !== 'european') {
+      const portIdLower = String(baked?.port ?? port?.id ?? region?.id ?? '').toLowerCase();
+      // 1550s Ottoman Istanbul blends flat-roofed courtyard stone houses with pitched terracotta-roofed timber konaks
+      // (no Persian Gulf badgirs on the temperate Bosphorus!), whereas Hormuz/Alexandria/Swahili lean heavily on badgirs.
+      if (regionalArchStyle === 'islamic' && portIdLower === 'istanbul' && boardHashUnit(k, 49) < 0.38) {
+        eaves = boardHashUnit(k, 47) < (f.w >= f.d * 0.8 ? 0.85 : 0.5);
+        ({ type, T, at: rawAt } = fit(cityHouseType(extraMural ? 1 : Math.min(3, Math.max(2, storeys)), eaves, boardHashUnit(k, 53)), f, toStreet));
+      } else {
+        isRegionalHouse = true;
+        let regFamily = CITY_TYPE.ISLAMIC_COURTYARD_HOUSE;
+        if (regionalArchStyle === 'islamic') {
+          const useBadgir = /hormuz|alexandria|kilwa|mombasa/.test(portIdLower)
+            ? boardHashUnit(k, 49) < 0.42
+            : (portIdLower === 'istanbul' ? false : boardHashUnit(k, 49) < 0.18);
+          regFamily = useBadgir ? CITY_TYPE.ISLAMIC_BADGIR_HOUSE : CITY_TYPE.ISLAMIC_COURTYARD_HOUSE;
+        } else if (regionalArchStyle === 'venetian') {
+          regFamily = CITY_TYPE.VENETIAN_TOWNHOUSE;
+        } else if (regionalArchStyle === 'monsoon') {
+          regFamily = CITY_TYPE.MONSOON_VERANDA_HOUSE;
+        } else if (regionalArchStyle === 'east-asian') {
+          regFamily = CITY_TYPE.MACHIYA_TOWNHOUSE;
+        }
+        ({ type, T, at: rawAt } = fit(regFamily, f, toStreet));
+      }
+    } else {
+      // A broad front keeps its eaves to the street; a narrow, deep plot more often turns its gable to it.
+      eaves = boardHashUnit(k, 47) < (f.w >= f.d * 0.8 ? 0.85 : 0.5);
+      ({ type, T, at: rawAt } = fit(cityHouseType(extraMural ? 1 : storeys, eaves, (mannered && !extraMural) ? (royalProximity ? 0.85 : boardHashUnit(k, 53)) : 0), f, toStreet));
+    }
     const nudged = nudgeClearOfWays(rawAt, { minClear: -0.05, dropBelow: -0.25 });
     if (!nudged.ok) { dropped.port++; return; }
     const at = nudged.fp;
@@ -1981,8 +2030,11 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     const maintCode = maintCodeOf(k, !royalProximity);
     const baseTone = royalProximity ? (0.90 + boardHashUnit(k, 29) * 0.09) : washOf(k);
     const tone = addMaintTone(baseTone, maintCode);
-    const wallMat = royalProximity ? (boardHashUnit(k, 63) < 0.45 ? CITY_WALL.ASHLAR : CITY_WALL.STUCCO) : CITY_WALL.HOUSE;
-    if (eaves) pushBlock(footprint(fBlock.x, fBlock.z, fBlock.d, fBlock.w, fBlock.yaw + Math.PI / 2), T.height, 0.36 * T.length / 2, CITY_ROOF.GABLE + CITY_TYPED_ROOF, wallMat, tone, base);
+    const wallMat = isRegionalHouse
+      ? (T.materialKind === 10 ? CITY_WALL.HOUSE : CITY_WALL.STUCCO)
+      : (royalProximity ? (boardHashUnit(k, 63) < 0.45 ? CITY_WALL.ASHLAR : CITY_WALL.STUCCO) : CITY_WALL.HOUSE);
+    if (isRegionalHouse) pushBlock(fBlock, T.height, T.roofPitch ?? 0, (T.roofPitch > 0 ? CITY_ROOF.HIP : CITY_ROOF.FLAT) + CITY_TYPED_ROOF, wallMat, tone, base);
+    else if (eaves) pushBlock(footprint(fBlock.x, fBlock.z, fBlock.d, fBlock.w, fBlock.yaw + Math.PI / 2), T.height, 0.36 * T.length / 2, CITY_ROOF.GABLE + CITY_TYPED_ROOF, wallMat, tone, base);
     else pushBlock(fBlock, T.height, 0.5 * T.width / 2, CITY_ROOF.GABLE + CITY_TYPED_ROOF, wallMat, tone, base);
     pushTyped(type, at.x, base.floor, at.z, at.yaw, tone);
     at.h = T.height;
@@ -1990,7 +2042,7 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     occupy(at); houses++;
     registerBuildingActivity(k, at, base.floor, T.height, at.arch, maintCode);
     const house = typedTypes.length - 1;
-    if (toStreet && k < count) standFront(k, at, base.floor, T.height, extraMural);
+    if (toStreet && k < count && !isRegionalHouse) standFront(k, at, base.floor, T.height, extraMural);
     if (typedTypes.length - 1 > house) attached.set(house, typedTypes.length - 1 - house);
   };
   // A church on its plot, its length running back from its door: of the breadths and nave bays it is built in, the
@@ -2245,17 +2297,53 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
       curtain(bx - ux * long, bz - uz * long, bx + ux * long, bz + uz * long, fx || fz ? [fx, fz] : [bx - p.x, bz - p.z], CITY_CURTAIN.height, 0.86);
     } else if (BOARD_WORKS[arch]) standWork(k, f, arch, Boolean(fx || fz), BOARD_WORKS[arch], wharfAlign);
     else if (arch === 'temple') {
-      // A church's length runs back from its door.
-      const long = front > depth ? footprint(bx, bz, depth, front, yaw + Math.PI / 2) : f;
-      standChurch(k, long, (church & 3) === 3);
+      if (regionalArchStyle === 'islamic' || regionalArchStyle === 'monsoon' || regionalArchStyle === 'east-asian') {
+        const civicType = regionalArchStyle === 'islamic'
+          ? CITY_TYPE.MOSQUE_MINARET
+          : regionalArchStyle === 'east-asian'
+            ? CITY_TYPE.JAPANESE_MACHIYA_KEEP
+            : (/calicut|malacca/.test(String(baked?.port ?? port?.id ?? '').toLowerCase()) && boardHashUnit(k, 71) < 0.45
+              ? CITY_TYPE.MOSQUE_MINARET
+              : CITY_TYPE.INDO_PORTUGUESE_BASILICA);
+        const { type, T, at: rawAt } = fit(civicType, f);
+        const nudged = nudgeClearOfWays(rawAt, { minClear: -0.05, dropBelow: -0.25 });
+        if (nudged.ok) {
+          const at = nudged.fp;
+          const floor = pushBlock(at, T.height, T.roofPitch ?? 0, (civicType === CITY_TYPE.JAPANESE_MACHIYA_KEEP ? CITY_ROOF.HIP : CITY_ROOF.FLAT) + CITY_TYPED_ROOF, CITY_WALL.STUCCO, 0.92);
+          pushTyped(type, at.x, floor, at.z, at.yaw, 0.92);
+          at.h = T.height; at.arch = 'temple'; keep(at); occupy(at);
+        }
+      } else {
+        // A church's length runs back from its door.
+        const long = front > depth ? footprint(bx, bz, depth, front, yaw + Math.PI / 2) : f;
+        standChurch(k, long, (church & 3) === 3);
+      }
     } else if (arch === 'keep') {
-      occupy(tower(bx, bz, Math.max(9, Math.min(14, Math.max(w, d))), Math.max(18, h), 0.95, CITY_TYPE.KEEP));
+      if (regionalArchStyle === 'east-asian') {
+        const { type, T, at: rawAt } = fit(CITY_TYPE.JAPANESE_MACHIYA_KEEP, f);
+        const nudged = nudgeClearOfWays(rawAt, { minClear: -0.05, dropBelow: -0.25 });
+        if (nudged.ok) {
+          const at = nudged.fp;
+          const floor = pushBlock(at, T.height, T.roofPitch ?? 2.4, CITY_ROOF.HIP + CITY_TYPED_ROOF, CITY_WALL.HOUSE, 0.92);
+          pushTyped(type, at.x, floor, at.z, at.yaw, 0.92);
+          at.h = T.height; at.arch = 'keep'; keep(at); occupy(at);
+        }
+      } else {
+        occupy(tower(bx, bz, Math.max(9, Math.min(14, Math.max(w, d))), Math.max(18, h), 0.95, CITY_TYPE.KEEP));
+      }
     } else if (arch === 'hall') {
-      const { type, T, at: rawAt } = fit(CITY_TYPE.HALL, front > depth ? footprint(bx, bz, depth, front, yaw + Math.PI / 2) : f);
+      const hallFamily = regionalArchStyle === 'islamic'
+        ? CITY_TYPE.CARAVANSERAI
+        : regionalArchStyle === 'venetian'
+          ? CITY_TYPE.VENETIAN_PALAZZO
+          : regionalArchStyle === 'east-asian'
+            ? CITY_TYPE.JAPANESE_MACHIYA_KEEP
+            : CITY_TYPE.HALL;
+      const { type, T, at: rawAt } = fit(hallFamily, hallFamily === CITY_TYPE.HALL && front > depth ? footprint(bx, bz, depth, front, yaw + Math.PI / 2) : f);
       const nudged = nudgeClearOfWays(rawAt, { minClear: -0.05, dropBelow: -0.25 });
       if (!nudged.ok) { dropped.port++; continue; }
       const at = nudged.fp;
-      const floor = pushBlock(at, T.height, CITY_HALL.roof, CITY_ROOF.HIP + CITY_TYPED_ROOF, CITY_WALL.HOUSE, 0.9);
+      const floor = pushBlock(at, T.height, hallFamily === CITY_TYPE.HALL ? CITY_HALL.roof : (T.roofPitch ?? 0), (hallFamily === CITY_TYPE.CARAVANSERAI ? CITY_ROOF.FLAT : CITY_ROOF.HIP) + CITY_TYPED_ROOF, hallFamily === CITY_TYPE.HALL ? CITY_WALL.HOUSE : CITY_WALL.STUCCO, 0.9);
       pushTyped(type, at.x, floor, at.z, at.yaw, 0.9);
       at.h = T.height;
       at.arch = 'hall';
@@ -5020,7 +5108,13 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
       const rotN = Math.max(2, field.rotation ?? 3);
       const yearIdx = Math.floor((board.day ?? 0) / 360);
       const isFallow = Number.isInteger(field.gf) ? (((field.gf + yearIdx) % rotN) === 0) : (boardHashUnit(id, 3) < 0.38);
-      kind = field.kind === BOARD_HELD.GARDEN ? LAND.GARDEN : field.kind === BOARD_HELD.VINE ? LAND.VINES : field.kind === BOARD_HELD.CLOSE ? LAND.OLIVES : field.kind === BOARD_HELD.MEADOW ? LAND.PASTURE
+      const absLat = Number.isFinite(region?.latitude) ? Math.abs(region.latitude) : 38;
+      const olivesGrowHere = absLat >= 26 && absLat <= 42.0;
+      const vinesGrowHere = absLat >= 24 && absLat <= 50.0;
+      kind = field.kind === BOARD_HELD.GARDEN ? LAND.GARDEN
+        : field.kind === BOARD_HELD.VINE ? (vinesGrowHere ? LAND.VINES : LAND.GARDEN)
+        : field.kind === BOARD_HELD.CLOSE ? (olivesGrowHere ? LAND.OLIVES : LAND.GARDEN)
+        : field.kind === BOARD_HELD.MEADOW ? LAND.PASTURE
         : isFallow ? LAND.FALLOW : LAND.CORN;
     } else if (field.state === BOARD_STANDS.PASTURE) kind = LAND.PASTURE;
     else if (field.state === BOARD_STANDS.SCRUB) kind = LAND.SCRUB;
@@ -5123,6 +5217,9 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
       rabbit: ANIMAL_TYPE.rabbit,
       pigeon: ANIMAL_TYPE.pigeon,
       gull: ANIMAL_TYPE.gull,
+      camel: ANIMAL_TYPE.camel,
+      parrot: ANIMAL_TYPE.parrot,
+      pelican: ANIMAL_TYPE.pelican,
     },
   };
   let wildlife = buildWildlifeFromBoard(wildlifeBaseOpts);
@@ -5138,9 +5235,10 @@ export function layBoardCountry({ baked, region, grid, heights = null, heightAt,
     if (c) out.set(wl.birdSeeds, a + b);
     return out;
   };
+  const indigenousOnlyBoard = Boolean(places[0]?.earthen || (port?.hasIndigenousSettlement && !port?.hasColonialPort));
   const rebuildHerds = (herdsByPlace = null, liveWildlife = null) => {
     const domestic = buildHerdsFromBoardPlaces({
-      places, fields, uses, town, grid, ox, oz, heightAt, edgeOf, inside, nearPad, streetEdge, LAND, fieldAt, herdsByPlace, inlandWaterAt: boardInlandWaterAt,
+      places, fields, uses, town, grid, ox, oz, heightAt, edgeOf, inside, nearPad, streetEdge, LAND, fieldAt, herdsByPlace, inlandWaterAt: boardInlandWaterAt, indigenousOnly: indigenousOnlyBoard,
     });
     if (liveWildlife !== null) {
       wildlife = buildWildlifeFromBoard({ ...wildlifeBaseOpts, wildlife: liveWildlife });

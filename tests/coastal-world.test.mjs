@@ -3,6 +3,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
 import {
+  LANDFALL_SCENARIOS,
+  SCENARIO_CATEGORIES,
+  scenarioStageURL,
+} from '../js/landfall.js';
+import { SHIP_COLORS } from '../js/ship-colors.js';
+import {
   SPANISH_MAIN_1550_REGIONS,
   COLONIAL_ERAS,
   resolveColonialEra,
@@ -159,7 +165,7 @@ test('1550 Lisbon departure dock faces down the Tagus, in water the caravel floa
 
 test('global coastal resolver generates deterministic region descriptors for any coordinate worldwide', () => {
   const globalSites = [
-    { name: 'Lisbon · Tagus Estuary', latitude: 38.707, longitude: -9.136, expectedClimate: 'temperate' },
+    { name: 'Lisbon · Tagus Estuary', latitude: 38.707, longitude: -9.136, expectedClimate: 'mediterranean' },
     { name: 'Acapulco · Manila Galleon Port', latitude: 16.849, longitude: -99.908, expectedClimate: 'tropical' },
     { name: 'NagasakiBay', latitude: 32.75, longitude: 129.867, expectedClimate: 'subtropical' },
     { name: 'Bergen · Fjord Coast', latitude: 60.391, longitude: 5.322, expectedClimate: 'subpolar' },
@@ -369,11 +375,11 @@ test('architectural port materials, foreshore palm places, beach sand vertex wei
   // Adaptive near-shore subdivision refines shoreline cells
   assert.ok(pack.mesh.vertices.length > pack.region.size * pack.region.size * 8, 'adaptive 3x3 near-shore subdivision adds shoreline sub-vertices');
 
-  // Verify coastal mesh encodes beach sand weight in vertex.kind.y in [0.02, 1]
+  // Verify coastal mesh encodes signed beach sand (+[0.02..1]) / rocky headland (-[0.02..1]) weight in vertex.kind.y
   let sandyVertices = 0;
   for (let i = 0; i < pack.mesh.vertices.length; i += 8) {
     const sandW = pack.mesh.vertices[i + 7];
-    assert.ok(sandW >= 0.015 && sandW <= 1, 'procedural coast tag & sand weight bounded in [0.02, 1]');
+    assert.ok(Math.abs(sandW) >= 0.015 && Math.abs(sandW) <= 1, 'procedural coast tag & sand/rock weight magnitude bounded in [0.02, 1]');
     if (sandW > 0.25) sandyVertices++;
   }
   assert.ok(sandyVertices > 10, 'coastal mesh marks foreshore vertices with smooth sand weights');
@@ -1148,7 +1154,13 @@ test('Native American settlements, regional structures, demographic collapse tim
   const { loadCrewGLB } = await import('../js/gltf.js');
   const { createIndigenousCrewModels, createCompany } = await import('../js/crew.js');
 
-  assert.equal(INDIGENOUS_CULTURE_REGIONS.length, 9, 'all 9 regional Native American culture zones defined');
+  assert.equal(INDIGENOUS_CULTURE_REGIONS.length, 10, 'all 10 regional Indigenous culture zones defined (9 Americas + Hawaiʻi)');
+
+  // 1b. Hawaiian First Contact (Jan 1778, Waimea Bay, Kauaʻi)
+  const waimea1778 = computeIndigenousSettlementProfile({ latitude: 21.953, longitude: -159.669 }, 1778);
+  assert.equal(waimea1778.cultureId, 'polynesian-hawaii');
+  assert.equal(waimea1778.hasIndigenousSettlement, true);
+  assert.ok(waimea1778.retention >= 0.95, 'Hawaiian ahupuaʻa thriving at Jan 1778 First Contact');
 
   // 2. Taíno Greater Antilles demographic trajectory: dense cacicazgos in 1492 vs rapid post-conquest collapse by 1550
   const xaragua1492 = computeIndigenousSettlementProfile({ latitude: 18.52, longitude: -72.34 }, 1492);
@@ -2094,4 +2106,64 @@ test('despikeCoastalDem erases sheer Terrarium void-tower monoliths while preser
   assert.ok(z13[28 * n + 20] <= 0.5, `phantom ocean mountain erased back to sea level, got ${z13[28 * n + 20]}`);
   assert.ok(Math.abs(z13[28 * n + 32] - z10[28 * n + 32]) < 5.0, 'corrupted shoreline falls back to clean Z10 hill');
   assert.ok(Math.abs(z13[5 * n + 50] - z10[5 * n + 50]) < 0.01, 'healthy Z13 cells outside patch stay untouched');
+});
+
+test('curated LANDFALL_SCENARIOS catalog has valid metadata, period flags, unique IDs, and clean stage URLs', () => {
+  const validCategories = new Set(SCENARIO_CATEGORIES.filter((c) => c.id !== 'all').map((c) => c.id));
+  const seenIds = new Set();
+  assert.ok(LANDFALL_SCENARIOS.length >= 18, `expected curated catalog of >= 18 scenarios, got ${LANDFALL_SCENARIOS.length}`);
+
+  for (const sc of LANDFALL_SCENARIOS) {
+    assert.ok(!seenIds.has(sc.id), `duplicate scenario id: ${sc.id}`);
+    seenIds.add(sc.id);
+    assert.ok(validCategories.has(sc.category), `${sc.id}: invalid category ${sc.category}`);
+    assert.ok(sc.title && sc.yearLabel && sc.shipLabel && sc.placeLabel && sc.summary, `${sc.id}: missing card metadata`);
+    if (sc.colors) assert.ok(Object.hasOwn(SHIP_COLORS, sc.colors), `${sc.id}: unknown ship colors ${sc.colors}`);
+    if (sc.enemyColors) assert.ok(Object.hasOwn(SHIP_COLORS, sc.enemyColors), `${sc.id}: unknown enemyColors ${sc.enemyColors}`);
+
+    // Verify stale query params from a prior scenario (castles/broadside/year/colors/fleet) are cleanly stripped
+    const dirtyHref = 'https://example.test/ocean.html?castles=1&broadside=1&fleet=pinta:enemy&enemyColors=jolly-roger&enemyName=Stale&consortNames=Old&continue=1&year=1550';
+    const url = scenarioStageURL(dirtyHref, sc);
+    assert.equal(url.searchParams.get('scenarioPreset'), sc.id, `${sc.id}: scenarioPreset param`);
+    assert.equal(url.searchParams.get('continue'), null, `${sc.id}: strips continue=1 so scenarios never hijack career`);
+    if (sc.year !== undefined) {
+      assert.equal(Number(url.searchParams.get('year')), sc.year, `${sc.id}: preserves scenario year ${sc.year}`);
+    }
+    if (sc.castles) {
+      assert.equal(url.searchParams.get('castles'), '1', `${sc.id}: emits castles=1`);
+      assert.equal(url.searchParams.get('broadside'), null, `${sc.id}: strips broadside`);
+    } else {
+      assert.equal(url.searchParams.get('castles'), null, `${sc.id}: strips stale castles=1`);
+    }
+    if (sc.fleet) {
+      assert.equal(url.searchParams.get('follower'), '1', `${sc.id}: enables follower for fleet`);
+    } else if (!sc.broadside && !sc.castles) {
+      assert.equal(url.searchParams.get('follower'), '0', `${sc.id}: disables stray follower`);
+    }
+    if (sc.consortNames) {
+      assert.equal(url.searchParams.get('consortNames'), sc.consortNames, `${sc.id}: preserves consortNames`);
+    } else {
+      assert.equal(url.searchParams.get('consortNames'), null, `${sc.id}: strips stale consortNames`);
+    }
+  }
+
+  // Legacy scenario URLs still resolve cleanly
+  const legacy = scenarioStageURL('https://example.test/', 'jamestown-1610');
+  assert.equal(legacy.searchParams.get('region'), 'jamestown');
+  assert.equal(legacy.searchParams.get('year'), '1610');
+
+  // Cape Horn Flying Cloud scenario & subantarctic landmark region
+  const hornRegion = resolveGlobalCoastalRegion({ id: 'cape-horn', year: 1851 });
+  assert.equal(hornRegion.id, 'cape-horn');
+  assert.equal(hornRegion.name, 'Cape Horn · Isla Hornos');
+  assert.equal(hornRegion.hasColonialPort, false);
+  assert.equal(hornRegion.steepIslandDem, true);
+  assert.equal(hornRegion.coastalArchetype, 'fjord-cliff');
+  const hornUrl = scenarioStageURL('https://example.test/', 'cape-horn-flying-cloud-1851');
+  assert.equal(hornUrl.searchParams.get('region'), 'cape-horn');
+  assert.equal(hornUrl.searchParams.get('ship'), 'flying-cloud');
+  assert.equal(hornUrl.searchParams.get('colors'), 'usa');
+  assert.equal(hornUrl.searchParams.get('year'), '1851');
+  assert.equal(hornUrl.searchParams.get('astroDate'), '1851-07-23T15:30:00Z');
+  assert.equal(Number(hornUrl.searchParams.get('swellHs')), 4.8);
 });

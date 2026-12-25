@@ -34,6 +34,7 @@ export const ENCOUNTER_ARCHETYPES = Object.freeze([
   {
     id: 'spanish-merchant-nao',
     title: 'Spanish Merchant Nao',
+    modelId: 'santa-maria',
     names: ['Nuestra Señora de la Concepción', 'San Juan Bautista', 'Santa María de Begoña', 'San Nicolás'],
     flag: 'Crown of Castile (Cross of Burgundy)',
     colors: 'castile',
@@ -49,6 +50,7 @@ export const ENCOUNTER_ARCHETYPES = Object.freeze([
   {
     id: 'portuguese-carreira',
     title: 'Portuguese Caravel / Nau',
+    modelId: 'nina',
     names: ['São Bento', 'Espírito Santo', 'Santa Cruz de Lisboa', 'São Pantaleão'],
     flag: 'Kingdom of Portugal (Order of Christ & Quinas)',
     colors: 'portugal',
@@ -64,6 +66,7 @@ export const ENCOUNTER_ARCHETYPES = Object.freeze([
   {
     id: 'french-corsair',
     title: 'French Huguenot Corsair',
+    modelId: 'pinta',
     names: ['Le Faucon de Dieppe', 'La Reine des Mers', 'La Salamandre', 'Le Cerf Volant'],
     flag: 'French privateer / Jolly Roger',
     colors: 'france',
@@ -81,6 +84,7 @@ export const ENCOUNTER_ARCHETYPES = Object.freeze([
   {
     id: 'basque-whaler',
     title: 'Basque Whaling Nao',
+    modelId: 'santa-maria',
     names: ['Santa Catalina de Pasajes', 'San Sebastián', 'María de Zumaya'],
     flag: 'Guipúzcoa / Señorío de Vizcaya',
     colors: 'basque',
@@ -96,6 +100,7 @@ export const ENCOUNTER_ARCHETYPES = Object.freeze([
   {
     id: 'distressed-caravel',
     title: 'Becalmed Caravel in Distress',
+    modelId: 'nina',
     names: ['Santiago el Menor', 'Todos los Santos', 'Madre de Dios'],
     flag: 'Merchant caravel (sprung fore-topmast)',
     colors: 'portugal',
@@ -113,6 +118,7 @@ export const ENCOUNTER_ARCHETYPES = Object.freeze([
   {
     id: 'english-sea-dog',
     title: 'English Race-Built Galleon / West Indiaman',
+    modelId: 'pinta',
     names: ['Golden Hind', 'Revenge', 'Swiftsure', 'Constant Warwick', 'Royal Sovereign'],
     flag: 'Cross of St George / English Red Ensign',
     colors: 'england',
@@ -130,6 +136,7 @@ export const ENCOUNTER_ARCHETYPES = Object.freeze([
   {
     id: 'dutch-fluyt',
     title: 'Dutch VOC / WIC Fluyt',
+    modelId: 'santa-maria',
     names: ['Duyfken', 'Halve Maen', 'Batavia', 'Zeven Provinciën', 'Gouden Leeuw'],
     flag: 'Dutch Statenvertaling / Prinsenvlag',
     colors: 'netherlands',
@@ -149,6 +156,7 @@ export const ENCOUNTER_ARCHETYPES = Object.freeze([
   {
     id: 'buccaneer-sloop',
     title: 'Brethren of the Coast Buccaneer',
+    modelId: 'pinta',
     names: ['Satisfaction', 'La Trompeuse', 'Oxford', "Bachelor's Delight", 'Cinque Ports'],
     flag: 'Brethren of the Coast / Bloody Flag',
     colors: 'france',
@@ -168,6 +176,7 @@ export const ENCOUNTER_ARCHETYPES = Object.freeze([
   {
     id: 'colonial-raiding-armada',
     title: 'Colonial Slaver & Encomienda Raiding Nao',
+    modelId: 'santa-maria',
     names: ['San Bartolomé de Indias', 'El Conquistador', 'Santiago de la Encomienda', 'Nuestra Señora de la Victoria'],
     flag: 'Colonial Raiding Squadron (Encomienda / Slaver)',
     colors: 'castile',
@@ -184,6 +193,7 @@ export const ENCOUNTER_ARCHETYPES = Object.freeze([
   {
     id: 'indigenous-war-canoe',
     title: 'Sovereign Indigenous Sea Piragua / Kanawa',
+    modelId: 'taino-canoe',
     names: ['Guarionex', 'Caonabo', 'Anacaona', 'Madockawando', 'Uanambé'],
     flag: 'Sovereign Indigenous Confederacy (Wampum & Guanín Sun)',
     colors: 'indigenous-confederacy',
@@ -194,6 +204,106 @@ export const ENCOUNTER_ARCHETYPES = Object.freeze([
     speedKts: 6.4,
     weight(lat, lon) {
       if (lat >= -34 && lat <= 48 && lon >= -98 && lon <= -34) return 0.75;
+      return 0;
+    },
+  },
+  {
+    id: 'venetian-galley',
+    title: 'Venetian Merchant Galley / Nave',
+    modelId: 'ottoman-xebec',
+    names: ['San Marco', 'Leone d’Oro', 'Santa Maria della Salute', 'Galea di Fiandra'],
+    flag: 'Most Serene Republic of Venice (Banner of St. Mark)',
+    colors: 'venice',
+    battleColors: 'venice',
+    rig: 'two-masted lateen Venetian merchant galley',
+    hostile: false,
+    speedKts: 6.6,
+    weight(lat, lon) {
+      if (lat >= 30 && lat <= 46 && lon >= -2 && lon <= 36) return 1.8;
+      if (lat >= 35 && lat <= 51 && lon >= -12 && lon < -2) return 0.35;
+      return 0;
+    },
+  },
+  {
+    id: 'ottoman-galley',
+    title: 'Ottoman Imperial Kadırga Galley',
+    modelId: 'ottoman-xebec',
+    names: ['Kızıl Elma', 'Reis Piri', 'Hilal-ı Bahri', 'Fethiye'],
+    flag: 'Sublime Ottoman Porte (Imperial Crescent Banner)',
+    colors: 'ottoman',
+    battleColors: 'ottoman',
+    rig: 'twin-lateen Ottoman war galley',
+    hostile: true,
+    disguisedChance: 0.25,
+    speedKts: 7.5,
+    weight(lat, lon) {
+      if (lat >= 30 && lat <= 43 && lon >= 10 && lon <= 38) return 1.75;
+      if (lat >= 12 && lat <= 30 && lon >= 32 && lon <= 62) return 0.95; // Ottoman Red Sea / Persian Gulf squadron
+      return 0;
+    },
+  },
+  {
+    id: 'barbary-xebec',
+    title: 'Barbary Corsair Xebec / Galeota',
+    modelId: 'ottoman-xebec',
+    names: ['Al-Mansur of Salé', 'Reis Dragut’s Fusta', 'Qamar of Algiers', 'Bahr al-Maghrib'],
+    flag: 'Barbary Regency Corsairs (Algiers & Salé)',
+    colors: 'barbary',
+    battleColors: 'barbary',
+    rig: 'three-masted lateen Barbary xebec with sweeps',
+    hostile: true,
+    disguisedChance: 0.4,
+    speedKts: 8.1,
+    weight(lat, lon) {
+      if (lat >= 27 && lat <= 41 && lon >= -22 && lon <= 16) return 1.65;
+      return 0;
+    },
+  },
+  {
+    id: 'arab-swahili-dhow',
+    title: 'Arab / Swahili Ocean-Going Baghlah Dhow',
+    modelId: 'arab-dhow',
+    names: ['Al-Fath of Hormuz', 'Nur al-Bahr', 'Mtepe of Kilwa', 'Suhar of Oman', 'Bahr al-Hind'],
+    flag: 'Arabian Sea & Swahili Monsoon Traders',
+    colors: 'arab-dhow',
+    battleColors: 'arab-dhow',
+    rig: 'twin-masted settee-rigged baghlah dhow',
+    hostile: false,
+    speedKts: 6.9,
+    weight(lat, lon) {
+      if (lat >= -22 && lat <= 28 && lon >= 32 && lon <= 78) return 2.4;
+      return 0;
+    },
+  },
+  {
+    id: 'malabar-monsoon-merchant',
+    title: 'Malabar / Gujarati Monsoon Vessel',
+    modelId: 'arab-dhow',
+    names: ['Kunjali’s Paroe', 'Ganj-i-Sawai', 'Surya of Diu', 'Samudri of Calicut'],
+    flag: 'Sultanate of Gujarat & Malabar Maritime League',
+    colors: 'gujarat',
+    battleColors: 'gujarat',
+    rig: 'lateen-rigged Gujarati kotia / Malabar paroe',
+    hostile: false,
+    speedKts: 6.5,
+    weight(lat, lon) {
+      if (lat >= 4 && lat <= 26 && lon >= 58 && lon <= 95) return 2.2;
+      return 0;
+    },
+  },
+  {
+    id: 'east-asian-junk',
+    title: 'East Asian Batten-Sail Junk / Malay Jong',
+    modelId: 'asian-junk',
+    names: ['Hai Long of Quanzhou', 'Laksamana Jong', 'Shuinsen Maru', 'Nanyang Fu-Chuan', 'Bintang Malaka'],
+    flag: 'East & Southeast Asian Junk Fleet',
+    colors: 'ming-japan',
+    battleColors: 'ming-japan',
+    rig: 'three-masted bamboo-battened lug-sail junk',
+    hostile: false,
+    speedKts: 6.3,
+    weight(lat, lon) {
+      if (lat >= -12 && lat <= 40 && lon >= 94 && lon <= 145) return 2.6;
       return 0;
     },
   },
@@ -282,6 +392,37 @@ export const ENCOUNTER_ORIGIN_PORTS = Object.freeze({
     { id: 'antwerp', name: 'Antwerp', lat: 51.221, lon: 4.400 },
     { id: 'amsterdam', name: 'Amsterdam', lat: 52.378, lon: 4.900 },
   ],
+  venice: [
+    { id: 'venice', name: 'Venezia', lat: 45.432, lon: 12.340 },
+    { id: 'alexandria', name: 'Alexandria', lat: 31.200, lon: 29.900 },
+  ],
+  ottoman: [
+    { id: 'istanbul', name: 'Constantinople · İstanbul', lat: 41.015, lon: 28.980 },
+    { id: 'alexandria', name: 'Alexandria', lat: 31.200, lon: 29.900 },
+    { id: 'algiers', name: 'Algiers', lat: 36.775, lon: 3.060 },
+  ],
+  barbary: [
+    { id: 'algiers', name: 'Algiers', lat: 36.775, lon: 3.060 },
+    { id: 'sale', name: 'Salé', lat: 34.033, lon: -6.830 },
+    { id: 'tunis', name: 'Tunis', lat: 36.806, lon: 10.181 },
+  ],
+  'arab-dhow': [
+    { id: 'hormuz', name: 'Hormuz', lat: 27.095, lon: 56.455 },
+    { id: 'kilwa', name: 'Kilwa Kisiwani', lat: -8.960, lon: 39.505 },
+    { id: 'mombasa', name: 'Mombasa', lat: -4.060, lon: 39.675 },
+    { id: 'goa', name: 'Velha Goa', lat: 15.498, lon: 73.828 },
+  ],
+  gujarat: [
+    { id: 'calicut', name: 'Calicut (Kozhikode)', lat: 11.250, lon: 75.770 },
+    { id: 'goa', name: 'Velha Goa', lat: 15.498, lon: 73.828 },
+    { id: 'hormuz', name: 'Hormuz', lat: 27.095, lon: 56.455 },
+  ],
+  'ming-japan': [
+    { id: 'malacca', name: 'Malacca', lat: 2.193, lon: 102.249 },
+    { id: 'macau', name: 'Macau', lat: 22.198, lon: 113.545 },
+    { id: 'nagasaki', name: 'Nagasaki', lat: 32.750, lon: 129.867 },
+    { id: 'manila', name: 'Manila', lat: 14.589, lon: 120.974 },
+  ],
 });
 
 const ENCOUNTER_MASTERS = Object.freeze({
@@ -291,6 +432,12 @@ const ENCOUNTER_MASTERS = Object.freeze({
   france: ['Jean Ango', 'Pierre Crignon', 'Guillaume Le Testu'],
   england: ['John Hawkins', 'Christopher Newport', 'William Borough'],
   netherlands: ['Willem Janszoon', 'Cornelis de Houtman', 'Dirck Gerritsz'],
+  venice: ['Marco Contarini', 'Alvise Mocenigo', 'Sebastiano Venier', 'Niccolò Zen'],
+  ottoman: ['Turgut Reis', 'Piri Reis', 'Salih Reis', 'Murat Reis'],
+  barbary: ['Kheireddin al-Jazairi', 'Yusuf al-Salawi', 'Hassan ibn Ali', 'Tariq al-Maghribi'],
+  'arab-dhow': ['Ahmad ibn Majid', 'Sulayman al-Mahri', 'Ali ibn Hassan al-Kilwi', 'Rashid al-Omani'],
+  gujarat: ['Kunjali Marakkar', 'Malik Ayaz', 'Ismail of Calicut', 'Narasimha of Diu'],
+  'ming-japan': ['Wang Zhi', 'Lin Daoqian', 'Nakhoda Ahmad', 'Suetsugu Heizō', 'Zheng He-lin'],
 });
 
 export function pickEncounter({
@@ -342,6 +489,7 @@ export function pickEncounter({
     id,
     kind: 'sail',
     archetype: arch,
+    modelId: arch.modelId ?? 'nina',
     shipName,
     masterName,
     originPort: fromPort,

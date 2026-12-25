@@ -89,6 +89,7 @@ export async function createTemporalAA({ device, shader, frameUBO, format = 'rgb
   const prevViewProj = new Float32Array(16);
   let prevCamX = 0, prevCamY = 0, prevCamZ = 0, prevFovY = 1.0;
   let width = 0, height = 0;
+  let lastHdrView = null, lastDepthView = null;
   let historyTex = [null, null], historyView = [null, null];
   let depthHistTex = [null, null], depthHistView = [null, null];
   let rcasTex = null, rcasView = null;
@@ -115,11 +116,64 @@ export async function createTemporalAA({ device, shader, frameUBO, format = 'rgb
     historyValid = false;
   };
 
+  const ensureTargets = () => {
+    if (destroyed || !enabled || !width || !height || !lastHdrView || !lastDepthView || resolveGroups[0]) return;
+    const histUsage = T.TEXTURE_BINDING | T.STORAGE_BINDING;
+    historyTex = [
+      device.createTexture({ label: 'TAA history 0', size: [width, height], format, usage: histUsage }),
+      device.createTexture({ label: 'TAA history 1', size: [width, height], format, usage: histUsage }),
+    ];
+    historyView = [historyTex[0].createView(), historyTex[1].createView()];
+    depthHistTex = [
+      device.createTexture({ label: 'TAA depth history 0', size: [width, height], format: 'r32float', usage: histUsage }),
+      device.createTexture({ label: 'TAA depth history 1', size: [width, height], format: 'r32float', usage: histUsage }),
+    ];
+    depthHistView = [depthHistTex[0].createView(), depthHistTex[1].createView()];
+    rcasTex = device.createTexture({ label: 'TAA RCAS out', size: [width, height], format, usage: T.STORAGE_BINDING | T.COPY_SRC });
+    rcasView = rcasTex.createView();
+
+    for (let cur = 0; cur < 2; cur++) {
+      const prev = cur ^ 1;
+      resolveGroups[cur] = device.createBindGroup({
+        label: `TAA resolve ${cur}`,
+        layout: resolvePipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: frameUBO } },
+          { binding: 1, resource: { buffer: paramsBuf } },
+          { binding: 2, resource: lastHdrView },
+          { binding: 3, resource: historyView[prev] },
+          { binding: 4, resource: lastDepthView },
+          { binding: 5, resource: linSamp },
+          { binding: 6, resource: historyView[cur] },
+          { binding: 7, resource: depthHistView[prev] },
+          { binding: 8, resource: depthHistView[cur] },
+          { binding: 9, resource: { buffer: motionBuf } },
+        ],
+      });
+      sharpenGroups[cur] = device.createBindGroup({
+        label: `TAA sharpen ${cur}`,
+        layout: sharpenPipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: paramsBuf } },
+          { binding: 1, resource: historyView[cur] },
+          { binding: 2, resource: rcasView },
+        ],
+      });
+    }
+    ping = 0;
+    historyValid = false;
+  };
+
   return {
     get enabled() { return enabled; },
     set enabled(v) {
       const next = Boolean(v);
-      if (next !== enabled) { enabled = next; historyValid = false; }
+      if (next !== enabled) {
+        enabled = next;
+        historyValid = false;
+        if (!enabled) disposeTargets();
+        else ensureTargets();
+      }
     },
     get sharpness() { return sharpness; },
     set sharpness(v) { if (Number.isFinite(v)) sharpness = Math.max(0, Math.min(1, v)); },
@@ -144,55 +198,18 @@ export async function createTemporalAA({ device, shader, frameUBO, format = 'rgb
     resize({ width: w, height: h, hdrView, depthView }) {
       if (destroyed || !w || !h || !hdrView || !depthView) return;
       disposeTargets();
-      width = w; height = h;
-      const histUsage = T.TEXTURE_BINDING | T.STORAGE_BINDING;
-      historyTex = [
-        device.createTexture({ label: 'TAA history 0', size: [w, h], format, usage: histUsage }),
-        device.createTexture({ label: 'TAA history 1', size: [w, h], format, usage: histUsage }),
-      ];
-      historyView = [historyTex[0].createView(), historyTex[1].createView()];
-      depthHistTex = [
-        device.createTexture({ label: 'TAA depth history 0', size: [w, h], format: 'r32float', usage: histUsage }),
-        device.createTexture({ label: 'TAA depth history 1', size: [w, h], format: 'r32float', usage: histUsage }),
-      ];
-      depthHistView = [depthHistTex[0].createView(), depthHistTex[1].createView()];
-      rcasTex = device.createTexture({ label: 'TAA RCAS out', size: [w, h], format, usage: T.STORAGE_BINDING | T.COPY_SRC });
-      rcasView = rcasTex.createView();
-
-      for (let cur = 0; cur < 2; cur++) {
-        const prev = cur ^ 1;
-        resolveGroups[cur] = device.createBindGroup({
-          label: `TAA resolve ${cur}`,
-          layout: resolvePipe.getBindGroupLayout(0),
-          entries: [
-            { binding: 0, resource: { buffer: frameUBO } },
-            { binding: 1, resource: { buffer: paramsBuf } },
-            { binding: 2, resource: hdrView },
-            { binding: 3, resource: historyView[prev] },
-            { binding: 4, resource: depthView },
-            { binding: 5, resource: linSamp },
-            { binding: 6, resource: historyView[cur] },
-            { binding: 7, resource: depthHistView[prev] },
-            { binding: 8, resource: depthHistView[cur] },
-            { binding: 9, resource: { buffer: motionBuf } },
-          ],
-        });
-        sharpenGroups[cur] = device.createBindGroup({
-          label: `TAA sharpen ${cur}`,
-          layout: sharpenPipe.getBindGroupLayout(0),
-          entries: [
-            { binding: 0, resource: { buffer: paramsBuf } },
-            { binding: 1, resource: historyView[cur] },
-            { binding: 2, resource: rcasView },
-          ],
-        });
-      }
-      ping = 0;
-      historyValid = false;
+      width = w; height = h; lastHdrView = hdrView; lastDepthView = depthView;
+      if (enabled) ensureTargets();
     },
 
     encode(encoder, { hdrTex, viewProj, camPos, fovY = 1.0, active = true, resetHistory = false, vessels = null, tradeVessels = null, profiler } = {}) {
-      if (destroyed || !enabled || !active || !resolveGroups[0] || !hdrTex || !rcasTex || !viewProj || !camPos) {
+      if (destroyed || !enabled || !active || !hdrTex || !viewProj || !camPos) {
+        historyValid = false;
+        prevVessels.clear();
+        return false;
+      }
+      ensureTargets();
+      if (!resolveGroups[0] || !rcasTex) {
         historyValid = false;
         prevVessels.clear();
         return false;

@@ -67,7 +67,7 @@ from nano_banana_pbr import (  # noqa: E402
     split_grid_sheet,
 )
 
-SPECIES_ORDER = ("deer", "rabbit", "pigeon", "gull")
+SPECIES_ORDER = ("deer", "rabbit", "pigeon", "gull", "camel", "parrot", "pelican")
 
 SPECIES_SPECS: dict[str, dict] = {
     "deer": {
@@ -164,6 +164,45 @@ SPECIES_SPECS: dict[str, dict] = {
         ),
         "normal_xy_scale": 1.02,
         "rough_range": (0.35, 0.82),
+        "tripo_model": "v3.1-20260211",
+    },
+    "camel": {
+        "index": 4,
+        "desc": (
+            "16th-century Arabian dromedary camel (Camelus dromedarius) coat pelt UV map: dense warm "
+            "sandy-ochre and desert-tan wooly coat hair following neck, single dorsal hump, flanks, "
+            "and slender legs, slightly shaggier crown/throat/hump crest wool, leathery dark calloused "
+            "knee pads and broad padded two-toed desert feet, dark glossy eyes and split muzzle nostrils"
+        ),
+        "ref_prompt": "Bareback Arabian dromedary camel studio neutral standing quadruped reference.",
+        "normal_xy_scale": 0.94,
+        "rough_range": (0.48, 0.90),
+        "tripo_model": "v3.1-20260211",
+    },
+    "parrot": {
+        "index": 5,
+        "desc": (
+            "tropical Scarlet Macaw parrot (Ara macao) plumage UV map: vivid scarlet-crimson head, "
+            "breast, back, and upper wing covert feathers, bright canary-yellow median wing band, "
+            "cobalt-blue outer primary flight feathers and rump, bare pale-cream facial cheek skin, "
+            "smooth ivory-and-black curved hooked beak, long scarlet-and-blue tail feathers, glossy dark eye"
+        ),
+        "ref_prompt": "Scarlet Macaw parrot spread-wing gliding flight studio reference.",
+        "normal_xy_scale": 1.04,
+        "rough_range": (0.36, 0.84),
+        "tripo_model": "v3.1-20260211",
+    },
+    "pelican": {
+        "index": 6,
+        "desc": (
+            "coastal Brown Pelican (Pelecanus occidentalis) plumage UV map: crisp silver-grey and "
+            "warm smoky-brown layered wing covert and mantle feathers, dark charcoal-brown outer "
+            "primary flight feathers, creamy pale-yellow crown and white neck stripe with rich chestnut "
+            "hindneck, long matte slate-and-ochre upper bill with leathery dark olive-grey gular throat pouch"
+        ),
+        "ref_prompt": "Coastal Brown Pelican spread-wing gliding flight studio reference.",
+        "normal_xy_scale": 1.02,
+        "rough_range": (0.36, 0.85),
         "tripo_model": "v3.1-20260211",
     },
 }

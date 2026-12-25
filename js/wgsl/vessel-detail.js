@@ -96,7 +96,7 @@ export const VESSEL_DETAIL_STATIONS = VESSEL_DETAIL_COMMON + /* wgsl */ `
   // Each face of the bunting (its rest normal's side) faces its own way, the two a cloth's thickness apart.
   let waveSlope=(cos(phase)+0.45*cos(phase*2.3+1.1))*0.85*u*0.32;
   let normal=normalize(side-stream*waveSlope+vec3f(0.0,0.12,0.0))*select(1.0,-1.0,restNormal.x<0.0);
-  vesselDetailPosed[v*2u]=vec4f(vesselDetailDesign(world+normal*0.0015),round(state.colours.x)+select(0.0,16.0,pennant));
+  vesselDetailPosed[v*2u]=vec4f(vesselDetailDesign(world+normal*0.0015),round(state.colours.x)+select(0.0,64.0,pennant));
   vesselDetailPosed[v*2u+1u]=vec4f(vesselDetailDesignNormal(normal),damage);
 }
 `;

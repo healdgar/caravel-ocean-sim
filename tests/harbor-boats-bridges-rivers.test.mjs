@@ -132,7 +132,7 @@ function makeTestBoat(archIndex, { x = 0, z = 0, waterY = 0, heading = 0 } = {})
 test('real part-built boat archetypes, furled sails, low air-draft cargo barges, and -Z bow alignment', () => {
   const list = inspectTradeVesselArchetypes();
   assert.equal(list.length, TRADE_VESSEL_ARCHETYPES);
-  assert.equal(TRADE_VESSEL_ARCHETYPES, 7);
+  assert.equal(TRADE_VESSEL_ARCHETYPES, 10);
 
   for (const arch of list) {
     assert.ok(arch.vertices.length >= 9 * 1000, `${arch.label} must build full boat geometry`);

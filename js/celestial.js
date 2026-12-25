@@ -6,8 +6,8 @@ const STAR_DISPLAY_GAIN=8;
 export async function createCelestialRenderer({device,shader,frameUBO,clock,sampler,format,samples,isMobile=false}){
   await loadOceanStars();
   // Stars are points: the texel size sets how sharp and how bright one can look.
-  // 256x256x6 rgba16float on mobile (3 MB vs 48 MB desktop) preserves crisp stars while keeping iOS Jetsam headroom.
-  const size=isMobile?256:1024,U=GPUTextureUsage,B=GPUBufferUsage;
+  // 256x256x6 rgba16float on mobile (3 MiB) and 512x512x6 on desktop (12 MiB vs 48 MiB) preserves crisp point stars.
+  const size=isMobile?256:512,U=GPUTextureUsage,B=GPUBufferUsage;
   const texture=device.createTexture({label:'geographic stellar sky',size:[size,size,6],format:'rgba16float',usage:U.TEXTURE_BINDING|U.RENDER_ATTACHMENT});
   const stars=propagatedStars(clock.state.date),starData=new Float32Array(stars.length*6),starIndices=new Map(stars.map((s,i)=>[s.hip,i]));
   const edges=[];for(const path of OCEAN_CONSTELLATIONS)for(let i=1;i<path.length;i++)if(starIndices.has(path[i-1])&&starIndices.has(path[i]))edges.push(starIndices.get(path[i-1]),starIndices.get(path[i]));
@@ -20,7 +20,7 @@ export async function createCelestialRenderer({device,shader,frameUBO,clock,samp
   const linePipeline=await device.createRenderPipelineAsync({label:'constellation overlay',layout:'auto',vertex:{module:lineModule,entryPoint:'vs',buffers:[{arrayStride:12,attributes:[{shaderLocation:0,offset:0,format:'float32x3'}]}]},fragment:{module:lineModule,entryPoint:'fs',targets:[{format,blend}]},primitive:{topology:'line-list'},depthStencil:{format:'depth32float',depthWriteEnabled:false,depthCompare:'greater-equal'},multisample:{count:samples}});
   const faces=Array.from({length:6},(_,face)=>{const uniform=device.createBuffer({size:16,usage:B.UNIFORM|B.COPY_DST});device.queue.writeBuffer(uniform,0,new Float32Array([face,size,0,0]));return {uniform,view:texture.createView({dimension:'2d',baseArrayLayer:face,arrayLayerCount:1}),group:device.createBindGroup({layout:starPipeline.getBindGroupLayout(0),entries:[{binding:0,resource:{buffer:frameUBO}},{binding:1,resource:{buffer:uniform}}]})};});
   const lineGroups=new WeakMap();let lastDate='',lastTime=-Infinity,lastRevision=-1,dirty=true;
-  function update(){
+  function update(sunElev = -1){
     const date=clock.state.date;
     if(!lastDate||Math.abs(Date.parse(date)-Date.parse(lastDate))>86400000){
       const moved=propagatedStars(date);
@@ -38,7 +38,8 @@ export async function createCelestialRenderer({device,shader,frameUBO,clock,samp
       device.queue.writeBuffer(vertex,0,starData);if(lineData.length)device.queue.writeBuffer(lineVertex,0,lineData);lastDate=date;dirty=true;
     }
     const time=clock.epochMs+clock.elapsedSeconds*1000;
-    if(Math.abs(time-lastTime)>=2000||lastRevision!==clock.revision){dirty=true;lastTime=time;lastRevision=clock.revision;}
+    const starsVisible=clock.mode==='astronomy'||!Number.isFinite(sunElev)||sunElev<0.08;
+    if(lastRevision!==clock.revision||(starsVisible&&Math.abs(time-lastTime)>=2000)){dirty=true;lastTime=time;lastRevision=clock.revision;}
     return dirty;
   }
   function encode(encoder){if(!dirty)return;for(const face of faces){const pass=encoder.beginRenderPass({label:'stellar cube face',colorAttachments:[{view:face.view,clearValue:{r:0,g:0,b:0,a:0},loadOp:'clear',storeOp:'store'}]});pass.setPipeline(starPipeline);pass.setBindGroup(0,face.group);pass.setVertexBuffer(0,vertex);pass.draw(6,stars.length);pass.end();}dirty=false;}

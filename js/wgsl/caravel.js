@@ -6,7 +6,7 @@ import { SHADOW_SAMPLE } from './shadows.js';
 import { ADDITIONAL_DESIGNS } from '../models/additional.js';
 import { LATER_SAIL_DESIGNS } from '../models/later-sail.js';
 import { vesselDeck } from '../hull.js';
-import { VESSEL_COLOURS_WGSL, VESSEL_COLOURS_MATERIAL } from './ship-colours.js';
+import { VESSEL_COLOURS_WGSL, VESSEL_COLOURS_MATERIAL, VESSEL_COLOURS_PENNANT } from './ship-colours.js';
 
 // Rules that decide which finish a fragment of a vessel receives, kept as functions of plain
 // values so a test can ask them questions without drawing a ship.
@@ -648,13 +648,18 @@ fn vesselApplyWindowShatter(p:vec3f, normalLocal:vec3f, winDmg:f32, windowPaneMa
     }
   }
   if(in.material==20u){
-    albedo=vec3f(.009,.008,.006);rough=.74;
+    // Satin-pitched & painted black maritime oak (Flying Cloud clipper hull, Victory black wales & bulwarks):
+    // catches cold storm sky & raking sun across every horizontal plank strake with subtle sea-salt weathering.
+    let plankTone20=0.86+0.24*fract(sin(board*74.17)*4321.1);
+    let saltSpray20=smoothstep(-0.15,0.22,p.y)*(1.0-smoothstep(0.45,1.15,p.y))*clamp(0.45+0.55*gnoise(vec2f(materialPoint.z*2.4,materialPoint.y*6.5)),0.0,1.0)*step(0.35,abs(in.normalLocal.x));
+    albedo=mix(vec3f(0.017,0.016,0.015)*plankTone20,vec3f(0.055,0.058,0.062),saltSpray20*0.24);
+    rough=clamp(0.48+(0.22-relief)*0.18+(grain-0.5)*0.08+join*0.32+saltSpray20*0.18,0.36,0.88);
     if(isGilt) {
       albedo = vec3f(.48,.28,.055);
       rough = .42; metal = .68;
     }
   }
-  if(in.material==21u){albedo=vec3f(.48,.265,.075);rough=.66;}
+  if(in.material==21u){albedo=vec3f(.46,.255,.072);rough=clamp(.54+(0.2-relief)*.14+join*.28,.44,.84);}
   if(isCopper){
     // Staggered 18th/19th-century Muntz-metal / copper hull sheathing plates with overlapped seams,
     // embossed tack rows, rolled-metal tone variation, and sea-salt verdigris patina near the waterline.
@@ -691,10 +696,16 @@ fn vesselApplyWindowShatter(p:vec3f, normalLocal:vec3f, winDmg:f32, windowPaneMa
       }
     }
   }
-  if(in.material==24u){albedo=vec3f(.26,.028,.018);rough=.83;}
+  if(in.material==24u){albedo=vec3f(.25,.028,.018);rough=clamp(.58+(0.2-relief)*.14+join*.25,.48,.86);}
   if(in.material==25u){albedo=vec3f(.48,.28,.055);rough=.42;metal=.68;}
-  if(in.material==26u){albedo=vec3f(.015,.035,.09);rough=.88;}
-  if(paintedWood && metal < 0.1){albedo*=mix(.88,1.04,relief)*(1.0-join*.46);}
+  if(in.material==26u){albedo=vec3f(.016,.038,.095);rough=clamp(.56+(0.2-relief)*.14+join*.26,.46,.86);}
+  if(paintedWood && metal < 0.1){
+    albedo*=mix(.86,1.06,relief)*(1.0-join*.54);
+    if(plankedWall){
+      let strakeSlope=(fract(course)-0.5)*2.0*(1.0-smoothstep(0.004,0.025,materialFootprint));
+      n=normalize(n+rotateHull(vec3f(0.0,strakeSlope*0.048,0.0)));
+    }
+  }
   let ropeAA = max(materialFootprint, uvFw.y * (hull.size.y * 0.12));
   if(in.material == 2u || in.material == 12u || in.material==19u) {
     // MaterialCraft 3D Helical 3-Strand Laid Hemp Hawser (Z-twist lay + S-twist spun-yarn plies):
@@ -785,18 +796,26 @@ fn vesselApplyWindowShatter(p:vec3f, normalLocal:vec3f, winDmg:f32, windowPaneMa
     let hem=1.0-smoothstep(0.006,0.014+edgeAA,clothEdge);
     // Optical depth: overlapped stitching, reef bands, corner tabling patches and doubled edge cloth
     // block more light, while analytic cloth-panel slope gives each cloth panel 3D pillowing.
-    let stitchShade=1.0 - 0.13*seam - 0.09*hem - 0.08*reefBand - 0.06*cornerPatch - 0.22*reefGrommet;
+    let stitchShade=1.0 - 0.17*seam - 0.12*hem - 0.10*reefBand - 0.08*cornerPatch - 0.24*reefGrommet;
     if (!vesselWaterCapture) {
       let fold=pow(0.5+0.5*cos(in.uv.x*62.83185+sin(in.uv.y*9.0)*0.35),8.0);
-      canvasDepth=(1.0+0.95*seam+0.85*hem+0.65*reefBand+0.55*cornerPatch+0.18*fold+0.035*weave)*canvasWetDepth(wet.x);
+      canvasDepth=(1.0+0.95*seam+0.85*hem+0.65*reefBand+0.55*cornerPatch+0.20*fold+0.035*weave)*canvasWetDepth(wet.x);
     } else {
       canvasDepth=canvasWetDepth(wet.x);
     }
-    albedo=vec3f(0.58,0.55,0.48)*aged*panelTone*stitchShade*(1.0+0.025*weave);
+    let footSprayDamp=smoothstep(0.76,0.99,in.uv.y)*clamp((F.windP[0].z-6.0)*0.06,0.0,0.42);
+    albedo=vec3f(0.56,0.525,0.45)*aged*panelTone*stitchShade*(1.0+0.028*weave)*(1.0-footSprayDamp*0.24);
+    // East Asian Ming junk (modelCode 11): sun-tanned russet-ochre bamboo-matting & battened lugsail cloth
+    let isJunkCanvas = abs(hull.rig.w - 11.0) < 0.5 && in.material == 9u;
+    if (isJunkCanvas) {
+      let battenShadow = 1.0 - 0.14 * (1.0 - smoothstep(0.0, 0.08, abs(fract(in.uv.y * 6.0) - 0.5)));
+      let matWeave = 0.96 + 0.04 * sin(in.uv.y * 260.0) * (1.0 - smoothstep(0.002, 0.015, weaveAA));
+      albedo = vec3f(0.54, 0.39, 0.22) * aged * panelTone * stitchShade * battenShadow * matWeave;
+    }
     let baseClothN=normalize(in.normal)*select(-1.0,1.0,front);
     let pillowSlope = cos(fract(in.uv.x * 10.0 + 0.5) * 3.14159265) * (1.0 - smoothstep(0.004, 0.025, weaveAA));
     let clothTang = normalize(cross(vec3f(0.0, 1.0, 0.0), baseClothN) + vec3f(0.001, 0.0, 0.0));
-    n=normalize(baseClothN + clothTang * (pillowSlope * 0.075));
+    n=normalize(baseClothN + clothTang * (pillowSlope * 0.11));
     rough=0.93;
     ${damaged?`if(in.damage>0.04){
       let tear=canvasTear(in.uv,p,in.material,in.damage);
@@ -813,11 +832,11 @@ fn vesselApplyWindowShatter(p:vec3f, normalLocal:vec3f, winDmg:f32, windowPaneMa
     }`:''}
   }
   // A ship's colours: her ensign's and pennant's bunting, woven in the pattern of the colours she wears (the hull
-  // program's material is her colours' material plus their code, plus 16 on the pennant; js/vessel-continuum.js).
+  // program's material is her colours' material plus their 6-bit code, plus VESSEL_COLOURS_PENNANT on the pennant; js/vessel-continuum.js).
   if(in.material >= ${VESSEL_COLOURS_MATERIAL}u) {
     let flagWeave=1.0-smoothstep(0.35,1.2,max(uvFw.x*140.0,uvFw.y*95.0));
     let colours = in.material - ${VESSEL_COLOURS_MATERIAL}u;
-    albedo = vesselColoursPattern(clamp(in.uv.x,0.0,1.0), clamp(in.uv.y,0.0,1.0), i32(colours % 16u), colours >= 16u, flagWeave, uvFw);
+    albedo = vesselColoursPattern(clamp(in.uv.x,0.0,1.0), clamp(in.uv.y,0.0,1.0), i32(colours % ${VESSEL_COLOURS_PENNANT}u), colours >= ${VESSEL_COLOURS_PENNANT}u, flagWeave, uvFw);
     n = normalize(in.normal)*select(-1.0,1.0,front);
     rough = 0.86; metal = 0.0;
   }`}
@@ -1008,6 +1027,12 @@ fn vesselApplyWindowShatter(p:vec3f, normalLocal:vec3f, winDmg:f32, windowPaneMa
     let sheenTint = select(albedo, mix(albedo, vec3f(0.62, 0.48, 0.28), select(0.35, 0.14, in.material==2u)), isRopeMat);
     let fiberSheen=g2*g2*(1.0-wet.x*0.65)*select(0.038, 0.115, isRopeMat);
     col+=(direct*rimBacklight + ambient*0.42)*sheenTint*fiberSheen*directTransmission;
+    if(in.material>=${VESSEL_COLOURS_MATERIAL}u){
+      // Physical thin-linen backlit subsurface transmittance so sunlit ship flags & pennants glow like woven cloth.
+      let backSun=max(-dot(n,l),0.0);
+      let fwdScatter=pow(clamp(dot(-v,l),0.0,1.0),2.4);
+      col+=direct*albedo*(0.24*backSun+0.30*fwdScatter)*(1.0-wet.x*0.45)*directTransmission;
+    }
   }
   // Upward-reflected solar water-caustic shimmer on lower hull planks & overhanging stern counters
   if(!vesselWaterCapture && l.y>0.02 && in.world.y>waterSurfY-0.05 && in.world.y<waterSurfY+3.2 && n.y<0.35 && hullExterior){
@@ -1161,6 +1186,12 @@ fn vesselShade(in: BoatVertex, front: bool) -> vec4f {
   let fold = pow(0.5 + 0.5 * cos(in.uv.x * 62.83185 + sin(in.uv.y * 9.0) * 0.35), 8.0);
   let canvasDepth = (1.0 + 0.95 * seam + 0.85 * hem + 0.65 * reefBand + 0.55 * cornerPatch + 0.18 * fold + 0.035 * weave) * canvasWetDepth(wet.x);
   var albedo = vec3f(0.58, 0.55, 0.48) * aged * panelTone * stitchShade * (1.0 + 0.025 * weave);
+  // East Asian Ming junk (modelCode 11): sun-tanned russet-ochre bamboo-matting & battened lugsail cloth
+  if (abs(hull.rig.w - 11.0) < 0.5 && in.material == 9u) {
+    let battenShadow = 1.0 - 0.16 * (1.0 - smoothstep(0.0, 0.08, abs(fract(in.uv.y * 6.0) - 0.5)));
+    let matWeave = 0.96 + 0.04 * sin(in.uv.y * 260.0) * (1.0 - smoothstep(0.002, 0.015, weaveAA));
+    albedo = vec3f(0.54, 0.38, 0.21) * aged * panelTone * stitchShade * battenShadow * matWeave;
+  }
   let baseClothN = normalize(in.normal) * select(-1.0, 1.0, front);
   let pillowSlope = cos(fract(in.uv.x * 10.0 + 0.5) * 3.14159265) * (1.0 - smoothstep(0.004, 0.025, weaveAA));
   let clothTang = normalize(cross(vec3f(0.0, 1.0, 0.0), baseClothN) + vec3f(0.001, 0.0, 0.0));

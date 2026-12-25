@@ -70,6 +70,9 @@ const HELM_TILLER=Object.freeze({
   nina:{back:.30,out:.30,turn:.40,hands:[[.07,.11,.15],[.25,.11,.15]]},
   pinta:{back:.24,out:.28,turn:.40,hands:[[.08,.16,.11],[.10,.08,.115]]},
   'santa-maria':{back:.24,out:.28,turn:.40,hands:[[.08,.17,.12],[.10,.10,.13]]},
+  'arab-dhow':{back:.24,out:.28,turn:.40,hands:[[.08,.16,.11],[.10,.08,.115]]},
+  'ottoman-xebec':{back:.24,out:.28,turn:.40,hands:[[.08,.16,.11],[.10,.08,.115]]},
+  'asian-junk':{back:.24,out:.28,turn:.40,hands:[[.08,.17,.12],[.10,.10,.13]]},
   'gipsy-moth-iv':{hands:[[.04,.075,.105],[.18,.075,.105]]},
 });
 // A wheel's rim is a circle in the design frame, and stays one as the wheel turns, so a hand on it stays on it:
@@ -201,8 +204,15 @@ export function crewClimbSide(boat,mast,side){
   if(!crewRunnerGone(boat,mast,side))return side;
   return crewRunnerGone(boat,mast,-side)?0:-side;
 }
+function hasHaulMast(boat,mast){
+  const name=['fore','main','mizzen'][mast];
+  const model=requirePlayableShipModel(boat?.modelId??'nina');
+  return Boolean(name&&model?.nodes?.[`station.haul.${name}`]);
+}
 function haulStation(mast,boat,assistSide=0){
-  const baseSt=resolveShipNode(boat,`station.haul.${['fore','main','mizzen'][mast]}`,{space:'design'});
+  const name=['fore','main','mizzen'][mast];
+  if(!hasHaulMast(boat,mast))return null;
+  const baseSt=resolveShipNode(boat,`station.haul.${name}`,{space:'design'});
   if(!baseSt)return baseSt;
   let st=baseSt;
   if(assistSide){
@@ -1072,8 +1082,8 @@ export function assignCrewWork(company,boat) {
       }
       if((j.rung??0)<=0&&(['return','waiting-return'].includes(j.stage)||j.kind==='yield')){
         const wantsClimb=CLIMBERS[s.id]&&needs[CLIMBERS[s.id][0]]&&!sails.maneuver&&crewClimberSide(s,boat,sails,CLIMBERS[s.id][0])!==0;
-        const wantsAssistHaul=Boolean(CLIMBERS[s.id]&&sails.maneuver);
-        const wantsHaul=HANDS[s.id]!==undefined&&(needs[HANDS[s.id]]||sails.maneuver);
+        const wantsAssistHaul=Boolean(CLIMBERS[s.id]&&sails.maneuver&&hasHaulMast(boat,CLIMBERS[s.id][0]));
+        const wantsHaul=HANDS[s.id]!==undefined&&hasHaulMast(boat,HANDS[s.id])&&(needs[HANDS[s.id]]||sails.maneuver);
         const wantsHatch=s.id==='rui'&&company.order==='weather'&&(boat.hatchesClosed??0)<.999;
         if(wantsClimb||wantsAssistHaul||wantsHaul||wantsHatch){s.job=null;}else continue;
       }else continue;
@@ -1081,9 +1091,9 @@ export function assignCrewWork(company,boat) {
     let job;
     if(CLIMBERS[s.id] && needs[CLIMBERS[s.id][0]] && !sails.maneuver && crewClimberSide(s,boat,sails,CLIMBERS[s.id][0])!==0){
       const [mast]=CLIMBERS[s.id];job={kind:'rig',mast,side:crewClimberSide(s,boat,sails,mast)};
-    }else if(CLIMBERS[s.id] && sails.maneuver){
+    }else if(CLIMBERS[s.id] && sails.maneuver && hasHaulMast(boat,CLIMBERS[s.id][0])){
       const [mast,side]=CLIMBERS[s.id];job={kind:'haul',mast,assistSide:side};
-    }else if(HANDS[s.id]!==undefined && (needs[HANDS[s.id]] || sails.maneuver)){
+    }else if(HANDS[s.id]!==undefined && hasHaulMast(boat,HANDS[s.id]) && (needs[HANDS[s.id]] || sails.maneuver)){
       job={kind:'haul',mast:HANDS[s.id]};
     }else if(company.gunneryActive){
       job=null;
@@ -1098,6 +1108,7 @@ export function assignCrewWork(company,boat) {
     const target=job.kind==='hatch'?resolveShipNode(boat,'station.hatch',{space:'design'})
       :job.kind==='haul'?haulStation(job.mast,boat,job.assistSide??0)
       :climbRoot(job.mast,job.side,0,boat);
+    if(!target)continue;
     if((s.navigationRetryAt??0)>company.workTime)continue;
     job.path=crewWorkNavigationRoute(s,routeTo(s,target,boat),boat,{exactTarget:job.kind==='rig'||job.kind==='lookout',job});
     if(!job.path){s.navigationRetryAt=company.workTime+1;continue;}

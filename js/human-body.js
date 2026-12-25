@@ -18,6 +18,8 @@ export const HB_PS = 4;    // point: body, local[3]
 export const HB_XS = 2;    // line joint: body whose joint the line spans, bitmask of the line's points beyond that joint
 export const HB_CAPS = 8;  // volumetric flesh+muscle self-collision capsule: body, a[3], b[3], radius
 export const HB_PAIRS = 2; // non-adjacent capsule pair: capA, capB
+export const HB_SEGS = 9;  // per-segment morph metadata: centre[3], fBone, fMuscle, fFat, firstBody, segBody, parentSeg
+export const HB_CAPM = 2;  // per-capsule morph metadata: segIdx, regionTag (0=head, 1=arm/hand, 2=torso/pelvis, 3=leg/foot)
 export const HB_MAX_POINTS = 20;
 
 /**
@@ -56,11 +58,14 @@ export function buildHumanBody(json) {
   const segs = json.segments;
   const bodies = [], joints = [];
   const segBody = new Array(segs.length); // last body of each segment
+  const segFirstBody = new Array(segs.length); // first DOF body of each segment (carries offset from parent)
   bodies.push({ parent: -1, offset: [0, 0, 0], axis: [0, 0, 0], seg: 0, name: 'pelvis' });
   segBody[0] = 0;
+  segFirstBody[0] = 0;
   for (let si = 1; si < segs.length; si++) {
     const s = segs[si], ps = segs[s.parent];
     let parent = segBody[s.parent];
+    segFirstBody[si] = bodies.length;
     s.dofs.forEach((d, k) => {
       const offset = k === 0 ? [s.centre[0] - ps.centre[0], s.centre[1] - ps.centre[1], s.centre[2] - ps.centre[2]] : [0, 0, 0];
       bodies.push({ parent, offset, axis: d.axis, seg: si, name: `${s.name}.${d.name}` });
@@ -121,13 +126,27 @@ export function buildHumanBody(json) {
     if (!m.ligament) { groups[g].lines++; groups[g].fmax += m.fmax; }
   }
   const NC = contacts.length, NM = lines.length, NG = groups.length, NP = points.length, NX = lineJoints.length;
+  const NSEG = segs.length;
+  const capRegionTag = (name) => {
+    if (/^(upperarm|lowerarm|hand)_/.test(name)) return 1;
+    if (/^(pelvis|spine_)/.test(name)) return 2;
+    if (/^(thigh|calf|foot)_/.test(name)) return 3;
+    return 0;
+  };
   const capsules = (json.capsules ?? []).map((c) => ({
     name: c.name, seg: c.seg, body: segBody[c.seg], a: c.a, b: c.b, radius: c.radius,
+    region: capRegionTag(c.name),
   }));
   const selfPairs = (json.selfPairs ?? []).filter(([i, j]) => i >= 0 && j >= 0 && i < capsules.length && j < capsules.length);
   const NCAP = capsules.length, NPAIR = selfPairs.length;
+  // Track polyline-point offsets (only nr == 0 lines, e.g. 6 plantar fascia ligaments x 3 pts = 18 pts).
+  const polyPtMap = new Int32Array(NM).fill(-1);
+  let NPOLY_PT = 0;
+  for (let m = 0; m < NM; m++) {
+    if (lines[m].nRoute === 0) { polyPtMap[m] = NPOLY_PT; NPOLY_PT += lines[m].nPoints; }
+  }
   const L = {
-    NB, NJ, NC, NM, NG, NP, NX, NCAP, NPAIR,
+    NB, NJ, NC, NM, NG, NP, NX, NCAP, NPAIR, NSEG, NPOLY_PT,
     M_HEAD: 0, M_BODY: 16, M_JOINT: 16 + NB * HB_BS,
   };
   L.M_CT = L.M_JOINT + NJ * HB_JS; L.M_LINE = L.M_CT + NC * HB_CS; L.M_PT = L.M_LINE + NM * HB_LS; L.M_LJ = L.M_PT + NP * HB_PS;
@@ -135,7 +154,10 @@ export function buildHumanBody(json) {
   L.M_GRP = L.M_LJ + NX * HB_XS; L.M_TEACH = L.M_GRP + NG + 1; L.M_RJ = L.M_TEACH + NJ * 3; L.NR = routeJoints.length; L.M_RT = L.M_RJ + Math.max(1, L.NR) * HB_GS;
   L.M_CAP = L.M_RT + Math.max(1, routeCells);
   L.M_PAIR = L.M_CAP + Math.max(1, NCAP) * HB_CAPS;
-  L.MS = L.M_PAIR + Math.max(1, NPAIR) * HB_PAIRS;
+  L.M_SEG = L.M_PAIR + Math.max(1, NPAIR) * HB_PAIRS;
+  L.M_CAPM = L.M_SEG + NSEG * HB_SEGS;
+  L.M_POLYMAP = L.M_CAPM + Math.max(1, NCAP) * HB_CAPM;
+  L.MS = L.M_POLYMAP + NM;
   const M = new Float32Array(L.MS);
   M[0] = json.totalMass;
   bodies.forEach((b, i) => {
@@ -163,8 +185,19 @@ export function buildHumanBody(json) {
   routeJoints.forEach((r, i) => { const o = L.M_RJ + i * HB_GS; M[o] = r.x.length; for (let k = 0; k < 3; k++) { M[o + 1 + k] = r.x[k] ?? 0; M[o + 4 + k] = r.n[k] ?? 1; } M[o + 7] = L.M_RT + r.cell; M.set(r.table, L.M_RT + r.cell); });
   points.forEach((p, i) => { const o = L.M_PT + i * HB_PS; M[o] = p.body; M.set(p.l, o + 1); });
   lineJoints.forEach((x, i) => { const o = L.M_LJ + i * HB_XS; M[o] = x.body; M[o + 1] = x.mask; });
-  capsules.forEach((c, i) => { const o = L.M_CAP + i * HB_CAPS; M[o] = c.body; M.set(c.a, o + 1); M.set(c.b, o + 4); M[o + 7] = c.radius; });
+  capsules.forEach((c, i) => {
+    const o = L.M_CAP + i * HB_CAPS; M[o] = c.body; M.set(c.a, o + 1); M.set(c.b, o + 4); M[o + 7] = c.radius;
+    const mo = L.M_CAPM + i * HB_CAPM; M[mo] = c.seg; M[mo + 1] = c.region;
+  });
   selfPairs.forEach((p, i) => { const o = L.M_PAIR + i * HB_PAIRS; M[o] = p[0]; M[o + 1] = p[1]; });
+  segs.forEach((s, si) => {
+    const o = L.M_SEG + si * HB_SEGS;
+    const t = s.tissue ?? [0.18, 0.42, 0.40];
+    const tSum = (t[0] + t[1] + t[2]) || 1;
+    M.set(s.centre, o); M[o + 3] = t[0] / tSum; M[o + 4] = t[1] / tSum; M[o + 5] = t[2] / tSum;
+    M[o + 6] = segFirstBody[si]; M[o + 7] = segBody[si]; M[o + 8] = s.parent;
+  });
+  for (let m = 0; m < NM; m++) M[L.M_POLYMAP + m] = polyPtMap[m];
   { let g = -1; lines.forEach((l, i) => { if (!l.ligament && l.group !== g) { if (l.group !== g + 1) throw new Error('muscle lines are not grouped in order'); g = l.group; M[L.M_GRP + g] = i; } }); M[L.M_GRP + NG] = lines.findIndex((l) => l.ligament) < 0 ? NM : lines.findIndex((l) => l.ligament); }
   // Left/right mirror maps for an exactly symmetric policy.
   const swap = (n) => n.replace(/_l(\.|$)/, '_R$1').replace(/_r(\.|$)/, '_l$1').replace(/_R(\.|$)/, '_l$1'.replace('_l', '_r'));
@@ -181,7 +214,7 @@ export function buildHumanBody(json) {
   const groupMirror = groups.map((g) => gIdx.get(g.name.includes('left') ? g.name.replace('left', 'right') : g.name.replace('right', 'left')) ?? gIdx.get(g.name));
   void swap;
   return {
-    json, layout: L, data: M, bodies, joints, contacts, lines, groups, segBody, points, lineJoints, capsules, selfPairs,
+    json, layout: L, data: M, bodies, joints, contacts, lines, groups, segBody, segFirstBody, points, lineJoints, capsules, selfPairs, polyPtMap,
     jointMirror, jointMirrorSign, groupMirror, totalMass: json.totalMass, weight: json.totalMass * HB_GRAV,
     jointIndex: (name) => jIdx.get(name), groupIndex: (name) => gIdx.get(name),
     standHeight: segs[0].centre[1],

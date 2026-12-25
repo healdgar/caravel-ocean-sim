@@ -170,6 +170,19 @@ export const BAKED_BOARDS = Object.freeze({
   'malacca:1550': 'assets/boards/malacca-1550.json',
   'malacca:1600': 'assets/boards/malacca-1600.json',
   'nagasaki:1550': 'assets/boards/nagasaki-1550.json',
+  // Global historic maritime metropolises & trading ports (js/colonial-towns.js GLOBAL_HISTORIC_CITIES).
+  'venice:1550': 'assets/boards/venice-1550.json',
+  'istanbul:1550': 'assets/boards/istanbul-1550.json',
+  'algiers:1550': 'assets/boards/algiers-1550.json',
+  'alexandria:1550': 'assets/boards/alexandria-1550.json',
+  'goree:1550': 'assets/boards/goree-1550.json',
+  'elmina:1550': 'assets/boards/elmina-1550.json',
+  'kilwa:1550': 'assets/boards/kilwa-1550.json',
+  'mombasa:1550': 'assets/boards/mombasa-1550.json',
+  'hormuz:1550': 'assets/boards/hormuz-1550.json',
+  'calicut:1550': 'assets/boards/calicut-1550.json',
+  'macau:1557': 'assets/boards/macau-1557.json',
+  'cape-town:1679': 'assets/boards/cape-town-1679.json',
 });
 export function bakedBoardAsset(port, year, { exact = false } = {}) {
   if (typeof port !== 'string' || !port) return null;
@@ -227,6 +240,18 @@ export const BAKED_WORLDS = Object.freeze({
   'malacca:1550': 'assets/boards/malacca-1550.world',
   'malacca:1600': 'assets/boards/malacca-1600.world',
   'nagasaki:1550': 'assets/boards/nagasaki-1550.world',
+  'venice:1550': 'assets/boards/venice-1550.world',
+  'istanbul:1550': 'assets/boards/istanbul-1550.world',
+  'algiers:1550': 'assets/boards/algiers-1550.world',
+  'alexandria:1550': 'assets/boards/alexandria-1550.world',
+  'goree:1550': 'assets/boards/goree-1550.world',
+  'elmina:1550': 'assets/boards/elmina-1550.world',
+  'kilwa:1550': 'assets/boards/kilwa-1550.world',
+  'mombasa:1550': 'assets/boards/mombasa-1550.world',
+  'hormuz:1550': 'assets/boards/hormuz-1550.world',
+  'calicut:1550': 'assets/boards/calicut-1550.world',
+  'macau:1557': 'assets/boards/macau-1557.world',
+  'cape-town:1679': 'assets/boards/cape-town-1679.world',
 });
 function indexBakedEpochs(table) {
   const byPort = new Map();

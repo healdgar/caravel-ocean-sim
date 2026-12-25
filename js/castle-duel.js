@@ -236,7 +236,16 @@ export function createCastleDuelController({
     st.textContent = `
       body.castle-duel-active #hud,
       body.castle-duel-active #helm-controls,
+      body.castle-duel-active #free-cam-controls,
+      body.castle-duel-active #helm-view-toggle,
+      body.castle-duel-active #player-controls,
+      body.castle-duel-active #mobile-controls,
+      body.castle-duel-active #emote-dock,
       body.castle-duel-active #sailing-instruments,
+      body.castle-duel-active #mission-hud,
+      body.castle-duel-active #career-opening-card,
+      body.castle-duel-active #voyage-arrival-card,
+      body.castle-duel-active #combat-target-hud,
       body.castle-duel-active #port-call,
       body.castle-duel-active #look-hint,
       body.castle-duel-active #key-list,
@@ -247,18 +256,137 @@ export function createCastleDuelController({
       body.castle-duel-active #boat-panel,
       body.castle-duel-active #camera-panel,
       body.castle-duel-active #landfall-panel,
+      body.castle-duel-active #warp-panel,
       body.castle-duel-active #share-panel,
       body.castle-duel-active #chart-drawer,
       body.castle-duel-active #spyglass-overlay,
       body.castle-duel-active #storyteller-says,
       body.castle-duel-active #live-chat-dock,
       body.castle-duel-active #folk-card,
+      body.castle-duel-active #building-card,
       body.castle-duel-active #encounter-notice {
         display: none !important;
       }
       /* The free camera's cannon sight: nothing here is aimed through it. */
       body.castle-duel-active::after {
         display: none !important;
+      }
+      #castle-duel-hud {
+        box-sizing: border-box;
+      }
+      #castle-duel-hud .cd-metrics-short { display: none; }
+      #castle-duel-hud .cd-header {
+        display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 8px; flex-wrap: wrap;
+      }
+      #castle-duel-hud .cd-score-card {
+        flex: 1; min-width: 210px; padding: 6px 10px; border-radius: 8px; box-sizing: border-box;
+      }
+      #castle-duel-hud .cd-title-block { text-align: center; min-width: 130px; }
+      #castle-duel-hud .cd-aim-grid {
+        display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+      }
+      #castle-duel-hud .cd-aim-row {
+        display: flex; align-items: center; gap: 8px; flex: 1; min-width: 220px;
+      }
+      #castle-duel-hud .cd-actions-row {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; flex-wrap: wrap;
+      }
+      #castle-duel-hud .cd-fire-group,
+      #castle-duel-hud .cd-util-group {
+        display: flex; gap: 6px; flex-wrap: wrap;
+      }
+      @media (max-width: 720px), (pointer: coarse) {
+        #castle-duel-hud {
+          width: calc(100vw - 14px) !important;
+          bottom: max(8px, env(safe-area-inset-bottom)) !important;
+          padding: 8px 10px !important;
+          font-size: 11px !important;
+          border-radius: 10px !important;
+        }
+        #castle-duel-hud .cd-long,
+        #castle-duel-hud .cd-kbd-hint,
+        #castle-duel-hud .cd-title-block,
+        #castle-duel-hud .cd-metrics-full {
+          display: none !important;
+        }
+        #castle-duel-hud .cd-metrics-short {
+          display: block !important;
+          margin-top: 2px;
+          font-size: 10.5px;
+          line-height: 1.25;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        #castle-duel-hud .cd-header {
+          display: grid !important;
+          grid-template-columns: 1fr 1fr;
+          gap: 6px !important;
+          margin-bottom: 5px !important;
+        }
+        #castle-duel-hud .cd-score-card {
+          min-width: 0 !important;
+          padding: 4px 7px !important;
+          border-radius: 6px !important;
+        }
+        #castle-duel-hud .cd-score-title {
+          font-size: 10px !important;
+          letter-spacing: 0.03em !important;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        #castle-duel-hud #cd-banner {
+          margin-bottom: 5px !important;
+          padding: 4px 7px !important;
+          font-size: 10.5px !important;
+          line-height: 1.28 !important;
+        }
+        #castle-duel-hud .cd-aim-grid {
+          flex-direction: column;
+          gap: 4px !important;
+        }
+        #castle-duel-hud .cd-aim-row {
+          width: 100%;
+          min-width: 0 !important;
+          gap: 5px !important;
+        }
+        #castle-duel-hud .cd-aim-row label {
+          min-width: 78px !important;
+          font-size: 11px !important;
+        }
+        #castle-duel-hud .cd-aim-row button {
+          padding: 2px 7px !important;
+          font-size: 12px !important;
+        }
+        #castle-duel-hud .cd-actions-row {
+          flex-direction: column;
+          align-items: stretch;
+          gap: 5px !important;
+          margin-top: 6px !important;
+        }
+        #castle-duel-hud .cd-fire-group {
+          display: grid !important;
+          grid-template-columns: 1fr 1fr auto;
+          gap: 5px !important;
+        }
+        #castle-duel-hud .cd-fire-group button {
+          padding: 6px 8px !important;
+          font-size: 11px !important;
+          white-space: nowrap;
+        }
+        #castle-duel-hud .cd-util-group {
+          display: grid !important;
+          grid-template-columns: 1.2fr 1.1fr 0.85fr 0.65fr;
+          gap: 4px !important;
+        }
+        #castle-duel-hud .cd-util-group button {
+          padding: 5px 4px !important;
+          font-size: 10px !important;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
       }
     `;
     document.head.appendChild(st);
@@ -295,18 +423,20 @@ export function createCastleDuelController({
   });
 
   hud.innerHTML = `
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:8px;flex-wrap:wrap;">
-      <div id="cd-player-score" style="flex:1;min-width:210px;padding:6px 10px;border-radius:8px;background:rgba(45,95,65,0.28);border:1px solid rgba(110,205,145,0.35);">
-        <div style="font-weight:700;color:#9ef0b8;font-size:12px;text-transform:uppercase;letter-spacing:0.05em;">🛡️ Your Castle · La Punta</div>
-        <div id="cd-player-metrics" style="margin-top:3px;font-size:13px;"></div>
+    <div class="cd-header">
+      <div id="cd-player-score" class="cd-score-card" style="background:rgba(45,95,65,0.28);border:1px solid rgba(110,205,145,0.35);">
+        <div class="cd-score-title" style="font-weight:700;color:#9ef0b8;font-size:12px;text-transform:uppercase;letter-spacing:0.05em;">🛡️ <span class="cd-long">Your Castle · </span>La Punta</div>
+        <div id="cd-player-metrics" class="cd-metrics-full" style="margin-top:3px;font-size:13px;"></div>
+        <div id="cd-player-short" class="cd-metrics-short"></div>
       </div>
-      <div style="text-align:center;min-width:130px;">
+      <div class="cd-title-block">
         <div style="font-weight:800;font-size:14px;color:#ffd280;letter-spacing:0.04em;">⚔️ CASTLE DUEL ⚔️</div>
         <div style="font-size:11px;color:#cbb494;"><span id="cd-range">Havana, 1600</span> · ${CASTLE_DUEL_MUZZLE_SPEED_MPS} m/s · No Arcs</div>
       </div>
-      <div id="cd-enemy-score" style="flex:1;min-width:210px;padding:6px 10px;border-radius:8px;background:rgba(120,38,32,0.32);border:1px solid rgba(235,105,90,0.38);text-align:right;">
-        <div style="font-weight:700;color:#ff9e92;font-size:12px;text-transform:uppercase;letter-spacing:0.05em;">🎯 Enemy · El Morro</div>
-        <div id="cd-enemy-metrics" style="margin-top:3px;font-size:13px;"></div>
+      <div id="cd-enemy-score" class="cd-score-card" style="background:rgba(120,38,32,0.32);border:1px solid rgba(235,105,90,0.38);text-align:right;">
+        <div class="cd-score-title" style="font-weight:700;color:#ff9e92;font-size:12px;text-transform:uppercase;letter-spacing:0.05em;">🎯 <span class="cd-long">Enemy · </span>El Morro</div>
+        <div id="cd-enemy-metrics" class="cd-metrics-full" style="margin-top:3px;font-size:13px;"></div>
+        <div id="cd-enemy-short" class="cd-metrics-short"></div>
       </div>
     </div>
 
@@ -314,29 +444,29 @@ export function createCastleDuelController({
       Havana, 1600: the Morro and La Punta across the channel.
     </div>
 
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;">
-      <div style="display:flex;align-items:center;gap:8px;flex:1;min-width:220px;">
-        <label style="font-weight:600;min-width:112px;color:#f3d5a5;">Elevation: <span id="cd-elev-val">+1.0°</span></label>
+    <div class="cd-aim-grid">
+      <div class="cd-aim-row">
+        <label style="font-weight:600;min-width:112px;color:#f3d5a5;">Elev<span class="cd-long">ation</span>: <span id="cd-elev-val">+1.0°</span></label>
         <button type="button" id="cd-elev-down" style="padding:4px 8px;border-radius:5px;border:1px solid #8a6b43;background:#2b1d11;color:#f5dec0;cursor:pointer;">−</button>
         <input id="cd-elev-slider" type="range" min="-2" max="16" step="0.25" value="1.0" style="flex:1;accent-color:#e5a94c;cursor:pointer;" />
         <button type="button" id="cd-elev-up" style="padding:4px 8px;border-radius:5px;border:1px solid #8a6b43;background:#2b1d11;color:#f5dec0;cursor:pointer;">+</button>
       </div>
 
-      <div style="display:flex;align-items:center;gap:8px;flex:1;min-width:220px;">
-        <label style="font-weight:600;min-width:108px;color:#f3d5a5;">Traverse: <span id="cd-trav-val">0.0°</span></label>
+      <div class="cd-aim-row">
+        <label style="font-weight:600;min-width:108px;color:#f3d5a5;">Trav<span class="cd-long">erse</span>: <span id="cd-trav-val">0.0°</span></label>
         <button type="button" id="cd-trav-left" style="padding:4px 8px;border-radius:5px;border:1px solid #8a6b43;background:#2b1d11;color:#f5dec0;cursor:pointer;">◀</button>
         <input id="cd-trav-slider" type="range" min="-22" max="22" step="0.5" value="0" style="flex:1;accent-color:#e5a94c;cursor:pointer;" />
         <button type="button" id="cd-trav-right" style="padding:4px 8px;border-radius:5px;border:1px solid #8a6b43;background:#2b1d11;color:#f5dec0;cursor:pointer;">▶</button>
       </div>
     </div>
 
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;flex-wrap:wrap;">
-      <div style="display:flex;gap:6px;flex-wrap:wrap;">
-        <button type="button" id="cd-fire-one" style="padding:7px 14px;border-radius:7px;border:1px solid #f2b45c;background:linear-gradient(180deg,#b8541a,#7d310a);color:#fff4e0;font-weight:700;cursor:pointer;">🔥 Fire Gun (Space)</button>
-        <button type="button" id="cd-fire-salvo" style="padding:7px 14px;border-radius:7px;border:1px solid #ff9c6b;background:linear-gradient(180deg,#9c2718,#631309);color:#ffe8e0;font-weight:700;cursor:pointer;">💥 Fire Salvo (F)</button>
+    <div class="cd-actions-row">
+      <div class="cd-fire-group">
+        <button type="button" id="cd-fire-one" style="padding:7px 14px;border-radius:7px;border:1px solid #f2b45c;background:linear-gradient(180deg,#b8541a,#7d310a);color:#fff4e0;font-weight:700;cursor:pointer;">🔥 Fire Gun<span class="cd-kbd-hint"> (Space)</span></button>
+        <button type="button" id="cd-fire-salvo" style="padding:7px 14px;border-radius:7px;border:1px solid #ff9c6b;background:linear-gradient(180deg,#9c2718,#631309);color:#ffe8e0;font-weight:700;cursor:pointer;">💥 Fire Salvo<span class="cd-kbd-hint"> (F)</span></button>
         <button type="button" id="cd-ammo-btn" style="padding:7px 11px;border-radius:7px;border:1px solid #8a6b43;background:#2d1f12;color:#f3d5a5;font-weight:600;cursor:pointer;">Ammo: Round Shot</button>
       </div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+      <div class="cd-util-group">
         <button type="button" id="cd-view-btn" style="padding:6px 10px;border-radius:7px;border:1px solid #8a6b43;background:#261a10;color:#e8cfa6;cursor:pointer;">📷 View: Parapet</button>
         <button type="button" id="cd-night-btn" style="padding:6px 10px;border-radius:7px;border:1px solid #8a6b43;background:#261a10;color:#e8cfa6;cursor:pointer;">🌙 Night Battle</button>
         <button type="button" id="cd-reset-btn" style="padding:6px 10px;border-radius:7px;border:1px solid #8a6b43;background:#261a10;color:#e8cfa6;cursor:pointer;">🔄 Rematch</button>
@@ -348,6 +478,8 @@ export function createCastleDuelController({
 
   const elPlayerMetrics = hud.querySelector('#cd-player-metrics');
   const elEnemyMetrics = hud.querySelector('#cd-enemy-metrics');
+  const elPlayerShort = hud.querySelector('#cd-player-short');
+  const elEnemyShort = hud.querySelector('#cd-enemy-short');
   const elBanner = hud.querySelector('#cd-banner');
   const elElevVal = hud.querySelector('#cd-elev-val');
   const elTravVal = hud.querySelector('#cd-trav-val');
@@ -659,6 +791,9 @@ export function createCastleDuelController({
     const powder = s.powderKg === null ? '' : ` · Powder ${s.powderKg >= 1000 ? `${(s.powderKg / 1000).toFixed(1)} t` : `${Math.round(s.powderKg)} kg`}`;
     return `Walls ${s.integrityPct}% · Guns ${s.activeGuns}/${s.totalGuns} (${s.readyGuns} loaded) · Garrison ${s.ableSoldiers}/${s.totalSoldiers}${powder}${s.fires ? ` · 🔥${s.fires}` : ''}`;
   }
+  function shortMetricsText(s) {
+    return `${s.integrityPct}% · ${s.activeGuns}/${s.totalGuns} guns (${s.readyGuns} rdy)${s.fires ? ` · 🔥${s.fires}` : ''}`;
+  }
 
   // Written when something has happened and a few times a second besides, and only what has changed.
   let shownPlayer = '', shownEnemy = '', shownBanner = '', shownMood = '';
@@ -669,8 +804,14 @@ export function createCastleDuelController({
     const pStat = castleDuelStatus(playerCastle, playerFront, playerStatus);
     const eStat = castleDuelStatus(enemyCastle, enemyFront, enemyStatus);
     const playerText = metricsText(pStat), enemyText = metricsText(eStat);
-    if (playerText !== shownPlayer) elPlayerMetrics.textContent = shownPlayer = playerText;
-    if (enemyText !== shownEnemy) elEnemyMetrics.textContent = shownEnemy = enemyText;
+    if (playerText !== shownPlayer) {
+      elPlayerMetrics.textContent = shownPlayer = playerText;
+      if (elPlayerShort) elPlayerShort.textContent = shortMetricsText(pStat);
+    }
+    if (enemyText !== shownEnemy) {
+      elEnemyMetrics.textContent = shownEnemy = enemyText;
+      if (elEnemyShort) elEnemyShort.textContent = shortMetricsText(eStat);
+    }
 
     if (!winner) {
       if (eStat.defeated && pStat.defeated) {

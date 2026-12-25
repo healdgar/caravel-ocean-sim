@@ -90,8 +90,18 @@ fs.rmSync(cfDir, { recursive: true, force: true });
 fs.mkdirSync(outRoot, { recursive: true });
 
 const indexHtmlPath = path.join(docsDir, 'index.html');
-const indexHtmlSha256 = createHash('sha256').update(fs.readFileSync(indexHtmlPath)).digest('hex');
+const indexHtmlText = fs.readFileSync(indexHtmlPath, 'utf8');
+const indexHtmlSha256 = createHash('sha256').update(indexHtmlText).digest('hex');
 fs.copyFileSync(indexHtmlPath, path.join(outRoot, 'index.html'));
+// Stage the external content-hashed app module (`assets/app.<16hex>.js`) referenced by docs/index.html.
+const appBundleMatch = indexHtmlText.match(/src="(assets\/app\.[0-9a-f]{16}\.js)"/);
+if (appBundleMatch) {
+  const relApp = appBundleMatch[1];
+  const srcApp = path.join(docsDir, relApp);
+  const destApp = path.join(outRoot, relApp);
+  fs.mkdirSync(path.dirname(destApp), { recursive: true });
+  fs.copyFileSync(srcApp, destApp);
+}
 fs.copyFileSync(manifestPath, path.join(outRoot, 'assets-manifest.json'));
 if (buildInfo) {
   fs.writeFileSync(
@@ -475,8 +485,19 @@ export default {
     }
 
     let assetUrl = new URL(url.toString());
+    const isHtmlEntry = url.pathname === BASE + '/' || url.pathname === BASE + '/index.html';
     if (assetUrl.pathname === BASE + '/index.html') {
       assetUrl.pathname = BASE + '/';
+    }
+    if (isHtmlEntry && request.headers.get('If-None-Match') === INDEX_HTML_ETAG) {
+      return new Response(null, {
+        status: 304,
+        headers: {
+          'ETag': INDEX_HTML_ETAG,
+          'Cache-Control': 'no-cache, must-revalidate',
+          'X-Robots-Tag': ROBOTS_HEADER,
+        },
+      });
     }
     const res = await env.ASSETS.fetch(new Request(assetUrl, request));
     const headers = new Headers(res.headers);
@@ -484,10 +505,12 @@ export default {
     if (url.pathname.startsWith(BASE + '/assets/')) {
       headers.set('Access-Control-Allow-Origin', '*');
       headers.set('Cache-Control', IMMUTABLE_CACHE);
-    } else if (url.pathname === BASE + '/' || url.pathname === BASE + '/index.html' || url.pathname === BASE + '/build-info.json') {
+    } else if (isHtmlEntry) {
+      headers.set('Cache-Control', 'no-cache, must-revalidate');
+      headers.set('ETag', INDEX_HTML_ETAG);
+    } else if (url.pathname === BASE + '/build-info.json') {
       headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
       headers.set('CDN-Cache-Control', 'no-store');
-      if (url.pathname !== BASE + '/build-info.json') headers.set('ETag', INDEX_HTML_ETAG);
     }
     return new Response(res.body, { status: res.status, headers });
   },

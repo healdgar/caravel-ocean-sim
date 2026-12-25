@@ -102,8 +102,8 @@ export function rowingStationPose(boat,stationId,{phase,time=0,sampleWater}={}){
     velocity=[side*R*(-sp*phiRate*ct-cp*st*thetaRate),R*cp*phiRate,R*(-sp*phiRate*st+cp*ct*thetaRate)];
     const up=rowingUnit(rowingSub([0,1,0],rowingMul(along,along[1]))),N=rowingUnit(rowingCross(along,up));
     across=rowingAdd(rowingMul(up,cos),rowingMul(N,sin));normal=rowingUnit(rowingCross(along,across));
-    const handle=rowingAdd(pivot,rowingMul(along,-station.inboard));shaftA=rowingAdd(handle,rowingMul(along,-.10));shaftB=rowingAdd(centre,rowingMul(along,spec.bladeLength*.45));
-    const innerGrip=rowingAdd(handle,rowingMul(along,-.065)),outerGrip=rowingAdd(handle,rowingMul(along,.065));
+    const handle=rowingAdd(pivot,rowingMul(along,-station.inboard));shaftA=rowingAdd(handle,rowingMul(along,-.16));shaftB=rowingAdd(centre,rowingMul(along,spec.bladeLength*.45));
+    const innerGrip=rowingAdd(handle,rowingMul(along,-.095)),outerGrip=rowingAdd(handle,rowingMul(along,.095));
     hands=station.side<0?[innerGrip,outerGrip]:[outerGrip,innerGrip];
   }else{
     const z=station.z*scale[2],rim=rowingHullDeck(d.id,station.z),edge=rowingHullWidth(d.id,station.z,rim)*scale[0];
@@ -111,8 +111,11 @@ export function rowingStationPose(boat,stationId,{phase,time=0,sampleWater}={}){
     // narrow ends retain their near-vertical stance; one fixed grip/shaft pose
     // then works for both the raised recovery and fully buried drive blade.
     const grip=spec.paddleGrip,inboard=rowingClamp((edge-Math.abs(seat[0]))/grip.seatRimReference,grip.inboardMin,grip.inboardMax);
-    centre=[station.side*(edge+.12),.28+(-.23-.28)*stroke.immersed,z+.30*stroke.sweep];
-    velocity=[0,-.51*stroke.immersionRate,.30*stroke.sweepRate];
+    const strokeHalf=stroke.effort>0?(spec.paddleStrokeHalfM||.26):.20;
+    // Center the paddling stroke 0.12 m ahead of the seat (-Z bow): catch reaches cleanly over the knees (~-0.38 m,
+    // staying inside the tapered bow gunwales) and finish exits right beside the hip (~+0.14 m, never behind the spine).
+    centre=[station.side*(edge+.12),.28+(-.23-.28)*stroke.immersed,z-.12+strokeHalf*stroke.sweep];
+    velocity=[0,-.51*stroke.immersionRate,strokeHalf*stroke.sweepRate];
     along=rowingUnit([-station.side*inboard,1,0]);
     const width=rowingUnit(rowingSub([1,0,0],rowingMul(along,along[0]))),N=rowingUnit(rowingCross(along,width));
     across=rowingAdd(rowingMul(width,cos),rowingMul(N,sin));normal=rowingUnit(rowingCross(along,across));
@@ -145,8 +148,8 @@ export function rowingSteeringPose(boat,{time=0,sampleWater}={}){
   const angle=rowingClamp((boat.rudder??0)*Math.PI/180,-.65,.65),c=Math.cos(angle),s=Math.sin(angle);
   const turn=p=>{const q=rowingSub(p,pivot);return [pivot[0]+c*q[0]+s*q[2],p[1],pivot[2]-s*q[0]+c*q[2]];};
   const vector=p=>[c*p[0]+s*p[2],p[1],-s*p[0]+c*p[2]],handle=turn(spec.handle.map((v,i)=>v*scale[i])),centre=turn(spec.blade.map((v,i)=>v*scale[i]));
-  // A hanging oar's blade lies in line with its shaft below the pivot, and the grip is on the tiller bar.
-  const hanging=spec.hangsFromPivot,along=hanging?rowingUnit(rowingSub(centre,pivot)):vector(rowingUnit([0,-1,.2])),side=vector([1,0,0]);
+  // A hanging oar's blade lies in line with its shaft below the pivot; a steering paddle's blade lies inline along its handle-to-blade shaft.
+  const hanging=spec.hangsFromPivot,along=rowingUnit(rowingSub(centre,hanging?pivot:handle)),side=vector([1,0,0]);
   const across=rowingUnit(rowingCross(side,along)),normal=hanging?rowingUnit(rowingCross(along,across)):side;
   return rowingPoseFinish(boat,d,{stationId:'helm',side:1,drive:false,effort:0,shaftA:handle,shaftB:rowingAdd(centre,rowingMul(along,spec.bladeLength*.45)),
     bladeCentre:centre,bladeAlong:along,bladeAcross:across,bladeNormal:normal,bladeVelocity:[0,0,0],bladeLength:spec.bladeLength,bladeWidth:spec.bladeWidth,

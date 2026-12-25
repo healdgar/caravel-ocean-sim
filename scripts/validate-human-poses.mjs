@@ -64,9 +64,17 @@ function packPose66(q, { pitch = 0, roll = 0, yaw = 0, x = 0, groundY = 0, z = 0
   out[1] = st.pos[1];
   out[2] = st.pos[2];
   out[3] = body.standPelvisY;
+  const qmul = (a, b) => [
+    a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+    a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+    a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+    a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
+  ];
   for (let si = 0; si < 65; si++) {
     const b = body.segBody[si];
-    const [qx, qy, qz, qw] = mat3ToQuat(st.R_w, b * 9);
+    const qW = mat3ToQuat(st.R_w, b * 9);
+    const g2p = body.json.segments[si]?.glbToPhys;
+    const [qx, qy, qz, qw] = g2p ? qmul(qW, g2p) : qW;
     out[(1 + si) * 4] = qx;
     out[(1 + si) * 4 + 1] = qy;
     out[(1 + si) * 4 + 2] = qz;

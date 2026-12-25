@@ -282,8 +282,15 @@ const meadowHashUnit = (n) => {
 };
 // The crop a furlong stands in: its corn wheat, barley or rye as its number falls (maize on a hot coast), and its
 // olive close, vineyard or garden a garden where olives and vines do not grow.
-function meadowGroundCodeOf(use, id, tropical) {
+function meadowGroundCodeOf(use, id, tropical, arid = false) {
   if (use.wild) return MEADOW_GROUND.NONE;
+  if (arid) {
+    // Hyper-arid desert boards (Hormuz, Alexandria, Callao): open desert furlongs stay bare sunlit sand/reg,
+    // keeping planted ground strictly inside irrigated walled gardens & oasis plots.
+    if (use.kind === OLD_WORLD_LAND.GARDEN) return MEADOW_GROUND.GARDEN;
+    if (use.kind === OLD_WORLD_LAND.BURNT) return MEADOW_GROUND.BURNT;
+    return MEADOW_GROUND.NONE;
+  }
   switch (use.kind) {
     case OLD_WORLD_LAND.CORN: {
       if (tropical) return MEADOW_GROUND.MAIZE;
@@ -312,7 +319,7 @@ const meadowInsideFigure = (fig, x, z) => {
 // any road, rural lane, street, paved square, bridge or building runs across the furlong, nothing is sown there and
 // the smooth edge distance tapers cleanly down to the road/lot boundary. Set out once a board and region; the litter
 // is laid over a copy (layMeadowLitter).
-export function bakeMeadowGroundFields({ region, board, port = null, city = null, size, tropical = false }) {
+export function bakeMeadowGroundFields({ region, board, port = null, city = null, size, tropical = false, arid = false }) {
   const map = new Uint8Array(size * size * 4);
   if (!region || !board?.figures || !board?.uses) return map;
   const span = region.span, x0 = region.x - span * 0.5, z0 = region.z - span * 0.5, step = span / size, inv = size / span;
@@ -321,7 +328,7 @@ export function bakeMeadowGroundFields({ region, board, port = null, city = null
   const steps = 255 * MEADOW_GROUND_EDGE_STEP;
   board.uses.forEach((use, id) => {
     const isGarden = !use.wild && use.kind === OLD_WORLD_LAND.GARDEN;
-    const code = meadowGroundCodeOf(use, id, tropical), fig = board.figures[id];
+    const code = meadowGroundCodeOf(use, id, tropical, arid), fig = board.figures[id];
     if ((!code && !isGarden) || !fig || fig.length < 6) return;
     const m = fig.length / 2;
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;

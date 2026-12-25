@@ -13,7 +13,7 @@ import {loadCrewGLB} from '../js/gltf.js';
 import {poseCrewWork} from '../js/crew-pose.js';
 import {VICTORY_MASTS,victoryStairFlights,victoryChainwale} from '../js/models/victory.js';
 
-const navGunModels=['nina','victory','pinta','santa-maria'],navAssets=createShipAssetCache();
+const navGunModels=['nina','victory','pinta','santa-maria','arab-dhow','ottoman-xebec','asian-junk'],navAssets=createShipAssetCache();
 const navBoat=id=>{const model=getShipModel(id);return {modelId:id,model,...model.runtime,roll:0,pitch:0,rollVelocity:0,heading:0,rudder:0,sailFore:1,sailMain:1,sailMizzen:1,crew:false};};
 const navScale=boat=>[boat.beam/3.6,vesselVerticalScale(boat),boat.length/12];
 const navPhysical=(p,boat)=>p.map((v,i)=>v*navScale(boat)[i]);
@@ -253,8 +253,8 @@ test('every Victory stair joins its real seven-tread mesh and route while a full
   }
 });
 
-test('all nine model companies retain real independent postings while legacy watch sweeps clear fixed equipment',()=>{
-  const ids=Object.values(SHIP_MODELS).filter(m=>m.status==='ready').map(m=>m.id);assert.equal(ids.length,9);
+test('all model companies retain real independent postings while legacy watch sweeps clear fixed equipment',()=>{
+  const ids=Object.values(SHIP_MODELS).filter(m=>m.status==='ready').map(m=>m.id);assert.equal(ids.length,12);
   for(const id of ids){
     const boat=navBoat(id),company=createCompany(undefined,id);stepCompany(company,boat,0,3);
     assert.equal(company.crew.length,Object.keys(getShipModel(id).crewStations).length,id+' complete authored visible watch');

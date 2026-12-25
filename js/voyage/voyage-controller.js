@@ -999,17 +999,23 @@ export function createVoyageController(cfg) {
     if (!cfg.isBattleActive?.()) return Infinity;
     return pursuit.active && !pursuit.battleRangeReached ? warpTier('watch').rate : 1;
   };
+  let lastWarpRefusalReason = null;
   function setWarp(requested) {
+    lastWarpRefusalReason = null;
     if (warpTier(requested).rate > 1 && ((boat.mooringRestraint ?? 0) > 0.08 || boat.anchorDeployed)) {
-      showToast((boat.mooringRestraint ?? 0) > 0.08 ? 'Cast off mooring lines before warping time.' : 'Weigh anchor before warping time.', 5);
+      lastWarpRefusalReason = (boat.mooringRestraint ?? 0) > 0.08
+        ? 'Cast off mooring lines before warping time.'
+        : 'Weigh anchor before warping time.';
+      showToast(lastWarpRefusalReason, 5);
       return;
     }
     const limit = warpLimitInAction();
     if (warpTier(requested).rate > limit && limit <= 1) {
       const peril = shipInPeril();
-      showToast(peril === 'fire' ? 'Not with fire aboard. Put it out first.'
+      lastWarpRefusalReason = peril === 'fire' ? 'Not with fire aboard. Put it out first.'
         : peril === 'flood' ? 'Not while she is gaining water. Plug her and pump first.'
-        : 'Not with an enemy in range. Fight her or run clear.', 5);
+        : 'Not with an enemy in range. Fight her or run clear.';
+      showToast(lastWarpRefusalReason, 5);
       return;
     }
     const id = warpTier(requested).rate > limit ? 'watch' : requested;
@@ -1316,7 +1322,8 @@ export function createVoyageController(cfg) {
       seed: opts.seed ?? Math.floor(Math.random() * 1e9),
       compassCourse: voyageWrap360(boat.heading - 0),
     });
-    if (opts.dateMs === undefined) {
+    if (opts.dateMs === undefined || !opts.explicitDate) {
+      if (opts.dateMs !== undefined) normaliseVoyageEra(voyage);
       alignDateToDaylightIfNight(voyage, (P?.sunAzim ?? 135) > 180 ? 14.2 : 9.8);
     } else normaliseVoyageEra(voyage);
     voyage.passive = passive;
@@ -2843,6 +2850,15 @@ export function createVoyageController(cfg) {
       if (voyage.destination && isOriginDest(voyage.destination)) {
         voyage.destination = null;
       }
+      // Once the harbor pilot drops us clear in open water, skip any coastal departure-offing waypoint
+      // (e.g. "Off Lisbon Bar") so the ship immediately shapes course straight for the destination!
+      if (voyage.followingWaypoints && Array.isArray(voyage.waypoints) && voyage.waypoints.length >= 2) {
+        const w0 = voyage.waypoints[0];
+        const w0Name = String(w0?.name ?? '');
+        if (w0?.kind === 'offing' || /^off\s/i.test(w0Name) || isOriginDest(w0)) {
+          voyage.waypoints.shift();
+        }
+      }
       const wpDest = (voyage.followingWaypoints && voyage.waypoints?.[0] && !isOriginDest(voyage.waypoints[0]))
         ? voyage.waypoints[0]
         : null;
@@ -2882,6 +2898,11 @@ export function createVoyageController(cfg) {
       showToast(text, seconds);
       emit('change');
     },
+    alignDaylight(targetSolarHour) {
+      if (!voyage) return;
+      alignDateToDaylightIfNight(voyage, targetSolarHour ?? ((P?.sunAzim ?? 135) > 180 ? 14.2 : 9.8));
+      updateHud();
+    },
     saveNow() {
       persistNow();
     },
@@ -2896,6 +2917,7 @@ export function createVoyageController(cfg) {
       s.trueCourseSteered = helmsman.steeredTrue;
       s.positionLabel = `${formatLatitude(voyage.dr.lat)} · ${formatLongitude(voyage.dr.lon)} (by reckoning)`;
       s.approach = { stage: approach.stage, coastKm: approach.coastKm };
+      s.warpRefusalReason = lastWarpRefusalReason;
       return s;
     },
     subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },

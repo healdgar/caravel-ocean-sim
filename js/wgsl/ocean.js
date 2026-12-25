@@ -285,7 +285,10 @@ fn foamPattern(xz: vec2f, t: f32) -> f32 {
   let fw1 = textureSample(foamWorld, sampR, xz / F.lodP.w, 1u);
   let wd = F.windP[0].xy;
   let ws = vec2f(dot(xz, wd), dot(xz, vec2f(-wd.y, wd.x)));
-  let streak = textureSample(foamTex, sampR, ws * vec2f(0.035, 0.11)).a;
+  let wsWarp = ws + vec2f(0.0, (gustN - 0.5) * 9.5);
+  let streakA = textureSample(foamTex, sampR, wsWarp * vec2f(0.017, 0.046)).a;
+  let streakB = textureSample(foamTex, sampR, wsWarp * vec2f(0.0095, 0.024) + vec2f(0.37, 0.61)).a;
+  let streak = streakA * 0.62 + streakB * 0.38;
   let pat = foamPattern(xz, F.camPos.w);
   let fw = fwidth(pat) + 0.03;
   let bub = textureSample(foamTex, sampR, xz * 1.9 + vec2f(0.21, 0.53)).g;
@@ -404,13 +407,32 @@ ${OCEAN_HULL_MASK}
   foamMask = max(foamMask, smoothstep(0.55,0.95,fwl.g)*smoothstep(0.35,0.75,pat)*0.85*F.foamP.z);
   foamMask = max(foamMask, fresh*smoothstep(0.28,0.68,pat)*0.8*F.foamP.z);
   foamMask = max(foamMask,cover*0.22*smoothstep(0.3,0.75,pat));
-  // Keep inner rising bow shoulder glassy; concentrate frothy breaking foam along the outer overturning ridge!
-  let bowCrestCell = smoothstep(0.26, 0.74, wkC.w * 0.85 + max(0.0, wkC.x - 0.14) * 0.90) * smoothstep(0.26, 0.78, pat * 0.60 + bub * 0.40);
-  foamMask = max(foamMask, bowCrestCell * 0.80);
+  // Keep inner rising bow shoulder glassy; break persistent turning Kelvin/stern wakes (wkC.z)
+  // into wispy cellular whitewater veins over translucent emerald-turquoise aerated subsurface water
+  // instead of a solid chalk-white foam carpet.
+  let bowCrestCell = smoothstep(0.28, 0.78, wkC.w * 0.86 + max(0.0, wkC.x - 0.14) * 0.88) * smoothstep(0.28, 0.78, pat * 0.62 + bub * 0.38);
+  let wakeTrailRaw = clamp(wkC.z * 1.05, 0.0, 1.0);
+  let wakeNoiseBreak = pat * 0.54 + bub * 0.30 + streak * 0.16;
+  let wakeCoreSignal = wakeTrailRaw * (0.44 + 0.92 * wakeNoiseBreak) - (1.0 - pat) * 0.18;
+  let wakeTrailCell = smoothstep(0.32, 0.88, wakeCoreSignal) * smoothstep(0.34, 0.84, pat * 0.62 + bub * 0.38);
+  let wakeEdgeFiligree = smoothstep(0.18, 0.68, wakeTrailRaw) * smoothstep(0.56, 0.90, pat * 0.66 + streak * 0.34) * 0.30;
+  foamMask = max(foamMask, max(bowCrestCell * 0.76, max(wakeTrailCell * 0.66, wakeEdgeFiligree)));
+  // Beaufort 5-9 wind-driven storm whitecaps on steep crests & meandering irregular Langmuir windrows in heavy gales.
+  let windSpd = F.windP[0].z;
+  let galeFrac = smoothstep(7.5, 15.5, windSpd) * swellFoamDamp * F.foamP.z;
+  if (galeFrac > 0.01) {
+    let slopeMag = length(sl);
+    let galeCrest = galeFrac * smoothstep(0.18, 1.35, effHeight) * smoothstep(0.11, 0.34, slopeMag) * smoothstep(0.26, 0.72, pat * 0.64 + bub * 0.36);
+    // Real Langmuir windrows are wide-spaced, irregular, meandering wispy ribbons riding upper slopes & breaking patches (never regular stripes in dark troughs).
+    let windrowGate = clamp(cover * 1.9 + smoothstep(-0.25, 0.85, effHeight) * smoothstep(0.28, 0.76, gustN) * 0.72, 0.0, 1.0);
+    let langmuir = smoothstep(9.5, 16.0, windSpd) * swellFoamDamp * F.foamP.z * windrowGate * smoothstep(0.62, 0.90, streak) * smoothstep(0.42, 0.82, pat) * 0.30;
+    foamMask = max(foamMask, max(galeCrest * 0.82, langmuir));
+  }
   ${coast ? 'let shoreCell = smoothstep(0.24, 0.82, pat * 0.56 + bub * 0.44); foamMask = max(foamMask, shoreBreak * shoreCell * (0.58 + 0.42 * shoreBreak));' : ''}
-  // submerged bubbles brighten and tint the water just beneath foam (climate-calibrated via F.sssCol)
-  body += F.sssCol.rgb * (waterSun * 0.05 + ambient * 0.35) * clamp(cover, 0.0, 1.0);
-  body += F.sssCol.rgb * (2.2 * skyUp * fwl.g * 0.35);
+  // submerged bubbles brighten and tint the water just beneath foam & inside turning vessel wakes (climate-calibrated via F.sssCol)
+  let wakeAerated = clamp(wakeTrailRaw * 0.85 + wkC.w * 0.55, 0.0, 1.0);
+  body += F.sssCol.rgb * (waterSun * 0.06 + ambient * 0.38) * clamp(max(cover, wakeAerated * 0.82), 0.0, 1.0);
+  body += F.sssCol.rgb * (2.2 * skyUp * max(fwl.g * 0.35, wakeAerated * 0.26));
   // bubbly brightness variation inside the foam
   let foamAlb = vec3f(0.82, 0.87, 0.92) * (0.78 + 0.3 * bub);
   // diffuse: albedo * (sky irradiance / pi + sun * cos / pi); sky dominates at sunset

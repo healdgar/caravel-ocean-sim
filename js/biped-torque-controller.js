@@ -871,23 +871,24 @@ export function createDeckTorqueSamplers(boat, { modelDeck, modelDeckWidth, vess
     const maxHalfXM = Math.max(0.35, modelDeckWidth(boat, hz / scaleZ) * scaleX - radius * 0.4);
     if (hx > maxHalfXM) { obsOut.nx = -1; obsOut.ny = 0; obsOut.nz = 0; obsOut.pen = hx - maxHalfXM; return obsOut; }
     if (hx < -maxHalfXM) { obsOut.nx = 1; obsOut.ny = 0; obsOut.nz = 0; obsOut.pen = -maxHalfXM - hx; return obsOut; }
-    // Physical quarterdeck / forecastle break breastwork railing: stop crew & player from stepping off vertical >0.45m deck cliffs!
+    // Physical quarterdeck / poop / forecastle break breastwork & bulkhead walls: stop crew & player from stepping
+    // down off vertical >0.42 m cliffs OR walking/swaying into upward >0.42 m vertical deck bulkheads!
     const deckHere = deckAtM(hx, hz);
-    if (_hy >= deckHere - 0.15) {
-      const margin = 0.08 + radius;
-      if (deckHere - deckAtM(hx, hz - margin) > 0.45) {
+    if (_hy >= deckHere - 0.18) {
+      const margin = 0.14 + radius;
+      if (Math.abs(deckAtM(hx, hz - margin) - deckHere) > 0.42) {
         let lo = 0, hi = margin;
         for (let bi = 0; bi < 4; bi++) {
           const mid = 0.5 * (lo + hi);
-          if (deckHere - deckAtM(hx, hz - mid) > 0.45) hi = mid; else lo = mid;
+          if (Math.abs(deckAtM(hx, hz - mid) - deckHere) > 0.42) hi = mid; else lo = mid;
         }
         obsOut.nx = 0; obsOut.ny = 0; obsOut.nz = 1; obsOut.pen = Math.max(0.005, margin - hi); return obsOut;
       }
-      if (deckHere - deckAtM(hx, hz + margin) > 0.45) {
+      if (Math.abs(deckAtM(hx, hz + margin) - deckHere) > 0.42) {
         let lo = 0, hi = margin;
         for (let bi = 0; bi < 4; bi++) {
           const mid = 0.5 * (lo + hi);
-          if (deckHere - deckAtM(hx, hz + mid) > 0.45) hi = mid; else lo = mid;
+          if (Math.abs(deckAtM(hx, hz + mid) - deckHere) > 0.42) hi = mid; else lo = mid;
         }
         obsOut.nx = 0; obsOut.ny = 0; obsOut.nz = -1; obsOut.pen = Math.max(0.005, margin - hi); return obsOut;
       }

@@ -19,7 +19,7 @@ fn main(@builtin(global_invocation_id) id:vec3u) {
   let billowCoarse=cloudWorley3D(p*1.25,20.0);
   let billowFine=cloudWorley3D(p*2.5,40.0);
   let rawDetail=vec3f(cloudNoise(p*4.0,64.0),cloudNoise(p*8.0,128.0),cloudNoise(p*16.0,256.0));
-  let detail=vec3f(mix(rawDetail.x,billowCoarse,0.48),mix(rawDetail.y,billowFine,0.42),rawDetail.z);
+  let detail=vec3f(mix(rawDetail.x,billowCoarse,0.56),mix(rawDetail.y,billowFine,0.50),rawDetail.z);
   let warp=(detail-0.5)*vec3f(0.32,0.24,0.32);
   let q=p+warp;
   let shape=vec4f(mix(cloudNoise(q*0.5,8.0),billowCoarse,0.22),cloudNoise(q,16.0),cloudNoise(q*2.0,32.0),cloudNoise(q*4.0,64.0));
@@ -786,15 +786,15 @@ fn marchCloudsTo(ro:vec3f,rd:vec3f,budget:u32,jitter:f32,sunColor:vec3f,skyColor
         let light=textureSampleLevel(cloudLight,cloudSampler,cloudUV(p),lod);
         let visibility=saturate(light.b);let diffuse=saturate(light.r);let upper=saturate(light.g);let ao=clamp(light.a,0.18,1.0);
         let root=sqrt(visibility);let root4=sqrt(root);
-        // 3-octave multiple-scattering energy + Nubis crease/powder sugar darkening + sunset underside glow.
-        let powder=mix(1.0,1.0-0.42*exp(-rho*5.5),powderBack);
-        let crease=mix(0.72,1.0,ao);
-        let multiSun=(visibility*hg0+root*0.52*hg1+root4*0.26*hg2)*powder*crease;
+        // 3-octave multiple-scattering energy + Nubis crease/powder sugar darkening + crisp silver-lining rim & sunset underside glow.
+        let powder=mix(1.0,1.0-0.52*exp(-rho*5.8),powderBack);
+        let crease=mix(0.64,1.0,ao);
+        let multiSun=(visibility*hg0+root*0.54*hg1+root4*0.26*hg2)*powder*crease;
         let direct=visibility*(0.20+0.80*diffuse);
-        let underlit=lowUnderBoost*(1.0-upper)*(0.35+0.65*root)*ao*0.55;
+        let underlit=lowUnderBoost*(1.0-upper)*(0.35+0.65*root)*ao*0.62;
         let bounce=(0.035+0.18*root4)*(0.25+0.75*upper)*ao;
-        let ambient=(0.10+0.19*upper)*ao;
-        let silver=silverPhase*root*pow(max(1.0-diffuse,0.0),0.90)*(1.0-smoothstep(0.02,0.20,density.a))*0.28;
+        let ambient=(0.095+0.195*upper)*ao;
+        let silver=silverPhase*root*pow(max(1.0-diffuse,0.0),0.85)*(1.0-smoothstep(0.02,0.22,density.a))*0.42;
         let moonSilver=moonSilverBase*root*pow(max(1.0-diffuse,0.0),0.90)*(1.0-smoothstep(0.02,0.20,density.a));
         let lit=lowSunCol*((direct*0.62+multiSun*0.42+bounce+underlit)*0.20+silver)+lunarCloudLight()*((direct+moonScatter*visibility+bounce)*0.20+moonSilver)+skyAmb*(ambient*2.4+0.15);
         let air=exp(-t*(0.009+F.atmo.x*0.003))*(1.0-smoothstep(42.0,64.0,t));

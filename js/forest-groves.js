@@ -115,7 +115,7 @@ function createForestGroveCoverBuilder({ region, heights, biome, beaches = null,
         if (!(y >= lowest) || y > 845) continue;
         if (waterWide?.(x, z)) continue;
         const slope = Math.hypot(ground(x + 2, z) - ground(x - 2, z), ground(x, z + 2) - ground(x, z - 2)) * 0.25;
-        if (!(slope <= 0.84) || (y < 24 && slope > 0.36)) continue;
+        if (!(slope <= 0.84) || (y < 14 && slope > 0.56)) continue;
         if (town && (!portClearanceEnvelope(town, x, z, pad) || (x - town.center.x) ** 2 + (z - town.center.z) ** 2 < cleared || streetEdgeAt(town.streets, x, z) < PLANT_STREET_GAP_M)) continue;
         cover[(j * size + i) * 2] = marked >= 108 ? 255 : Math.round((marked - 41) / 67 * 255);
       }
@@ -293,9 +293,9 @@ export async function forestGroveTreesAsync(opts, { isCancelled = () => false, b
 // ground, its marking, its town or its planted trees have changed.
 export function forestGroveStamp(section, planted) {
   const { region, heights, biome } = section;
-  let ground = 0, marked = 0, trees = planted.length;
-  for (let i = 0; i < heights.length; i += 7) ground = (ground * 31 + Math.round(heights[i] * 64)) | 0;
-  for (let i = 0; i < biome.length; i += 5) marked = (marked * 33 + biome[i]) | 0;
-  for (let i = 0; i < planted.length; i += FOREST_GROVE_ROOT_FLOATS) trees = (trees * 31 + Math.round(planted[i] * 8) + Math.round(planted[i + 2] * 8) * 7) | 0;
+  let ground = 0, marked = 0, trees = planted?.length ?? 0;
+  if (heights) for (let i = 0; i < heights.length; i += 7) ground = (ground * 31 + Math.round(heights[i] * 64)) | 0;
+  if (biome) for (let i = 0; i < biome.length; i += 5) marked = (marked * 33 + biome[i]) | 0;
+  if (planted) for (let i = 0; i < planted.length; i += FOREST_GROVE_ROOT_FLOATS) trees = (trees * 31 + Math.round(planted[i] * 8) + Math.round(planted[i + 2] * 8) * 7) | 0;
   return [region.x, region.z, region.span, region.size, region.biomeSize, ground, marked, trees, section.port?.waterfront?.length ?? 0, section.port?.streets?.size ?? 0, section.beaches?.drySandMask ? 1 : 0, section.port?.country?.riverReaches?.length ?? 0].join(',');
 }

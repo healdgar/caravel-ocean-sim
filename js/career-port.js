@@ -8,7 +8,7 @@ import {
   hullValue, repairQuote, partialRepairQuote, shipOffers, careerWorth, careerEnding, CAREER_FOOD_DAYS_LIMIT, CAREER_WATER_DAYS_LIMIT, YARD_MIN_TIER,
 } from './career-trade.js';
 import {
-  CHARTER_MAX_ACTIVE, generatePortCharters, normalizeCharters, acceptCharter,
+  CHARTER_MAX_ACTIVE, charterSemanticKey, generatePortCharters, normalizeCharters, acceptCharter,
   abandonCharter, deliverCharterAtPort, evaluateChartersOnArrival,
   recordCharterCombatVictory, charterProgressLabel, charterActiveObjective,
 } from './career-charters.js';
@@ -99,11 +99,6 @@ export function createCareerPort({
       pardon: crown ? pardonQuote(current, crown) : { needed: false, cost: 0, score: 0 },
       marque: crown ? letterOfMarqueQuote(current, crown) : { held: false, eligible: false, cost: 350, score: 0 },
     };
-  };
-  const charterSemanticKey = (c) => {
-    if (!c) return '';
-    if (c.kind === 'bounty') return `bounty|${c.issuerPortId ?? ''}`;
-    return `${c.kind ?? ''}|${c.destinationPortId ?? ''}|${c.goodId ?? ''}`;
   };
   const currentOffers = (port) => {
     if (!port) return [];

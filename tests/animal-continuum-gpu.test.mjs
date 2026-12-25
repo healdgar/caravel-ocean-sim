@@ -100,7 +100,7 @@ test('the sea\'s animals are stood and cut on the GPU into the one cut\'s lists,
       // A still sea: every cascade flat.
       const sea=device.createTexture({size:[2,2,8],format:'rgba16float',usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
       const seaSampler=device.createSampler({magFilter:'linear',minFilter:'linear',addressModeU:'repeat',addressModeV:'repeat'});
-      const bones=new Float32Array(32*16);for(let j=0;j<32;j++)bones.set([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1],j*16);
+      const bones=new Float32Array(1024);for(let j=0;j<32;j++)bones.set([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1],j*16);
 
       // Two dolphins (near, and at 400 m), a shark at 3600 m (horizon splat) and the whale at 200 m, as the sea's state writes them.
       const families={
@@ -187,10 +187,12 @@ test('the sea\'s animals are stood and cut on the GPU into the one cut\'s lists,
     assert.deepEqual(result.fine.dolphins.animals[0].view,[C]);
     assert.deepEqual(result.fine['marine life'].animals[0].view,[S]);
     assert.ok(result.fine['marine life'].animals[1].view.length>0,'the whale is drawn');
-    // The census counts the submitted view-list triangles exactly, and tracks non-degenerate demanded triangles <= submitted.
+    // The census counts the view-list entries & pre-clamp demanded triangles (submitted=0 since this test runs compute-only).
     assert.ok(result.counted,'the census reported');
     for(const name of Object.keys(want)){
-      assert.equal(result.counted.breakdown[name].submitted,result.triangles[name]);
+      const entries=result.counted.breakdown[name].entries;
+      const entryTris=entries.slice(0,4).reduce((sum,n,i)=>sum+Math.floor(result.entryVertices[i]/3)*n,0);
+      assert.equal(entryTris,result.triangles[name]);
       assert.ok(result.counted.families[name]>0&&result.counted.families[name]<=result.triangles[name]);
     }
     assert.ok(result.triangles.dolphins>0&&result.triangles['marine life']>0);

@@ -808,8 +808,13 @@ const WRAP_CLOSING = 2;
 // The far body's core: it collapses until no more than this many triangles are left, one closed body (a closed body
 // needs four), whatever shells or holes it began with (collapseChain).
 const CHAIN_LEAST_TRIANGLES = 6;
-// What a far-body triangle never wears: glass, the dark of a recess, iron. They are too small to be seen there.
+// What a far-body triangle never wears: glass, the dark of a recess, dark iron (gilded architectural bronze sub >= 1
+// stays visible on golden pyramidions and dome finials from afar).
 const APERTURES = new Set([14, 16, 18]);
+const isFarAperture = (k, y) => {
+  const m = Math.floor(k + 0.01);
+  return m === 14 || m === 16 || (m === 18 && y < 0.99);
+};
 const ROOFS = new Set([13, 15]);
 
 // ------------------------------------------------------------------------------------------------ the drawn mesh
@@ -927,7 +932,9 @@ async function bakeClusters(w, { uv = w.kind, leaves = null, groupError = null, 
 function wrap(type, coarser = 1) {
   const F = type.vertices, T = type.triangles, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
   for (let at = 0; at < F.length; at += 8) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], F[at + k]); hi[k] = Math.max(hi[k], F[at + k]); }
-  const extent = Math.max(...hi.map((v, k) => v - lo[k])), h = Math.min(WRAP_COARSEST, Math.max(WRAP_FINEST, extent / WRAP_CELLS)) * coarser, pad = WRAP_CLOSING + 3;
+  const extent = Math.max(...hi.map((v, k) => v - lo[k]));
+  const maxCell = extent > 64 ? extent / WRAP_CELLS : WRAP_COARSEST;
+  const h = Math.min(maxCell, Math.max(WRAP_FINEST, extent / WRAP_CELLS)) * coarser, pad = WRAP_CLOSING + 3;
   const n = [0, 1, 2].map((k) => Math.ceil((hi[k] - lo[k]) / h) + 2 * pad + 1), origin = lo.map((v) => v - pad * h), N = n[0] * n[1] * n[2];
   const cell = (i, j, k) => (k * n[1] + j) * n[0] + i;
   const surface = new Uint8Array(N);
@@ -1168,7 +1175,7 @@ function frameAbout(nx, ny, nz) {
 // are not faces the far body keeps (APERTURES): the wall's plane runs over them.
 function snapWrap(wrapped, type, welded) {
   const h = wrapped.h, reach = 1.5 * h, F = type.vertices, T = type.triangles;
-  const plain = (t) => !APERTURES.has(Math.floor(welded.kind[welded.index[t * 3] * 2] + 0.01));
+  const plain = (t) => !isFarAperture(welded.kind[welded.index[t * 3] * 2], welded.kind[welded.index[t * 3] * 2 + 1]);
   const G = faceGrid(F, T, reach, plain);
   if (!G) return wrapped.position;
   const P = wrapped.position, V = P.length / 3, was = normalsOf(P, wrapped.index), out = Float32Array.from(P);
@@ -1486,7 +1493,7 @@ function bakeFar(type, welded, weight = 0) {
   // Each wrap triangle wears the kind of the surface of the type, not glass, a recess or iron, nearest the middle of
   // what is seen of it: its part above the type's floor, where it reaches above it (a wall's face run down over its
   // buried footing wears the wall's stone, not the footing's).
-  const solidSurface = (t) => !APERTURES.has(Math.floor(welded.kind[welded.index[t * 3] * 2] + 0.01));
+  const solidSurface = (t) => !isFarAperture(welded.kind[welded.index[t * 3] * 2], welded.kind[welded.index[t * 3] * 2 + 1]);
   let lowest = Infinity;
   for (let v = 0; v < V; v++) lowest = Math.min(lowest, position[v * 3 + 1]);
   const seenFrom = Math.max(lowest, 0), middle = [0, 0, 0];

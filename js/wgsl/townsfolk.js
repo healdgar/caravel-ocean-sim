@@ -1117,7 +1117,7 @@ fn routineClock(w:Walker,metres:f32,going:f32,time:f32,effSpeed:f32)->f32 {
       slopeBits=0x20000u|(qp<<18u)|(qr<<25u);
     }
   }
-  let important=select(0u,${CREW_CONTINUUM_ORDER_IMPORTANT}u,fate.mode>=FALLING||dmgCode>0u||isEngaged)|select(0u,${CREW_CONTINUUM_ORDER_MOUNTED}u,isMounted)|(shownAge<<8u)|slopeBits;
+  let important=select(0u,${CREW_CONTINUUM_ORDER_IMPORTANT}u,distCam<16.0||fate.mode>=FALLING||dmgCode>0u||isEngaged)|select(0u,${CREW_CONTINUUM_ORDER_MOUNTED}u,isMounted)|(shownAge<<8u)|slopeBits;
   let wet=select(0u,${TOWNSFOLK_SEA_MOISTURE}u,!dry);
   let showHeld=fate.mode==ABOUT&&!isMounted&&!isEngaged&&(heldPropSlot>0u)&&(activeWork||workWhileWalk||workClipId==2u||workClipId==3u||workClipId==5u);
   let heldPacked=select(0u,heldPropSlot|(propAttach<<6u)|(select(0u,1u,activeWork)<<8u),showHeld);

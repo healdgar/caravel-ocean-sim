@@ -1,0 +1,454 @@
+{
+ "format": "waterworld.sea-ice-continuum",
+ "version": 3,
+ "generator": "scripts/prepare-sea-ice-continuum.mjs",
+ "layout": {
+  "atlasVersion": 3,
+  "header": {
+   "magic": 0,
+   "version": 1,
+   "typeCount": 2,
+   "typesAt": 3,
+   "clustersAt": 4,
+   "clusterCount": 5,
+   "verticesAt": 6,
+   "vertexCount": 7,
+   "indicesAt": 8,
+   "indexCount": 9,
+   "chainsAt": 10,
+   "words": 11,
+   "hops": 12,
+   "chunkTriangles": 13,
+   "clusterTriangles": 14,
+   "streams": 15,
+   "skin": 16,
+   "uv": 17,
+   "rider": 18,
+   "wind": 19,
+   "surface": 20,
+   "cones": 21,
+   "groupParts": 23
+  },
+  "material": {
+   "archetype": 24
+  },
+  "streams": 0
+ },
+ "totals": {
+  "types": 6,
+  "clusters": 38,
+  "vertices": 5108,
+  "indices": 4368,
+  "sourceTriangles": 1456,
+  "farTriangles": 1456
+ },
+ "types": [
+  {
+   "id": 0,
+   "name": "floe-slab",
+   "fingerprint": "e1aec51477b73d86c8a8762413c987ddaa05c5371f5b3b83b5a3c42f51a4f243",
+   "sourceTriangles": 192,
+   "quantization": {
+    "low": [
+     -0.95167,
+     -1,
+     -1.04063
+    ],
+    "span": 2.32731
+   },
+   "sphere": [
+    0.0648,
+    -0.3718,
+    0.123,
+    2.2327
+   ],
+   "clusters": {
+    "count": 5,
+    "levels": 1,
+    "roots": 5,
+    "finestTriangles": 192,
+    "rootError": 0
+   },
+   "chain": {
+    "cell": 0,
+    "cells": [
+     0,
+     0,
+     0
+    ],
+    "wellComposedCells": 0,
+    "wrapTriangles": 192,
+    "baseTriangles": 192,
+    "baseVertices": 98,
+    "baseError": 0,
+    "outward": 0,
+    "inward": 0,
+    "simplifyError": 0,
+    "steps": 93,
+    "coreTriangles": 6,
+    "depth": 5,
+    "errorRange": [
+     0,
+     0.8279
+    ],
+    "inflateMax": 0.2326,
+    "rootTriangles": 192,
+    "farFirst": 0,
+    "farFirstTriangles": 192,
+    "handoffError": 0
+   },
+   "splat": {
+    "centre": [
+     0.0648,
+     0.1282,
+     0.123
+    ],
+    "rx": 1.3038,
+    "ry": 0.1282,
+    "area": 0.525108
+   },
+   "bakeMs": 400
+  },
+  {
+   "id": 1,
+   "name": "floe-hummock",
+   "fingerprint": "8f7b7c18481d5fae107d22e91d7a7e21a13c8762aaa9ec21b7588d0aee09b655",
+   "sourceTriangles": 216,
+   "quantization": {
+    "low": [
+     -1.03838,
+     -1,
+     -1.06341
+    ],
+    "span": 2.1252
+   },
+   "sphere": [
+    0.0242,
+    0.0423,
+    -0.0089,
+    2.2288
+   ],
+   "clusters": {
+    "count": 6,
+    "levels": 1,
+    "roots": 6,
+    "finestTriangles": 216,
+    "rootError": 0
+   },
+   "chain": {
+    "cell": 0,
+    "cells": [
+     0,
+     0,
+     0
+    ],
+    "wellComposedCells": 0,
+    "wrapTriangles": 216,
+    "baseTriangles": 216,
+    "baseVertices": 110,
+    "baseError": 0,
+    "outward": 0,
+    "inward": 0,
+    "simplifyError": 0,
+    "steps": 105,
+    "coreTriangles": 6,
+    "depth": 5,
+    "errorRange": [
+     0,
+     0.8937
+    ],
+    "inflateMax": 0.2124,
+    "rootTriangles": 216,
+    "farFirst": 0,
+    "farFirstTriangles": 216,
+    "handoffError": 0
+   },
+   "splat": {
+    "centre": [
+     0.0242,
+     0.5423,
+     -0.0089
+    ],
+    "rx": 0.9387,
+    "ry": 0.5423,
+    "area": 1.59925
+   },
+   "bakeMs": 662
+  },
+  {
+   "id": 2,
+   "name": "pancake-floe",
+   "fingerprint": "fe33e0208f5779e158d7c6ef8dea7ce12ac436361aa9427506763652c2d8fc0b",
+   "sourceTriangles": 192,
+   "quantization": {
+    "low": [
+     -1.27678,
+     -0.85,
+     -0.9078
+    ],
+    "span": 2.31159
+   },
+   "sphere": [
+    -0.121,
+    -0.2794,
+    0.1139,
+    2.481
+   ],
+   "clusters": {
+    "count": 5,
+    "levels": 1,
+    "roots": 5,
+    "finestTriangles": 192,
+    "rootError": 0
+   },
+   "chain": {
+    "cell": 0,
+    "cells": [
+     0,
+     0,
+     0
+    ],
+    "wellComposedCells": 0,
+    "wrapTriangles": 192,
+    "baseTriangles": 192,
+    "baseVertices": 98,
+    "baseError": 0,
+    "outward": 0,
+    "inward": 0,
+    "simplifyError": 0,
+    "steps": 93,
+    "coreTriangles": 6,
+    "depth": 5,
+    "errorRange": [
+     0,
+     0.4956
+    ],
+    "inflateMax": 0.231,
+    "rootTriangles": 192,
+    "farFirst": 0,
+    "farFirstTriangles": 192,
+    "handoffError": 0
+   },
+   "splat": {
+    "centre": [
+     -0.121,
+     0.1456,
+     0.1139
+    ],
+    "rx": 1.3058,
+    "ry": 0.1456,
+    "area": 0.597294
+   },
+   "bakeMs": 435
+  },
+  {
+   "id": 3,
+   "name": "growler-bergy",
+   "fingerprint": "7b2eb601bdfb6854ff11c8f101337ceb49fb04e8f80e66f0760ec3f106089722",
+   "sourceTriangles": 224,
+   "quantization": {
+    "low": [
+     -1.07706,
+     -1,
+     -1.13369
+    ],
+    "span": 2.30227
+   },
+   "sphere": [
+    -0.0004,
+    -0.0102,
+    0.0174,
+    2.283
+   ],
+   "clusters": {
+    "count": 6,
+    "levels": 1,
+    "roots": 6,
+    "finestTriangles": 224,
+    "rootError": 0
+   },
+   "chain": {
+    "cell": 0,
+    "cells": [
+     0,
+     0,
+     0
+    ],
+    "wellComposedCells": 0,
+    "wrapTriangles": 224,
+    "baseTriangles": 224,
+    "baseVertices": 114,
+    "baseError": 0,
+    "outward": 0,
+    "inward": 0,
+    "simplifyError": 0,
+    "steps": 109,
+    "coreTriangles": 6,
+    "depth": 5,
+    "errorRange": [
+     0,
+     0.6534
+    ],
+    "inflateMax": 0.2301,
+    "rootTriangles": 224,
+    "farFirst": 0,
+    "farFirstTriangles": 224,
+    "handoffError": 0
+   },
+   "splat": {
+    "centre": [
+     -0.0004,
+     0.4898,
+     0.0174
+    ],
+    "rx": 0.8863,
+    "ry": 0.4898,
+    "area": 1.363796
+   },
+   "bakeMs": 576
+  },
+  {
+   "id": 4,
+   "name": "tabular-berg",
+   "fingerprint": "459baead91125be098908e486100c756ebdbdc164efb6a13d2ee2acf89677106",
+   "sourceTriangles": 352,
+   "quantization": {
+    "low": [
+     -1.38744,
+     -1,
+     -1.03921
+    ],
+    "span": 2.79296
+   },
+   "sphere": [
+    0.009,
+    -0.005,
+    -0.07,
+    2.9415
+   ],
+   "clusters": {
+    "count": 9,
+    "levels": 1,
+    "roots": 9,
+    "finestTriangles": 352,
+    "rootError": 0
+   },
+   "chain": {
+    "cell": 0,
+    "cells": [
+     0,
+     0,
+     0
+    ],
+    "wellComposedCells": 0,
+    "wrapTriangles": 352,
+    "baseTriangles": 352,
+    "baseVertices": 178,
+    "baseError": 0,
+    "outward": 0,
+    "inward": 0,
+    "simplifyError": 0,
+    "steps": 173,
+    "coreTriangles": 6,
+    "depth": 6,
+    "errorRange": [
+     0,
+     1.1055
+    ],
+    "inflateMax": 0.2792,
+    "rootTriangles": 352,
+    "farFirst": 0,
+    "farFirstTriangles": 352,
+    "handoffError": 0
+   },
+   "splat": {
+    "centre": [
+     0.009,
+     0.495,
+     -0.07
+    ],
+    "rx": 1.3647,
+    "ry": 0.495,
+    "area": 2.122229
+   },
+   "bakeMs": 606
+  },
+  {
+   "id": 5,
+   "name": "pinnacle-berg",
+   "fingerprint": "2037f7ae3a7eec42a317c6257936f7c992d1a9f2302c99140232da226d4a5a07",
+   "sourceTriangles": 280,
+   "quantization": {
+    "low": [
+     -1.14412,
+     -1,
+     -1.15262
+    ],
+    "span": 2.62027
+   },
+   "sphere": [
+    -0.0027,
+    0.1665,
+    0.1575,
+    2.9732
+   ],
+   "clusters": {
+    "count": 7,
+    "levels": 1,
+    "roots": 7,
+    "finestTriangles": 280,
+    "rootError": 0
+   },
+   "chain": {
+    "cell": 0,
+    "cells": [
+     0,
+     0,
+     0
+    ],
+    "wellComposedCells": 0,
+    "wrapTriangles": 280,
+    "baseTriangles": 280,
+    "baseVertices": 142,
+    "baseError": 0,
+    "outward": 0,
+    "inward": 0,
+    "simplifyError": 0,
+    "steps": 137,
+    "coreTriangles": 6,
+    "depth": 5,
+    "errorRange": [
+     0,
+     0.7473
+    ],
+    "inflateMax": 0.2619,
+    "rootTriangles": 280,
+    "farFirst": 0,
+    "farFirstTriangles": 280,
+    "handoffError": 0
+   },
+   "splat": {
+    "centre": [
+     -0.0027,
+     0.6665,
+     0.1575
+    ],
+    "rx": 0.7159,
+    "ry": 0.6665,
+    "area": 1.499003
+   },
+   "bakeMs": 592
+  }
+ ],
+ "atlas": {
+  "words": 38790,
+  "bytes": 155160,
+  "sha256": "05399eb73bd34d20be94942b5fa42b89229af406c07b5e6ec231f8e81323c8d8",
+  "gzip": {
+   "file": "atlas.bin.gz",
+   "bytes": 60325,
+   "sha256": "f23d987f4c1548d09be3a18281af991cf6a8fd8d7b4d34de6fd9330cf85373b9"
+  }
+ },
+ "bakeSeconds": 3.3
+}

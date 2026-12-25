@@ -68,7 +68,11 @@ export function goodsInSeason(era, year) {
   return era.goods.filter((g) => (g.fromYear ?? -Infinity) <= year && year <= (g.toYear ?? Infinity));
 }
 // Places with no record of a good pay over the odds for it and cannot supply it.
-const goodRegionFactor = (good, region) => good.regions[region] ?? 1.25;
+const goodRegionFactor = (era, port, good) => {
+  const portOverride = era?.portPriceOverrides?.[port?.id]?.[good?.id];
+  if (Number.isFinite(portOverride) && portOverride > 0) return portOverride;
+  return good.regions[marketRegion(era, port)] ?? 1.25;
+};
 
 function marketPressure(ledger, port, goodId, dateMs) {
   const record = ledger.market[port.id];
@@ -82,7 +86,7 @@ function marketMidPrice(era, port, good, dateMs, pressure) {
   const h = tradeHash(`${port.id}/${good.id}`);
   const yearFraction = (dateMs / (365.25 * TRADE_DAY_MS)) % 1;
   const season = 1 + 0.1 * Math.sin(2 * Math.PI * (yearFraction + h));
-  return good.price * goodRegionFactor(good, marketRegion(era, port)) * (0.92 + 0.16 * h) * season * (1 + pressure);
+  return good.price * goodRegionFactor(era, port, good) * (0.92 + 0.16 * h) * season * (1 + pressure);
 }
 export function marketQuote(era, ledger, port, good, dateMs, { tradeBonus = 0, standingBuyMul = 1, standingSellMul = 1 } = {}) {
   const spread = Math.max(0.015, MARKET_SPREAD - Math.max(0, Math.min(0.06, Number(tradeBonus) || 0)) * 0.55);
@@ -136,7 +140,7 @@ export function marketQuote(era, ledger, port, good, dateMs, { tradeBonus = 0, s
     name: good.name,
     buy,
     sell: quoteSell(mid, buy),
-    offered: goodRegionFactor(good, marketRegion(era, port)) <= MARKET_SUPPLY_LIMIT,
+    offered: goodRegionFactor(era, port, good) <= MARKET_SUPPLY_LIMIT,
     held: ledger.cargo[good.id] ?? 0,
   };
 }

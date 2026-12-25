@@ -275,3 +275,157 @@ export function resolveAshoreCameraPullback(
   }
   return Math.max(minFrac, Math.min(1, safeFrac));
 }
+
+// --------------------------------------------------------------------------- Cinematic Director / MCP Spline Helpers
+// Waterworld's free camera looks along (+sin(yaw)*cos(pitch), +sin(pitch), -cos(yaw)*cos(pitch)).
+export function lookAtAngles(eye, target) {
+  const dx = target[0] - eye[0];
+  const dy = target[1] - eye[1];
+  const dz = target[2] - eye[2];
+  const horiz = Math.hypot(dx, dz) || 1e-5;
+  return {
+    yaw: Math.atan2(dx, -dz),
+    pitch: Math.max(-1.48, Math.min(1.48, Math.atan2(dy, horiz))),
+  };
+}
+
+function catmullStep(a, b, alpha = 0.5) {
+  const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+  const d = Math.hypot(dx, dy, dz);
+  return Math.max(1e-3, Math.pow(d, alpha));
+}
+
+function lerpVec3(a, b, t) {
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+}
+
+// Centripetal Catmull-Rom 3D spline (alpha = 0.5): eliminates loops and overshoot across wide-to-close zoom swoops.
+export function centripetalCatmullRom3(p0, p1, p2, p3, u) {
+  const t0 = 0;
+  const t1 = t0 + catmullStep(p0, p1);
+  const t2 = t1 + catmullStep(p1, p2);
+  const t3 = t2 + catmullStep(p2, p3);
+  const t = t1 + Math.max(0, Math.min(1, u)) * (t2 - t1);
+  const a1 = lerpVec3(p0, p1, (t - t0) / (t1 - t0));
+  const a2 = lerpVec3(p1, p2, (t - t1) / (t2 - t1));
+  const a3 = lerpVec3(p2, p3, (t - t2) / (t3 - t2));
+  const b1 = lerpVec3(a1, a2, (t - t0) / (t2 - t0));
+  const b2 = lerpVec3(a2, a3, (t - t1) / (t3 - t1));
+  return lerpVec3(b1, b2, (t - t1) / (t2 - t1));
+}
+
+function directorEase(u, mode) {
+  const t = Math.max(0, Math.min(1, u));
+  if (mode === 'linear') return t;
+  if (mode === 'easeInOutCubic') return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) * 0.5;
+  return t * t * t * (t * (t * 6 - 15) + 10); // C2 quintic ease-in-out
+}
+
+export function resolveCameraBuildings(x, y, z, prevX, prevY, prevZ, terrain, margin = 0.72) {
+  if (!terrain) return { x, y, z, hit: false };
+  const wo = terrain.worldOffset;
+  const ox = wo?.x || 0, oz = wo?.z || 0;
+  let cx = x, cy = y, cz = z, hit = false;
+  if (typeof terrain.cityTargets?.resolveCamera === 'function') {
+    const res = terrain.cityTargets.resolveCamera(cx - ox, cy, cz - oz, (prevX ?? cx) - ox, prevY ?? cy, (prevZ ?? cz) - oz, margin);
+    if (res?.hit) {
+      cx = res.x + ox;
+      cy = res.y;
+      cz = res.z + oz;
+      hit = true;
+    }
+  }
+  // Also guard port-owned standalone solid buildings (customhouse, colonial fort bastions, port prefabs not in city.typed).
+  const instances = terrain.port?.instances;
+  if (Array.isArray(instances) && instances.length) {
+    const lx0 = cx - ox, lz0 = cz - oz;
+    let lx = lx0, lz = lz0;
+    for (let i = 0; i < instances.length; i++) {
+      const inst = instances[i];
+      if (!inst || inst.city || inst.damageState?.destroyed) continue;
+      if (inst.passable || inst.prefabId === 'city_gate' || inst.kind === 'dock' || inst.kind === 'pier' || inst.kind === 'jetty') continue;
+      const w = Number(inst.width), d = Number(inst.depth ?? inst.length);
+      if (!(w > 0.6 && d > 0.6)) continue;
+      const hw = w * 0.5 + margin, hd = d * 0.5 + margin;
+      const reach = Math.hypot(hw, hd);
+      const dx = lx - inst.x, dz = lz - inst.z;
+      if (dx * dx + dz * dz > reach * reach) continue;
+      const baseY = Number.isFinite(inst.baseY) ? inst.baseY : (Number.isFinite(inst.y) ? inst.y : 0);
+      const topY = baseY + Math.max(2.5, (Number(inst.height) || 4.0) + (Number(inst.roofHeight) || 0));
+      if (cy > topY + margin || cy < baseY - 2.0) continue;
+      const yaw = inst.yaw || 0, c = Math.cos(yaw), s = Math.sin(yaw);
+      const bx = dx * c - dz * s, bz = dx * s + dz * c;
+      const penX = hw - Math.abs(bx), penZ = hd - Math.abs(bz);
+      if (penX <= 0 || penZ <= 0) continue;
+      hit = true;
+      if (Number.isFinite(prevY) && prevY >= topY + margin * 0.25 && cy >= topY - 1.2) {
+        cy = Math.max(cy, topY + margin + 0.02);
+      } else if (penX <= penZ) {
+        const push = (bx >= 0 ? 1 : -1) * (penX + 0.015);
+        lx += c * push; lz += -s * push;
+      } else {
+        const push = (bz >= 0 ? 1 : -1) * (penZ + 0.015);
+        lx += s * push; lz += c * push;
+      }
+    }
+    cx = lx + ox;
+    cz = lz + oz;
+  }
+  return { x: cx, y: cy, z: cz, hit };
+}
+
+/**
+ * Evaluates a multi-waypoint cinematic spline camera shot at progress `u` in [0, 1].
+ * Each waypoint supplies `{ eye: [x,y,z], target: [x,y,z], fov?: deg, roll?: deg, dofFocus?: m, dofStrength?: 0..1 }`.
+ */
+export function sampleSplineShot(waypoints, u, { easing = 'smooth', groundHeightAt = null, minClearM = 1.8, resolveCamera = null } = {}) {
+  if (!Array.isArray(waypoints) || waypoints.length === 0) return null;
+  const n = waypoints.length;
+  if (n === 1) {
+    const w = waypoints[0];
+    const eye = [w.eye[0], w.eye[1], w.eye[2]];
+    const target = [w.target[0], w.target[1], w.target[2]];
+    const { yaw, pitch } = lookAtAngles(eye, target);
+    return { eye, target, yaw, pitch, fov: w.fov ?? 52, roll: w.roll ?? 0, dofFocus: w.dofFocus ?? null, dofStrength: w.dofStrength ?? null };
+  }
+  const s = directorEase(u, easing);
+  const segCount = n - 1;
+  const scaled = Math.max(0, Math.min(segCount - 1e-7, s * segCount));
+  const seg = Math.min(segCount - 1, Math.floor(scaled));
+  const localU = Math.max(0, Math.min(1, scaled - seg));
+  const at = (idx) => waypoints[Math.max(0, Math.min(n - 1, idx))];
+  // Ghost endpoints mirror first/last tangents cleanly when evaluating segments 0 and n-2
+  const mirrorPrev = (a, b) => [2 * a[0] - b[0], 2 * a[1] - b[1], 2 * a[2] - b[2]];
+  const p1 = at(seg), p2 = at(seg + 1);
+  const e0 = seg === 0 ? mirrorPrev(p1.eye, p2.eye) : at(seg - 1).eye;
+  const e3 = seg + 1 === n - 1 ? mirrorPrev(p2.eye, p1.eye) : at(seg + 2).eye;
+  const t0 = seg === 0 ? mirrorPrev(p1.target, p2.target) : at(seg - 1).target;
+  const t3 = seg + 1 === n - 1 ? mirrorPrev(p2.target, p1.target) : at(seg + 2).target;
+  const eye = centripetalCatmullRom3(e0, p1.eye, p2.eye, e3, localU);
+  const target = centripetalCatmullRom3(t0, p1.target, p2.target, t3, localU);
+  if (typeof groundHeightAt === 'function' && minClearM > 0) {
+    const gy = groundHeightAt(eye[0], eye[2]);
+    const floorY = Math.max(0.6, Number.isFinite(gy) ? gy : 0) + minClearM;
+    if (eye[1] < floorY) eye[1] = floorY;
+  }
+  if (typeof resolveCamera === 'function') {
+    const safe = resolveCamera(eye[0], eye[1], eye[2], eye[0], eye[1], eye[2]);
+    if (safe) { eye[0] = safe.x; eye[1] = safe.y; eye[2] = safe.z; }
+  }
+  const { yaw, pitch } = lookAtAngles(eye, target);
+  const lerpOpt = (a, b, fallback = null) => {
+    const hasA = Number.isFinite(a), hasB = Number.isFinite(b);
+    if (hasA && hasB) return a + (b - a) * localU;
+    return hasA ? a : hasB ? b : fallback;
+  };
+  return {
+    eye,
+    target,
+    yaw,
+    pitch,
+    fov: lerpOpt(p1.fov, p2.fov, 52),
+    roll: lerpOpt(p1.roll, p2.roll, 0),
+    dofFocus: lerpOpt(p1.dofFocus, p2.dofFocus, null),
+    dofStrength: lerpOpt(p1.dofStrength, p2.dofStrength, null),
+  };
+}

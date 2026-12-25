@@ -3,7 +3,7 @@
   "version": 1,
   "repo": "waterworld",
   "remote": "gdrive:repo-artifacts/waterworld",
-  "updatedAt": "2026-12-16T20:04:34.401Z",
+  "updatedAt": "2026-12-23T18:45:18.688Z",
   "files": {
     ".audio/argon-review/anchor-hull-audition/C-context.wav": {
       "kind": "file",
@@ -3407,6 +3407,20 @@
       "archivedAt": "2026-12-10T20:27:40.804Z",
       "evictedLocal": true
     },
+    ".tripo/wildlife-game/camel/model.glb": {
+      "kind": "file",
+      "relPath": ".tripo/wildlife-game/camel/model.glb",
+      "category": "media",
+      "encoding": "raw",
+      "originalSize": 18655540,
+      "originalSha256": "8eeecff9de7c797687edea72090c5e0fe11aff5560a29e6ee7650909b1b6c2db",
+      "uploadSize": 18655540,
+      "uploadMd5": "88eeba4e74d0a3b8cfef9e13aa49b7f2",
+      "uploadSha256": "8eeecff9de7c797687edea72090c5e0fe11aff5560a29e6ee7650909b1b6c2db",
+      "remotePath": "files/.tripo/wildlife-game/camel/model.glb",
+      "archivedAt": "2026-12-23T18:45:18.673Z",
+      "evictedLocal": true
+    },
     ".tripo/wildlife-game/deer/tripo-out/deer-ref-6ad74d51/model.glb": {
       "kind": "file",
       "relPath": ".tripo/wildlife-game/deer/tripo-out/deer-ref-6ad74d51/model.glb",
@@ -3433,6 +3447,34 @@
       "uploadSha256": "978bec5885ece42089346fffd2a96707c70eb9568b8b0fd90e4071017dec8f81",
       "remotePath": "files/.tripo/wildlife-game/gull/tripo-out/gull-ref-0129b730/model.glb",
       "archivedAt": "2026-12-10T20:27:40.804Z",
+      "evictedLocal": true
+    },
+    ".tripo/wildlife-game/parrot/model.glb": {
+      "kind": "file",
+      "relPath": ".tripo/wildlife-game/parrot/model.glb",
+      "category": "media",
+      "encoding": "raw",
+      "originalSize": 16944856,
+      "originalSha256": "fc8249b0325edf903bbb3af464ff38258568a1acc624f1df7bebb153795a1d70",
+      "uploadSize": 16944856,
+      "uploadMd5": "50eb6a486fba6f2034fccc02f9992497",
+      "uploadSha256": "fc8249b0325edf903bbb3af464ff38258568a1acc624f1df7bebb153795a1d70",
+      "remotePath": "files/.tripo/wildlife-game/parrot/model.glb",
+      "archivedAt": "2026-12-23T18:45:18.676Z",
+      "evictedLocal": true
+    },
+    ".tripo/wildlife-game/pelican/model.glb": {
+      "kind": "file",
+      "relPath": ".tripo/wildlife-game/pelican/model.glb",
+      "category": "media",
+      "encoding": "raw",
+      "originalSize": 19697468,
+      "originalSha256": "75329a890b36058c1c42539f3c26ef402c77679ba2f916ca3243d9b5621bce1b",
+      "uploadSize": 19697468,
+      "uploadMd5": "460fa13189fd32399b3b93cad1a531ae",
+      "uploadSha256": "75329a890b36058c1c42539f3c26ef402c77679ba2f916ca3243d9b5621bce1b",
+      "remotePath": "files/.tripo/wildlife-game/pelican/model.glb",
+      "archivedAt": "2026-12-23T18:45:18.676Z",
       "evictedLocal": true
     },
     ".tripo/wildlife-game/pigeon/tripo-out/pigeon-ref-bd5c219f/model.glb": {

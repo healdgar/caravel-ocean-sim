@@ -5,6 +5,7 @@
 // fallback during boot.
 import { HB_CONTROL_DT } from './human-body-sim.js';
 import { HUMAN_TASK } from './human-policy.js';
+import { resolveActorOutfitId } from './human-body-morph.js';
 import { sampleEmotePoseIndices, EMOTE_POSE_ORDER, WORK_POSE_ORDER } from './human-action-poses.js';
 import { WORLD_GRAVITY_MPS2, COBBLE_FRICTION } from './world-physics-core.js';
 import {
@@ -86,12 +87,63 @@ function syncShimFromTelemetry(ctrl, tel) {
   ctrl.headFwd[0] = tel[16]; ctrl.headFwd[1] = tel[17]; ctrl.headFwd[2] = tel[18];
 }
 
-export function createMusculoController({ sex = 'male', x = 0, z = 0, yaw = 0, groundY = 0, allowDeck = false, noFallback = false, reserveSlots = 0 } = {}) {
+function buildPhenoForController(ctrl, opts = null) {
+  const src = opts?.biometrics ?? ctrl.biometrics ?? null;
+  const sexStr = opts?.sex ?? ctrl.sex;
+  const sexXY = src?.sexXY != null ? Boolean(src.sexXY) : (sexStr !== 'female' && sexStr !== 'f');
+  const ageYears = opts?.ageYears ?? ctrl.ageYears;
+  if (src) {
+    const needSex = src.sexXY == null;
+    const needAge = src.ageYears == null && Number.isFinite(ageYears);
+    return (needSex || needAge) ? { ...src, ...(needSex ? { sexXY } : {}), ...(needAge ? { ageYears } : {}) } : src;
+  }
+  return { sexXY, ageYears: Number.isFinite(ageYears) ? ageYears : 28 };
+}
+
+function actorAgeYears(actor) {
+  if (!actor) return undefined;
+  if (Number.isFinite(actor.ageYears)) return actor.ageYears;
+  if (Number.isFinite(actor.biometrics?.ageYears)) return actor.biometrics.ageYears;
+  if (Number.isFinite(actor.soul?.age)) return actor.soul.age;
+  if (Number.isFinite(actor.age)) return actor.age;
+  return undefined;
+}
+
+export function setMusculoBio(ctrl, { biometrics = undefined, outfitId = undefined, sex = undefined, ageYears = undefined, actor = null } = {}) {
+  if (!ctrl) return ctrl;
+  if (actor) {
+    if (biometrics === undefined && actor.biometrics) biometrics = actor.biometrics;
+    if (sex === undefined && actor.sex) sex = actor.sex === 'female' ? 'female' : 'male';
+    if (ageYears === undefined) ageYears = actorAgeYears(actor);
+    if (outfitId === undefined) outfitId = resolveActorOutfitId(actor);
+  }
+  if (biometrics !== undefined) ctrl.biometrics = biometrics;
+  if (outfitId !== undefined) ctrl.outfitId = outfitId;
+  if (sex !== undefined) ctrl.sex = sex;
+  if (ageYears !== undefined) ctrl.ageYears = ageYears;
+  const rt = activeMusculoRuntime;
+  if (rt?.ready && ctrl.slot >= 0) {
+    rt.setActorBio(ctrl.slot, buildPhenoForController(ctrl), ctrl.outfitId ?? (ctrl.sex === 'female' ? 'villager-female' : 'sailor-male'));
+  }
+  return ctrl;
+}
+
+export function createMusculoController({ sex = 'male', x = 0, z = 0, yaw = 0, groundY = 0, allowDeck = false, noFallback = false, reserveSlots = 0, biometrics = null, outfitId = null, ageYears = 28, actor = null } = {}) {
+  if (actor) {
+    if (!biometrics && actor.biometrics) biometrics = actor.biometrics;
+    if (!outfitId) outfitId = resolveActorOutfitId(actor);
+    const aAge = actorAgeYears(actor);
+    if (Number.isFinite(aAge)) ageYears = aAge;
+    if (actor.sex) sex = actor.sex === 'female' ? 'female' : 'male';
+  }
   const fallback = noFallback ? null : createBipedTorqueController({ sex, x, z, yaw });
   const shim = makeMusculoStateShim(x, groundY + 0.9534, z, yaw);
   const ctrl = {
     isMusculo: true,
     sex,
+    biometrics,
+    outfitId: outfitId ?? (sex === 'female' ? 'villager-female' : 'sailor-male'),
+    ageYears,
     allowDeck,
     noFallback: Boolean(noFallback),
     reserveSlots: Math.max(0, reserveSlots | 0),
@@ -163,10 +215,14 @@ export function resetMusculoController(ctrl, opts = {}) {
   ctrl.standBraked = false;
   ctrl.fallenTimer = 0;
   ctrl.riseStage = 1;
+  if (opts.biometrics !== undefined || opts.outfitId !== undefined || opts.actor) {
+    setMusculoBio(ctrl, opts);
+  }
   const rt = activeMusculoRuntime;
   if (rt?.ready) {
     if (ctrl.slot < 0) ctrl.slot = rt.allocActor(ctrl.reserveSlots || 0);
     if (ctrl.slot >= 0) {
+      rt.setActorBio(ctrl.slot, buildPhenoForController(ctrl), ctrl.outfitId);
       rt.resetActor(ctrl.slot, { x, groundY, z, yaw, sx, sz, mu, mode });
       ctrl.gpuSynced = true;
       syncShimFromTelemetry(ctrl, rt.getTelemetry(ctrl.slot));
@@ -230,11 +286,14 @@ export function stepMusculoController(ctrl, input = {}, rawDt = 1 / 60) {
     const s0 = input.sampleSurface ? input.sampleSurface(x0, z0) : { y: pr?.groundY ?? ctrl.lastGroundY, nx: 0, ny: 1, nz: 0, mu: pr?.mu ?? COBBLE_FRICTION };
     const gy0 = Number.isFinite(s0?.y) ? s0.y : (pr?.groundY ?? ctrl.lastGroundY);
     const ny0 = Math.max(0.25, s0?.ny ?? 1);
+    rt.setActorBio(ctrl.slot, buildPhenoForController(ctrl), ctrl.outfitId);
     rt.resetActor(ctrl.slot, {
       x: x0, groundY: gy0, z: z0, yaw: yaw0,
       sx: -(s0?.nx ?? 0) / ny0, sz: -(s0?.nz ?? 0) / ny0, mu: s0?.mu ?? COBBLE_FRICTION, mode: pr?.mode ?? 0,
     });
     ctrl.gpuSynced = true;
+  } else if (input.biometrics !== undefined || input.outfitId !== undefined || input.actor) {
+    setMusculoBio(ctrl, input);
   }
 
   // Pull latest non-blocking GPU telemetry into ctrl._shim.
@@ -257,34 +316,54 @@ export function stepMusculoController(ctrl, input = {}, rawDt = 1 / 60) {
   ctrl.lastSlopePitch = Math.atan(sx * sh + sz * ch);
   ctrl.lastSlopeRoll = Math.atan(sx * ch - sz * sh);
 
-  // Wall/building obstacle pushback (physical external pelvis force, zero teleporting!).
+  // Wall/building/bulwark obstacle pushback (mass-scaled gentle physical contact + tangential steering deflection,
+  // so no sailor, child, or elder is ever rugby-tackled off their feet by brushing a curved ship rail or wall!).
+  const actorSt = rt.getActorStature?.(ctrl.slot) || 1.0;
+  const actorStandY = rt.getActorStandY?.(ctrl.slot) || rt.standPelvisY || 0.95;
+  const actorMassScale = muscClamp(actorSt * actorSt * actorSt, 0.25, 1.65);
   const extF = ctrl._extForce;
   extF[0] = input.externalForcePelvis ? input.externalForcePelvis[0] : 0;
   extF[1] = input.externalForcePelvis ? input.externalForcePelvis[1] : 0;
   extF[2] = input.externalForcePelvis ? input.externalForcePelvis[2] : 0;
+  let obsHit = null;
   if (input.sampleObstacle) {
-    const obs = input.sampleObstacle(px, py, pz, 0.28);
+    const obs = input.sampleObstacle(px, py, pz, 0.28 * actorSt);
     if (obs && obs.pen > 0) {
+      obsHit = obs;
       const vn = st.comVelWorld[0] * obs.nx + st.comVelWorld[2] * obs.nz;
-      const fPush = muscClamp(obs.pen * 1100 + Math.max(0, -vn) * 60, 0, 220);
+      // Gentle mass-scaled physical contact pushback so brushing a curved ship bulwark or stone wall
+      // deflects smoothly without ever rugby-tackling a sailor or townsfolk off their feet.
+      const fPush = muscClamp((obs.pen * 260 + Math.max(0, -vn) * 32) * actorMassScale, 0, 52 * actorMassScale);
       extF[0] += obs.nx * fPush;
       extF[2] += obs.nz * fPush;
     }
   }
 
-  const desiredHeading = Number.isFinite(input.desiredHeading) ? input.desiredHeading : heading;
+  let desiredHeading = Number.isFinite(input.desiredHeading) ? input.desiredHeading : heading;
+  if (obsHit) {
+    const wx = Math.sin(desiredHeading), wz = Math.cos(desiredHeading);
+    const into = wx * obsHit.nx + wz * obsHit.nz;
+    if (into < 0.25) {
+      // Deflect walking heading cleanly along/inboard of the bulwark or wall so characters steer clear instead of pushing into it.
+      const pushIn = (0.35 - into);
+      const sxDir = wx + obsHit.nx * pushIn;
+      const szDir = wz + obsHit.nz * pushIn;
+      if (Math.hypot(sxDir, szDir) > 1e-4) desiredHeading = Math.atan2(sxDir, szDir);
+    }
+  }
   const headingErr = Math.abs(Math.atan2(Math.sin(desiredHeading - heading), Math.cos(desiredHeading - heading)));
-  const rawSpeed = muscClamp(Number(input.cmdSpeed) || 0, 0, 6.0);
+  const rawSpeed = muscClamp(Number(input.cmdSpeed) || 0, 0, 8.5);
   // Real humans pivot before sprinting: cap speed to brisk walk while turning >45 deg from standstill/walk,
-  // and ramp smoothly (1.4 m/s^2) once aligned so Shift+180° spin pivots cleanly on Walk R6 then launches into Run R2!
-  const alignedSpeed = (ctrl.activeSkill !== 'run' && headingErr > 0.75) ? Math.min(rawSpeed, 1.45) : rawSpeed;
+  // and ramp smoothly once aligned so Shift+180° spin pivots cleanly on Walk then launches into Run/Sprint!
+  const alignedSpeed = (ctrl.activeSkill !== 'run' && ctrl.activeSkill !== 'sprint' && headingErr > 0.75) ? Math.min(rawSpeed, 1.45) : rawSpeed;
   if (alignedSpeed < 0.16) {
     ctrl.smoothSpeed = 0;
   } else if (alignedSpeed > ctrl.smoothSpeed) {
     const startFloor = Math.max(ctrl.smoothSpeed, Math.min(alignedSpeed, 1.45));
-    ctrl.smoothSpeed = Math.min(alignedSpeed, startFloor + 1.4 * dt);
+    const accel = alignedSpeed > 4.0 ? 2.4 : 1.4;
+    ctrl.smoothSpeed = Math.min(alignedSpeed, startFloor + accel * dt);
   } else {
-    ctrl.smoothSpeed = Math.max(alignedSpeed, ctrl.smoothSpeed - 2.4 * dt);
+    ctrl.smoothSpeed = Math.max(alignedSpeed, ctrl.smoothSpeed - 2.6 * dt);
   }
   const curSpd = Math.hypot(st.comVelWorld[0], st.comVelWorld[2]);
   ctrl.cmdSpeed = rawSpeed;
@@ -313,6 +392,9 @@ export function stepMusculoController(ctrl, input = {}, rawDt = 1 / 60) {
   const gravIn = input.gravity ?? [0, -WORLD_GRAVITY_MPS2, 0];
   const slopeMag = Math.hypot(sx, sz);
   const deckRollLat = Math.hypot(gravIn[0], gravIn[2]);
+  if (ctrl.standBraked && ctrl.activeSkill === 'stand-brake' && rawSpeed < 0.16 && curSpd < 0.20 && bothFeet && !ctrl.allowDeck && slopeMag <= 0.044 && deckRollLat <= 0.35) {
+    ctrl.standBraked = false;
+  }
   const needBrakedStand = ctrl.standBraked || ctrl.allowDeck || slopeMag > 0.044 || deckRollLat > 0.35;
   const hasStandBrake = rt.hasSkill('stand-brake');
   if (!st.fallen) {
@@ -323,8 +405,8 @@ export function stepMusculoController(ctrl, input = {}, rawDt = 1 / 60) {
     skill = override;
   } else if (st.fallen && !passive) {
     ctrl.fallenTimer += dt;
-    // Allow physical fall-arrest & recovery; prevent permanent floor soft-lock while prone standup is retraining.
-    if (ctrl.fallenTimer > 2.8 && (hRel < 0.48 * (rt.standPelvisY || 0.95) || tel[19] < 0.65)) {
+    // Allow full physical fall-arrest & floor-to-standing recovery before any soft-lock safety reset.
+    if (ctrl.fallenTimer > 6.5 && (hRel < 0.48 * actorStandY || tel[19] < 0.65)) {
       rt.resetActor(ctrl.slot, { x: px, groundY: gy, z: pz, yaw: heading, sx, sz, mu: surf?.mu ?? COBBLE_FRICTION, mode: 0 });
       syncShimFromTelemetry(ctrl, rt.getTelemetry(ctrl.slot));
       ctrl.fallenTimer = 0;
@@ -333,7 +415,7 @@ export function stepMusculoController(ctrl, input = {}, rawDt = 1 / 60) {
       ctrl.standBraked = false;
       skill = (needBrakedStand && hasStandBrake) ? 'stand-brake' : (rt.hasSkill('stand') ? 'stand' : 'walk');
     } else {
-      skill = rt.hasSkill('rise') ? 'rise' : (rt.hasSkill('standup') ? 'standup' : 'walk');
+      skill = rt.hasSkill('standup') ? 'standup' : (rt.hasSkill('rise') ? 'rise' : 'walk');
     }
   } else if (input.carryMassKg > 0 && rt.hasSkill('carry')) {
     skill = 'carry';
@@ -348,23 +430,32 @@ export function stepMusculoController(ctrl, input = {}, rawDt = 1 / 60) {
   } else if (input.activeEmote?.emoteId > 0 && rawSpeed < 0.16 && rt.hasSkill('emote')) {
     skill = 'emote';
   } else if (rawSpeed >= 0.16) {
-    // Physical momentum hysteresis: Run -> Walk waits for <=1.45 m/s double-support (10/10 verified on CPU!).
-    const stayRun = ctrl.activeSkill === 'run' && (curSpd > 1.45 || !bothFeet);
+    // Physical momentum hysteresis: Sprint -> Run -> Walk -> Stand!
+    const staySprint = ctrl.activeSkill === 'sprint' && curSpd > 3.60;
+    const useSprint = rt.hasSkill('sprint') && (ctrl.smoothSpeed > 4.20 || staySprint);
+    const stayRun = (ctrl.activeSkill === 'run' || ctrl.activeSkill === 'sprint') && (curSpd > 1.45 || !bothFeet);
     const useRun = rt.hasSkill('run') && (ctrl.smoothSpeed > 1.75 || stayRun);
-    skill = useRun ? 'run' : 'walk';
+    skill = useSprint ? 'sprint' : (useRun ? 'run' : 'walk');
     ctrl.brakeTimer = 0;
     ctrl.standBraked = true;
     ctrl.brakeYaw = desiredHeading;
   } else {
-    // Physical two-stage double-support braking from Run/Walk -> Stand (zero forward faceplants!).
-    if (ctrl.activeSkill === 'run' && rt.hasSkill('run')) {
+    // Physical multi-stage double-support braking from Sprint -> Run -> Walk -> Stand (zero forward faceplants!).
+    if (ctrl.activeSkill === 'sprint' && rt.hasSkill('sprint')) {
+      ctrl.brakeTimer += dt;
+      if (curSpd <= 3.60 || ctrl.brakeTimer > 0.65) {
+        skill = rt.hasSkill('run') ? 'run' : 'walk';
+      } else {
+        skill = 'sprint';
+      }
+    } else if (ctrl.activeSkill === 'run' && rt.hasSkill('run')) {
       ctrl.brakeTimer += dt;
       if ((curSpd <= 1.45 && bothFeet) || (curSpd <= 1.50 && grounded && ctrl.brakeTimer > 0.70)) {
         skill = 'walk';
       } else {
         skill = 'run';
       }
-    } else if (ctrl.activeSkill === 'walk' && (curSpd > 0.85 || !bothFeet) && ctrl.brakeTimer < 1.15) {
+    } else if (ctrl.activeSkill === 'walk' && (curSpd > 0.45 * Math.sqrt(Math.max(0.45, actorSt)) || !bothFeet) && ctrl.brakeTimer < 1.50) {
       ctrl.brakeTimer += dt;
       skill = 'walk';
     } else if (needBrakedStand && hasStandBrake) {
@@ -376,29 +467,44 @@ export function stepMusculoController(ctrl, input = {}, rawDt = 1 / 60) {
     }
   }
 
+  const steerHeadingFor = (targetYaw, maxTurnRad) => {
+    const d = Math.atan2(Math.sin(targetYaw - heading), Math.cos(targetYaw - heading));
+    return heading + muscClamp(d, -maxTurnRad, maxTurnRad);
+  };
   if (skill === 'walk') {
     task = HUMAN_TASK.WALK;
     const isBraking = rawSpeed < 0.16;
-    speedCmd = isBraking ? 0.50 : muscClamp(rawSpeed, 0.55, 1.55);
+    const froude = Math.sqrt(Math.max(0.45, actorSt));
+    speedCmd = isBraking ? 0.25 * froude : muscClamp(rawSpeed, 0.55 * froude, 1.55 * froude);
     hasGoal = 1;
-    const wYaw = isBraking ? ctrl.brakeYaw : desiredHeading;
+    // Keep locomotion goal strictly inside the policy's trained ±43° steering cone so 90–180° turns arc smoothly!
+    const wYaw = steerHeadingFor(isBraking ? ctrl.brakeYaw : desiredHeading, 0.72);
     goalX = px + Math.sin(wYaw) * 30.0;
     goalZ = pz + Math.cos(wYaw) * 30.0;
   } else if (skill === 'run') {
     task = HUMAN_TASK.WALK;
-    // Accelerating/cruising uses smoothSpeed [1.65..2.80]; stepping down to walk or stopping uses 0.85 coast along locked travel yaw!
+    // Accelerating/cruising uses smoothSpeed [1.65..4.20]; stepping down to walk or stopping uses 0.85 coast along locked travel yaw!
     const isBraking = rawSpeed < 0.16;
-    speedCmd = (isBraking || rawSpeed < 1.65) ? 0.85 : muscClamp(ctrl.smoothSpeed, 1.65, 2.80);
+    speedCmd = (isBraking || rawSpeed < 1.65) ? 0.85 : muscClamp(ctrl.smoothSpeed, 1.65, 4.20);
     hasGoal = 1;
-    const rYaw = isBraking ? ctrl.brakeYaw : desiredHeading;
+    const rYaw = steerHeadingFor(isBraking ? ctrl.brakeYaw : desiredHeading, 0.58);
     goalX = px + Math.sin(rYaw) * 30.0;
     goalZ = pz + Math.cos(rYaw) * 30.0;
+  } else if (skill === 'sprint') {
+    task = HUMAN_TASK.WALK;
+    const isBraking = rawSpeed < 0.16;
+    speedCmd = (isBraking || rawSpeed < 3.60) ? 2.40 : muscClamp(ctrl.smoothSpeed, 4.20, 8.20);
+    hasGoal = 1;
+    const sYaw = steerHeadingFor(isBraking ? ctrl.brakeYaw : desiredHeading, 0.48);
+    goalX = px + Math.sin(sYaw) * 30.0;
+    goalZ = pz + Math.cos(sYaw) * 30.0;
   } else if (skill === 'carry') {
     task = HUMAN_TASK.WALK;
     speedCmd = muscClamp(rawSpeed || 0.85, 0.45, 1.25);
     hasGoal = 1;
-    goalX = px + Math.sin(desiredHeading) * 30.0;
-    goalZ = pz + Math.cos(desiredHeading) * 30.0;
+    const cYaw = steerHeadingFor(desiredHeading, 0.65);
+    goalX = px + Math.sin(cYaw) * 30.0;
+    goalZ = pz + Math.cos(cYaw) * 30.0;
     poseA = ACT_WORK0 + 3; poseB = poseA; poseT = 0;
     const halfN = -0.5 * muscClamp(input.carryMassKg || 16, 4, 22) * WORLD_GRAVITY_MPS2;
     if (!handForceL) handForceL = [0, halfN, 0];
@@ -407,8 +513,9 @@ export function stepMusculoController(ctrl, input = {}, rawDt = 1 / 60) {
     task = HUMAN_TASK.CRAWL;
     speedCmd = muscClamp(rawSpeed || 0.35, 0.20, 0.55);
     hasGoal = 1;
-    goalX = px + Math.sin(desiredHeading) * 6.0;
-    goalZ = pz + Math.cos(desiredHeading) * 6.0;
+    const crYaw = steerHeadingFor(desiredHeading, 0.65);
+    goalX = px + Math.sin(crYaw) * 6.0;
+    goalZ = pz + Math.cos(crYaw) * 6.0;
   } else if (skill === 'stand' || skill === 'stand-brake') {
     task = HUMAN_TASK.STAND;
   } else if (skill === 'standup') {

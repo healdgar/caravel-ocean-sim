@@ -75,7 +75,7 @@ function rigGPUSurfaceRecord(s){
     ...a,s.footRise??0,...b,s.belly??.2,...c,s.flutter??.035,...d,s.pressureSpeed??1.5,
     ...axis,s.contactPinBand??.06,...(s.hingeAxis??[0,1,0]),sewnMask,
     s.yardClearance??.2,s.transferArc??.22,s.transferLift??Math.hypot(...rigGPUSub(b,a))*.15,s.contactClearance??.045,
-    s.contactBand??.25,contactSide,0,0];
+    s.contactBand??.25,contactSide,s.leechRoach??0,s.battens??0];
 }
 function rigGPUAttachment(a,indices){
   if(Array.isArray(a)&&a.length===3)return [...a,-1,0,0,0,0];

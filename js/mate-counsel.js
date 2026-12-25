@@ -200,13 +200,19 @@ const SAY = {
     const { now, town } = whole;
     const realm = now.realm ?? {};
     const monarch = realm.monarch || town?.monarch || 'the Sovereign of the Realm';
-    const placeName = town?.name || now.where?.name || now.voyage?.from || 'Lisboa';
-    const isLisbon = /lisbo[an]?/i.test(placeName) || /portugal|lisbo[an]?/i.test(realm.name || '') || Boolean(realm.palace || town?.palace);
-    if (!isLisbon && !realm.monarch) {
-      return `I know of no royal palace at ${placeName}, captain; in Lisboa the Crown keeps court at the waterfront Paço da Ribeira on Terreiro do Paço and the hilltop Alcáçova of Castelo de São Jorge.`;
+    const placeName = town?.name || now.where?.name || now.voyage?.from || 'this port';
+    const palaceLabel = String(realm.palace || town?.palace || '');
+    const isLisbon = /lisbo[an]?/i.test(placeName) || /pa[çc]o da ribeira|terreiro do pa[çc]o/i.test(palaceLabel);
+    if (isLisbon) {
+      const base = `In Lisboa the Crown keeps court down by the Tagus at the waterfront Paço da Ribeira on Terreiro do Paço, right beside the Casa da Índia and the Ribeira das Naus — where King Manuel I brought the royal household down from the hilltop Alcáçova of Castelo de São Jorge in 1511, and where King João III and Queen Catarina of Austria keep the royal apartments, while the old Paço da Alcáçova (Alcázar de Lisboa) still crowns the castle hill above Alfama. In our realm's rolls, ${monarch} reigns and walks between the Paço da Ribeira terrace and the Alcáçova Keep.`;
+      return wrapStaleCounsel(whole, base);
     }
-    const base = `In Lisboa the Crown keeps court down by the Tagus at the waterfront Paço da Ribeira on Terreiro do Paço, right beside the Casa da Índia and the Ribeira das Naus — where King Manuel I brought the royal household down from the hilltop Alcáçova of Castelo de São Jorge in 1511, and where King João III and Queen Catarina of Austria keep the 1550 royal apartments, while the old Paço da Alcáçova (Alcázar de Lisboa) still crowns the castle hill above Alfama. In our realm's rolls, ${monarch} reigns and walks between the Paço da Ribeira terrace and the Alcáçova Keep.`;
-    return wrapStaleCounsel(whole, base);
+    if (palaceLabel || realm.monarch) {
+      const seatBit = palaceLabel ? ` at ${palaceLabel}` : '';
+      const base = `Here in ${placeName}, ${monarch} holds seat${seatBit}${realm.name ? ` for ${realm.name}` : ''}.`;
+      return wrapStaleCounsel(whole, base);
+    }
+    return `I know of no royal palace at ${placeName}, captain; in Lisboa the Crown keeps court at the waterfront Paço da Ribeira on Terreiro do Paço and the hilltop Alcáçova of Castelo de São Jorge.`;
   },
   trade(whole) {
     const { now, market } = whole;

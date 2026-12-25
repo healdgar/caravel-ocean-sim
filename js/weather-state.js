@@ -181,7 +181,7 @@ export function restoreSnowpack(pack,saved){
 // Snow over `dt` seconds of the game's own clock (its date's step, whatever the pace), from the sky as it stands: the
 // air at sea level, what is falling (`intensity`, 0…1, of `type`, WEATHER_TYPES), the sun's height (sin) and the cloud.
 // Long steps go in hours.
-export function stepSnowpack(pack,dt,{airC,intensity=0,type=0,sun=0,clouds=.5}={}){
+export function stepSnowpack(pack,dt,{airC,intensity=0,type=0,sun=0,clouds=.5,orographicChillC=0,lapseRateCPerM=AIR_LAPSE_C_PER_M}={}){
   if(!(dt>0)||!Number.isFinite(airC))return pack;
   pack.airC=airC;
   const share=1-PRECIPITATION_WATER[Math.round(weatherClamp(type,0,3))]??0,falling=weatherClamp(intensity);
@@ -191,7 +191,8 @@ export function stepSnowpack(pack,dt,{airC,intensity=0,type=0,sun=0,clouds=.5}={
     const h=Math.min(left,3600);left-=h;
     let snowed=0,melting=false;
     for(const band of pack.bands){
-      const t=airC-AIR_LAPSE_C_PER_M*band.height,f=snowOrographic(band.height);
+      const chill=band.height>0?orographicChillC*weatherClamp((band.height-120)/220):0;
+      const t=airC-lapseRateCPerM*band.height-chill,f=snowOrographic(band.height);
       const snowMm=pack.falling*f*h/3600,rainMm=rainMmH*f*h/3600;
       const meltMm=(SNOW_MELT_MM_C_DAY*Math.max(0,t)+SNOW_SUN_MELT_MM_DAY*open*(1.2-.6*pack.fresh)*(t>-2?1:0))*h/DAY_S;
       if(band===pack.bands[0]){snowed=snowMm;melting=t>0;}
@@ -207,7 +208,7 @@ export function stepSnowpack(pack,dt,{airC,intensity=0,type=0,sun=0,clouds=.5}={
 const SNOW_DAY_SPREAD_C=3.5;
 const normalPdf=x=>Math.exp(-x*x/2)/Math.sqrt(2*Math.PI);
 const normalCdf=x=>{const t=1/(1+.2316419*Math.abs(x)),y=1-normalPdf(x)*t*(.31938153+t*(-.356563782+t*(1.781477937+t*(-1.821255978+t*1.330274429))));return x<0?1-y:y;};
-export function settleSnowpack(pack,climate,dateMs,{latitude=climate?.latitude??40,place=null}={}){
+export function settleSnowpack(pack,climate,dateMs,{latitude=climate?.latitude??40,place=null,orographicChillC=0,lapseRateCPerM=AIR_LAPSE_C_PER_M}={}){
   for(const band of pack.bands)band.swe=band.depth=band.liquid=0;
   pack.fresh=0;pack.place=place;pack.dateMs=dateMs;
   if(!Number.isFinite(dateMs)||!climate)return snowSummary(pack);
@@ -216,7 +217,8 @@ export function settleSnowpack(pack,climate,dateMs,{latitude=climate?.latitude??
     const ms=dateMs-k*DAY_S*1000,mean=climateDayTempC(climate,ms,latitude),rain=climateDayPrecipMm(climate,ms);
     let snowed=0,melting=false;
     for(const band of pack.bands){
-      const t=mean-AIR_LAPSE_C_PER_M*band.height,f=snowOrographic(band.height),share=normalCdf((.5-t)/s);
+      const chill=band.height>0?orographicChillC*weatherClamp((band.height-120)/220):0;
+      const t=mean-lapseRateCPerM*band.height-chill,f=snowOrographic(band.height),share=normalCdf((.5-t)/s);
       const degrees=s*normalPdf(t/s)+t*normalCdf(t/s);
       if(band===pack.bands[0]){snowed=rain*f*share;melting=degrees>.5;}
       snowBandStep(band,DAY_S,t,rain*f*share,rain*f*(1-share),SNOW_MELT_MM_C_DAY*degrees);

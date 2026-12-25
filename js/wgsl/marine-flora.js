@@ -229,15 +229,17 @@ fn marineTypeSway(t: u32) -> f32 { return marineCfg.sways[t >> 2u][t & 3u]; }
   h = continuumHash(h + 0x1b56c4e9u); let uKeep = marineUnit(h);
   h = continuumHash(h + 0x2f1c3a7bu); let uSp = marineUnit(h);
   let variant = (seed >> 3u) & 1u;
+  let basin = (marineCfg.counts.w >> 2u) & 3u;
+  let isIndoPacific = basin == 1u;
+  let isPacific = basin == 2u;
   var typeId = 0u;
   var density = 0.0;
   var inSolidReef = false;
   var isRockweed = false;
 
   if (clarity > 0.35) {
-    // Clear tropical / subtropical reefs (Saba, San Juan, Caribbean):
-    //   Reef spurs & bommies (reefField > 0.50) -> DENSE, SOLID, INTERLOCKING 3D CORAL REEF CONSTRUCTIONS!
-    //   Sandy channels & shallow lagoons -> Lush continuous swaying Turtle Seagrass meadows & white-sand channels!
+    // Clear tropical / subtropical reefs: basin-aware coral species mix (Indo-Pacific Acropora table reefs vs
+    // Atlantic/Caribbean staghorn, brain coral & gorgonian sea fans), plus Turtle Seagrass lagoon meadows!
     let troughClear = (rawLo - bedY) - (0.55 + swellHs * 0.44);
     if (reefField > 0.50 && troughClear > 0.35 && staticDepth <= 21.0) {
       inSolidReef = true;
@@ -245,21 +247,38 @@ fn marineTypeSway(t: u32) -> f32 { return marineCfg.sways[t >> 2u][t & 3u]; }
       // 90..100% solid overlapping packing inside each reef spur/bommie, separated by clean sandy reef channels!
       density = mix(0.88, 1.0, core);
       if (core < 0.42) {
-        // Reef spur perimeter & foundation skirt: interlocking massive brain coral mounds + table ledges
-        if (uSp < 0.54) { typeId = 4u | variant; }       // coalesced multi-lobe brain coral reef head
-        else if (uSp < 0.86) { typeId = 2u | variant; }  // broad 4-tiered table coral shelf
-        else { typeId = 0u | variant; }                  // staghorn coral spur
+        if (isIndoPacific) {
+          if (uSp < 0.46) { typeId = 4u | variant; }
+          else if (uSp < 0.84) { typeId = 2u | variant; }  // Indo-Pacific Acropora table shelf
+          else { typeId = 0u | variant; }
+        } else {
+          // Atlantic / Caribbean reef perimeter: massive boulder brain coral + staghorn spurs + sea fans
+          if (uSp < 0.58) { typeId = 4u | variant; }
+          else if (uSp < 0.88) { typeId = 0u | variant; }
+          else { typeId = 6u | variant; }
+        }
       } else if (staticDepth < 12.5) {
-        // Dense solid reef crown: interlocking tables, staghorn thickets, brain coral mass, & gorgonian sea fans
-        if (uSp < 0.35) { typeId = 2u | variant; }       // table coral canopy
-        else if (uSp < 0.65) { typeId = 0u | variant; }  // dense staghorn coral thicket
-        else if (uSp < 0.90) { typeId = 4u | variant; }  // massive grooved brain coral core
-        else { typeId = 6u | variant; }                  // purple gorgonian sea fan
+        if (isIndoPacific) {
+          if (uSp < 0.40) { typeId = 2u | variant; }       // Indo-Pacific table coral canopy
+          else if (uSp < 0.68) { typeId = 0u | variant; }
+          else if (uSp < 0.90) { typeId = 4u | variant; }
+          else { typeId = 6u | variant; }
+        } else {
+          // Atlantic / Caribbean reef crown: staghorn thickets, grooved brain coral & purple gorgonian sea fans
+          if (uSp < 0.44) { typeId = 0u | variant; }
+          else if (uSp < 0.78) { typeId = 4u | variant; }
+          else { typeId = 6u | variant; }
+        }
       } else {
-        // Deeper fore-reef wall: wide table corals, sea fans & massive boulder brain corals
-        if (uSp < 0.44) { typeId = 2u | variant; }
-        else if (uSp < 0.72) { typeId = 6u | variant; }
-        else { typeId = 4u | variant; }
+        if (isIndoPacific) {
+          if (uSp < 0.44) { typeId = 2u | variant; }
+          else if (uSp < 0.72) { typeId = 6u | variant; }
+          else { typeId = 4u | variant; }
+        } else {
+          if (uSp < 0.42) { typeId = 6u | variant; }
+          else if (uSp < 0.80) { typeId = 4u | variant; }
+          else { typeId = 0u | variant; }
+        }
       }
     } else if ((rawLo - bedY) >= 0.55 && staticDepth <= 11.0) {
       // Sunlit sandy back-reef lagoon & reef channels: lush Turtle Seagrass meadows with crisp sand clearings
@@ -303,12 +322,18 @@ fn marineTypeSway(t: u32) -> f32 { return marineCfg.sways[t >> 2u][t & 3u]; }
           else if (uSp < 0.75) { typeId = 16u | variant; } // knotted wrack
           else { typeId = 10u | variant; }               // bull oarweed
         } else if (subtidalDepth < 4.8) {
-          if (uSp < 0.46) { typeId = 8u | variant; }     // giant kelp (reaches & lays flat beneath waves!)
-          else if (uSp < 0.82) { typeId = 10u | variant; } // bull oarweed
-          else { typeId = 12u | variant; }               // bladderwrack
+          if (isPacific && uSp < 0.52) { typeId = 8u | variant; } // Pacific Macrocystis giant kelp
+          else if (uSp < 0.78) { typeId = 10u | variant; }        // Atlantic / European bull oarweed Laminaria
+          else { typeId = 12u | variant; }                        // bladderwrack
         } else {
-          if (uSp < 0.68) { typeId = 8u | variant; }     // giant kelp floating canopy forest
-          else { typeId = 10u | variant; }               // bull oarweed understory
+          if (isPacific) {
+            if (uSp < 0.72) { typeId = 8u | variant; }            // Pacific giant kelp floating canopy forest
+            else { typeId = 10u | variant; }
+          } else {
+            // North Atlantic / Iberian / Mediterranean rocky subtidal: Laminaria oarweed + occasional drift kelp
+            if (uSp < 0.82) { typeId = 10u | variant; }
+            else { typeId = 8u | variant; }
+          }
         }
       } else if (subtidalDepth >= 0.75 && subtidalDepth <= 7.5) {
         density = smoothstep(0.46, 0.72, bedPatch) * 0.60;

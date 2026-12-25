@@ -202,6 +202,20 @@ const BOARD_USE_TINT = [
   [40, 70, 34, 0], // wood
   [48, 42, 36, 0.90], // war-scorched burnt field (charred ash earth)
 ];
+// Arid / desert board land tints: sun-baked golden desert sand, terracotta gravel reg & dusty date-palm oasis gardens
+// instead of lush European pastures, scrub, and green hedgerows.
+const BOARD_USE_TINT_ARID = [
+  [192, 166, 124, 0], // city: pale sun-baked limestone & sand
+  [148, 136, 92, 0.64], // oasis date gardens & irrigated plots
+  [164, 146, 102, 0.52], // sparse desert olive/palm grove over sand
+  [198, 168, 118, 0.52], // sandy desert terrace
+  [196, 166, 114, 0.44], // dry desert barley / ochre sand plain
+  [186, 148, 104, 0.50], // sun-baked terracotta reg earth
+  [204, 174, 122, 0.36], // open desert sand & dune grazing (mostly lets geography sand show)
+  [184, 150, 104, 0.32], // dry rocky desert scrub
+  [154, 134, 92, 0], // wood (sparse desert palm/tamarisk)
+  [54, 46, 38, 0.88], // burnt field
+];
 const BOARD_STRIP_M = [0, 0, 0, 0, 14, 14, 0, 0, 0, 0];
 const BOARD_ROAD_TINT = [182, 166, 134, 0.94], BOARD_LANE_TINT = [136, 124, 98, 0.52], BOARD_STREET_TINT = [164, 152, 130, 0.95], BOARD_QUAY_TINT = [174, 164, 148, 0.96], BOARD_SQUARE_TINT = [174, 164, 142, 0.96], BOARD_GROUND_SQUARE_TINT = [152, 134, 108, 0.72], BOARD_BRIDGE_TINT = [178, 168, 150, 0.98];
 const BOARD_WATER_TINT = [46, 54, 48, 0.82], BOARD_BANK_TINT = [70, 84, 58, 0.5], BOARD_ROOF_TINT = [158, 94, 66, 0.9], BOARD_THATCH_TINT = [164, 142, 92, 0.88];
@@ -211,13 +225,27 @@ export const BOARD_POLY_FLOATS = 6;
 // The tables the passes read, set out once from what the adapter made (its `stamp`).
 export function boardStampTables(board) {
   const parcels = new Float32Array((board.uses.length + 1) * 8);
+  const aridLevel = Number(board.arid) || 0;
+  const isHyperArid = aridLevel >= 2;
+  const isArid = aridLevel >= 1;
   const gardenFlag = board.tropical ? -2 : -1;
   board.uses.forEach((use, k) => {
-    const tint = BOARD_USE_TINT[use.kind], at = (k + 1) * 8, tone = (0.89 + 0.22 * (use.shade ?? 0.5)) / 255;
-    const cover = use.wild ? 0 : tint[3];
-    const stripOrMode = cover > 0 ? (use.kind === OLD_WORLD_LAND.GARDEN ? gardenFlag : BOARD_STRIP_M[use.kind]) : 0;
+    const baseTint = BOARD_USE_TINT[use.kind];
+    const aridTint = BOARD_USE_TINT_ARID[use.kind];
+    const blend = isHyperArid ? 1.0 : isArid ? 0.68 : 0.0;
+    const tint = blend > 0
+      ? [
+          baseTint[0] + (aridTint[0] - baseTint[0]) * blend,
+          baseTint[1] + (aridTint[1] - baseTint[1]) * blend,
+          baseTint[2] + (aridTint[2] - baseTint[2]) * blend,
+          baseTint[3] + (aridTint[3] - baseTint[3]) * blend,
+        ]
+      : baseTint;
+    const at = (k + 1) * 8, tone = (0.89 + 0.22 * (use.shade ?? 0.5)) / 255;
+    const cover = use.wild ? 0 : (isHyperArid && (use.kind === OLD_WORLD_LAND.PASTURE || use.kind === OLD_WORLD_LAND.SCRUB || use.kind === OLD_WORLD_LAND.CORN) ? tint[3] * 0.45 : tint[3]);
+    const stripOrMode = cover > 0 ? (use.kind === OLD_WORLD_LAND.GARDEN && !isHyperArid ? gardenFlag : (isHyperArid ? 0 : BOARD_STRIP_M[use.kind])) : 0;
     parcels.set([tint[0] * tone, tint[1] * tone, tint[2] * tone, cover,
-      Math.cos(use.heading || 0), Math.sin(use.heading || 0), stripOrMode, use.hedged ? 1 : 0], at);
+      Math.cos(use.heading || 0), Math.sin(use.heading || 0), stripOrMode, !isArid && use.hedged ? 1 : 0], at);
   });
   const ways = [], polys = [];
   const way = (ax, az, bx, bz, half, c) => ways.push(ax, az, bx, bz, half, 0, 0, 0, c[0] / 255, c[1] / 255, c[2] / 255, c[3]);

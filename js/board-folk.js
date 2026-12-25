@@ -28,7 +28,7 @@ const BF_PROP_SLOT_BY_NAME = Object.freeze(Object.fromEntries(
   HELD_PROP_CATALOG.map((name, idx) => (name ? [name, idx] : null)).filter(Boolean),
 ));
 
-function resolveBoardFolkWorkFlags(person, { mounted = false, onPier = false, vendor = false } = {}) {
+function resolveBoardFolkWorkFlags(person, { mounted = false, onPier = false, vendor = false, indigenous = false } = {}) {
   if (mounted || !person) return 0;
   if (person.workClip || person.heldProp) {
     const clip = BF_WORK_CLIP_BY_NAME[String(person.workClip || '').toLowerCase()] ?? WALKER_WORK_CLIP.NONE;
@@ -39,6 +39,16 @@ function resolveBoardFolkWorkFlags(person, { mounted = false, onPier = false, ve
   const role = String(person.role || '').toLowerCase();
   const there = String(person.there || '').toLowerCase();
   const id = person.id ?? 0;
+  if (indigenous) {
+    if (person.goal === 'church' || person.goal === 'play' || (person.age ?? 28) < 14) return 0;
+    if (role === 'woodcutter' || role === 'forester' || role === 'carpenter' || role === 'canoe-builder') {
+      return packWalkerWorkFlags(WALKER_WORK_CLIP.SWING, BF_PROP_SLOT_BY_NAME['tool-axe'] ?? 0, WALKER_PROP_ATTACH.HAND_R, false);
+    }
+    if (onPier || role === 'fisher' || role === 'hunter' || role === 'porter' || there.includes('harvest') || there.includes('maize') || there.includes('fish')) {
+      return packWalkerWorkFlags(WALKER_WORK_CLIP.CARRY, BF_PROP_SLOT_BY_NAME['wicker-basket'] ?? 0, WALKER_PROP_ATTACH.CRADLE, true);
+    }
+    return 0;
+  }
   if (vendor) {
     const slot = (role === 'weaver' || role === 'tailor' || role === 'draper')
       ? BF_PROP_SLOT_BY_NAME['cloth-bale']
@@ -645,7 +655,7 @@ function finalizeFolkStreets(state) {
     words.set(vU32, 0);
     for (let i = 0; i < vendorCount; i++) {
       souls[i] = vendorSeeds.souls[i];
-      words[i * WALKER_WORDS + 11] = (words[i * WALKER_WORDS + 11] | resolveBoardFolkWorkFlags(souls[i], { vendor: true })) >>> 0;
+      words[i * WALKER_WORDS + 11] = (words[i * WALKER_WORDS + 11] | resolveBoardFolkWorkFlags(souls[i], { vendor: true, indigenous: isIndigenous })) >>> 0;
     }
   }
 
@@ -678,7 +688,7 @@ function finalizeFolkStreets(state) {
     // cut short at a building's wall is gone in at. Bits 8..15 pack exact board age (1..99) so the GPU renders
     // children, youths, adults, and elders at their true age (zero age/model mismatch!).
     const ageByte = Math.max(1, Math.min(99, Math.round(person.age ?? 28))) & 0xff;
-    const workBits = resolveBoardFolkWorkFlags(person, { mounted });
+    const workBits = resolveBoardFolkWorkFlags(person, { mounted, indigenous: isIndigenous });
     words[at + 11] = ((person.sex === 'f' ? 1 : 0)
       | (person.goal === 'play' && fromDoor ? 2 : 0)
       | (whole && (person.open || person.goal === 'play') ? 4 : 0)

@@ -65,6 +65,24 @@ def make_ortho_basis(axis_main, hint_vec):
     return np.column_stack([e0, e1, e2])
 
 
+def mat3_to_quat(R):
+    """Row-major 3x3 rotation matrix -> unit quaternion [qx, qy, qz, qw]."""
+    tr = R[0, 0] + R[1, 1] + R[2, 2]
+    if tr > 0.0:
+        s = np.sqrt(tr + 1.0) * 2.0
+        q = np.array([(R[2, 1] - R[1, 2]) / s, (R[0, 2] - R[2, 0]) / s, (R[1, 0] - R[0, 1]) / s, 0.25 * s])
+    elif R[0, 0] > R[1, 1] and R[0, 0] > R[2, 2]:
+        s = np.sqrt(max(1e-12, 1.0 + R[0, 0] - R[1, 1] - R[2, 2])) * 2.0
+        q = np.array([0.25 * s, (R[0, 1] + R[1, 0]) / s, (R[0, 2] + R[2, 0]) / s, (R[2, 1] - R[1, 2]) / s])
+    elif R[1, 1] > R[2, 2]:
+        s = np.sqrt(max(1e-12, 1.0 + R[1, 1] - R[0, 0] - R[2, 2])) * 2.0
+        q = np.array([(R[0, 1] + R[1, 0]) / s, 0.25 * s, (R[1, 2] + R[2, 1]) / s, (R[0, 2] - R[2, 0]) / s])
+    else:
+        s = np.sqrt(max(1e-12, 1.0 + R[2, 2] - R[0, 0] - R[1, 1])) * 2.0
+        q = np.array([(R[0, 2] + R[2, 0]) / s, (R[1, 2] + R[2, 1]) / s, 0.25 * s, (R[1, 0] - R[0, 1]) / s])
+    return q / max(np.linalg.norm(q), 1e-12)
+
+
 def segment_map(src_a, src_b, src_hint, dst_a, dst_b, dst_hint, scale_len=1.0, radial_scale=1.0):
     sa, da = np.asarray(src_a, dtype=np.float64), np.asarray(dst_a, dtype=np.float64)
     M = make_ortho_basis(np.asarray(dst_b) - da, dst_hint) @ np.diag([scale_len, radial_scale, radial_scale]) @ make_ortho_basis(np.asarray(src_b) - sa, src_hint).T
@@ -153,18 +171,44 @@ class Frame:
         for side, s in ((1, "l"), (-1, "r")):
             sgn = float(side)
             sh = rest[slot[f"upperarm_{s}"]]
-            sc = axial(pts(f"scapula_{s}"), 0.94)
-            gm = (sc[:, 1] >= np.percentile(sc[:, 1], 65)) & (sc[:, 0] * sgn >= np.percentile(sc[:, 0] * sgn, 88))
-            gcur = sc[gm].mean(axis=0) if np.any(gm) else sc.mean(axis=0)
-            target = np.array([sh[0] - sgn * 0.014, sh[1] - 0.004, sh[2] - 0.004])
+            sc_s = pts(f"scapula_{s}")
+            hm_s = pts(f"humerus_{s}")
+            cl_s = pts(f"clavicula_{s}")
+            # Fit the true MRI humeral head sphere centre and locate the real glenoid fossa (nearest 60 scapula
+            # vertices to the humeral head). Compute the exact world-space humeral head centre hc_w (after
+            # upperarm segment_map) so scapula and clavicle articulate directly on hc_w with zero medial drift.
+            head_s = hm_s[hm_s[:, 1] >= hm_s[:, 1].max() - 0.045]
+            hc_s = np.linalg.lstsq(np.c_[2.0 * head_s, np.ones(len(head_s))], np.sum(head_s ** 2, axis=1), rcond=None)[0][:3]
+            sh_b_hum = hm_s[hm_s[:, 1] >= np.percentile(hm_s[:, 1], 92)].mean(axis=0)
+            el_b_hum = hm_s[hm_s[:, 1] <= np.percentile(hm_s[:, 1], 8)].mean(axis=0)
+            el_w_hum = rest[slot[f"lowerarm_{s}"]]
+            glen[s] = sh.copy()
+            ua_map = segment_map(sh_b_hum, el_b_hum, [0, 0, 1], glen[s], el_w_hum, [0, 0, 1], np.linalg.norm(el_w_hum - glen[s]) / max(np.linalg.norm(el_b_hum - sh_b_hum), 0.1), 0.90)
+            hc_w = ua_map(hc_s[None, :])[0]
+            gl_idx = np.argsort(np.linalg.norm(sc_s - hc_s, axis=1))[:60]
+            gl_s = sc_s[gl_idx].mean(axis=0)
+            sc = axial(sc_s, 0.94)
+            gcur = sc[gl_idx].mean(axis=0)
+            # Place glenoid at its exact MRI offset from hc_w (+3 mm medial articular cartilage margin so humeral
+            # head rotates cleanly without bone clash across full shoulder ROM), keeping Z flush behind hc_w.
+            target = np.array([hc_w[0] + (gl_s[0] - hc_s[0]) - sgn * 0.003, hc_w[1] + (gl_s[1] - hc_s[1]), hc_w[2] - 0.006])
             d = target - gcur
-            glen[s] = target + np.array([sgn * 0.012, 0.002, 0.003])
             maps[f"scapula_{s}"] = (lambda d: lambda p: axial(p, 0.94) + d)(d)
 
-            def clav(p, d=d, sgn=sgn, gx=abs(gcur[0])):
+            # Articulate clavicle seamlessly from manubrium (lt=0) to acromioclavicular joint (lt=1).
+            acr_s = sc_s[sc_s[:, 1] >= np.percentile(sc_s[:, 1], 95)].mean(axis=0)
+            acr_w = (sc + d)[sc_s[:, 1] >= np.percentile(sc_s[:, 1], 95)].mean(axis=0)
+            cl_lat_s = cl_s[cl_s[:, 0] * sgn >= np.percentile(cl_s[:, 0] * sgn, 92)].mean(axis=0)
+            cl_ax = axial(cl_s, 0.94)
+            cl_med_x = float(cl_ax[cl_ax[:, 0] * sgn <= np.percentile(cl_ax[:, 0] * sgn, 8), 0].mean() * sgn)
+            cl_lat_ax = cl_ax[cl_ax[:, 0] * sgn >= np.percentile(cl_ax[:, 0] * sgn, 92)].mean(axis=0)
+            cl_lat_tgt = acr_w + (cl_lat_s - acr_s)
+            cl_d = cl_lat_tgt - cl_lat_ax
+
+            def clav(p, cl_d=cl_d, sgn=sgn, x0=cl_med_x, x1=float(cl_lat_ax[0] * sgn)):
                 w = axial(p, 0.94)
-                lt = np.clip((w[:, 0] * sgn - 0.020) / max(gx - 0.020, 0.08), 0.0, 1.0)
-                w[:, 0] += d[0] * lt; w[:, 1] += d[1] * lt + 0.010 * lt; w[:, 2] += d[2] * lt
+                lt = np.clip((w[:, 0] * sgn - x0) / max(x1 - x0, 0.08), 0.0, 1.0)
+                w[:, 0] += cl_d[0] * lt; w[:, 1] += cl_d[1] * lt; w[:, 2] += cl_d[2] * lt
                 return w
             maps[f"clavicula_{s}"] = clav
             cox = axial(pts(f"os_coxae_{s}"), 1.03)
@@ -172,7 +216,10 @@ class Frame:
             am = (cox[:, 1] >= y0 + 0.24 * (y1 - y0)) & (cox[:, 1] <= y0 + 0.54 * (y1 - y0)) & (cox[:, 0] * sgn >= np.percentile(cox[:, 0] * sgn, 76))
             acet[s] = cox[am].mean(axis=0) if np.any(am) else rest[slot[f"thigh_{s}"]]
         self.landmarks = {}
+        self.phys_rest = rest.copy()
+        self.glb_to_phys = {}
         for side, s in ((1, "l"), (-1, "r")):
+            sgn = float(side)
             hum, rad, cap = pts(f"humerus_{s}"), pts(f"radius_{s}"), pts(f"capitatum_{s}")
             sh_b = hum[hum[:, 1] >= np.percentile(hum[:, 1], 92)].mean(axis=0)
             el_b = hum[hum[:, 1] <= np.percentile(hum[:, 1], 8)].mean(axis=0)
@@ -194,9 +241,72 @@ class Frame:
             ff = ball_w - ank_w; ff[1] = 0.0; ff = ff / max(n(ff), 1e-6)
             toe_w = np.array([ball_w[0] + ff[0] * 0.075, 0.022, ball_w[2] + ff[2] * 0.075])
             ankf_w = np.array([ank_w[0], 0.068, ank_w[2]])
-            maps[f"thigh_{s}"] = segment_map(hip_b, knee_b, [0, 0, 1], hip_w, knee_w, [0, 0, 1], n(knee_w - hip_w) / max(n(knee_b - hip_b), 0.1), 0.92)
-            maps[f"shin_{s}"] = segment_map(knee_b, ank_b, [0, 0, 1], knee_w, ankf_w, [0, 0, 1], n(ankf_w - knee_w) / max(n(ank_b - knee_b), 0.1), 0.92)
-            fm = segment_map(ank_b, toe_b, [0, 1, 0], ankf_w, toe_w, [0, 1, 0], min(1.02, n(toe_w - ankf_w) / max(n(toe_b - ank_b), 0.08)), 0.90)
+            if physics:
+                # Neutral anatomical standing lower limb for physics=True (analogous to the un-pronated ulna fix):
+                # The game's UE5 A-pose (CREW_REST_MALE_PLACES) splays the thigh +6.1 deg outward, bends the shin
+                # another +3.4 deg valgus outward and -10.6 deg backward at the knee, and welds the feet at +25.2 deg
+                # duck-foot toe-out — while BodyParts3D's supine cadaver tibia also has excessive +34 deg tibial torsion.
+                # Straightening into true bilateral standing anatomy (gentle -2 deg femoral convergence to knees at
+                # +/-9.2 cm, plumb vertical tibia, smooth tibial shaft derotation from 0 deg at the knee plateau to
+                # -14 deg at the malleoli for textbook ~20 deg Inman torsion, and +7 deg natural standing foot
+                # progression) eliminates both the knock-kneed wide stance and the outward heel kick on knee flexion.
+                # Exact per-segment GLB->Physics rest quaternions (glb_to_phys) keep live GLB skinning 1:1 with physics.
+                hip_x_sym = 0.5 * (abs(acet["l"][0]) + abs(acet["r"][0]))
+                hip_z_sym = 0.5 * (acet["l"][2] + acet["r"][2])
+                hip_y_sym = 0.5 * (acet["l"][1] + acet["r"][1])
+                L_th_w, L_sh_w = n(knee_w - hip_w), n(ankf_w - knee_w)
+                ank_y = 0.068
+                knee_y = hip_y_sym - (hip_y_sym - ank_y) * (L_th_w / (L_th_w + L_sh_w))
+                knee_x = sgn * (hip_x_sym - 0.015)
+                # Textbook human standing plumb line (Winter 2009): CoM sits ~4 cm anterior to the ankle joint
+                # (~42% heel-to-CoM, ~58% CoM-to-toe balance margin) along a straight collinear hip->knee->ankle leg
+                # (0 deg knee flexion at calf.flex = 0; eliminates the -10.6 deg A-pose shin bend while keeping CoM
+                # squarely centered over the mid-foot instead of near the back edge of the heel).
+                knee_p = np.array([knee_x, knee_y, hip_z_sym - 0.025])
+                ank_p = np.array([knee_x, ank_y, hip_z_sym - 0.050])
+                toe_ang = np.radians(7.0)
+                ff_p = np.array([sgn * np.sin(toe_ang), 0.0, np.cos(toe_ang)])
+                ball_len = n(np.array([ball_w[0] - ank_w[0], 0.0, ball_w[2] - ank_w[2]]))
+                ball_p = np.array([ank_p[0] + ff_p[0] * ball_len, 0.035, ank_p[2] + ff_p[2] * ball_len])
+                toe_p = np.array([ball_p[0] + ff_p[0] * 0.075, 0.022, ball_p[2] + ff_p[2] * 0.075])
+
+                self.phys_rest[slot[f"calf_{s}"]] = knee_p
+                self.phys_rest[slot[f"foot_{s}"]] = ank_p
+                self.phys_rest[slot[f"ball_{s}"]] = ball_p
+
+                maps[f"thigh_{s}"] = segment_map(hip_b, knee_b, [0, 0, 1], hip_w, knee_p, [0, 0, 1], n(knee_p - hip_w) / max(n(knee_b - hip_b), 0.1), 0.92)
+                sh_base = segment_map(knee_b, ank_b, [0, 0, 1], knee_p, ank_p, [0, 0, 1], n(ank_p - knee_p) / max(n(ank_b - knee_b), 0.1), 0.92)
+                L_sh_p = max(n(ank_p - knee_p), 0.1)
+
+                def shin_phys(p, sh_base=sh_base, kp=knee_p, ap=ank_p, L_sh_p=L_sh_p, sgn=sgn):
+                    w = sh_base(p)
+                    u = np.clip((kp[1] - w[:, 1]) / L_sh_p, 0.0, 1.0)
+                    t = np.clip((u - 0.15) / 0.70, 0.0, 1.0)
+                    t = t * t * (3.0 - 2.0 * t)
+                    ang = sgn * np.radians(-14.0) * t
+                    c, sn = np.cos(ang), np.sin(ang)
+                    cx = kp[0] + u * (ap[0] - kp[0])
+                    cz = kp[2] + u * (ap[2] - kp[2])
+                    dx, dz = w[:, 0] - cx, w[:, 2] - cz
+                    out = w.copy()
+                    out[:, 0] = cx + c * dx + sn * dz
+                    out[:, 2] = cz - sn * dx + c * dz
+                    return out
+
+                maps[f"shin_{s}"] = shin_phys
+                fm = segment_map(ank_b, toe_b, [0, 1, 0], ank_p, toe_p, [0, 1, 0], min(1.02, n(toe_p - ank_p) / max(n(toe_b - ank_b), 0.08)), 0.90)
+
+                R_th = make_ortho_basis(knee_p - hip_w, [0, 0, 1]) @ make_ortho_basis(knee_w - hip_w, [0, 0, 1]).T
+                R_sh = make_ortho_basis(ank_p - knee_p, [0, 0, 1]) @ make_ortho_basis(ankf_w - knee_w, [0, 0, 1]).T
+                R_ft = make_ortho_basis(toe_p - ank_p, [0, 1, 0]) @ make_ortho_basis(toe_w - ankf_w, [0, 1, 0]).T
+                self.glb_to_phys[f"thigh_{s}"] = mat3_to_quat(R_th)
+                self.glb_to_phys[f"calf_{s}"] = mat3_to_quat(R_sh)
+                self.glb_to_phys[f"foot_{s}"] = mat3_to_quat(R_ft)
+                self.glb_to_phys[f"ball_{s}"] = mat3_to_quat(R_ft)
+            else:
+                maps[f"thigh_{s}"] = segment_map(hip_b, knee_b, [0, 0, 1], hip_w, knee_w, [0, 0, 1], n(knee_w - hip_w) / max(n(knee_b - hip_b), 0.1), 0.92)
+                maps[f"shin_{s}"] = segment_map(knee_b, ank_b, [0, 0, 1], knee_w, ankf_w, [0, 0, 1], n(ankf_w - knee_w) / max(n(ank_b - knee_b), 0.1), 0.92)
+                fm = segment_map(ank_b, toe_b, [0, 1, 0], ankf_w, toe_w, [0, 1, 0], min(1.02, n(toe_w - ankf_w) / max(n(toe_b - ank_b), 0.08)), 0.90)
 
             def foot(p, fm=fm):
                 w = fm(p); w[:, 1] = np.maximum(w[:, 1], 0.012); return w

@@ -10,6 +10,8 @@
 // ever mutating board state or assets/board/game.js. Produces compact 8-float GPU seed arrays
 // matching HERD_SEED_FLOATS for ground quadrupeds and WILDLIFE_BIRD_SEED_FLOATS for aerial flocks.
 
+import { BIOME_MANIFESTS, resolveSceneBiomeKey } from './scene-grammar.js';
+
 export const WILDLIFE_GROUND_SEED_FLOATS = 8;
 export const WILDLIFE_BIRD_SEED_FLOATS = 8;
 
@@ -36,6 +38,9 @@ export const WILDLIFE_SPECIES = Object.freeze({
   rabbit: 1,
   pigeon: 2,
   gull: 3,
+  camel: 4,
+  parrot: 5,
+  pelican: 6,
 });
 
 export const DEFAULT_WILDLIFE_BUDGETS = Object.freeze({
@@ -43,7 +48,135 @@ export const DEFAULT_WILDLIFE_BUDGETS = Object.freeze({
   maxRabbits: 128,
   maxPigeons: 120,
   maxGulls: 96,
+  maxCamels: 28,
+  maxParrots: 48,
+  maxPelicans: 44,
 });
+
+// Oceanic volcanic / coral islands and arid deserts where Old World woodland red deer are absent.
+const OCEANIC_ISLAND_IDS = new Set([
+  'saba', 'funchal', 'angra', 'las-palmas', 'tenerife', 'ribeira-grande',
+  'goree', 'bermuda', 'st-kitts', 'bridgetown', 'curacao', 'fort-royal-martinique',
+  'st-helena',
+]);
+const HYPER_ARID_PORT_IDS = new Set(['callao', 'alexandria', 'hormuz', 'aden']);
+const SEMI_ARID_PORT_IDS = new Set(['coro', 'algiers', 'tunis', 'cumana', 'santa-marta']);
+
+/**
+ * Biogeographic fauna profile for a coastal port / board region.
+ * Gates species density, tropical body proportions, and GPU coat/plumage realm flags
+ * (temperate Lisbon/Europe returns all 1.0 multipliers with `isTropical: false`).
+ */
+export function wildlifeBiomeProfileFor(region = null, port = null, board = null) {
+  const id = String(port?.id ?? region?.id ?? '').toLowerCase();
+  const latRaw = port?.latitude ?? region?.latitude ?? region?.lat;
+  const lonRaw = port?.longitude ?? region?.longitude ?? region?.lon;
+  const lat = Number.isFinite(latRaw) ? latRaw : null;
+  const lon = Number.isFinite(lonRaw) ? lonRaw : null;
+  const archetype = String(port?.coastalArchetype ?? region?.coastalArchetype ?? '').toLowerCase();
+  const koppen = String(region?.climate?.koppenCode ?? port?.climate?.koppenCode ?? region?.koppenCode ?? '');
+  const isTropicalLat = lat !== null && Math.abs(lat) < 24.5;
+  const isPreContactIndigenous = Boolean(
+    board?.places?.[0]?.earthen || (port?.hasIndigenousSettlement && !port?.hasColonialPort),
+  );
+
+  // Humboldt Peruvian coastal desert or named/Köppen hyper-arid desert coasts.
+  const isHumboldtDesert = lat !== null && lon !== null && lat <= -4 && lat >= -30 && lon <= -70 && lon >= -82;
+  const isOldWorldCamelPort = /^(alexandria|hormuz|aden|algiers|tunis|tripoli|muscat|jeddah|las-palmas|tenerife|ceuta|tangier|oran)$/.test(id)
+    || (!isHumboldtDesert && lat !== null && lon !== null && lon >= -18 && lon <= 68 && lat >= 10 && lat <= 37 && (koppen === 'BWh' || koppen === 'BSh'));
+  const isPelicanCoast = isTropicalLat || isHumboldtDesert
+    || /^(callao|lima|alexandria|giza-nile|hormuz|algiers|tunis|veracruz|campeche|havana|santo-domingo|cartagena|panama-viejo|salvador-da-bahia|rio-de-janeiro|goa|calicut|malacca|macau|kilwa|mombasa|elmina|goree)$/.test(id);
+  const isSubpolarPelagic = (lat !== null && Math.abs(lat) >= 48) || koppen === 'ET' || koppen === 'EF';
+  let profile;
+  if (isSubpolarPelagic) {
+    // Southern Ocean / Cape Horn / sub-Arctic fjord cliffs: wide-wingspan wandering albatrosses & giant petrels
+    // dynamic-soaring in gale updrafts above sea cliffs and rollers (zero tropical/woodland species).
+    profile = {
+      realm: 'subpolar-pelagic',
+      deerMul: 0,
+      deerScale: 1.0,
+      rabbitMul: 0,
+      pigeonMul: 0,
+      gullMul: 1.65,
+      seabirdScale: 1.55,
+      camelMul: 0,
+      parrotMul: 0,
+      pelicanMul: 0,
+      isTropical: false,
+    };
+  } else if (HYPER_ARID_PORT_IDS.has(id) || koppen === 'BWh' || koppen === 'BWk' || isHumboldtDesert) {
+    profile = {
+      realm: 'desert',
+      deerMul: 0,
+      deerScale: 1.0,
+      rabbitMul: 0.30,
+      pigeonMul: 0.65,
+      gullMul: 1.45,
+      camelMul: isOldWorldCamelPort ? 1.0 : 0,
+      parrotMul: 0,
+      pelicanMul: isPelicanCoast ? 1.0 : 0,
+      isTropical: false,
+    };
+  } else if (OCEANIC_ISLAND_IDS.has(id) || archetype === 'volcanic-island') {
+    profile = {
+      realm: isTropicalLat ? 'tropical-island' : 'oceanic-island',
+      deerMul: 0,
+      deerScale: 1.0,
+      rabbitMul: 0.45,
+      pigeonMul: isTropicalLat ? 0.85 : 0.90,
+      gullMul: 1.35,
+      camelMul: isOldWorldCamelPort ? 0.5 : 0,
+      parrotMul: isTropicalLat ? 0.85 : 0,
+      pelicanMul: isPelicanCoast ? 0.85 : 0,
+      isTropical: isTropicalLat,
+    };
+  } else if (SEMI_ARID_PORT_IDS.has(id) || koppen === 'BSh' || koppen === 'BSk') {
+    profile = {
+      realm: 'semi-arid',
+      deerMul: 0.20,
+      deerScale: isTropicalLat ? 0.80 : 0.88,
+      rabbitMul: 0.55,
+      pigeonMul: 0.80,
+      gullMul: 1.20,
+      camelMul: isOldWorldCamelPort ? 0.75 : 0,
+      parrotMul: isTropicalLat ? 0.45 : 0,
+      pelicanMul: isPelicanCoast ? 0.75 : 0,
+      isTropical: isTropicalLat,
+    };
+  } else if (isTropicalLat) {
+    profile = {
+      realm: 'tropical',
+      deerMul: 0.65,
+      deerScale: 0.78,
+      rabbitMul: 0.55,
+      pigeonMul: 0.85,
+      gullMul: 1.25,
+      camelMul: 0,
+      parrotMul: 1.0,
+      pelicanMul: isPelicanCoast ? 1.0 : 0,
+      isTropical: true,
+    };
+  } else {
+    profile = {
+      realm: 'temperate',
+      deerMul: 1.0,
+      deerScale: 1.0,
+      rabbitMul: 1.0,
+      pigeonMul: 1.0,
+      gullMul: 1.0,
+      camelMul: 0,
+      parrotMul: 0,
+      pelicanMul: 0,
+      isTropical: false,
+    };
+  }
+
+  if (isPreContactIndigenous) {
+    // Old World urban rock doves were absent in pre-contact Indigenous settlements; keep only sparse native wild doves.
+    profile = { ...profile, pigeonMul: Math.min(profile.pigeonMul, 0.35), isPreContactIndigenous: true };
+  }
+  return Object.freeze(profile);
+}
 
 // Deterministic 32-bit mixing hash in [0, 1) (matches js/old-world-board.js boardHashUnit).
 export function wildlifeHashUnit(a, b) {
@@ -387,8 +520,12 @@ export function buildWildlifeFromBoard(input) {
     rabbit: input?.speciesIds?.rabbit ?? WILDLIFE_SPECIES.rabbit,
     pigeon: input?.speciesIds?.pigeon ?? WILDLIFE_SPECIES.pigeon,
     gull: input?.speciesIds?.gull ?? WILDLIFE_SPECIES.gull,
+    camel: input?.speciesIds?.camel ?? WILDLIFE_SPECIES.camel,
+    parrot: input?.speciesIds?.parrot ?? WILDLIFE_SPECIES.parrot,
+    pelican: input?.speciesIds?.pelican ?? WILDLIFE_SPECIES.pelican,
   };
   const liveWildlife = input?.wildlife ?? board.wildlife ?? null;
+  const biome = wildlifeBiomeProfileFor(region, input?.port ?? null, board);
 
   const isWet = (wx, wz) => {
     const wy = heightAt ? heightAt(wx, wz) : 4.0;
@@ -468,8 +605,11 @@ export function buildWildlifeFromBoard(input) {
   const aggPigeon = resolveAggregateStock(liveWildlife, 'pigeon');
   const aggGull = resolveAggregateStock(liveWildlife, 'gull');
   if (aggDeer !== null) totalDeerStock = aggDeer;
+  else totalDeerStock *= biome.deerMul;
   if (aggRabbit !== null) totalRabbitStock = aggRabbit;
+  else totalRabbitStock *= biome.rabbitMul;
   if (aggPigeon !== null) totalPigeonStock = aggPigeon;
+  else totalPigeonStock *= biome.pigeonMul;
 
   // Deterministic point picker inside a field's polygon (falls back to radial disk around centroid).
   const sampleFieldPoint = (parcel, salt, preferEdge = false) => {
@@ -488,10 +628,13 @@ export function buildWildlifeFromBoard(input) {
     return isClearGround(wx, wz) ? [wx, wz] : null;
   };
 
-  // ---- 1. DEER (WOOD fields, ESTATE_SPECIES.deer density = 0.5/ha) ----
+  // ---- 1. DEER (WOOD fields, ESTATE_SPECIES.deer density = 0.5/ha, gated by biogeographic realm) ----
   const deerFloats = [];
-  const targetDeer = totalDeerStock > 0 && deerParcels.length > 0
-    ? Math.min(budgets.maxDeer, Math.max(1, Math.round(totalDeerStock)))
+  const maxDeerEff = aggDeer !== null
+    ? budgets.maxDeer
+    : (biome.deerMul <= 0 ? 0 : Math.min(budgets.maxDeer, Math.max(1, Math.round(budgets.maxDeer * biome.deerMul))));
+  const targetDeer = totalDeerStock > 0 && deerParcels.length > 0 && maxDeerEff > 0
+    ? Math.min(maxDeerEff, Math.max(1, Math.round(totalDeerStock)))
     : 0;
 
   if (targetDeer > 0) {
@@ -533,11 +676,12 @@ export function buildWildlifeFromBoard(input) {
         if (!isClearGround(ax, az, 3.0, 0.20)) continue;
         const roamR = Math.max(5.0, Math.min(16.0, parcel.m.minR * 0.28));
         const phase = wildlifeHashUnit(seedBase ^ hSeed, 13) * 2 * Math.PI;
-        const coatSeed = wildlifeHashUnit(seedBase ^ hSeed, 19);
-        // Lead stag (mIdx === 0) larger [0.98..1.14], companion stags/does [0.84..1.04]
-        const scale = mIdx === 0
+        const coatSeed = wildlifeHashUnit(seedBase ^ hSeed, 19) + (biome.isTropical ? 2.0 : 0.0);
+        // Lead stag (mIdx === 0) larger [0.98..1.14], companion stags/does [0.84..1.04]; scaled down in tropical realms.
+        const rawScale = mIdx === 0
           ? 0.98 + wildlifeHashUnit(seedBase ^ hSeed, 23) * 0.16
           : 0.84 + wildlifeHashUnit(seedBase ^ hSeed, 23) * 0.20;
+        const scale = rawScale * biome.deerScale;
         deerFloats.push(ax, az, roamR, phase, coatSeed, scale, speciesIds.deer, herdHeading);
         remaining--;
       }
@@ -546,9 +690,12 @@ export function buildWildlifeFromBoard(input) {
 
   // ---- 2. RABBITS (WILD / SCRUB / PASTURE fields, scaled ESTATE_SPECIES.rabbit display density) ----
   const rabbitFloats = [];
+  const maxRabbitsEff = aggRabbit !== null
+    ? budgets.maxRabbits
+    : (biome.rabbitMul <= 0 ? 0 : Math.min(budgets.maxRabbits, Math.max(1, Math.round(budgets.maxRabbits * biome.rabbitMul))));
   // Ecological stock can reach 10^4..10^5 rabbits on a 9 km board; smooth sqrt display curve keeps warrens lively & GPU-lean.
-  const targetRabbits = totalRabbitStock > 0 && rabbitParcels.length > 0
-    ? Math.min(budgets.maxRabbits, Math.max(3, Math.round(Math.sqrt(totalRabbitStock) * 0.65)))
+  const targetRabbits = totalRabbitStock > 0 && rabbitParcels.length > 0 && maxRabbitsEff > 0
+    ? Math.min(maxRabbitsEff, Math.max(3, Math.round(Math.sqrt(totalRabbitStock) * 0.65)))
     : 0;
 
   if (targetRabbits > 0) {
@@ -597,10 +744,10 @@ export function buildWildlifeFromBoard(input) {
   });
 
   const pigeonFloats = [];
-  const pigeonEnabled = totalPigeonStock > 0 || (aggPigeon === null && (anchors.dovecotes.length > 0 || anchors.civicRoosts.length > 0));
+  const pigeonEnabled = totalPigeonStock > 0 || (aggPigeon === null && biome.pigeonMul > 0 && (anchors.dovecotes.length > 0 || anchors.civicRoosts.length > 0));
   if (pigeonEnabled && budgets.maxPigeons > 0) {
-    const stockFactor = aggPigeon !== null ? Math.min(1.0, Math.sqrt(aggPigeon / 120)) : 1.0;
-    const capPigeons = Math.min(budgets.maxPigeons, Math.max(aggPigeon === 0 ? 0 : 1, Math.round(budgets.maxPigeons * stockFactor)));
+    const stockFactor = aggPigeon !== null ? Math.min(1.0, Math.sqrt(aggPigeon / 120)) : biome.pigeonMul;
+    const capPigeons = Math.min(budgets.maxPigeons, Math.max(aggPigeon === 0 || stockFactor <= 0 ? 0 : 1, Math.round(budgets.maxPigeons * stockFactor)));
 
     // Emit dedicated roost flocks over every dovecote FIRST, then civic belfries/granaries/squares nearest the seat.
     const sortedCivic = [...anchors.civicRoosts].sort(
@@ -624,8 +771,8 @@ export function buildWildlifeFromBoard(input) {
         const baseAltY = roost.roofY + altAboveRoof;
         const scale = 0.88 + wildlifeHashUnit(seedBase ^ bSeed, 19) * 0.26;
         const tint = wildlifeHashUnit(seedBase ^ bSeed, 23) * 0.999;
-        // behaviorSeed integer bits: bit 0 = CW/CCW orbit, bit 1 = tight dovecote roost circle (1) vs wider glide (0)
-        const modeBits = (cwBit & 1) | (isDovecote ? 2 : 0);
+        // behaviorSeed integer bits: bit 0 = CW/CCW orbit, bit 1 = tight dovecote roost circle (1) vs wider glide (0), bit 3 = tropical dove plumage
+        const modeBits = (cwBit & 1) | (isDovecote ? 2 : 0) | (biome.isTropical ? 8 : 0);
         const behaviorSeed = modeBits + tint;
         pigeonFloats.push(roost.x, roost.z, orbitR, phase, baseAltY, scale, speciesIds.pigeon, behaviorSeed);
       }
@@ -644,7 +791,7 @@ export function buildWildlifeFromBoard(input) {
         - (Math.hypot(b.x - seatX, b.z - seatZ) / Math.max(0.5, b.weight))
         || (a.x - b.x) || (a.z - b.z),
     );
-    const perAnchor = Math.max(6, Math.min(14, Math.ceil(capGulls / Math.max(1, sortedHarbor.length))));
+    const perAnchor = Math.max(6, Math.min(biome.gullMul > 1.0 ? 18 : 14, Math.ceil((capGulls * biome.gullMul) / Math.max(1, sortedHarbor.length))));
     for (let hi = 0; hi < sortedHarbor.length && gullFloats.length < capGulls * WILDLIFE_BIRD_SEED_FLOATS; hi++) {
       const ha = sortedHarbor[hi];
       const cwBit = wildlifeHashUnit(seedBase ^ (hi * 89 + 5), 19) < 0.5 ? 0 : 1;
@@ -656,35 +803,151 @@ export function buildWildlifeFromBoard(input) {
         const baseAltY = Math.max(0.0, ha.baseY || 0.0) + 7.5 + wildlifeHashUnit(seedBase ^ gSeed, 13) * 20.5;
         const scale = 0.88 + wildlifeHashUnit(seedBase ^ gSeed, 19) * 0.24;
         const tint = wildlifeHashUnit(seedBase ^ gSeed, 23) * 0.999;
-        // bit 0 = CW/CCW thermal orbit, bit 2 = coastal soaring gull profile
-        const behaviorSeed = ((cwBit & 1) | 4) + tint;
+        // bit 0 = CW/CCW thermal orbit, bit 2 = coastal soaring gull profile, bit 3 = tropical seabird plumage
+        const behaviorSeed = ((cwBit & 1) | 4 | (biome.isTropical ? 8 : 0)) + tint;
         gullFloats.push(ha.x, ha.z, orbitR, phase, baseAltY, scale, speciesIds.gull, behaviorSeed);
+      }
+    }
+  }
+
+  // ---- 5. DROMEDARY CAMELS (Old World arid/semi-arid North Africa, Levant, Red Sea & Persian Gulf) ----
+  const camelFloats = [];
+  const camelSpeciesId = speciesIds.camel;
+  const maxCamelsEff = (biome.camelMul > 0 && camelSpeciesId != null && (budgets.maxCamels ?? DEFAULT_WILDLIFE_BUDGETS.maxCamels) > 0)
+    ? Math.max(4, Math.round((budgets.maxCamels ?? DEFAULT_WILDLIFE_BUDGETS.maxCamels) * biome.camelMul))
+    : 0;
+  if (maxCamelsEff > 0 && rabbitParcels.length > 0) {
+    const camelParcels = [...rabbitParcels].sort((a, b) => (a.distSeat - b.distSeat) || (a.id - b.id));
+    let remaining = maxCamelsEff;
+    const groups = Math.min(camelParcels.length, Math.max(2, Math.ceil(maxCamelsEff / 4)));
+    for (let ci = 0; ci < groups && remaining > 0; ci++) {
+      const parcel = camelParcels[Math.min(camelParcels.length - 1, ci * Math.max(1, Math.floor(camelParcels.length / groups)))];
+      const center = sampleFieldPoint(parcel, parcel.id * 173 + 53, false);
+      if (!center) continue;
+      const [gx, gz] = center;
+      const take = Math.min(remaining, 3 + Math.floor(wildlifeHashUnit(seedBase ^ (parcel.id * 19 + ci), 7) * 3));
+      const herdHeading = wildlifeHashUnit(seedBase ^ (parcel.id * 29 + ci), 13) * 2 * Math.PI;
+      for (let mIdx = 0; mIdx < take && camelFloats.length < maxCamelsEff * WILDLIFE_GROUND_SEED_FLOATS; mIdx++) {
+        const hSeed = (parcel.id + 1) * 701 + mIdx * 47;
+        const ang = wildlifeHashUnit(seedBase ^ hSeed, 3) * 2 * Math.PI;
+        const rad = 2.4 + Math.sqrt(wildlifeHashUnit(seedBase ^ hSeed, 11)) * 9.5;
+        const ax = gx + Math.cos(ang) * rad;
+        const az = gz + Math.sin(ang) * rad;
+        if (parcel.m.pts && !pointInPolygon(ax - ox, az - oz, parcel.m.pts)) continue;
+        if (!isClearGround(ax, az, 3.6, 0.25)) continue;
+        const roamR = Math.max(6.0, Math.min(18.0, parcel.m.minR * 0.30));
+        const phase = wildlifeHashUnit(seedBase ^ hSeed, 17) * 2 * Math.PI;
+        const coatSeed = wildlifeHashUnit(seedBase ^ hSeed, 23);
+        const scale = 0.90 + wildlifeHashUnit(seedBase ^ hSeed, 31) * 0.18;
+        camelFloats.push(ax, az, roamR, phase, coatSeed, scale, camelSpeciesId, herdHeading);
+        remaining--;
+      }
+    }
+  }
+
+  // ---- 6. TROPICAL PARROTS (Scarlet Macaws soaring above tropical woodland canopies & colonial/native plazas) ----
+  const parrotFloats = [];
+  const parrotSpeciesId = speciesIds.parrot;
+  const maxParrotsEff = (biome.parrotMul > 0 && parrotSpeciesId != null && (budgets.maxParrots ?? DEFAULT_WILDLIFE_BUDGETS.maxParrots) > 0)
+    ? Math.max(6, Math.round((budgets.maxParrots ?? DEFAULT_WILDLIFE_BUDGETS.maxParrots) * biome.parrotMul))
+    : 0;
+  if (maxParrotsEff > 0) {
+    const canopyAnchors = [];
+    for (const p of deerParcels.slice(0, 6)) {
+      const groundY = Number.isFinite(heightAt?.(p.wx, p.wz)) ? heightAt(p.wx, p.wz) : 2.0;
+      canopyAnchors.push({ x: p.wx, z: p.wz, baseY: groundY + 11.5, radius: Math.max(14, Math.min(34, p.m.minR * 0.55)) });
+    }
+    for (const r of anchors.civicRoosts.slice(0, 4)) {
+      canopyAnchors.push({ x: r.x, z: r.z, baseY: (r.roofY || 8.0) + 6.5, radius: 18.0 });
+    }
+    if (canopyAnchors.length === 0 && anchors.harborAnchors.length > 0) {
+      const h0 = anchors.harborAnchors[0];
+      canopyAnchors.push({ x: h0.x, z: h0.z, baseY: (h0.baseY || 2.0) + 12.0, radius: 22.0 });
+    }
+    const perCanopy = Math.max(4, Math.ceil(maxParrotsEff / Math.max(1, canopyAnchors.length)));
+    for (let pi = 0; pi < canopyAnchors.length && parrotFloats.length < maxParrotsEff * WILDLIFE_BIRD_SEED_FLOATS; pi++) {
+      const ca = canopyAnchors[pi];
+      const cwBit = wildlifeHashUnit(seedBase ^ (pi * 101 + 7), 13) < 0.5 ? 0 : 1;
+      for (let m = 0; m < perCanopy && parrotFloats.length < maxParrotsEff * WILDLIFE_BIRD_SEED_FLOATS; m++) {
+        const pSeed = (pi + 1) * 757 + m * 43;
+        const orbitR = Math.max(11.0, ca.radius * (0.60 + wildlifeHashUnit(seedBase ^ pSeed, 3) * 0.70));
+        const phase = (m / perCanopy) * 2 * Math.PI + (wildlifeHashUnit(seedBase ^ pSeed, 7) - 0.5) * 0.5;
+        const baseAltY = ca.baseY + wildlifeHashUnit(seedBase ^ pSeed, 13) * 11.0;
+        const scale = 0.88 + wildlifeHashUnit(seedBase ^ pSeed, 19) * 0.24;
+        const tint = wildlifeHashUnit(seedBase ^ pSeed, 23) * 0.999;
+        const behaviorSeed = (cwBit & 1) + tint;
+        parrotFloats.push(ca.x, ca.z, orbitR, phase, baseAltY, scale, parrotSpeciesId, behaviorSeed);
+      }
+    }
+  }
+
+  // ---- 7. COASTAL PELICANS (Brown Pelicans gliding over tropical, Humboldt, Red Sea & African harbor basins) ----
+  const pelicanFloats = [];
+  const pelicanSpeciesId = speciesIds.pelican;
+  const maxPelicansEff = (biome.pelicanMul > 0 && pelicanSpeciesId != null && (budgets.maxPelicans ?? DEFAULT_WILDLIFE_BUDGETS.maxPelicans) > 0)
+    ? Math.max(6, Math.round((budgets.maxPelicans ?? DEFAULT_WILDLIFE_BUDGETS.maxPelicans) * biome.pelicanMul))
+    : 0;
+  if (maxPelicansEff > 0 && anchors.harborAnchors.length > 0) {
+    const sortedPel = [...anchors.harborAnchors].sort(
+      (a, b) => (Math.hypot(a.x - seatX, a.z - seatZ) / Math.max(0.5, a.weight))
+        - (Math.hypot(b.x - seatX, b.z - seatZ) / Math.max(0.5, b.weight))
+        || (a.x - b.x) || (a.z - b.z),
+    );
+    const perAnchor = Math.max(4, Math.min(10, Math.ceil(maxPelicansEff / Math.max(1, sortedPel.length))));
+    for (let hi = 0; hi < sortedPel.length && pelicanFloats.length < maxPelicansEff * WILDLIFE_BIRD_SEED_FLOATS; hi++) {
+      const ha = sortedPel[hi];
+      const cwBit = wildlifeHashUnit(seedBase ^ (hi * 113 + 9), 29) < 0.5 ? 0 : 1;
+      for (let m = 0; m < perAnchor && pelicanFloats.length < maxPelicansEff * WILDLIFE_BIRD_SEED_FLOATS; m++) {
+        const gSeed = (hi + 1) * 829 + m * 53;
+        const baseR = ha.radius || 42;
+        const orbitR = Math.max(22.0, baseR * (0.65 + wildlifeHashUnit(seedBase ^ gSeed, 3) * 0.90));
+        const phase = (m / perAnchor) * 2 * Math.PI + (wildlifeHashUnit(seedBase ^ gSeed, 7) - 0.5) * 0.55;
+        const baseAltY = Math.max(0.0, ha.baseY || 0.0) + 6.0 + wildlifeHashUnit(seedBase ^ gSeed, 13) * 16.0;
+        const scale = 0.90 + wildlifeHashUnit(seedBase ^ gSeed, 19) * 0.22;
+        const tint = wildlifeHashUnit(seedBase ^ gSeed, 23) * 0.999;
+        const behaviorSeed = ((cwBit & 1) | 4) + tint;
+        pelicanFloats.push(ha.x, ha.z, orbitR, phase, baseAltY, scale, pelicanSpeciesId, behaviorSeed);
       }
     }
   }
 
   const deer = new Float32Array(deerFloats);
   const rabbits = new Float32Array(rabbitFloats);
+  const camels = new Float32Array(camelFloats);
   const pigeons = new Float32Array(pigeonFloats);
   const gulls = new Float32Array(gullFloats);
+  const parrots = new Float32Array(parrotFloats);
+  const pelicans = new Float32Array(pelicanFloats);
 
-  const groundSeeds = new Float32Array(deer.length + rabbits.length);
+  const groundSeeds = new Float32Array(deer.length + rabbits.length + camels.length);
   groundSeeds.set(deer, 0);
   groundSeeds.set(rabbits, deer.length);
+  groundSeeds.set(camels, deer.length + rabbits.length);
 
-  const birdSeeds = new Float32Array(pigeons.length + gulls.length);
-  birdSeeds.set(pigeons, 0);
-  birdSeeds.set(gulls, pigeons.length);
+  const birdSeeds = new Float32Array(pigeons.length + gulls.length + parrots.length + pelicans.length);
+  let bo = 0;
+  birdSeeds.set(pigeons, bo); bo += pigeons.length;
+  birdSeeds.set(gulls, bo); bo += gulls.length;
+  birdSeeds.set(parrots, bo); bo += parrots.length;
+  birdSeeds.set(pelicans, bo);
+
+  const camelCount = camels.length / WILDLIFE_GROUND_SEED_FLOATS;
+  const parrotCount = parrots.length / WILDLIFE_BIRD_SEED_FLOATS;
+  const pelicanCount = pelicans.length / WILDLIFE_BIRD_SEED_FLOATS;
 
   return {
     groundSeeds,
     birdSeeds,
     deer,
     rabbits,
+    camels,
     pigeons,
     gulls,
+    parrots,
+    pelicans,
     anchors,
     ecology: {
+      biome,
       woodHa: +woodHa.toFixed(2),
       rabbitHabitatHa: +rabbitHabitatHa.toFixed(2),
       pigeonHabitatHa: +pigeonHabitatHa.toFixed(2),
@@ -699,7 +962,135 @@ export function buildWildlifeFromBoard(input) {
         rabbit: rabbits.length / WILDLIFE_GROUND_SEED_FLOATS,
         pigeon: pigeons.length / WILDLIFE_BIRD_SEED_FLOATS,
         gull: gulls.length / WILDLIFE_BIRD_SEED_FLOATS,
+        ...(camelCount > 0 ? { camel: camelCount } : {}),
+        ...(parrotCount > 0 ? { parrot: parrotCount } : {}),
+        ...(pelicanCount > 0 ? { pelican: pelicanCount } : {}),
       },
     },
   };
+}
+
+/**
+ * Procedural GPU coastal wildlife & seabird flock seeder for ANY non-board coast worldwide
+ * (Cape Horn, Xaraguá, Macau, Havana, Giza Nile, Caribbean, Africa, Asia, Americas).
+ * Produces compact 8-float `HERDS_STEP_WGSL` seed records driven purely by biogeographic biome rules
+ * (`wildlifeBiomeProfileFor`) — zero new pipelines, 100% GPU-simulated and rendered via the One Continuum.
+ */
+export function seedCoastalWildlife({
+  region = null,
+  heightAt = null,
+  port = null,
+  climateProfile = null,
+  speciesIds = { gull: 13, parrot: 16, pelican: 17 },
+} = {}) {
+  if (!region) return null;
+  const enrichedRegion = climateProfile && !region.climate?.koppenCode
+    ? { ...region, climate: climateProfile }
+    : region;
+  const biome = wildlifeBiomeProfileFor(enrichedRegion, port, null);
+  const seedBase = ((Math.round((region.latitude ?? 0) * 1000) * 73856093) ^ (Math.round((region.longitude ?? 0) * 1000) * 19349663) ^ (region.vegetationSeed ?? 0x51a7)) >>> 0;
+
+  // Build world-space coastal/harbor/headland orbit anchors centered where ships approach and anchor.
+  const cx = Number.isFinite(port?.center?.x) ? port.center.x : (region.x ?? 0);
+  const cz = Number.isFinite(port?.center?.z) ? port.center.z : (region.z ?? 0);
+  const shoreRad = ((region.shoreBearing ?? 180) * Math.PI) / 180;
+  const inlandX = Math.sin(shoreRad), inlandZ = -Math.cos(shoreRad);
+  const alongX = Math.cos(shoreRad), alongZ = Math.sin(shoreRad);
+
+  const biomeKey = resolveSceneBiomeKey(enrichedRegion, climateProfile);
+  const manifestOrbits = BIOME_MANIFESTS[biomeKey]?.fauna?.approachOrbits;
+  const seaAnchors = [];
+  // Primary anchorage/waterfront + flanking coastal sweep points driven by the Scene & Biome Grammar manifest.
+  const offsets = manifestOrbits ?? [
+    { along: 0, inland: -580, r: 92, alt: 14 },
+    { along: -160, inland: -420, r: 85, alt: 15 },
+    { along: 0, inland: -140, r: 68, alt: 12 },
+    { along: 210, inland: -110, r: 72, alt: 14 },
+    { along: -210, inland: -100, r: 74, alt: 15 },
+  ];
+  for (const off of offsets) {
+    const ax = cx + alongX * off.along + inlandX * off.inland;
+    const az = cz + alongZ * off.along + inlandZ * off.inland;
+    const gy = typeof heightAt === 'function' ? heightAt(ax, az) : 0;
+    const baseY = Number.isFinite(gy) ? Math.max(0, gy) : 0;
+    seaAnchors.push({ x: ax, z: az, r: off.r, baseY, alt: off.alt });
+  }
+
+  const out = [];
+  const scaleMul = biome.seabirdScale ?? 1.0;
+
+  // 1. Coastal gulls / subpolar pelagic albatrosses & giant petrels
+  if (speciesIds.gull != null && biome.gullMul > 0) {
+    const totalGulls = Math.max(12, Math.min(34, Math.round(18 * biome.gullMul)));
+    const perA = Math.max(3, Math.ceil(totalGulls / seaAnchors.length));
+    for (let ai = 0; ai < seaAnchors.length && out.length < totalGulls * WILDLIFE_BIRD_SEED_FLOATS; ai++) {
+      const a = seaAnchors[ai];
+      const cwBit = wildlifeHashUnit(seedBase ^ (ai * 97 + 11), 5) < 0.5 ? 0 : 1;
+      for (let m = 0; m < perA && out.length < totalGulls * WILDLIFE_BIRD_SEED_FLOATS; m++) {
+        const s = (ai + 1) * 613 + m * 41;
+        const orbitR = Math.max(24, a.r * (0.58 + wildlifeHashUnit(seedBase ^ s, 3) * 0.85));
+        const phase = (m / perA) * 2 * Math.PI + (wildlifeHashUnit(seedBase ^ s, 7) - 0.5) * 0.6;
+        const altY = a.baseY + a.alt * (0.7 + wildlifeHashUnit(seedBase ^ s, 13) * 1.15);
+        const sc = (0.90 + wildlifeHashUnit(seedBase ^ s, 19) * 0.26) * scaleMul;
+        const tint = wildlifeHashUnit(seedBase ^ s, 23) * 0.999;
+        const behaviorSeed = ((cwBit & 1) | 4 | (biome.isTropical ? 8 : 0)) + tint;
+        out.push(a.x, a.z, orbitR, phase, altY, sc, speciesIds.gull, behaviorSeed);
+      }
+    }
+  }
+
+  // 2. Gliding coastal / river brown pelicans (tropical, Humboldt, Nile, Asian & African harbors)
+  if (speciesIds.pelican != null && biome.pelicanMul > 0) {
+    const totalPel = Math.max(8, Math.min(18, Math.round(12 * biome.pelicanMul)));
+    const perA = Math.max(2, Math.ceil(totalPel / seaAnchors.length));
+    let added = 0;
+    for (let ai = 0; ai < seaAnchors.length && added < totalPel; ai++) {
+      const a = seaAnchors[ai];
+      const cwBit = wildlifeHashUnit(seedBase ^ (ai * 131 + 17), 9) < 0.5 ? 0 : 1;
+      for (let m = 0; m < perA && added < totalPel; m++) {
+        const s = (ai + 1) * 827 + m * 53;
+        const orbitR = Math.max(28, a.r * (0.62 + wildlifeHashUnit(seedBase ^ s, 3) * 0.78));
+        const phase = (m / perA) * 2 * Math.PI + (wildlifeHashUnit(seedBase ^ s, 7) - 0.5) * 0.5;
+        const altY = Math.max(0, a.baseY) + 5.5 + wildlifeHashUnit(seedBase ^ s, 13) * 12.5;
+        const sc = 0.92 + wildlifeHashUnit(seedBase ^ s, 19) * 0.22;
+        const tint = wildlifeHashUnit(seedBase ^ s, 23) * 0.999;
+        const behaviorSeed = ((cwBit & 1) | 4) + tint;
+        out.push(a.x, a.z, orbitR, phase, altY, sc, speciesIds.pelican, behaviorSeed);
+        added++;
+      }
+    }
+  }
+
+  // 3. Scarlet macaws / tropical parrots wheeling above coastal forest canopies
+  if (speciesIds.parrot != null && biome.parrotMul > 0) {
+    const totalPar = Math.max(6, Math.min(16, Math.round(10 * biome.parrotMul)));
+    const landAnchors = [
+      { along: -120, inland: 140 },
+      { along: 130, inland: 160 },
+    ].map((o) => {
+      const lx = cx + alongX * o.along + inlandX * o.inland;
+      const lz = cz + alongZ * o.along + inlandZ * o.inland;
+      const ly = typeof heightAt === 'function' ? heightAt(lx, lz) : 8;
+      return { x: lx, z: lz, baseY: Number.isFinite(ly) && ly > 1 ? ly : 8 };
+    });
+    const perA = Math.max(3, Math.ceil(totalPar / landAnchors.length));
+    let added = 0;
+    for (let ai = 0; ai < landAnchors.length && added < totalPar; ai++) {
+      const a = landAnchors[ai];
+      const cwBit = wildlifeHashUnit(seedBase ^ (ai * 149 + 3), 13) < 0.5 ? 0 : 1;
+      for (let m = 0; m < perA && added < totalPar; m++) {
+        const s = (ai + 1) * 751 + m * 47;
+        const orbitR = 24 + wildlifeHashUnit(seedBase ^ s, 3) * 32;
+        const phase = (m / perA) * 2 * Math.PI + (wildlifeHashUnit(seedBase ^ s, 7) - 0.5) * 0.5;
+        const altY = a.baseY + 12 + wildlifeHashUnit(seedBase ^ s, 13) * 14;
+        const sc = 0.92 + wildlifeHashUnit(seedBase ^ s, 19) * 0.24;
+        const tint = wildlifeHashUnit(seedBase ^ s, 23) * 0.999;
+        const behaviorSeed = (cwBit & 1) + tint;
+        out.push(a.x, a.z, orbitR, phase, altY, sc, speciesIds.parrot, behaviorSeed);
+        added++;
+      }
+    }
+  }
+
+  return out.length ? new Float32Array(out) : null;
 }

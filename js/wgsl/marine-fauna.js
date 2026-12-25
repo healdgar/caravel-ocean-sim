@@ -217,6 +217,8 @@ fn faunaEmit(
 
   let clarity = clamp(faunaCfg.region.w, 0.0, 1.0);
   let waterTemp = clamp(faunaCfg.biome.x, 0.0, 1.0);
+  let basin = u32(faunaCfg.biome.w + 0.5);
+  let isIndoPacific = basin == 1u;
   let isTropical = (waterTemp >= 0.66) || (clarity > 0.42);
   let isCold = (waterTemp < 0.28) && (clarity <= 0.42);
 
@@ -452,12 +454,15 @@ fn faunaEmit(
     if (underCoralDome) { return; }
     let reefApron = (reefField >= 0.32) || (slopeMag > 0.12);
     if (reefApron) {
-      // Sunlit reef apron & shallow rubble ledges right alongside coral bommies: Fluted Giant Clams & Spiny Lobsters!
+      // Sunlit reef apron & shallow rubble ledges: Fluted Giant Clams (Tridacna) in Indo-Pacific reefs,
+      // Caribbean Spiny Lobsters & Queen Conchs in Atlantic/Caribbean reefs!
       benChance = 0.42;
-      if (uSp < 0.58 && staticDepth < 11.5) {
-        benType = 10u; isClam = true; scLo = 0.85; scHi = 1.35;             // Fluted Giant Clam
+      if (isIndoPacific && uSp < 0.62 && staticDepth < 11.5) {
+        benType = 10u; isClam = true; scLo = 0.85; scHi = 1.35;             // Indo-Pacific Fluted Giant Clam
+      } else if (!isIndoPacific && uSp < 0.34 && staticDepth < 11.5) {
+        benType = 9u; scLo = 0.88; scHi = 1.28;                             // Caribbean Queen Conch on reef apron
       } else {
-        benType = 5u; isCrustacean = true; scLo = 0.90; scHi = 1.25;        // Caribbean Spiny Lobster
+        benType = 5u; isCrustacean = true; scLo = 0.90; scHi = 1.25;        // Spiny Lobster
       }
     } else if (staticDepth <= 11.5) {
       // Bright sandy lagoons & seagrass clearings: Queen Conchs & scuttling Atlantic Blue Crabs (prefer open sand!)

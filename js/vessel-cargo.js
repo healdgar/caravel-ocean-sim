@@ -342,8 +342,13 @@ export function buildTradeVesselCargoSlots(archIndex = 0) {
     add('water-amphora', 0.26, dk(2.85), 2.85, -0.4, 0.74, CAT.PROVISION, 0.15, 2);
     add('wicker-basket', 0.0, dk(3.45), 3.45, 0.2, 0.74, CAT.CARGO, 0.20, 3);
   } else {
-    // Ocean-going cog (pinta), carrack (santa-maria), caravel / barque (nina): query each hull's exact sheer-curved deck Y & half-width!
-    const archModel = (archIndex === 0 || archIndex === 1) ? 'pinta' : (archIndex === 2 || archIndex === 3) ? 'santa-maria' : 'nina';
+    // Query each real lofted archetype hull's exact sheer-curved deck Y & half-width!
+    const archModel = (archIndex === 0 || archIndex === 1) ? 'pinta'
+      : (archIndex === 2 || archIndex === 3) ? 'santa-maria'
+      : archIndex === 7 ? 'arab-dhow'
+      : archIndex === 8 ? 'ottoman-xebec'
+      : archIndex === 9 ? 'asian-junk'
+      : 'nina';
     const dk = (z) => modelDeck(archModel, z);
     const dw = (z) => modelDeckWidth(archModel, z);
     const isSmall = archIndex === 6;
@@ -469,7 +474,7 @@ export async function createVesselCargoGPU({ device, shader, scene = null, playe
   }
 
   // Pre-build static trade vessel slot templates per archetype.
-  const tradeTemplates = Array.from({ length: 7 }, (_, a) => buildTradeVesselCargoSlots(a));
+  const tradeTemplates = Array.from({ length: 10 }, (_, a) => buildTradeVesselCargoSlots(a));
   const tradeAssignedArch = new Int8Array(VC_TRADE_MAX_NEARBY).fill(-1);
 
   let playerModelId = null;

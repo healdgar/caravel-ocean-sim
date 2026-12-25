@@ -86,6 +86,8 @@ export const HAIR_BODY_ANCHORS = Object.freeze({
   'maya-female': Object.freeze({ sex: 'female', scalp: [0, 0.0063, -0.0113], beard: [0, 0, 0] }),
   'andean-male': Object.freeze({ sex: 'male', scalp: [0, -0.0041, -0.0013], beard: [0, -0.0057, 0.0009] }),
   'andean-female': Object.freeze({ sex: 'female', scalp: [0, -0.0030, -0.0137], beard: [0, 0, 0] }),
+  'egyptian-male': Object.freeze({ sex: 'male', scalp: [0, -0.0045, 0.0145], beard: [0, -0.0061, 0.0150], scalpFit: [0.02, 0.03, 0.008] }),
+  'egyptian-female': Object.freeze({ sex: 'female', scalp: [0, 0.0165, 0.0220], beard: [0, 0, 0], scalpFit: [0.02, 0.03, 0.006] }),
 });
 
 // Packs optional per-body bind-space cranial/jaw fit into a single u32 carried in ContinuumRecord.spare.y

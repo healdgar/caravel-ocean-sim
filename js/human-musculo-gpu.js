@@ -12,15 +12,25 @@ import { humanPolicySpec } from './human-policy.js';
 import { humanBodyGpuLayout } from './wgsl/human-body-physics.js';
 import { humanBodyLiveModelData, humanBodyPhysicsLiveWgsl } from './wgsl/human-body-physics-live.js';
 import {
+  HUMAN_BIO_STRIDE,
+  humanMorphedBodyLayout,
+  neutralHumanBioInput,
+  packHumanBioInput,
+  bakeHumanMorphedBody,
+} from './human-body-morph.js';
+import { humanBodyMorphWgsl } from './wgsl/human-body-morph.js';
+import {
   MUSC_CMD_STRIDE,
   MUSC_POSE_STRIDE,
   MUSC_TEL_STRIDE,
   MUSC_CMD,
+  packHumanActionPoseTable,
   humanMusculoRuntimeWgsl,
 } from './wgsl/human-musculo-runtime.js';
 
 export const MUSC_MAX_ACTORS = 96;
 export const MUSC_BODY_ASSET = 'assets/crew/human-body/body-male.json';
+export const MUSC_GARMENT_PADS_ASSET = 'assets/crew/human-body/garment-pads.json';
 export const MUSC_POLICY_MANIFEST_ASSET = 'assets/crew/human-body/motor-policies.json';
 export const MUSC_POLICY_BIN_ASSET = 'assets/crew/human-body/motor-policies.bin';
 
@@ -42,6 +52,10 @@ export function peekHumanMusculoRuntime(device) {
 function createHumanMusculoRuntime(device, shader, crewSolverPromise) {
   const maxActors = MUSC_MAX_ACTORS;
   const cmdData = new Float32Array(maxActors * MUSC_CMD_STRIDE);
+  const bioData = new Float32Array(maxActors * HUMAN_BIO_STRIDE);
+  const bioScratch = new Float32Array(HUMAN_BIO_STRIDE);
+  const bioStandY = new Float32Array(maxActors).fill(0.9534);
+  const bioStature = new Float32Array(maxActors).fill(1.0);
   const telCache = new Float32Array(maxActors * MUSC_TEL_STRIDE);
   const allocated = new Uint8Array(maxActors);
   const resetEpoch = new Uint32Array(maxActors);
@@ -54,6 +68,8 @@ function createHumanMusculoRuntime(device, shader, crewSolverPromise) {
   let model = null;
   let spec = null;
   let layout = null;
+  let mbLayout = null;
+  let garmentOutfits = { bare: new Array(18).fill(0) };
   let manifest = null;
   let skills = {};
   let standPelvisY = 0.9534;
@@ -70,9 +86,13 @@ function createHumanMusculoRuntime(device, shader, crewSolverPromise) {
   let telNextSlot = 0;
   const readCount = [0, 0];
   let dirtyCmd = false;
+  let anyBioDirty = false;
   let anyResetThisFrame = false;
   let maxTicksThisFrame = 0;
   let debugPoseFrozen = false;
+  // Seed neutral adult male BIO across all slots before GPU boot.
+  neutralHumanBioInput(bioScratch);
+  for (let i = 0; i < maxActors; i++) bioData.set(bioScratch, i * HUMAN_BIO_STRIDE);
 
   const rt = {
     maxActors,
@@ -81,6 +101,8 @@ function createHumanMusculoRuntime(device, shader, crewSolverPromise) {
     get error() { return errorMsg; },
     get skills() { return skills; },
     get standPelvisY() { return standPelvisY; },
+    getActorStature(slot) { return (slot >= 0 && slot < maxActors) ? (bioStature[slot] || 1.0) : 1.0; },
+    getActorStandY(slot) { return (slot >= 0 && slot < maxActors) ? (bioStandY[slot] || standPelvisY) : standPelvisY; },
     get posesBuffer() { return buf?.poses ?? null; },
     hasSkill(name) { return Object.hasOwn(skills, name); },
     skillSlot(name) { return Object.hasOwn(skills, name) ? skills[name] : -1; },
@@ -98,6 +120,11 @@ function createHumanMusculoRuntime(device, shader, crewSolverPromise) {
           allocated[i] = 1;
           cmdData.fill(0, i * MUSC_CMD_STRIDE, (i + 1) * MUSC_CMD_STRIDE);
           telCache.fill(0, i * MUSC_TEL_STRIDE, (i + 1) * MUSC_TEL_STRIDE);
+          neutralHumanBioInput(bioScratch);
+          bioData.set(bioScratch, i * HUMAN_BIO_STRIDE);
+          bioStandY[i] = standPelvisY;
+          bioStature[i] = 1.0;
+          anyBioDirty = true;
           cmdData[i * MUSC_CMD_STRIDE + MUSC_CMD.ACTIVE] = 1;
           cmdData[i * MUSC_CMD_STRIDE + MUSC_CMD.MU] = 0.85;
           cmdData[i * MUSC_CMD_STRIDE + MUSC_CMD.GRAV_Y] = -9.80665;
@@ -113,6 +140,24 @@ function createHumanMusculoRuntime(device, shader, crewSolverPromise) {
       allocated[slot] = 0;
       cmdData.fill(0, slot * MUSC_CMD_STRIDE, (slot + 1) * MUSC_CMD_STRIDE);
       dirtyCmd = true;
+    },
+
+    setActorBio(slot, pheno = null, outfitIdOrPads = null) {
+      if (slot < 0 || slot >= maxActors) return;
+      const pads = Array.isArray(outfitIdOrPads) || ArrayBuffer.isView(outfitIdOrPads)
+        ? outfitIdOrPads
+        : (typeof outfitIdOrPads === 'string' && garmentOutfits[outfitIdOrPads] ? garmentOutfits[outfitIdOrPads] : garmentOutfits.bare);
+      packHumanBioInput(pheno, pads, bioScratch);
+      const off = slot * HUMAN_BIO_STRIDE;
+      let changed = false;
+      for (let k = 0; k < HUMAN_BIO_STRIDE; k++) {
+        if (Math.abs(bioData[off + k] - bioScratch[k]) > 1e-5) { bioData[off + k] = bioScratch[k]; changed = true; }
+      }
+      const female = bioScratch[32] < 0.5;
+      const st = bioScratch[0] * (female ? 0.955 : 1.0);
+      bioStature[slot] = st;
+      bioStandY[slot] = standPelvisY * st;
+      if (changed) anyBioDirty = true;
     },
 
     resetActor(slot, { x = 0, groundY = 0, z = 0, yaw = 0, sx = 0, sz = 0, mu = 0.85, mode = 0 } = {}) {
@@ -132,20 +177,45 @@ function createHumanMusculoRuntime(device, shader, crewSolverPromise) {
       cmdData[b + MUSC_CMD.RESET_MODE] = mode;
       // Seed CPU telemetry cache immediately so frame-0 camera & rendering are exact before first readback.
       const t = slot * MUSC_TEL_STRIDE;
-      const py = groundY + standPelvisY;
+      const sY = bioStandY[slot] || standPelvisY;
+      const stS = bioStature[slot] || 1.0;
+      const py = groundY + sY;
       telCache[t + 0] = x; telCache[t + 1] = py; telCache[t + 2] = z;
       telCache[t + 3] = yaw;
       telCache[t + 4] = 0; telCache[t + 5] = 0; telCache[t + 6] = 0;
       telCache[t + 7] = x; telCache[t + 8] = py; telCache[t + 9] = z;
-      telCache[t + 10] = x + Math.sin(yaw) * 0.08; telCache[t + 11] = groundY + 1.65; telCache[t + 12] = z + Math.cos(yaw) * 0.08;
+      telCache[t + 10] = x + Math.sin(yaw) * 0.08 * stS; telCache[t + 11] = groundY + 1.65 * stS; telCache[t + 12] = z + Math.cos(yaw) * 0.08 * stS;
       telCache[t + 13] = 0; telCache[t + 14] = 1; telCache[t + 15] = 0;
       telCache[t + 16] = Math.sin(yaw); telCache[t + 17] = 0; telCache[t + 18] = Math.cos(yaw);
       telCache[t + 19] = 1;
-      telCache[t + 20] = groundY + 1.57;
-      telCache[t + 21] = 370; telCache[t + 22] = 370;
+      telCache[t + 20] = groundY + 1.57 * stS;
+      const halfW = 370 * Math.pow(stS, 3);
+      telCache[t + 21] = halfW; telCache[t + 22] = halfW;
       telCache[t + 23] = 3; // footL | footR
       resetEpoch[slot] = frameEpoch + 1;
       anyResetThisFrame = true;
+      dirtyCmd = true;
+    },
+
+    setActorSensors(slot, {
+      gaze = null, visHazard = 0, sound = null, soundLevel = 0,
+      deckVib = 0, tempSkin = 0, painLevel = 0, painSide = 0,
+    } = {}) {
+      if (slot < 0 || slot >= maxActors) return;
+      const b = slot * MUSC_CMD_STRIDE;
+      cmdData[b + MUSC_CMD.GAZE_X] = gaze ? gaze[0] : 0;
+      cmdData[b + MUSC_CMD.GAZE_Y] = gaze ? gaze[1] : 0;
+      cmdData[b + MUSC_CMD.GAZE_Z] = gaze ? gaze[2] : 0;
+      cmdData[b + MUSC_CMD.GAZE_HAS] = gaze ? 1 : 0;
+      cmdData[b + MUSC_CMD.VIS_HAZARD] = visHazard;
+      cmdData[b + MUSC_CMD.SOUND_X] = sound ? sound[0] : 0;
+      cmdData[b + MUSC_CMD.SOUND_Y] = sound ? sound[1] : 0;
+      cmdData[b + MUSC_CMD.SOUND_Z] = sound ? sound[2] : 0;
+      cmdData[b + MUSC_CMD.SOUND_LEVEL] = sound ? soundLevel : 0;
+      cmdData[b + MUSC_CMD.DECK_VIB] = deckVib;
+      cmdData[b + MUSC_CMD.TEMP_SKIN] = tempSkin;
+      cmdData[b + MUSC_CMD.PAIN_LEVEL] = painLevel;
+      cmdData[b + MUSC_CMD.PAIN_SIDE] = painSide;
       dirtyCmd = true;
     },
 
@@ -229,7 +299,7 @@ function createHumanMusculoRuntime(device, shader, crewSolverPromise) {
         if (allocated[i]) { count = i + 1; break; }
       }
       if (!count) return;
-      if (!anyResetThisFrame && maxTicksThisFrame <= 0) return;
+      if (!anyResetThisFrame && !anyBioDirty && maxTicksThisFrame <= 0) return;
 
       frameEpoch++;
       const wg = Math.ceil(count / 64);
@@ -242,6 +312,16 @@ function createHumanMusculoRuntime(device, shader, crewSolverPromise) {
         mpView.setUint32(8, manifest.weightFloats, true);
         mpView.setUint32(12, 0, true);
         device.queue.writeBuffer(buf.mp[s], 0, mpStaging);
+      }
+
+      // Bake per-actor genome/garment MB buffer BEFORE reset/refresh whenever biometrics changed.
+      if (anyBioDirty) {
+        device.queue.writeBuffer(buf.bio, 0, bioData, 0, count * HUMAN_BIO_STRIDE);
+        device.queue.writeBuffer(buf.morphAll, 0, new Uint32Array([count, 1, 0, 0]));
+        pass.setPipeline(pipes.morph);
+        pass.setBindGroup(0, binds.morphAll);
+        pass.dispatchWorkgroups(count);
+        anyBioDirty = false;
       }
 
       if (anyResetThisFrame) {
@@ -336,23 +416,32 @@ function createHumanMusculoRuntime(device, shader, crewSolverPromise) {
         if (localUrl === url) return res || { ok: false, status: 0 };
         return fetch(localUrl);
       };
-      const [bodyRes, manRes, binRes] = await Promise.all([
+      const [bodyRes, padsRes, manRes, binRes] = await Promise.all([
         fetchMusc(MUSC_BODY_ASSET, 'body-male.json'),
+        fetchMusc(MUSC_GARMENT_PADS_ASSET, 'garment-pads.json'),
         fetchMusc(MUSC_POLICY_MANIFEST_ASSET, 'motor-policies.json'),
         fetchMusc(MUSC_POLICY_BIN_ASSET, 'motor-policies.bin'),
       ]);
       if (!bodyRes.ok || !manRes.ok || !binRes.ok) {
         throw new Error(`musculo assets HTTP ${bodyRes.status}/${manRes.status}/${binRes.status}`);
       }
-      const [bodyJson, manJson, binBuf] = await Promise.all([bodyRes.json(), manRes.json(), binRes.arrayBuffer()]);
+      const [bodyJson, padsJson, manJson, binBuf] = await Promise.all([
+        bodyRes.json(),
+        padsRes?.ok ? padsRes.json().catch(() => null) : Promise.resolve(null),
+        manRes.json(),
+        binRes.arrayBuffer(),
+      ]);
+      if (padsJson?.outfits) garmentOutfits = { ...garmentOutfits, ...padsJson.outfits };
       model = calibrateHumanBody(buildHumanBody(bodyJson));
       // Populate M_TEACH in model.data before uploading to GPU (skipped dynamically per actor when C_MODE=0)!
       createMuscleTeacher(model);
-      const poseSpec = humanPolicySpec(model, { directMuscle: false });
-      const muscleSpec = humanPolicySpec(model, { directMuscle: true });
+      const withMorph = manJson.withMorph !== false && (manJson.obs ?? 406) >= 400;
+      const poseSpec = humanPolicySpec(model, { directMuscle: false, withMorph });
+      const muscleSpec = humanPolicySpec(model, { directMuscle: true, withMorph });
       spec = manJson.directMuscle ? muscleSpec : poseSpec;
       const actMax = Math.max(poseSpec.ACT, muscleSpec.ACT);
       layout = humanBodyGpuLayout(model);
+      mbLayout = humanMorphedBodyLayout(model);
       manifest = manJson;
       skills = { ...(manJson.skills || {}) };
       standPelvisY = model.standPelvisY;
@@ -373,10 +462,13 @@ function createHumanMusculoRuntime(device, shader, crewSolverPromise) {
       pv.setUint32(16, 4, true); // maxIter = 4 (exact match to training gym!)
 
       const liveModel = humanBodyLiveModelData(model);
+      const { actQFlat } = packHumanActionPoseTable(model);
+      const actQOffset = weights.length;
       mpStaging = new ArrayBuffer(16);
       mpView = new DataView(mpStaging);
       buf = {
         physParams: device.createBuffer({ label: 'musculo phys params', size: 32, usage: UN | CD }),
+        morphAll: device.createBuffer({ label: 'musculo morph params', size: 16, usage: UN | CD }),
         mp: Array.from({ length: maxStepSlots }, (_, s) => device.createBuffer({ label: `musculo mp ${s}`, size: 16, usage: UN | CD })),
         model: mk('musculo body model', liveModel.data.length, SU | CD),
         state: mk('musculo body state', maxActors * layout.ST, SU | CD | CS),
@@ -384,8 +476,10 @@ function createHumanMusculoRuntime(device, shader, crewSolverPromise) {
         out: mk('musculo body out', maxActors * layout.OU, SU | CS),
         xa: mk('musculo scratch xa', maxActors * layout.XAS, SU),
         xb: mk('musculo scratch xb', maxActors * layout.XBS, SU),
+        bio: mk('musculo actor bio', maxActors * HUMAN_BIO_STRIDE, SU | CD),
+        mb: mk('musculo morphed bodies', maxActors * mbLayout.MBS, SU | CD | CS),
         cmd: mk('musculo cmd', maxActors * MUSC_CMD_STRIDE, SU | CD),
-        weights: mk('musculo policy weights', weights.length, SU | CD),
+        weights: mk('musculo policy weights', weights.length + actQFlat.length, SU | CD),
         fa: mk('musculo filtered act', maxActors * actMax, SU | CD),
         poses: mk('musculo live 65-seg poses', maxActors * MUSC_POSE_STRIDE * 4, SU | CD | CS),
         tel: mk('musculo telemetry', maxActors * MUSC_TEL_STRIDE, SU | CS),
@@ -395,17 +489,27 @@ function createHumanMusculoRuntime(device, shader, crewSolverPromise) {
         ],
       };
       device.queue.writeBuffer(buf.physParams, 0, physParams);
+      device.queue.writeBuffer(buf.morphAll, 0, new Uint32Array([maxActors, 1, 0, 0]));
       device.queue.writeBuffer(buf.model, 0, liveModel.data);
       device.queue.writeBuffer(buf.weights, 0, weights);
+      device.queue.writeBuffer(buf.weights, actQOffset * 4, actQFlat);
+      device.queue.writeBuffer(buf.bio, 0, bioData);
+      // Pre-populate neutral adult male MB across all slots on boot so no slot ever sees a zeroed MB buffer.
+      const mb0 = bakeHumanMorphedBody(model, neutralHumanBioInput());
+      const mbInit = new Float32Array(maxActors * mbLayout.MBS);
+      for (let i = 0; i < maxActors; i++) mbInit.set(mb0, i * mbLayout.MBS);
+      device.queue.writeBuffer(buf.mb, 0, mbInit);
 
       const physCode = humanBodyPhysicsLiveWgsl(model);
-      const rtCode = humanMusculoRuntimeWgsl(model, poseSpec, muscleSpec, manJson.slotOffsets ? {
-        slotOffsets: manJson.slotOffsets,
-        slotDirectMuscle: manJson.slotDirectMuscle,
-      } : null);
+      const morphCode = humanBodyMorphWgsl(model);
+      const rtCode = humanMusculoRuntimeWgsl(model, poseSpec, muscleSpec, {
+        ...(manJson.slotOffsets ? { slotOffsets: manJson.slotOffsets, slotDirectMuscle: manJson.slotDirectMuscle } : {}),
+        actQOffset,
+      });
       const compileMod = async (code, label) => (shader ? shader(code, label) : device.createShaderModule({ label, code }));
-      const [physMod, actMod, expMod] = await Promise.all([
+      const [physMod, morphMod, actMod, expMod] = await Promise.all([
         compileMod(physCode, 'musculo body physics'),
+        compileMod(morphCode, 'musculo body morph'),
         compileMod(rtCode.resetAndAct, 'musculo policy & reset'),
         compileMod(rtCode.exportPass, 'musculo pose export'),
       ]);
@@ -420,6 +524,7 @@ function createHumanMusculoRuntime(device, shader, crewSolverPromise) {
           { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
           { binding: 5, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
           { binding: 6, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+          { binding: 7, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
         ],
       });
       const actBgl = device.createBindGroupLayout({
@@ -432,35 +537,43 @@ function createHumanMusculoRuntime(device, shader, crewSolverPromise) {
           { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
           { binding: 5, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
           { binding: 6, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+          { binding: 7, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
         ],
       });
       const physLayout = device.createPipelineLayout({ label: 'musculo phys layout', bindGroupLayouts: [physBgl] });
       const actLayout = device.createPipelineLayout({ label: 'musculo act layout', bindGroupLayouts: [actBgl] });
-      const [stepPipe, refreshPipe, resetPipe, actPipe, exportPipe] = await Promise.all([
+      const [stepPipe, refreshPipe, morphPipe, resetPipe, actPipe, exportPipe] = await Promise.all([
         device.createComputePipelineAsync({ label: 'musculo step', layout: physLayout, compute: { module: physMod, entryPoint: 'step' } }),
         device.createComputePipelineAsync({ label: 'musculo refresh', layout: physLayout, compute: { module: physMod, entryPoint: 'refresh' } }),
+        device.createComputePipelineAsync({ label: 'musculo morph', layout: 'auto', compute: { module: morphMod, entryPoint: 'musculoMorphBody' } }),
         device.createComputePipelineAsync({ label: 'musculo reset', layout: actLayout, compute: { module: actMod, entryPoint: 'musculoReset' } }),
         device.createComputePipelineAsync({ label: 'musculo act', layout: actLayout, compute: { module: actMod, entryPoint: 'musculoAct' } }),
         device.createComputePipelineAsync({ label: 'musculo export', layout: 'auto', compute: { module: expMod, entryPoint: 'musculoExport' } }),
       ]);
-      pipes = { step: stepPipe, refresh: refreshPipe, reset: resetPipe, act: actPipe, exportPose: exportPipe };
+      pipes = { step: stepPipe, refresh: refreshPipe, morph: morphPipe, reset: resetPipe, act: actPipe, exportPose: exportPipe };
       binds = {
         phys: device.createBindGroup({
           label: 'musculo phys bind',
           layout: physBgl,
-          entries: [buf.physParams, buf.model, buf.state, buf.control, buf.out, buf.xa, buf.xb].map((b, i) => ({ binding: i, resource: { buffer: b } })),
+          entries: [buf.physParams, buf.model, buf.state, buf.control, buf.out, buf.xa, buf.xb, buf.mb].map((b, i) => ({ binding: i, resource: { buffer: b } })),
+        }),
+        morphAll: device.createBindGroup({
+          label: 'musculo morph bind',
+          layout: morphPipe.getBindGroupLayout(0),
+          entries: [buf.morphAll, buf.model, buf.bio, buf.state, buf.mb].map((b, i) => ({ binding: i, resource: { buffer: b } })),
         }),
         act: buf.mp.map((mpBuf, s) => device.createBindGroup({
           label: `musculo act bind ${s}`,
           layout: actBgl,
-          entries: [mpBuf, buf.cmd, buf.weights, buf.out, buf.state, buf.fa, buf.control].map((b, i) => ({ binding: i, resource: { buffer: b } })),
+          entries: [mpBuf, buf.cmd, buf.weights, buf.out, buf.state, buf.fa, buf.control, buf.mb].map((b, i) => ({ binding: i, resource: { buffer: b } })),
         })),
         exportPose: device.createBindGroup({
           label: 'musculo export bind',
           layout: exportPipe.getBindGroupLayout(0),
-          entries: [buf.mp[0], buf.cmd, buf.out, buf.xb, buf.poses, buf.tel].map((b, i) => ({ binding: i, resource: { buffer: b } })),
+          entries: [buf.mp[0], buf.cmd, buf.out, buf.xb, buf.poses, buf.tel, buf.mb].map((b, i) => ({ binding: i, resource: { buffer: b } })),
         }),
       };
+      anyBioDirty = true;
 
       if (crewSolverPromise) {
         const solver = await crewSolverPromise;

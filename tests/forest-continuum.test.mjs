@@ -123,24 +123,26 @@ function grownTree(species){
 const reachOf=([x,,z])=>Math.hypot(x,z);
 const furthest=points=>points.reduce((most,point)=>Math.max(most,reachOf(point)),0);
 
-// The ceiba and the mangrove are forestmodeler's (commit 86873b3), which the owner kept over the two grown here
-// before them. These say how those trees are built, so that a new bake which changes their build is noticed.
-test('a ceiba is the tallest and broadest tree of its pack: a clear trunk, boughs from a few metres up, a crown wider than it is tall',()=>{
+// The ceiba is baked directly from forestmodeler's genomic ColonizingGrower (scripts/bake-forest-ceiba.py)
+// as a full-grown emergent tree with fluted plank buttresses, a clean lower columnar bole, and a wide
+// flat-topped umbrella canopy; the mangrove is forestmodeler's (commit 86873b3).
+test('a ceiba is the tallest and broadest tree of its pack: a buttressed clear bole, wide spreading boughs, and an elevated umbrella crown wider than it is tall',()=>{
   const {p,wood,leaves,pack}=grownTree('ceiba');
   assert.ok(pack.every(other=>other.heightMetres<=p.heightMetres&&other.crownRadius<=p.crownRadius),'no tree of the pack is taller or broader');
   assert.ok(p.crownRadius>=7&&p.crownRadius*2>p.heightMetres,'its crown is wider than the tree is tall');
   assert.ok(furthest(leaves)>p.crownRadius*.8,'the crown reaches its stated radius');
-  const trunk=wood.filter(([,y])=>y>=0&&y<2);
-  assert.ok(furthest(trunk)<.6,'the trunk rises clear for its first two metres');
+  const buttress=wood.filter(([,y])=>y>=0&&y<2);
+  assert.ok(furthest(buttress)>=0.7&&furthest(buttress)<2.2,`fluted buttress base stays compact around the bole (got ${furthest(buttress).toFixed(2)} m)`);
   const onTrunk=leaves.filter(([,y])=>y<2).length;
-  assert.ok(onTrunk<leaves.length*.03,`with next to no leaf on it: ${onTrunk} of ${leaves.length} hang under two metres`);
-  const boughs=wood.filter(([,y])=>y>6&&y<8);
-  assert.ok(furthest(boughs)>p.crownRadius*.7,'boughs carry the crown out to its edge');
-  // Its foliage starts low for so tall a tree: the body of the crown is the middle half of its height.
-  const body=leaves.filter(([,y])=>y>=p.heightMetres*.25&&y<p.heightMetres*.75).length;
-  assert.ok(body>leaves.length*.75,`most of its leaves lie in the middle half of its height: ${body} of ${leaves.length}`);
+  assert.ok(onTrunk<leaves.length*.03,`with next to no leaf on the lower trunk: ${onTrunk} of ${leaves.length} hang under two metres`);
+  const underFive=leaves.filter(([,y])=>y<5).length;
+  assert.ok(underFive<leaves.length*.05,`clear columnar bole rises beneath the umbrella: ${underFive} of ${leaves.length} hang under five metres`);
+  const boughs=wood.filter(([,y])=>y>=8&&y<=15);
+  assert.ok(furthest(boughs)>p.crownRadius*.8,'wide horizontal boughs carry the umbrella crown out to its edge');
+  const umbrella=leaves.filter(([,y])=>y>=p.heightMetres*.35).length;
+  assert.ok(umbrella>leaves.length*.85,`most of its leaves form the elevated emergent umbrella: ${umbrella} of ${leaves.length}`);
   const roots=wood.filter(([,y])=>y<0);
-  assert.ok(furthest(roots)>1.5,'roots run out from the foot of the trunk, under the ground');
+  assert.ok(roots.length>0&&Math.min(...roots.map(([,y])=>y))<=-0.20,'buttress collar extends below the ground line');
 });
 
 test('a mangrove is a low dome wider than it is tall, in leaf nearly to the ground, over roots that spread beneath it',()=>{

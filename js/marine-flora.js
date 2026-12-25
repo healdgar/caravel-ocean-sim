@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Six Cailloux, LLC. MIT License; see LICENSE.
 // Underwater Marine Flora Continuum (corals, kelps, seaweeds, seagrasses — AGENTS.md rules 1-3):
-//   - 16 Forestmodeler-grown physical 3D prototypes (8 species x 2 genetic seeds: staghorn coral, table coral,
-//     brain coral, gorgonian sea fan, giant kelp, bull oarweed, bladderwrack seaweed, turtle seagrass)
+//   - 18 Forestmodeler-grown physical 3D prototypes (9 species x 2 genetic seeds: staghorn coral, table coral,
+//     brain coral, gorgonian sea fan, giant kelp, bull oarweed, bladderwrack, turtle seagrass, knotted wrack)
 //     baked into one CONTINUUM_ATLAS_VERSION=3 atlas with Nano Banana 3 2K PBR albedo/normal/roughness/translucency.
 //   - 100% GPU seabed placement & Airy wave-orbital surge motion, rendered into BOTH submergedPass (visible through
 //     refracted crystal-clear ocean with caustics from above water!) AND mainPass after ocean.depthPipe (full-res
@@ -393,6 +393,27 @@ export function requestMarineFloraStandPrograms(device, shader) {
   });
 }
 
+// Ocean-basin biogeography tag for marine flora/fauna (0=Atlantic/Caribbean, 1=Indo-Pacific, 2=Eastern Pacific, 3=Mediterranean).
+export function marineFloraBasinCode(region = null, climateProfile = null) {
+  const lat = Number(climateProfile?.latitude ?? region?.latitude);
+  const lon = Number(climateProfile?.longitude ?? region?.longitude);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return 0;
+  if (lat >= 30 && lat <= 46 && lon >= -5.5 && lon <= 38) return 3; // Mediterranean
+  if (lon >= 30 && lon <= 155 && lat >= -45 && lat <= 42) return 1; // Indo-Pacific / Indian Ocean / East Asia
+  if (lon <= -102 || (lon <= -70 && lat <= 18 && lat >= -56 && !(lat >= 8 && lon >= -85))) return 2; // Eastern Pacific
+  return 0; // Atlantic / Caribbean
+}
+
+function marineFloraFallbackClarity(climateProfile = null, region = null) {
+  const zone = String(climateProfile?.climateZone ?? region?.climate ?? '').toLowerCase();
+  if (zone === 'tropical') return 0.82;
+  if (zone === 'subtropical') return 0.56;
+  if (zone === 'boreal' || zone === 'subpolar') return 0.16;
+  const lat = Math.abs(Number(climateProfile?.latitude ?? region?.latitude));
+  if (Number.isFinite(lat)) return lat < 24 ? 0.80 : lat < 30 ? 0.50 : 0.22;
+  return 0.24;
+}
+
 // Runtime GPU underwater marine flora continuum manager owned by terrain.js.
 export async function createMarineFlora({
   device,
@@ -405,6 +426,8 @@ export async function createMarineFlora({
   oceanBridge = null,
   rockyShoreMask = null,
   rockyShoreSize = 0,
+  climateProfile = null,
+  region = null,
   resources,
   clouds,
   waterOptics = null,
@@ -492,14 +515,16 @@ export async function createMarineFlora({
   scene.setCount(capacity);
   scene.setShadows(false);
 
+  let basinCode = marineFloraBasinCode(region, climateProfile);
+  let fallbackClarity = marineFloraFallbackClarity(climateProfile, region);
   const stoodBuf = mkBuf('marine flora stood', MARINE_FLORA_STOOD_BYTES, B.STORAGE | B.COPY_SRC | B.INDIRECT);
   const cfgData = new ArrayBuffer(MARINE_FLORA_CFG_BYTES);
   const cfgF = new Float32Array(cfgData), cfgU = new Uint32Array(cfgData);
-  const countsFlags = () => (oceanBridge?.dispView ? 1 : 0) | (hasRockyMask ? 2 : 0);
+  const countsFlags = () => (oceanBridge?.dispView ? 1 : 0) | (hasRockyMask ? 2 : 0) | ((basinCode & 3) << 2);
   cfgF.set([cellM, gridSide * 0.5, maxDist, fadeStart], 0);
   cfgF.set([farCellM, gridSide * 0.5, farMaxDist, farFadeStart], 4);
   cfgU.set([capacity, gridSide, coastalField ? 1 : 0, countsFlags()], 8);
-  const win = coastalField?.window ?? [0, 0, 6144, 0.5];
+  const win = coastalField?.window ?? [0, 0, 6144, fallbackClarity];
   cfgF.set([win[0], win[1], win[2], win[3]], 12);
   for (let i = 0; i < Math.min(20, atlas.manifest.types.length); i++) {
     cfgF[16 + i] = atlas.manifest.types[i].height ?? 0.5;
@@ -590,6 +615,14 @@ export async function createMarineFlora({
       if (nextNE) curNearElevation = nextNE;
       if (nextCoast !== undefined) curCoastal = nextCoast;
       buildGroups();
+    },
+    setBiome(nextClimate = null, nextRegion = null) {
+      if (destroyed) return;
+      basinCode = marineFloraBasinCode(nextRegion, nextClimate);
+      fallbackClarity = marineFloraFallbackClarity(nextClimate, nextRegion);
+      cfgU[11] = countsFlags();
+      if (!curCoastal?.window) cfgF[15] = fallbackClarity;
+      device.queue.writeBuffer(cfgBuf, 32, cfgData, 32, 32);
     },
     setRockyShore(mask, side) {
       uploadRockyShore(mask, side);

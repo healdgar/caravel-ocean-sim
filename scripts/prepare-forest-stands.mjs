@@ -30,6 +30,7 @@ const { leafSamples } = openForestLeaves(dir);
 // other by `apart` times the sum of their crown radii; the rest stand FILL_APART from each other and
 // TALL_APART from a tall one.
 const fullGrown = manifest.stature === 'full-grown';
+const ceibaFullGrown = fullGrown || manifest.prototypes.some((p) => p.species === 'ceiba' && p.stature === 'full-grown');
 const STANDS = {
   portugal: {
     tileMetres: 128,
@@ -49,11 +50,11 @@ const STANDS = {
     tall: { cohort: 'canopy', mix: { fir: 0.4, maple: 0.2, oak: 0.12, larch: 0.16, birch: 0.12 }, scale: () => (fullGrown ? [1.06, 1.24] : [2.5, 3.19]), apart: 1.25 },
     fill: { cohort: 'canopy', mix: { fir: 0.32, maple: 0.14, oak: 0.06, larch: 0.22, birch: 0.26 }, scale: () => (fullGrown ? [0.88, 1.08] : [2.0, 2.64]) },
   },
-  // A ceiba's crown is sixty metres across, so its grove is twice the size.
+  // A ceiba's crown is 30+ metres across, so its grove is twice the size.
   subtropical: {
     tileMetres: 256,
-    tall: { mix: { ceiba: 1 }, scale: () => [2.1, 2.76], apart: 0.85 },
-    fill: { mix: { ceiba: 0.2, royal_palm: 0.48, palm: 0.32 }, scale: (species) => (species === 'ceiba' ? [1.3, 1.9] : [1.22, 1.54]) },
+    tall: { mix: { ceiba: 1 }, scale: () => (ceibaFullGrown ? [1.02, 1.28] : [2.1, 2.76]), apart: ceibaFullGrown ? 1.05 : 0.85 },
+    fill: { mix: { ceiba: 0.2, royal_palm: 0.48, palm: 0.32 }, scale: (species) => (species === 'ceiba' ? (ceibaFullGrown ? [0.82, 1.06] : [1.3, 1.9]) : [1.22, 1.54]) },
   },
 };
 const FILL_APART = fullGrown ? 0.92 : 0.6, TALL_APART = fullGrown ? 1.02 : 0.8;

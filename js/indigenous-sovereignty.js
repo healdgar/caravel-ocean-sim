@@ -110,6 +110,17 @@ export const SOVEREIGN_INDIGENOUS_POLITIES = Object.freeze({
     tradeGoods: ['quinoa, maize & charqui', 'fine camelid textiles & silverwork', 'balsa & cedar spars', 'fresh Andean spring water'],
     defenseDoctrine: 'Coastal pukara stone redoubts, captured artillery, and ocean-going balsa rafts',
   }),
+  'polynesian-hawaii': Object.freeze({
+    id: 'kingdom-of-kauai-hawaii',
+    cultureId: 'polynesian-hawaii',
+    polityName: 'Sovereign Chiefdom of Kauaʻi & Hawaiian Islands (Nā Moku o Hawaiʻi)',
+    shortName: 'Kingdom of Kauaʻi',
+    capitalLabel: 'Waimea & Wailua Royal Ahupuaʻa',
+    leaderTitle: 'Aliʻi Nui & Kahuna Council',
+    bannerColors: 'indigenous-confederacy',
+    tradeGoods: ['taro poi & sweet potato', 'freshwater, breadfruit & coconuts', 'beaten kapa barkcloth & feather lei', 'koa wood spars & dried ʻahi'],
+    defenseDoctrine: 'Volcanic headland watch-heiau, basalt stone shore terraces, and swift double-hulled waʻa kaulua fleets',
+  }),
 });
 
 function sovClamp(x, a, b) {

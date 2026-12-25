@@ -2,6 +2,7 @@
 // Living port charters and contracts driven by Castle & Commons board state,
 // epistemic market intelligence, and historical port geography. Pure module: no DOM or GPU.
 import { goodsInSeason, marketQuote, marketRegion } from './career-trade.js';
+import { openOceanBasinName } from './tides.js';
 import { NM_PER_LEAGUE } from './voyage/passage.js';
 
 const charterLeagues = (nm) => Math.max(1, Math.round(nm / NM_PER_LEAGUE));
@@ -74,27 +75,71 @@ const CORSAIR_WARRANT_SHIPS = Object.freeze([
   'Le Cerf Volant',
   'L’Épervier de La Rochelle',
 ]);
+const CORSAIR_WARRANT_SHIPS_BY_REGION = Object.freeze({
+  barbary: Object.freeze(['Al-Mansur of Salé', 'Reis Dragut’s Fusta', 'Qamar of Algiers', 'Bahr al-Maghrib', 'El-Ghazi of Tunis']),
+  caribbean: Object.freeze(['Le Faucon de Dieppe', 'The Sea-Hawk of Plymouth', 'La Salamandre', 'De Vliegende Draak', 'El Gavilán Negro']),
+  indian: Object.freeze(['Kunjali’s Paroe', 'Al-Bahr of Calicut', 'The Malabar Galley', 'Raider of Aceh', 'Surya of Diu']),
+  eastAsia: Object.freeze(['Kuroshio Wokou', 'Sea-Dragon of Hirado', 'Red Banner Junk', 'Lancang of Bantam', 'Storm-Sail of Luzon']),
+});
+
+function corsairShipsForPort(port) {
+  const lat = Number(port?.latitude), lon = Number(port?.longitude);
+  if (Number.isFinite(lon)) {
+    if (lon > 95) return CORSAIR_WARRANT_SHIPS_BY_REGION.eastAsia;
+    if (lon > 40) return CORSAIR_WARRANT_SHIPS_BY_REGION.indian;
+    if (lon < -35) return CORSAIR_WARRANT_SHIPS_BY_REGION.caribbean;
+    if (Number.isFinite(lat) && lat < 38.2 && lon > -10) return CORSAIR_WARRANT_SHIPS_BY_REGION.barbary;
+  }
+  return CORSAIR_WARRANT_SHIPS;
+}
 
 const PORT_PATROL_HINTS = Object.freeze({
   lisbon: Object.freeze({ bearing: 256, label: 'Off Cabo da Roca' }),
   porto: Object.freeze({ bearing: 272, label: 'Douro Outer Approaches' }),
+  setubal: Object.freeze({ bearing: 230, label: 'Off Cabo Espichel' }),
+  'la-coruna': Object.freeze({ bearing: 325, label: 'Off Cabo Finisterre' }),
   seville: Object.freeze({ bearing: 232, label: 'Gulf of Cádiz Approaches' }),
   cadiz: Object.freeze({ bearing: 236, label: 'Gulf of Cádiz Approaches' }),
   sanlucar: Object.freeze({ bearing: 234, label: 'Gulf of Cádiz Approaches' }),
+  huelva: Object.freeze({ bearing: 215, label: 'Gulf of Cádiz Sea Lanes' }),
+  venice: Object.freeze({ bearing: 145, label: 'Northern Adriatic Approaches' }),
   funchal: Object.freeze({ bearing: 205, label: 'South of Madeira' }),
+  angra: Object.freeze({ bearing: 210, label: 'Terceira & Azores Sea Lanes' }),
+  'las-palmas': Object.freeze({ bearing: 140, label: 'Canary Passage Approaches' }),
+  tenerife: Object.freeze({ bearing: 165, label: 'South of Tenerife' }),
   'ponta-delgada': Object.freeze({ bearing: 215, label: 'Azores Sea Lanes' }),
   'ribeira-grande': Object.freeze({ bearing: 220, label: 'Cape Verde Approaches' }),
   'santo-domingo': Object.freeze({ bearing: 175, label: 'Mona Passage Approaches' }),
+  'san-juan': Object.freeze({ bearing: 25, label: 'Puerto Rico Trench Approaches' }),
   havana: Object.freeze({ bearing: 330, label: 'Florida Straits Approaches' }),
+  'santiago-de-cuba': Object.freeze({ bearing: 170, label: 'Windward Passage Approaches' }),
   veracruz: Object.freeze({ bearing: 55, label: 'Campeche Bank Approaches' }),
+  campeche: Object.freeze({ bearing: 320, label: 'Yucatán Channel Approaches' }),
   cartagena: Object.freeze({ bearing: 325, label: 'Off Tierra Firme' }),
+  'panama-viejo': Object.freeze({ bearing: 185, label: 'Gulf of Panama Approaches' }),
+  callao: Object.freeze({ bearing: 255, label: 'Peruvian Sea Lanes' }),
+  'salvador-da-bahia': Object.freeze({ bearing: 120, label: 'Bahia de Todos os Santos Approaches' }),
+  olinda: Object.freeze({ bearing: 100, label: 'Off Cabo de Santo Agostinho' }),
+  'rio-de-janeiro': Object.freeze({ bearing: 155, label: 'Guanabara Outer Approaches' }),
   bristol: Object.freeze({ bearing: 250, label: 'Celtic Sea Approaches' }),
   plymouth: Object.freeze({ bearing: 215, label: 'Western Channel Approaches' }),
   dieppe: Object.freeze({ bearing: 315, label: 'Channel Narrow Seas' }),
   bordeaux: Object.freeze({ bearing: 275, label: 'Bay of Biscay Approaches' }),
   antwerp: Object.freeze({ bearing: 300, label: 'North Sea Approaches' }),
   amsterdam: Object.freeze({ bearing: 295, label: 'North Sea Approaches' }),
+  goa: Object.freeze({ bearing: 250, label: 'Malabar Coast Approaches' }),
+  calicut: Object.freeze({ bearing: 265, label: 'Malabar Sea Lanes' }),
+  hormuz: Object.freeze({ bearing: 95, label: 'Strait of Hormuz Approaches' }),
+  kilwa: Object.freeze({ bearing: 85, label: 'Swahili Coast Sea Lanes' }),
+  mombasa: Object.freeze({ bearing: 110, label: 'Nyali & Pemba Approaches' }),
+  elmina: Object.freeze({ bearing: 175, label: 'Gold Coast Sea Lanes' }),
+  goree: Object.freeze({ bearing: 245, label: 'Cape Verde & Senegal Approaches' }),
+  algiers: Object.freeze({ bearing: 30, label: 'Western Mediterranean Sea Lanes' }),
+  alexandria: Object.freeze({ bearing: 340, label: 'Levantine Sea Approaches' }),
+  istanbul: Object.freeze({ bearing: 210, label: 'Sea of Marmara & Aegean Approaches' }),
   malacca: Object.freeze({ bearing: 235, label: 'Malacca Strait Approaches' }),
+  macau: Object.freeze({ bearing: 155, label: 'Pearl River & South China Sea Lanes' }),
+  nagasaki: Object.freeze({ bearing: 235, label: 'East China Sea Approaches' }),
 });
 
 /**
@@ -109,9 +154,12 @@ export function computeCorsairPatrolZone(port, seed = '', isLand = null, kingNam
   const h1 = charterHash(`patrol-brg|${port?.id ?? ''}|${seed}`);
   const h2 = charterHash(`patrol-dist|${port?.id ?? ''}|${seed}`);
   const h3 = charterHash(`patrol-ship|${port?.id ?? ''}|${seed}`);
-  const preferredBearing = hint
-    ? (hint.bearing + (h1 - 0.5) * 32 + 360) % 360
-    : (baseLon > 40 ? 225 : baseLon < -50 ? 150 : 255) + (h1 - 0.5) * 44;
+  const baseBearing = hint
+    ? hint.bearing
+    : Number.isFinite(Number(port?.seawardBearing))
+      ? Number(port.seawardBearing)
+      : (baseLon > 40 ? 225 : baseLon < -50 ? 150 : 255);
+  const preferredBearing = (baseBearing + (h1 - 0.5) * (hint ? 32 : 40) + 360) % 360;
   const distNm = Math.round(28 + h2 * 18); // 28..46 nm (~9..15 leagues) offshore
   const radiusNm = 18; // ~6 leagues radius
 
@@ -143,12 +191,18 @@ export function computeCorsairPatrolZone(port, seed = '', isLand = null, kingNam
     }
   }
 
-  const shipBase = CORSAIR_WARRANT_SHIPS[Math.floor(h3 * CORSAIR_WARRANT_SHIPS.length) % CORSAIR_WARRANT_SHIPS.length];
+  const shipPool = corsairShipsForPort(port);
+  const shipBase = shipPool[Math.floor(h3 * shipPool.length) % shipPool.length];
+  const fallbackBasin = Number.isFinite(baseLat) && Number.isFinite(baseLon)
+    ? openOceanBasinName(baseLat, baseLon)
+    : null;
   return {
     patrolLat: chosen.lat,
     patrolLon: chosen.lon,
     patrolRadiusNm: radiusNm,
-    patrolLabel: hint?.label ?? `Off ${port?.name ?? 'Harbour'} Approaches`,
+    patrolLabel: hint?.label ?? (fallbackBasin && fallbackBasin !== 'Open Ocean'
+      ? `${fallbackBasin} Approaches`
+      : `Off ${port?.name ?? 'Harbour'} Approaches`),
     warrantShipName: kingName ? `${kingName}’s ${shipBase}` : shipBase,
     distanceNm: Number.isFinite(baseLat) && Number.isFinite(baseLon)
       ? Math.round(charterDistanceNm(baseLat, baseLon, chosen.lat, chosen.lon))
@@ -221,9 +275,27 @@ function charterDeadlineDays(distanceNm, speedKt = 4.2, minDays = 8) {
 }
 
 function charterAuthority(port, era) {
+  if (port?.hasIndigenousSettlement && !port?.hasColonialPort) {
+    return port.indigenousSettlement?.polityName || 'Indigenous Council';
+  }
+  const crown = String(port?.crown ?? '').toLowerCase();
+  const lat = Number(port?.latitude), lon = Number(port?.longitude);
   const power = era?.powers?.[port?.crown] ?? null;
+  // Unique historic metropolitan seats & sovereign factories
   if (port?.id === 'lisbon') return 'Casa da Índia';
   if (port?.id === 'seville' || port?.id === 'cadiz' || port?.id === 'sanlucar') return 'Casa de Contratación';
+  if (port?.id === 'calicut') return 'Zamorin of Calicut';
+  if (port?.id === 'macau') return 'Senado da Câmara de Macau';
+  // Broad crown + maritime-theater authority rules (generalizes to any port in each realm)
+  if (crown === 'venice') return 'Signoria di Venezia';
+  if (crown === 'barbary') return port?.name ? `Divan of ${String(port.name).split(' · ')[0]}` : 'Corsair Divan';
+  if (crown === 'ottoman') return 'Sublime Ottoman Porte';
+  if (crown === 'swahili') return 'Swahili Sultanate Council';
+  if (crown === 'japan' || (Number.isFinite(lon) && lon >= 126 && Number.isFinite(lat) && lat >= 28)) return 'Bugyō & Trade Factors';
+  if (crown === 'portugal' && Number.isFinite(lon)) {
+    if (lon > 40) return 'Estado da Índia';
+    if (lon >= -26 && Number.isFinite(lat) && lat < 20) return 'Casa da Mina';
+  }
   if (power) return `${power} Harbour Master`;
   return 'Harbour Master';
 }

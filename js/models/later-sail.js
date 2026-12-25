@@ -371,7 +371,7 @@ const laterSailMoth={
     ],
     ballast:{material:'lead',massKg:8490*laterSailPound,centre:[0,-1.72/laterSailMothScale,.8],positionKind:'authored',source:laterSailMothArchive},
     configuration:'original-design-branch; no Sydney aft extension',provenance:'Reported total draft/original lead; faired fin outline and thickness authored pending original drawings.'},
-  helm:{x:.20,z:3.8,eyeAboveDeck:1.6},
+  helm:{x:.82,z:3.65,eyeAboveDeck:1.55},
   steering:{kind:'rudder',control:'direct-tiller',pivot:[0,-.40/laterSailMothScale,4.70],handle:[0,1.02/laterSailMothScale,3.50],
     rudder:{kind:'separate-profile',outline:[[-.40/laterSailMothScale,4.70],[-1.75/laterSailMothScale,4.25],[-1.90/laterSailMothScale,4.85],[-.40/laterSailMothScale,5.12]],thickness:.055/laterSailMothX},
     selfSteering:{kind:'Hasler-wind-vane',enabled:false},provenance:'Authored original-branch tiller/rudder envelope; 2005 larger rudder not adopted.'},

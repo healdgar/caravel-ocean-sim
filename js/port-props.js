@@ -4,6 +4,7 @@
 // shards that break apart and fall under gravity when struck by cannonballs.
 import { gltfAccessor, readGLB } from './gltf.js';
 import { streetEdgeAt } from './town-streets.js';
+import { sceneWaterfrontProfile } from './scene-grammar.js';
 import {
   FRACTURE_GRAVITY,
   FRACTURE_RECORD_FLOATS,
@@ -298,51 +299,74 @@ export function layUrbanClutter(port, groundAt) {
   const simDay = country?.plan?.stats?.day ?? 0;
   const isFestival = Boolean((seat?.festivalUntil ?? 0) > simDay || seat?.tourney);
 
-  // 1. Stone quays & timber piers: granite bollards, coiled hawsers, oak casks, crates, grain sacks, cloth bales & handcarts.
+  // 1. Stone quays & timber piers: driven declaratively by sceneWaterfrontProfile() so each trade era
+  // stages authentic clustered cargo vignettes (wine casks, silk/spice crates, burlap sacks, terracotta amphorae,
+  // wicker produce baskets, coiled hawsers & handcarts) flush on the level promenade clear of ramps and stairs.
+  const wfGrammar = sceneWaterfrontProfile(port.region ?? null, port);
+  const primaryCargo = wfGrammar.primaryCargo?.length ? wfGrammar.primaryCargo : ['oak-barrel', 'cargo-crate', 'grain-sacks'];
+  const secondaryCargo = wfGrammar.secondaryCargo?.length ? wfGrammar.secondaryCargo : ['cloth-bale', 'wicker-basket', 'water-amphora'];
+  const baySpacingM = Math.max(4.8, Number(wfGrammar.quayBaySpacingM ?? 5.6));
+  const clusterDensity = Math.max(0, Math.min(1, Number(wfGrammar.clusterDensity ?? 0.92)));
+  const pickFrom = (arr) => arr[Math.min(arr.length - 1, Math.floor(nextU() * arr.length))];
   for (const inst of port.waterfront ?? []) {
-    if (placed.length >= 165) break;
+    if (placed.length >= 225) break;
     const hw = (inst.width ?? 8) * 0.5, hl = (inst.length ?? 16) * 0.5;
     const c = Math.cos(inst.yaw ?? 0), s = Math.sin(inst.yaw ?? 0);
     const toW = (lx, lz) => [inst.x + lx * c + lz * s, inst.z - lx * s + lz * c];
     const deckY = (inst.y ?? 0) + (inst.deck ?? 2.15);
     if (inst.kind === 'quay') {
-      // Per js/board-waterfront.js, a quay spans `width` along the shoreline with its seaward edge at `-z` (`-hl`)
-      // and inland edge at `+z` (`+hl`). Line bollards & hawsers along the seaward edge, cargo & handcarts inboard.
+      // Per js/board-waterfront.js & js/coastal-world.js, a quay spans `width` along the shoreline with its seaward
+      // edge at `-z` (`-hl`) and its sloped landward apron ramp over the inner `min(4.8, hl * 0.80)` m to `+hl`.
+      // Keep bollards clear of central landing stairs & stage cargo flush on the level promenade clear of the apron ramp.
       const quaySpan = inst.width ?? 16;
-      const bays = Math.max(1, Math.floor(quaySpan / 7.2));
+      const apronRun = Math.min(4.8, hl * 0.80);
+      const cargoBaseZ = hl - apronRun - 0.88;
+      const bays = Math.max(1, Math.floor(quaySpan / baySpacingM));
       for (let b = 0; b < bays; b++) {
-        const along = -hw + 2.8 + b * 7.2;
-        if (along > hw - 2.0) break;
-        const [bx, bz] = toW(along, -hl + 1.15);
-        tryAdd('stone-bollard', bx, deckY, bz, inst.yaw ?? 0, { grounded: false, skipBuildings: true });
-        const roll = nextU();
-        if (roll < 0.42) {
-          const [rx, rz] = toW(along + 1.45, -hl + 2.25);
+        const along = -hw + 2.4 + b * baySpacingM;
+        if (along > hw - 1.8) break;
+        const nearStair = Math.abs(along) < 2.2;
+        if (!nearStair && b % 2 === 0) {
+          const [bx, bz] = toW(along, -hl + 1.15);
+          tryAdd('stone-bollard', bx, deckY, bz, inst.yaw ?? 0, { grounded: false, skipBuildings: true });
+        }
+        if (nextU() < 0.44 * clusterDensity && !nearStair) {
+          const [rx, rz] = toW(along + 1.25, -hl + 2.15);
           tryAdd('rope-coil', rx, deckY, rz, nextU() * Math.PI * 2, { grounded: false, skipBuildings: true });
-        } else if (roll < 0.68 && (storeFill > 0.20 || nextU() < 0.55)) {
-          const [cx, cz] = toW(along + 0.5, hl - 2.4);
-          tryAdd('oak-barrel', cx, deckY, cz, nextU() * Math.PI * 2, { grounded: false, scale: 0.96 + nextU() * 0.12, skipBuildings: true });
-          const [cx2, cz2] = toW(along + 1.75, hl - 2.1);
-          tryAdd(storeFill > 0.62 && nextU() < 0.45 ? 'cloth-bale' : 'cargo-crate', cx2, deckY, cz2, (inst.yaw ?? 0) + (nextU() - 0.5) * 0.35, { grounded: false, skipBuildings: true });
-        } else if (roll < 0.86 && (storeFill > 0.25 || nextU() < 0.50)) {
-          const [gx, gz] = toW(along + 0.4, hl - 2.25);
-          tryAdd('grain-sacks', gx, deckY, gz, (inst.yaw ?? 0) + (nextU() - 0.5) * 0.4, { grounded: false, skipBuildings: true });
-          const [wx, wz] = toW(along + 1.65, hl - 2.15);
-          tryAdd('wicker-basket', wx, deckY, wz, nextU() * Math.PI * 2, { grounded: false, skipBuildings: true });
-        } else {
-          const [hx, hz] = toW(along + 0.6, hl - 2.55);
-          tryAdd('handcart', hx, deckY, hz, (inst.yaw ?? 0) + (nextU() - 0.5) * 0.25, { grounded: false, skipBuildings: true });
+        }
+        const roll = nextU();
+        if (roll < 0.62 * clusterDensity && (storeFill > 0.16 || nextU() < 0.60)) {
+          // Clustered 2-3 piece era-authentic dockside cargo vignette along the level landward cargo strip
+          const k1 = pickFrom(primaryCargo);
+          const [cx, cz] = toW(along + 0.35, cargoBaseZ - 0.18);
+          tryAdd(k1, cx, deckY, cz, (inst.yaw ?? 0) + (nextU() - 0.5) * 0.45, { grounded: false, scale: 0.94 + nextU() * 0.14, skipBuildings: true });
+          const k2 = pickFrom(secondaryCargo);
+          const [cx2, cz2] = toW(along + 1.50, cargoBaseZ + 0.08);
+          tryAdd(k2, cx2, deckY, cz2, (inst.yaw ?? 0) + (nextU() - 0.5) * 0.55, { grounded: false, scale: 0.95 + nextU() * 0.12, skipBuildings: true });
+          if (storeFill > 0.42 && nextU() < 0.58) {
+            const k3 = pickFrom(primaryCargo);
+            const [cx3, cz3] = toW(along + 0.95, cargoBaseZ - 1.12);
+            tryAdd(k3, cx3, deckY, cz3, nextU() * Math.PI * 2, { grounded: false, scale: 0.92 + nextU() * 0.12, skipBuildings: true });
+          }
+        } else if (roll < 0.84 * clusterDensity && (storeFill > 0.22 || nextU() < 0.50)) {
+          const [gx, gz] = toW(along + 0.35, cargoBaseZ - 0.10);
+          tryAdd(pickFrom(primaryCargo), gx, deckY, gz, (inst.yaw ?? 0) + (nextU() - 0.5) * 0.4, { grounded: false, skipBuildings: true });
+          const [wx, wz] = toW(along + 1.55, cargoBaseZ + 0.05);
+          tryAdd(pickFrom(secondaryCargo), wx, deckY, wz, nextU() * Math.PI * 2, { grounded: false, skipBuildings: true });
+        } else if (clusterDensity > 0.2) {
+          const [hx, hz] = toW(along + 0.65, cargoBaseZ - 0.32);
+          tryAdd('handcart', hx, deckY, hz, (inst.yaw ?? 0) + (nextU() - 0.5) * 0.28, { grounded: false, skipBuildings: true });
         }
       }
     } else if (inst.kind === 'pier') {
       const crane = pierCraneStation(inst.length ?? 20);
       const [rx, rz] = toW(-hw + 1.35, -hl + 3.4);
       tryAdd('rope-coil', rx, deckY, rz, nextU() * Math.PI * 2, { grounded: false, skipBuildings: true });
-      const [bx, bz] = toW(-hw + 1.45, crane - 1.4);
+      const [bx, bz] = toW(-hw + 1.45, crane - 2.6);
       tryAdd('oak-barrel', bx, deckY, bz, nextU() * Math.PI * 2, { grounded: false, skipBuildings: true });
-      const [kx, kz] = toW(-hw + 1.55, crane - 2.75);
+      const [kx, kz] = toW(-hw + 1.55, crane - 3.9);
       tryAdd('cargo-crate', kx, deckY, kz, (inst.yaw ?? 0) + 0.15, { grounded: false, skipBuildings: true });
-      const [gx, gz] = toW(hw - 1.45, crane + 1.8);
+      const [gx, gz] = toW(hw - 1.45, Math.min(hl - 2.2, crane + 3.2));
       tryAdd(storeFill > 0.60 ? 'cloth-bale' : 'grain-sacks', gx, deckY, gz, (inst.yaw ?? 0) + Math.PI * 0.5, { grounded: false, skipBuildings: true });
     }
   }
@@ -584,12 +608,16 @@ export function layUrbanClutter(port, groundAt) {
       ruralFields.push({ id, u, fig, cx, cz, distPort });
     }
     ruralFields.sort((a, b) => a.distPort - b.distPort);
+    const dayOfYear = ((simDay % 360) + 360) % 360;
+    // Season-gate fresh wheat stooks to summer/autumn harvest (roughly June–October in NH; keep default Day-0 baked summer intact).
+    const isStookSeason = simDay === 0 || (dayOfYear >= 155 && dayOfYear <= 300);
+    const isWinterHay = simDay > 0 && (dayOfYear < 75 || dayOfYear > 335);
     let hayCount = 0, stookCount = 0;
     for (const f of ruralFields) {
       if (placed.length >= URBAN_CLUTTER_MAX) break;
       const isCorn = f.u.kind === RURAL_LAND_CORN;
-      if (isCorn && stookCount >= 72) continue;
-      if (!isCorn && hayCount >= 44) continue;
+      if (isCorn && (!isStookSeason || stookCount >= 72)) continue;
+      if (!isCorn && hayCount >= (isWinterHay ? 16 : 44)) continue;
       if (!isCorn && !f.u.meadow && nextU() > 0.34) continue;
       const th = Number.isFinite(f.u.heading) ? f.u.heading : 0;
       const ax = Math.cos(th), az = Math.sin(th), pxDir = -az, pzDir = ax;

@@ -7,7 +7,8 @@
 // tension comes from a Hill model (activation, force-length, force-velocity, passive stretch) and acts on every joint
 // it spans through the moment arm its path really has there. Joints resist with discs, ligament end stops and
 // viscosity. There are no joint motors.
-import { HB_BS, HB_JS, HB_CS, HB_LS, HB_PS, HB_XS, HB_GS, HB_CAPS, HB_PAIRS, HB_MAX_POINTS, humanRouteSpline } from './human-body.js';
+import { HB_BS, HB_JS, HB_CS, HB_LS, HB_PS, HB_XS, HB_GS, HB_CAPS, HB_PAIRS, HB_CAPM, HB_MAX_POINTS, humanRouteSpline } from './human-body.js';
+import { humanMorphedBodyLayout, neutralHumanBioInput, bakeHumanMorphedBody, MB_H } from './human-body-morph.js';
 
 export const HB_SUBSTEP_DT = 0.005;
 export const HB_CONTROL_DT = 0.020;
@@ -33,41 +34,59 @@ export function muscleForceVelocitySlope(v) {
   return 0.4 * 0.1 / ((v + 0.1) * (v + 0.1));
 }
 
-export function createHumanState(model) {
+export function createHumanState(model, bioIn = null, { skipMorph = false } = {}) {
   const L = model.layout, NB = L.NB;
   const f = (n) => new Float64Array(n);
+  const mbLayout = humanMorphedBodyLayout(model);
+  const bio = bioIn ? Float32Array.from(bioIn) : neutralHumanBioInput();
+  const useMorph = !skipMorph && Boolean(model.anatomicalPose);
+  const mb = useMorph ? bakeHumanMorphedBody(model, bio) : null;
   const st = {
-    model, pos: f(3), quat: f(4), v0: f(6), q: f(L.NJ), qd: f(L.NJ), act: f(L.NG), cStuck: new Uint8Array(L.NC), cDefl: f(L.NC * 3), time: 0,
+    model, mbLayout, bio, mb,
+    pos: f(3), quat: f(4), v0: f(6), q: f(L.NJ), qd: f(L.NJ), act: f(L.NG), cStuck: new Uint8Array(L.NC), cDefl: f(L.NC * 3), time: 0,
     R_w: f(NB * 9), p_w: f(NB * 3), v: f(NB * 6), a: f(NB * 6), R_ip: f(NB * 9), cb: f(NB * 6), fext: f(NB * 6),
     IA: f(NB * 36), IAb: f(NB * 36), pA: f(NB * 6), pAb: f(NB * 6), U: f(NB * 6), D: f(NB), u: f(NB),
     passR: f(L.NJ), passI: f(L.NJ), romR: f(L.NJ), romI: f(L.NJ), romS: f(L.NJ), qdd: f(L.NJ), tauMuscle: f(L.NJ),
     lineLength: f(L.NM), lineForce: f(L.NM), lineCap: f(L.NM), linePassive: f(L.NM), arm: f(L.NX),
     ac: { n: 0, body: new Int32Array(HB_ACCAP), ct: new Int32Array(HB_ACCAP), mode: new Int8Array(HB_ACCAP), slim: f(HB_ACCAP), sden: f(HB_ACCAP), l: f(HB_ACCAP * 3), n3: f(HB_ACCAP * 3), nb: f(HB_ACCAP * 3), vw: f(HB_ACCAP * 3), cw: f(HB_ACCAP * 3), defl: f(HB_ACCAP * 3), fnRhs: f(HB_ACCAP), mn: f(HB_ACCAP), ft: f(HB_ACCAP * 3), mt: f(HB_ACCAP), kt: f(HB_ACCAP), ctD: f(HB_ACCAP), mu: f(HB_ACCAP) },
     comWorld: f(3), comVelWorld: f(3),
-    footForceL: 0, footForceR: 0, palmForceL: 0, palmForceR: 0, handBackForce: 0, otherForce: 0, contactForce: 0,
+    footForceL: 0, footForceR: 0, palmForceL: 0, palmForceR: 0, handBackForce: 0, otherForce: 0, contactForce: 0, selfArmForce: 0,
     footContactL: false, footContactR: false, palmContactL: false, palmContactR: false, clampCount: 0,
   };
   resetHumanState(st);
   return st;
 }
 
+/** Updates an existing CPU human state's 56-float biometrics+garment input and rebakes its MB table in place. */
+export function setHumanStateBio(st, bioIn) {
+  if (bioIn) st.bio.set(bioIn.subarray ? bioIn.subarray(0, st.bio.length) : bioIn);
+  else neutralHumanBioInput(st.bio);
+  st.mb = bakeHumanMorphedBody(st.model, st.bio, st.mb);
+  return st;
+}
+
 /** Place the body: joint angles q (rest pose when omitted), root orientation, and (y null) lowest skin point on the ground. */
 export function resetHumanState(st, { x = 0, y = null, z = 0, yaw = 0, pitch = 0, roll = 0, q = null, groundY = 0, quat = null } = {}) {
-  const L = st.model.layout;
+  const L = st.model.layout, B = st.mbLayout, MB = st.mb;
   st.q.fill(0); if (q) st.q.set(q);
-  st.qd.fill(0); st.v0.fill(0); st.act.fill(HB_ACT_MIN); st.cStuck.fill(0); st.cDefl.fill(0); st.time = 0; st.clampCount = 0;
+  st.qd.fill(0); st.v0.fill(0); st.act.fill(HB_ACT_MIN); st.cStuck.fill(0); st.cDefl.fill(0); st.tauMuscle.fill(0);
+  st.time = 0; st.clampCount = 0; st.selfArmForce = 0;
+  st.footForceL = 0; st.footForceR = 0; st.palmForceL = 0; st.palmForceR = 0; st.handBackForce = 0; st.otherForce = 0; st.contactForce = 0;
+  st.footContactL = false; st.footContactR = false; st.palmContactL = false; st.palmContactR = false;
   const cy = Math.cos(yaw / 2), sy = Math.sin(yaw / 2), cp = Math.cos(pitch / 2), sp = Math.sin(pitch / 2), cr = Math.cos(roll / 2), sr = Math.sin(roll / 2);
   const qq = quat ?? [cy * sp * cr + sy * cp * sr, sy * cp * cr - cy * sp * sr, cy * cp * sr - sy * sp * cr, cy * cp * cr + sy * sp * sr];
   const n = Math.hypot(...qq) || 1;
   for (let k = 0; k < 4; k++) st.quat[k] = qq[k] / n;
-  st.pos[0] = x; st.pos[1] = y ?? st.model.standHeight; st.pos[2] = z;
+  st.pos[0] = x; st.pos[1] = y ?? (MB ? MB[B.MB_HEAD + MB_H.STAND_Y] : st.model.standHeight); st.pos[2] = z;
   kinematics(st);
   if (y == null) {
     const M = st.model.data;
     let low = Infinity;
     for (let c = 0; c < L.NC; c++) {
       const o = L.M_CT + c * HB_CS, b = M[o] | 0;
-      const wy = st.p_w[b * 3 + 1] + st.R_w[b * 9 + 3] * M[o + 1] + st.R_w[b * 9 + 4] * M[o + 2] + st.R_w[b * 9 + 5] * M[o + 3] - M[o + 4];
+      const co = MB ? B.MB_CT + c * 10 : o + 1;
+      const src = MB ?? M;
+      const wy = st.p_w[b * 3 + 1] + st.R_w[b * 9 + 3] * src[co] + st.R_w[b * 9 + 4] * src[co + 1] + st.R_w[b * 9 + 5] * src[co + 2] - src[co + 3];
       if (wy < low) low = wy;
     }
     st.pos[1] += groundY + 0.0005 - low;
@@ -81,7 +100,7 @@ const rotWT = (R, b, x, y, z, o, k) => { const r = b * 9; o[k] = R[r] * x + R[r 
 const t3 = new Float64Array(3), t3b = new Float64Array(3), t3c = new Float64Array(3);
 
 export function kinematics(st) {
-  const L = st.model.layout, M = st.model.data, NB = L.NB;
+  const L = st.model.layout, M = st.model.data, NB = L.NB, B = st.mbLayout, MB = st.mb;
   const R = st.R_w, P = st.p_w, V = st.v, E = st.R_ip, CB = st.cb;
   const x = st.quat[0], y = st.quat[1], z = st.quat[2], w = st.quat[3];
   R[0] = 1 - 2 * (y * y + z * z); R[1] = 2 * (x * y - w * z); R[2] = 2 * (x * z + w * y);
@@ -91,7 +110,8 @@ export function kinematics(st) {
   for (let k = 0; k < 6; k++) V[k] = st.v0[k];
   for (let i = 1; i < NB; i++) {
     const b = L.M_BODY + i * HB_BS, p = M[b] | 0;
-    const ox = M[b + 1], oy = M[b + 2], oz = M[b + 3], ax = M[b + 4], ay = M[b + 5], az = M[b + 6];
+    const ox = MB ? MB[B.MB_OFF + i * 3] : M[b + 1], oy = MB ? MB[B.MB_OFF + i * 3 + 1] : M[b + 2], oz = MB ? MB[B.MB_OFF + i * 3 + 2] : M[b + 3];
+    const ax = M[b + 4], ay = M[b + 5], az = M[b + 6];
     const qj = st.q[i - 1], qdj = st.qd[i - 1];
     const c = Math.cos(qj), s = Math.sin(qj), t = 1 - c, e = i * 9;
     E[e] = t * ax * ax + c; E[e + 1] = t * ax * ay + s * az; E[e + 2] = t * ax * az - s * ay;
@@ -113,16 +133,16 @@ export function kinematics(st) {
   }
   let cx = 0, cyy = 0, cz = 0, vx = 0, vy = 0, vz = 0;
   for (let i = 0; i < NB; i++) {
-    const b = L.M_BODY + i * HB_BS, m = M[b + 7];
+    const b = L.M_BODY + i * HB_BS, m = MB ? MB[B.MB_MCOM + i * 4] : M[b + 7];
     if (m <= 0) continue;
-    const lx = M[b + 8], ly = M[b + 9], lz = M[b + 10];
+    const lx = MB ? MB[B.MB_MCOM + i * 4 + 1] : M[b + 8], ly = MB ? MB[B.MB_MCOM + i * 4 + 2] : M[b + 9], lz = MB ? MB[B.MB_MCOM + i * 4 + 3] : M[b + 10];
     rotW(R, i, lx, ly, lz, t3, 0);
     cx += m * (P[i * 3] + t3[0]); cyy += m * (P[i * 3 + 1] + t3[1]); cz += m * (P[i * 3 + 2] + t3[2]);
     const vo = i * 6;
     rotW(R, i, V[vo + 3] + (V[vo + 1] * lz - V[vo + 2] * ly), V[vo + 4] + (V[vo + 2] * lx - V[vo] * lz), V[vo + 5] + (V[vo] * ly - V[vo + 1] * lx), t3, 0);
     vx += m * t3[0]; vy += m * t3[1]; vz += m * t3[2];
   }
-  const im = 1 / M[0];
+  const im = 1 / (MB ? MB[B.MB_HEAD + MB_H.MASS] : M[0]);
   st.comWorld[0] = cx * im; st.comWorld[1] = cyy * im; st.comWorld[2] = cz * im;
   st.comVelWorld[0] = vx * im; st.comVelWorld[1] = vy * im; st.comVelWorld[2] = vz * im;
 }
@@ -172,7 +192,7 @@ function addContactImpedance(IA, io, lx, ly, lz, nbx, nby, nbz, mn, mt) {
  * env: { gravity [3], mu, slope [sx, sz], externalForcePelvis [3], maxIter, dt }.
  */
 export function stepHumanSubstep(st, excitation, env = null) {
-  const model = st.model, L = model.layout, M = model.data, NB = L.NB, NJ = L.NJ;
+  const model = st.model, L = model.layout, M = model.data, NB = L.NB, NJ = L.NJ, B = st.mbLayout, MB = st.mb;
   const dt = env?.dt ?? HB_SUBSTEP_DT;
   const grav = env?.gravity, gx = grav ? grav[0] : 0, gy = grav ? grav[1] : -HBS_GRAV, gz = grav ? grav[2] : 0;
   const R = st.R_w, P = st.p_w, V = st.v, A = st.a, E = st.R_ip, CB = st.cb, F = st.fext, IA = st.IA, IAb = st.IAb, pA = st.pA, pAb = st.pAb, U = st.U, Dd = st.D, uu = st.u;
@@ -181,11 +201,18 @@ export function stepHumanSubstep(st, excitation, env = null) {
   // Gravity, bare inertias and the velocity-product bias.
   F.fill(0);
   for (let i = 0; i < NB; i++) {
-    const b = L.M_BODY + i * HB_BS, m = M[b + 7], io = i * 36, vo = i * 6;
-    for (let k = 0; k < 36; k++) IAb[io + k] = M[b + 12 + k];
-    if (m <= 0) { for (let k = 0; k < 6; k++) pAb[vo + k] = 0; continue; }
+    const b = L.M_BODY + i * HB_BS, m = MB ? MB[B.MB_MCOM + i * 4] : M[b + 7], io = i * 36, vo = i * 6;
+    if (m > 0) {
+      const iSrc = MB ? MB : M;
+      const iOff = MB ? B.MB_I6 + (M[b + 11] | 0) * 36 : b + 12;
+      for (let k = 0; k < 36; k++) IAb[io + k] = iSrc[iOff + k];
+    } else {
+      for (let k = 0; k < 36; k++) IAb[io + k] = 0;
+      for (let k = 0; k < 6; k++) pAb[vo + k] = 0;
+      continue;
+    }
     rotWT(R, i, gx * m, gy * m, gz * m, t3, 0);
-    const cx = M[b + 8], cy = M[b + 9], cz = M[b + 10];
+    const cx = MB ? MB[B.MB_MCOM + i * 4 + 1] : M[b + 8], cy = MB ? MB[B.MB_MCOM + i * 4 + 2] : M[b + 9], cz = MB ? MB[B.MB_MCOM + i * 4 + 3] : M[b + 10];
     F[vo] = cy * t3[2] - cz * t3[1]; F[vo + 1] = cz * t3[0] - cx * t3[2]; F[vo + 2] = cx * t3[1] - cy * t3[0]; F[vo + 3] = t3[0]; F[vo + 4] = t3[1]; F[vo + 5] = t3[2];
     for (let r = 0; r < 6; r++) { let s = 0; for (let c = 0; c < 6; c++) s += IAb[io + r * 6 + c] * V[vo + c]; w6[r] = s; }
     const v0 = V[vo], v1 = V[vo + 1], v2 = V[vo + 2], v3 = V[vo + 3], v4 = V[vo + 4], v5 = V[vo + 5];
@@ -248,20 +275,32 @@ export function stepHumanSubstep(st, excitation, env = null) {
   }
   for (let k = 0; k < NB * 6; k++) pAb[k] -= F[k];
 
-  // Volumetric flesh+muscle capsule-vs-capsule self-collision (exact Newton's 3rd law at shared world midpoint,
-  // scaled by reduced segment mass mEff so every pair from hands to thighs has uniform soft-tissue compliance and
-  // unconditional 200 Hz stability with zero free-fall drag or momentum drift).
+  // Volumetric two-zone flesh + measured garment capsule-vs-capsule self-collision (exact Newton's 3rd law at shared
+  // world midpoint, scaled by reduced segment mass mEff so every pair from child hands to adult thighs has uniform
+  // soft-tissue & garment compliance; leg-vs-leg inner cloth crushes flat so full skirts never wedge knees apart).
+  let fSelfArm = 0;
   for (let pi = 0; pi < L.NPAIR; pi++) {
     const po = L.M_PAIR + pi * HB_PAIRS;
-    const oA = L.M_CAP + (M[po] | 0) * HB_CAPS, oB = L.M_CAP + (M[po + 1] | 0) * HB_CAPS;
-    const bA = M[oA] | 0, bB = M[oB] | 0, rA = M[oA + 7], rB = M[oB + 7];
-    rotW(R, bA, M[oA + 1], M[oA + 2], M[oA + 3], t3, 0);
+    const iA = M[po] | 0, iB = M[po + 1] | 0;
+    const oA = L.M_CAP + iA * HB_CAPS, oB = L.M_CAP + iB * HB_CAPS;
+    const bA = M[oA] | 0, bB = M[oB] | 0;
+    const regA = M[L.M_CAPM + iA * HB_CAPM + 1] | 0, regB = M[L.M_CAPM + iB * HB_CAPM + 1] | 0;
+    const coA = MB ? B.MB_CAP + iA * 8 : oA + 1, coB = MB ? B.MB_CAP + iB * 8 : oB + 1;
+    const cSrc = MB ?? M;
+    const rFleshA = cSrc[coA + 6], rFleshB = cSrc[coB + 6];
+    const padARaw = MB ? MB[coA + 7] : 0, padBRaw = MB ? MB[coB + 7] : 0;
+    const legPair = regA === 3 && regB === 3;
+    const padA = legPair ? Math.min(padARaw, 0.006) : padARaw;
+    const padB = legPair ? Math.min(padBRaw, 0.006) : padBRaw;
+    const clothPad = padA + padB;
+    const rA = rFleshA + padA, rB = rFleshB + padB;
+    rotW(R, bA, cSrc[coA], cSrc[coA + 1], cSrc[coA + 2], t3, 0);
     const a0x = P[bA * 3] + t3[0], a0y = P[bA * 3 + 1] + t3[1], a0z = P[bA * 3 + 2] + t3[2];
-    rotW(R, bA, M[oA + 4], M[oA + 5], M[oA + 6], t3, 0);
+    rotW(R, bA, cSrc[coA + 3], cSrc[coA + 4], cSrc[coA + 5], t3, 0);
     const a1x = P[bA * 3] + t3[0], a1y = P[bA * 3 + 1] + t3[1], a1z = P[bA * 3 + 2] + t3[2];
-    rotW(R, bB, M[oB + 1], M[oB + 2], M[oB + 3], t3, 0);
+    rotW(R, bB, cSrc[coB], cSrc[coB + 1], cSrc[coB + 2], t3, 0);
     const b0x = P[bB * 3] + t3[0], b0y = P[bB * 3 + 1] + t3[1], b0z = P[bB * 3 + 2] + t3[2];
-    rotW(R, bB, M[oB + 4], M[oB + 5], M[oB + 6], t3, 0);
+    rotW(R, bB, cSrc[coB + 3], cSrc[coB + 4], cSrc[coB + 5], t3, 0);
     const b1x = P[bB * 3] + t3[0], b1y = P[bB * 3 + 1] + t3[1], b1z = P[bB * 3 + 2] + t3[2];
     const ux = a1x - a0x, uy = a1y - a0y, uz = a1z - a0z;
     const vx = b1x - b0x, vy = b1y - b0y, vz = b1z - b0z;
@@ -301,17 +340,23 @@ export function stepHumanSubstep(st, excitation, env = null) {
     rotW(R, bB, V[voB + 3] + (V[voB + 1] * lBz - V[voB + 2] * lBy), V[voB + 4] + (V[voB + 2] * lBx - V[voB] * lBz), V[voB + 5] + (V[voB] * lBy - V[voB + 1] * lBx), t3b, 0);
     const rvx = t3[0] - t3b[0], rvy = t3[1] - t3b[1], rvz = t3[2] - t3b[2];
     const vn = rvx * snx + rvy * sny + rvz * snz;
-    const mA = Math.max(0.25, M[L.M_BODY + bA * HB_BS + 7]), mB = Math.max(0.25, M[L.M_BODY + bB * HB_BS + 7]);
+    const mA = Math.max(0.08, MB ? MB[B.MB_MCOM + bA * 4] : M[L.M_BODY + bA * HB_BS + 7]);
+    const mB = Math.max(0.08, MB ? MB[B.MB_MCOM + bB * 4] : M[L.M_BODY + bB * HB_BS + 7]);
     const mEff = (mA * mB) / (mA + mB);
-    const penC = Math.min(pen, 0.05), penDeep = Math.max(0, penC - 0.008);
     const kSoft = 5200 * mEff;
-    const fEl = kSoft * (penC + 45 * penDeep * penDeep);
-    const cSoft = 128 * mEff * Math.min(1, penC / 0.004);
+    const penCloth = Math.min(pen, clothPad);
+    const penFlesh = Math.min(Math.max(0, pen - clothPad), 0.05);
+    const penDeep = Math.max(0, penFlesh - 0.008);
+    const fEl = (0.05 * kSoft) * penCloth + kSoft * (penFlesh + 45 * penDeep * penDeep);
+    const cCloth = 0.25 * 128 * mEff * Math.min(1, penCloth / 0.004);
+    const cFlesh = 128 * mEff * Math.min(1, penFlesh / 0.004);
+    const cSoft = Math.max(cCloth, cFlesh);
     const fn = fEl - cSoft * vn;
     if (fn <= 0) continue;
+    if ((regA === 1 && (regB === 2 || regB === 3)) || (regB === 1 && (regA === 2 || regA === 3))) fSelfArm += fn;
     const vtx = rvx - vn * snx, vty = rvy - vn * sny, vtz = rvz - vn * snz;
     const vtMag = Math.hypot(vtx, vty, vtz);
-    const cTang = 38 * mEff * Math.min(1, penC / 0.004);
+    const cTang = 38 * mEff * Math.min(1, Math.min(pen, 0.05) / 0.004);
     const ftMag = Math.min(cTang * vtMag, 0.25 * fn);
     const fts = vtMag > 1e-5 ? -ftMag / vtMag : 0;
     const fwx = fn * snx + fts * vtx, fwy = fn * sny + fts * vty, fwz = fn * snz + fts * vtz;
@@ -322,6 +367,7 @@ export function stepHumanSubstep(st, excitation, env = null) {
     pAb[voB] -= lBy * t3b[2] - lBz * t3b[1]; pAb[voB + 1] -= lBz * t3b[0] - lBx * t3b[2]; pAb[voB + 2] -= lBx * t3b[1] - lBy * t3b[0];
     pAb[voB + 3] -= t3b[0]; pAb[voB + 4] -= t3b[1]; pAb[voB + 5] -= t3b[2];
   }
+  st.selfArmForce = fSelfArm;
 
   // Skin contacts with the ground: candidates in stick mode; the active set below releases and slides them.
   const ac = st.ac;
@@ -330,22 +376,23 @@ export function stepHumanSubstep(st, excitation, env = null) {
   const nx = -sx / gl, ny = 1 / gl, nz = -sz / gl, gmu = env?.mu ?? 0.85;
   for (let ci = 0; ci < L.NC; ci++) {
     const o = L.M_CT + ci * HB_CS, bi = M[o] | 0;
-    rotW(R, bi, M[o + 1], M[o + 2], M[o + 3], t3, 0);
+    const co = MB ? B.MB_CT + ci * 10 : o + 1, cSrc = MB ?? M;
+    rotW(R, bi, cSrc[co], cSrc[co + 1], cSrc[co + 2], t3, 0);
     const wx = P[bi * 3] + t3[0], wy = P[bi * 3 + 1] + t3[1], wz = P[bi * 3 + 2] + t3[2];
-    const radius = M[o + 4];
+    const radius = cSrc[co + 3];
     const pen = radius + ny * ((fy + sx * wx + sz * wz) - wy);
     if (pen <= 0 || ac.n >= HB_ACCAP) { if (pen <= 0) st.cStuck[ci] = 0; continue; }
     rotWT(R, bi, nx, ny, nz, t3b, 0);
     const nbx = t3b[0], nby = t3b[1], nbz = t3b[2];
-    const lsx = M[o + 1] - radius * nbx, lsy = M[o + 2] - radius * nby, lsz = M[o + 3] - radius * nbz;
+    const lsx = cSrc[co] - radius * nbx, lsy = cSrc[co + 1] - radius * nby, lsz = cSrc[co + 2] - radius * nbz;
     const vo = bi * 6, wxB = V[vo], wyB = V[vo + 1], wzB = V[vo + 2];
     const vbx = V[vo + 3] + (wyB * lsz - wzB * lsy), vby = V[vo + 4] + (wzB * lsx - wxB * lsz), vbz = V[vo + 5] + (wxB * lsy - wyB * lsx);
     rotW(R, bi, vbx, vby, vbz, t3, 0); const vwx = t3[0], vwy = t3[1], vwz = t3[2];
     rotW(R, bi, wyB * vbz - wzB * vby, wzB * vbx - wxB * vbz, wxB * vby - wyB * vbx, t3, 0); const cwx = t3[0], cwy = t3[1], cwz = t3[2];
     const vn = vwx * nx + vwy * ny + vwz * nz, convN = cwx * nx + cwy * ny + cwz * nz;
-    const penC = Math.min(pen, 0.08), penBone = Math.max(0, penC - M[o + 7]);
-    const fEl = M[o + 5] * penC + M[o + 6] * penBone * penBone, kEff = M[o + 5] + 2 * M[o + 6] * penBone;
-    const cnEff = M[o + 8] * Math.min(1, penC / 0.004);
+    const penC = Math.min(pen, 0.08), penBone = Math.max(0, penC - cSrc[co + 6]);
+    const fEl = cSrc[co + 4] * penC + cSrc[co + 5] * penBone * penBone, kEff = cSrc[co + 4] + 2 * cSrc[co + 5] * penBone;
+    const cnEff = cSrc[co + 7] * Math.min(1, penC / 0.004);
     const mn = dt * cnEff + dt * dt * kEff;
     const fnRhs = fEl - (cnEff + dt * kEff) * vn - mn * convN;
     if (fnRhs <= 0) { st.cStuck[ci] = 0; continue; }
@@ -357,17 +404,19 @@ export function stepHumanSubstep(st, excitation, env = null) {
     ac.body[k] = bi; ac.ct[k] = ci; ac.mode[k] = 1; ac.slim[k] = effMu * fnRhs; ac.sden[k] = 0;
     ac.l[k3] = lsx; ac.l[k3 + 1] = lsy; ac.l[k3 + 2] = lsz; ac.n3[k3] = nx; ac.n3[k3 + 1] = ny; ac.n3[k3 + 2] = nz; ac.nb[k3] = nbx; ac.nb[k3 + 1] = nby; ac.nb[k3 + 2] = nbz;
     ac.vw[k3] = vwx; ac.vw[k3 + 1] = vwy; ac.vw[k3 + 2] = vwz; ac.cw[k3] = cwx; ac.cw[k3 + 1] = cwy; ac.cw[k3 + 2] = cwz; ac.defl[k3] = dx; ac.defl[k3 + 1] = dy; ac.defl[k3 + 2] = dz;
-    ac.fnRhs[k] = fnRhs; ac.mn[k] = mn; ac.kt[k] = M[o + 9]; ac.ctD[k] = M[o + 10]; ac.mu[k] = effMu;
+    ac.fnRhs[k] = fnRhs; ac.mn[k] = mn; ac.kt[k] = cSrc[co + 8]; ac.ctD[k] = cSrc[co + 9]; ac.mu[k] = effMu;
   }
 
   // Joint tissue: viscosity, disc spring, and capsule-and-ligament end stops.
   const passR = st.passR, passI = st.passI, romR = st.romR, romI = st.romI, romS = st.romS;
   for (let j = 0; j < NJ; j++) {
     const o = L.M_JOINT + j * HB_JS, qj = st.q[j], qdj = st.qd[j];
-    const kd = M[o + 5], kDisc = M[o + 4];
+    const jo = MB ? B.MB_JOINT + j * 4 : -1;
+    const kd = MB ? MB[jo + 2] : M[o + 5], kDisc = MB ? MB[jo + 1] : M[o + 4];
     passR[j] = -kd * qdj - kDisc * qj - dt * kDisc * qdj;
     passI[j] = dt * kd + dt * dt * kDisc;
-    const qmin = M[o], qmax = M[o + 1], k0 = M[o + 2], c0 = Math.sqrt(k0 * Math.max(0.0005, M[o + 3] * 20)) * 1.1, qPred = qj + dt * qdj;
+    const qmin = M[o], qmax = M[o + 1], k0 = MB ? MB[jo] : M[o + 2], armJ = MB ? MB[jo + 3] : M[o + 3];
+    const c0 = Math.sqrt(k0 * Math.max(0.0005, armJ * 20)) * 1.1, qPred = qj + dt * qdj;
     romR[j] = 0; romI[j] = 0; romS[j] = 0;
     if (qj < qmin || qPred < qmin) {
       const pen = Math.max(0, qmin - qj), kE = k0 * (1 + 2 * pen / 0.05);
@@ -388,18 +437,25 @@ export function stepHumanSubstep(st, excitation, env = null) {
   }
   for (let m = 0; m < L.NM; m++) {
     const o = L.M_LINE + m * HB_LS, np = M[o + 5] | 0, p0 = M[o + 6] | 0, nj = M[o + 7] | 0, j0 = M[o + 8] | 0;
+    const loM = MB ? B.MB_LINE + m * 4 : -1;
+    const lenScale = MB ? MB[loM + 3] : 1.0;
     let len = 0, lenDot = 0, armSum = 0;
     if (M[o + 13] > 0) {
-      // Routed line: length and leverage from its solved route round the bones.
-      len = routeLength(st.model, st.q, m, armOf, 0);
-      for (let x = 0; x < nj; x++) { const jb = M[L.M_LJ + (j0 + x) * HB_XS] | 0, r = armOf[x]; st.arm[j0 + x] = r; lenDot += r * st.qd[jb - 1]; armSum += Math.abs(r); }
+      // Routed line: length and leverage from its solved route round the bones, scaled cleanly by morphed lenScale.
+      len = routeLength(st.model, st.q, m, armOf, 0) * lenScale;
+      for (let x = 0; x < nj; x++) {
+        const jb = M[L.M_LJ + (j0 + x) * HB_XS] | 0, r = armOf[x] * lenScale;
+        armOf[x] = r; st.arm[j0 + x] = r; lenDot += r * st.qd[jb - 1]; armSum += Math.abs(r);
+      }
     } else {
+      const polyOff = MB ? (M[L.M_POLYMAP + m] | 0) : -1;
       for (let i = 0; i < np; i++) {
         const po = L.M_PT + (p0 + i) * HB_PS, b = M[po] | 0;
-        rotW(R, b, M[po + 1], M[po + 2], M[po + 3], t3, 0);
+        if (polyOff >= 0) rotW(R, b, MB[B.MB_POLY + (polyOff + i) * 3], MB[B.MB_POLY + (polyOff + i) * 3 + 1], MB[B.MB_POLY + (polyOff + i) * 3 + 2], t3, 0);
+        else rotW(R, b, M[po + 1], M[po + 2], M[po + 3], t3, 0);
         ptW[i * 3] = P[b * 3] + t3[0]; ptW[i * 3 + 1] = P[b * 3 + 1] + t3[1]; ptW[i * 3 + 2] = P[b * 3 + 2] + t3[2];
       }
-        for (let i = 0; i + 1 < np; i++) {
+      for (let i = 0; i + 1 < np; i++) {
         const dx = ptW[i * 3 + 3] - ptW[i * 3], dy = ptW[i * 3 + 4] - ptW[i * 3 + 1], dz = ptW[i * 3 + 5] - ptW[i * 3 + 2], d = Math.hypot(dx, dy, dz) || 1e-9;
         segU[i * 3] = dx / d; segU[i * 3 + 1] = dy / d; segU[i * 3 + 2] = dz / d; len += d;
       }
@@ -420,7 +476,7 @@ export function stepHumanSubstep(st, excitation, env = null) {
         armOf[x] = r; st.arm[j0 + x] = r; lenDot += r * st.qd[jb - 1]; armSum += Math.abs(r);
       }
     }
-    const fmax = M[o + 1], lopt = M[o + 2], tendon = M[o + 3], cosP = M[o + 4], act = st.act[M[o] | 0];
+    const fmax = MB ? MB[loM] : M[o + 1], lopt = MB ? MB[loM + 1] : M[o + 2], tendon = MB ? MB[loM + 2] : M[o + 3], cosP = M[o + 4], act = st.act[M[o] | 0];
     // The tendon is elastic and takes its share of every change in length (M[o + 9] is the fibres' share).
     const share = M[o + 9];
     const nf = Math.max(0.05, 1 + ((len - tendon) / (cosP * lopt) - 1) * share), vf = share * lenDot / (cosP * lopt * HB_VMAX);
@@ -470,10 +526,12 @@ export function stepHumanSubstep(st, excitation, env = null) {
       addContactImpedance(IA, bi * 36, lx, ly, lz, ac.nb[k3], ac.nb[k3 + 1], ac.nb[k3 + 2], ac.mn[k], mt);
     }
     for (let i = NB - 1; i >= 1; i--) {
-      const b = L.M_BODY + i * HB_BS, p = M[b] | 0, ox = M[b + 1], oy = M[b + 2], oz = M[b + 3], ax = M[b + 4], ay = M[b + 5], az = M[b + 6], j = i - 1;
+      const b = L.M_BODY + i * HB_BS, p = M[b] | 0;
+      const ox = MB ? MB[B.MB_OFF + i * 3] : M[b + 1], oy = MB ? MB[B.MB_OFF + i * 3 + 1] : M[b + 2], oz = MB ? MB[B.MB_OFF + i * 3 + 2] : M[b + 3];
+      const ax = M[b + 4], ay = M[b + 5], az = M[b + 6], j = i - 1;
       const io = i * 36, vo = i * 6, e = i * 9;
       for (let r = 0; r < 6; r++) { u6[r] = IA[io + r * 6] * ax + IA[io + r * 6 + 1] * ay + IA[io + r * 6 + 2] * az; U[vo + r] = u6[r]; }
-      const Di = ax * u6[0] + ay * u6[1] + az * u6[2] + M[L.M_JOINT + j * HB_JS + 3] + passI[j] + romI[j];
+      const Di = ax * u6[0] + ay * u6[1] + az * u6[2] + (MB ? MB[B.MB_JOINT + j * 4 + 3] : M[L.M_JOINT + j * HB_JS + 3]) + passI[j] + romI[j];
       Dd[i] = Di;
       const invD = 1 / Di, ui = (passR[j] + romR[j]) - (ax * pA[vo] + ay * pA[vo + 1] + az * pA[vo + 2]);
       uu[i] = ui;
@@ -504,7 +562,9 @@ export function stepHumanSubstep(st, excitation, env = null) {
     for (let i = 0; i < 6; i++) { let s = -pA[i]; for (let k = 0; k < i; k++) s -= L0[i * 6 + k] * y6[k]; y6[i] = s / L0[i * 6 + i]; }
     for (let i = 5; i >= 0; i--) { let s = y6[i]; for (let k = i + 1; k < 6; k++) s -= L0[k * 6 + i] * A[k]; A[i] = s / L0[i * 6 + i]; }
     for (let i = 1; i < NB; i++) {
-      const b = L.M_BODY + i * HB_BS, p = M[b] | 0, ox = M[b + 1], oy = M[b + 2], oz = M[b + 3], e = i * 9, pa = p * 6, ca = i * 6;
+      const b = L.M_BODY + i * HB_BS, p = M[b] | 0;
+      const ox = MB ? MB[B.MB_OFF + i * 3] : M[b + 1], oy = MB ? MB[B.MB_OFF + i * 3 + 1] : M[b + 2], oz = MB ? MB[B.MB_OFF + i * 3 + 2] : M[b + 3];
+      const e = i * 9, pa = p * 6, ca = i * 6;
       const w0 = A[pa], w1 = A[pa + 1], w2 = A[pa + 2];
       const l0 = A[pa + 3] + (w1 * oz - w2 * oy), l1 = A[pa + 4] + (w2 * ox - w0 * oz), l2 = A[pa + 5] + (w0 * oy - w1 * ox);
       const a0 = E[e] * w0 + E[e + 1] * w1 + E[e + 2] * w2 + CB[ca], a1 = E[e + 3] * w0 + E[e + 4] * w1 + E[e + 5] * w2 + CB[ca + 1], a2 = E[e + 6] * w0 + E[e + 7] * w1 + E[e + 8] * w2 + CB[ca + 2];
@@ -603,13 +663,15 @@ export function stepHumanSubstep(st, excitation, env = null) {
 /** One control tick: `nSub` physics steps, then kinematics; contact forces are the tick's mean, flags are "at any step". */
 export function stepHumanControl(st, excitation, env = null, controlDt = HB_CONTROL_DT) {
   const nSub = Math.max(1, Math.round(controlDt / HB_SUBSTEP_DT)), e = env ? { ...env, dt: controlDt / nSub } : { dt: controlDt / nSub };
-  let fL = 0, fR = 0, pL = 0, pR = 0, back = 0, other = 0, total = 0, aL = false, aR = false, apL = false, apR = false;
+  const mRatio = st.mb ? st.mb[st.mbLayout.MB_HEAD + MB_H.MASS_RATIO] : 1;
+  const fThr = 15 * mRatio, pThr = 8 * mRatio;
+  let fL = 0, fR = 0, pL = 0, pR = 0, back = 0, other = 0, total = 0, selfArm = 0, aL = false, aR = false, apL = false, apR = false;
   for (let s = 0; s < nSub; s++) {
     stepHumanSubstep(st, excitation, e);
-    fL += st.footForceL; fR += st.footForceR; pL += st.palmForceL; pR += st.palmForceR; back += st.handBackForce; other += st.otherForce; total += st.contactForce;
-    aL ||= st.footForceL > 15; aR ||= st.footForceR > 15; apL ||= st.palmForceL > 8; apR ||= st.palmForceR > 8;
+    fL += st.footForceL; fR += st.footForceR; pL += st.palmForceL; pR += st.palmForceR; back += st.handBackForce; other += st.otherForce; total += st.contactForce; selfArm += st.selfArmForce;
+    aL ||= st.footForceL > fThr; aR ||= st.footForceR > fThr; apL ||= st.palmForceL > pThr; apR ||= st.palmForceR > pThr;
   }
-  st.footForceL = fL / nSub; st.footForceR = fR / nSub; st.palmForceL = pL / nSub; st.palmForceR = pR / nSub; st.handBackForce = back / nSub; st.otherForce = other / nSub; st.contactForce = total / nSub;
+  st.footForceL = fL / nSub; st.footForceR = fR / nSub; st.palmForceL = pL / nSub; st.palmForceR = pR / nSub; st.handBackForce = back / nSub; st.otherForce = other / nSub; st.contactForce = total / nSub; st.selfArmForce = selfArm / nSub;
   st.footContactL = aL; st.footContactR = aR; st.palmContactL = apL; st.palmContactR = apR;
   kinematics(st);
   return st;
@@ -617,12 +679,14 @@ export function stepHumanControl(st, excitation, env = null, controlDt = HB_CONT
 
 /** Length of muscle line m in the state's current pose (kinematics must be current). */
 export function humanLineLength(st, m) {
-  const L = st.model.layout, M = st.model.data, o = L.M_LINE + m * HB_LS, np = M[o + 5] | 0, p0 = M[o + 6] | 0;
-  if (M[o + 13] > 0) return routeLength(st.model, st.q, m, armOf, 0);
+  const L = st.model.layout, M = st.model.data, B = st.mbLayout, MB = st.mb, o = L.M_LINE + m * HB_LS, np = M[o + 5] | 0, p0 = M[o + 6] | 0;
+  if (M[o + 13] > 0) return routeLength(st.model, st.q, m, armOf, 0) * (MB ? MB[B.MB_LINE + m * 4 + 3] : 1);
+  const polyOff = MB ? (M[L.M_POLYMAP + m] | 0) : -1;
   let len = 0, px = 0, py = 0, pz = 0;
   for (let i = 0; i < np; i++) {
     const po = L.M_PT + (p0 + i) * HB_PS, b = M[po] | 0;
-    rotW(st.R_w, b, M[po + 1], M[po + 2], M[po + 3], t3, 0);
+    if (polyOff >= 0) rotW(st.R_w, b, MB[B.MB_POLY + (polyOff + i) * 3], MB[B.MB_POLY + (polyOff + i) * 3 + 1], MB[B.MB_POLY + (polyOff + i) * 3 + 2], t3, 0);
+    else rotW(st.R_w, b, M[po + 1], M[po + 2], M[po + 3], t3, 0);
     const x = st.p_w[b * 3] + t3[0], y = st.p_w[b * 3 + 1] + t3[1], z = st.p_w[b * 3 + 2] + t3[2];
     if (i > 0) len += Math.hypot(x - px, y - py, z - pz);
     px = x; py = y; pz = z;
@@ -641,7 +705,7 @@ export function humanLineLength(st, m) {
  */
 export function calibrateHumanBody(model) {
   const L = model.layout, M = model.data, D = Math.PI / 180;
-  const st = createHumanState(model);
+  const st = createHumanState(model, null, { skipMorph: true });
   const set = (q, o) => {
     for (const k in o) {
       if (k.includes('*')) {
@@ -655,10 +719,11 @@ export function calibrateHumanBody(model) {
     }
     return q;
   };
-  // Relaxed upright human standing posture (compensating for the supine BodyParts3D MRI table slump: hips rotated
-  // inward +18 deg so feet point ~5 deg forward instead of +24.5 deg supine duck-foot, slight -4 deg hip adduction
-  // for hip-width stance, clavicles protracted +12 deg so shoulders sit over hips instead of -10 cm behind, arms
-  // hanging vertically with thumb inward & index knuckle forward, soft unlocked elbows, neutral forearms/wrists).
+  // Relaxed upright human standing posture: lower limbs are already built in true neutral standing anatomy
+  // (straight hip-width legs, +7 deg natural foot progression, pure sagittal knee axis -> ZERO artificial thigh
+  // twist or adduction compensation!). Clavicles protracted +12 deg so shoulders sit over hips instead of -10 cm
+  // behind (supine MRI table slump), arms hanging vertically with thumb inward & index knuckle forward, soft
+  // unlocked elbows, neutral forearms/wrists.
   const standFingers = {
     'index_01_*.flex': 16, 'index_02_*.flex': 22, 'index_03_*.flex': 12,
     'middle_01_*.flex': 20, 'middle_02_*.flex': 28, 'middle_03_*.flex': 14,
@@ -667,9 +732,9 @@ export function calibrateHumanBody(model) {
     'thumb_01_*.flex': 12, 'thumb_02_*.flex': 15, 'thumb_03_*.flex': 10,
   };
   model.anatomicalPose = set(new Float64Array(L.NJ), {
-    'thigh_*.twist': 14, 'thigh_*.abduct': -4,
-    'clavicle_*.protract': 12,
-    'upperarm_*.abduct': -84, 'upperarm_*.forward': 0, 'upperarm_*.twist': 10, 'lowerarm_*.flex': 12,
+    'thigh_*.twist': 0, 'thigh_*.abduct': 0,
+    'clavicle_*.protract': 12, 'clavicle_*.elevate': 0,
+    'upperarm_*.abduct': -76, 'upperarm_*.forward': 0, 'upperarm_*.twist': 10, 'lowerarm_*.flex': 12,
     'radius_*.pronate': 0, 'hand_*.flex': 0, 'hand_*.deviate': 0, ...standFingers,
   });
   const fingers = {};
@@ -677,7 +742,7 @@ export function calibrateHumanBody(model) {
   // Physiological mid-range neutral posture for passive fibre slack calibration (aligned upright hips & shoulders,
   // arms hanging symmetrically at 0 deg forward/back with neutral forearm and wrists).
   const q = set(new Float64Array(L.NJ), {
-    'thigh_*.flex': 35, 'thigh_*.twist': 14, 'thigh_*.abduct': -4, 'calf_*.flex': 45, 'foot_*.dorsiflex': 5,
+    'thigh_*.flex': 35, 'thigh_*.twist': 0, 'thigh_*.abduct': 0, 'calf_*.flex': 45, 'foot_*.dorsiflex': 5,
     'clavicle_*.protract': 12,
     'upperarm_*.abduct': -80, 'upperarm_*.forward': 0, 'upperarm_*.twist': 8, 'lowerarm_*.flex': 26,
     'radius_*.pronate': 0, 'hand_*.flex': 0, 'hand_*.deviate': 0,

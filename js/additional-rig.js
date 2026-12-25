@@ -37,22 +37,33 @@ export function additionalRigContext(id){
     return {root:[x-side*.14,rail-.015,z+.12],tip:[x+side*.32,rail+.11,z-.18],fairlead:[x+side*.31,rail+.10,z-.17]};
   };
   const masts=d.masts.map((m,index)=>({...m,index,foot:mastPoint(index,additionalDeck(id,m.z)),head:mastPoint(index,m.height)}));
+  const isJunkVessel=d.family==='junk';
   for(const [index,m]of d.masts.entries()){
     const top=mastPoint(index,m.height*.72);
-    for(const side of [-1,1])for(let j=0;j<4;j++){
-      const z=Math.min(5.55,m.z+.28+j*.27),ySh=additionalDeck(id,z)+.06;
-      const a=[side*(additionalHullWidth(id,z,ySh)+.018),ySh,z];
-      supports.push({a,b:top,r:.010,mast:index,side,kind:'shroud'});
+    // Authentic Ming junks step heavy unstayed pole masts through deck partners so balanced bamboo-battened
+    // lugsails can swing freely around the mast without catching on European lateral shroud ladders/ratlines.
+    if(!isJunkVessel){
+      for(const side of [-1,1])for(let j=0;j<4;j++){
+        const z=Math.min(5.55,m.z+.28+j*.27),ySh=additionalDeck(id,z)+.06;
+        const a=[side*(additionalHullWidth(id,z,ySh)+.018),ySh,z];
+        supports.push({a,b:top,r:.010,mast:index,side,kind:'shroud'});
+      }
     }
-    const stayZ=index===0?-7.8:d.masts[index-1].z-.45;
-    // The fore stay comes down to the bowsprit itself.
-    const sprit=d.bowsprit,stayY=index===0?sprit.a[1]+(sprit.b[1]-sprit.a[1])*(stayZ-sprit.a[2])/(sprit.b[2]-sprit.a[2]):additionalDeck(id,stayZ)+.07;
-    supports.push({a:[0,stayY,stayZ],b:mastPoint(index,m.height*.95),r:.012,mast:index,side:0,kind:'stay'});
+    const sprit=d.bowsprit;
+    const stayZ=index===0?(sprit?-7.8:d.profile.stations[0]+.18):d.masts[index-1].z-.45;
+    // The fore stay comes down to the bowsprit when rigged, or to the raked stemhead on bowspritless craft (dhow, junk).
+    if(!isJunkVessel||index===0){
+      const stayY=index===0
+        ?(sprit?sprit.a[1]+(sprit.b[1]-sprit.a[1])*(stayZ-sprit.a[2])/(sprit.b[2]-sprit.a[2]):additionalDeck(id,stayZ)+d.barrier+.06)
+        :additionalDeck(id,stayZ)+.07;
+      supports.push({a:[0,stayY,stayZ],b:mastPoint(index,m.height*.95),r:.012,mast:index,side:0,kind:'stay'});
+    }
   }
   // Ratlines join actual adjacent shrouds at a human rung pitch after scaling.
   const rungStep=.32/d.frame.verticalScale;
   for(let mast=0;mast<d.masts.length;mast++)for(const side of [-1,1]){
     const shrouds=supports.filter(s=>s.mast===mast&&s.side===side&&s.kind==='shroud');
+    if(shrouds.length<2)continue;
     const lo=Math.max(...shrouds.map(s=>s.a[1]))+.12,hi=shrouds[0].b[1]-.2;
     for(let y=lo;y<hi;y+=rungStep)for(let j=0;j<shrouds.length-1;j++){
       const point=s=>s.a.map((x,k)=>x+(s.b[k]-x)*(y-s.a[1])/(s.b[1]-s.a[1]));
@@ -61,12 +72,26 @@ export function additionalRigContext(id){
   }
   for(const support of supports)lines.push({...support,static:true});
   for(const s of d.surfaces){
-    const triangular=s.corners.length===3,clews=triangular?[[0,1]]:[[0,1],[1,1]];
-    for(const side of [-1,1]){
-      const uv=triangular?clews[0]:clews[side<0?0:1],corner=triangular?s.corners[2]:s.corners[side<0?3:2];
-      const z=Math.max(-5.5,Math.min(5.55,corner[2]+.55));
-      lines.push({a:{surface:s.id,uv},b:[side*Math.max(.10,additionalDeckWidth(id,z)-.12),additionalDeck(id,z)+.08,z],
-        kind:'sheet',side,paired:triangular,sag:.025,lazySag:.25,r:.007,mast:s.mast});
+    const triangular=s.corners.length===3,isJunkLug=s.battens>0&&s.kind==='gaff';
+    if(isJunkLug){
+      // Authentic multi-part crow's-foot euphroe batten sheets from aft batten tips & boom clew down to quarterdeck leads,
+      // plus forward throat tack line & masthead peak halyard.
+      const sheetZ=Math.max(-5.2,Math.min(5.75,s.corners[2][2]+.38));
+      const sheetX=Math.max(.22,additionalDeckWidth(id,sheetZ)-.18);
+      const sheetY=additionalDeck(id,sheetZ)+.10;
+      for(const vFrac of [1.0,.72,.44]){
+        lines.push({a:{surface:s.id,uv:[1,vFrac]},b:[sheetX,sheetY,sheetZ],kind:'sheet',side:1,paired:false,sag:.035,r:.006,mast:s.mast});
+      }
+      const tackZ=Math.max(-5.5,Math.min(5.4,s.corners[3][2]-.15));
+      lines.push({a:{surface:s.id,uv:[0,1]},b:[0,additionalDeck(id,tackZ)+.08,tackZ],kind:'tack',r:.008,sag:.03,mast:s.mast});
+    }else{
+      const clews=triangular?[[0,1]]:[[0,1],[1,1]];
+      for(const side of [-1,1]){
+        const uv=triangular?clews[0]:clews[side<0?0:1],corner=triangular?s.corners[2]:s.corners[side<0?3:2];
+        const z=Math.max(-5.5,Math.min(5.55,corner[2]+.55));
+        lines.push({a:{surface:s.id,uv},b:[side*Math.max(.10,additionalDeckWidth(id,z)-.12),additionalDeck(id,z)+.08,z],
+          kind:'sheet',side,paired:triangular,sag:.025,lazySag:.25,r:.007,mast:s.mast});
+      }
     }
     const head=s.name==='spritsail'?d.bowsprit.b:masts[s.mast].head;
     lines.push({a:head,b:{surface:s.id,point:s.pivot},kind:'halyard',r:.010,sag:.015,mast:s.mast});

@@ -288,11 +288,9 @@ fn wakePressure(p:vec2f,c:Contact,width:f32)->WakePressure {
   let pulse=exp(-r2*2.0)*(1.0-r2*2.0)*smoothstep(-.1,.2,outside)*c.axis.w;
   let relativeFlow=c.flow.xz-H.forward.xz*max(0.0,I.motion.x)*.8;
   let peel=max(0.0,dot(relativeFlow,c.axis.xz));
-  // Entrained white water occupies a broader shoulder than the pressure crest.
-  // Its outward e-folding edge is 1.7 widths from the measured planking (about
-  // .31 beam at the normal grid resolution); never add a hull-attached ribbon.
-  // Keep these foam-only terms separate from the balanced displacement kernels.
-  let froth=exp(-wakeSqr((outside-width*.45)/(width*1.25))-tangent*tangent*.4)*edge;
+  // Entrained white water clings closely to the breaking bow wave & narrow hull shoulder
+  // rather than forming an over-broad foam halo around the whole vessel.
+  let froth=exp(-wakeSqr((outside-width*.32)/(width*.78))-tangent*tangent*.55)*edge;
   return WakePressure(vec4f(crest*c.point.w,hollow*c.point.w,pulse,froth*c.point.w*peel/max(width,.1)),c.axis.xz*peel*froth*c.flow.w);
 }
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
@@ -327,8 +325,8 @@ fn wakePressure(p:vec2f,c:Contact,width:f32)->WakePressure {
   let horizontalRight=vec2f(-horizontalForward.y,horizontalForward.x);
   let sternAlong = dot(sternDelta,horizontalForward);
   let sternAcross = dot(sternDelta,horizontalRight);
-  let sternLength=max(I.domain.w*2.0,H.size.y*.065);
-  let sternWidth=max(I.domain.w*1.5,H.size.x*.32);
+  let sternLength=max(I.domain.w*1.6,H.size.y*.055);
+  let sternWidth=max(I.domain.w*1.15,H.size.x*.23);
   let stern=exp(-wakeSqr(sternAlong/sternLength)-wakeSqr(sternAcross/sternWidth));
   let sternWet = (contacts[35].flow.w + contacts[39].flow.w) * 0.5;
   let forwardSpeed = max(0.0, I.motion.x);
@@ -369,15 +367,18 @@ fn wakePressure(p:vec2f,c:Contact,width:f32)->WakePressure {
   // low-speed gate suppresses creeping without delaying froth until 7 knots.
   // The source rides the actual wet shoulders. Only their retained, separately
   // aged coverage travels aft, where the existing material breaks it into foam.
-  let bowFroth=(port.shape.w+starboard.shape.w)*headway*16.0;
-  let aftFroth=(aftPort.shape.w+aftStarboard.shape.w)*.45*.7;
-  let foamSource=(source*2.8+aftFroth)*smoothstep(.6,3.5,forwardSpeed)+bowFroth+max(pulse,0.0)*1.4+stern*sternWet*min(4.0,forwardSpeed*.95)*smoothstep(.04,.28,froude)*churn;
+  // Scale wake entrainment with vessel beam so sleek canoes/dhows leave delicate trails
+  // while heavy warships churn proportionate aerated stern wakes without opaque halos.
+  let beamWake=clamp(H.size.x/5.2,0.30,1.0);
+  let bowFroth=(port.shape.w+starboard.shape.w)*headway*7.5*mix(0.65,1.0,beamWake);
+  let aftFroth=(aftPort.shape.w+aftStarboard.shape.w)*.35*.55;
+  let foamSource=(source*1.85+aftFroth)*smoothstep(.75,3.8,forwardSpeed)+bowFroth+max(pulse,0.0)*1.1+stern*sternWet*min(2.6,forwardSpeed*.72)*smoothstep(.06,.30,froude)*churn*beamWake;
   let eddy=vec2f(cos(p.y*0.65+I.phase.x*0.5),-cos(p.x*0.65-I.phase.x*0.4))*0.24;
   let peelDrift=port.drift+starboard.drift+(aftPort.drift+aftStarboard.drift)*.45;
   let drift=I.motion.zw*.012+eddy+peelDrift/max(1.0,length(peelDrift)/2.0);
   let transported=previousFoam(vec2f(pq)-drift*dt/I.domain.w);
-  let spread=1.0-exp(-dt*0.28/(I.domain.w*I.domain.w));
-  let aged=mix(transported,neighbours.zw*0.25,spread)*exp(-dt*vec2f(0.11,0.8));
+  let spread=1.0-exp(-dt*0.24/(I.domain.w*I.domain.w));
+  let aged=mix(transported,neighbours.zw*0.25,spread)*exp(-dt*vec2f(0.16,0.85));
   let born=1.0-exp(-foamSource*dt);
   let foam=clamp(aged+(vec2f(1.0)-aged)*born+deposited,vec2f(0.0),vec2f(1.0))*edge;
   var outWake = wakeClean4(vec4f(height, velocity * edge, foam));

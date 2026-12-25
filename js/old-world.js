@@ -12,7 +12,7 @@
 import { CITY_TREES } from './old-world-city.js';
 import { layBoardCountry } from './old-world-board.js';
 import { NATIVE_TOWNS, nativeTownHeld } from './native-towns.js';
-import { colonialTownHeld } from './colonial-towns.js';
+import { colonialTownHeld, globalHistoricCityHeld } from './colonial-towns.js';
 import { BOARD_RIVERS, boardRequest, boardSeat, resolveBakedBoardYear } from './board-model.js';
 import { FORT_RECORDS, fortPhaseFor, fortRecordsFor } from './fort-records.js';
 
@@ -115,10 +115,10 @@ export function oldWorldCityHeld(region) {
 }
 
 // The town a region's ground holds and its board founds: an Old World city, a town of the peoples of the Americas in
-// its own year (js/native-towns.js), or a town Spain or Portugal planted overseas, from its founding on
-// (js/colonial-towns.js).
+// its own year (js/native-towns.js), a town Spain or Portugal planted overseas (js/colonial-towns.js), or a major
+// global historic maritime city (Venice, Istanbul, Algiers, Alexandria, Kilwa, Mombasa, Hormuz, Calicut, Macau, etc.).
 export function boardTownHeld(region) {
-  return oldWorldCityHeld(region) ?? nativeTownHeld(region) ?? colonialTownHeld(region);
+  return oldWorldCityHeld(region) ?? nativeTownHeld(region) ?? colonialTownHeld(region) ?? globalHistoricCityHeld(region);
 }
 
 // The city whose country this spot lies in, or none.
@@ -263,6 +263,27 @@ const RUNTIME_BOARD_CROWN = Object.freeze({
   netherlands: Object.freeze({ culture: 'dutch', manner: null }),
   france: Object.freeze({ culture: 'french', manner: null }),
 });
+// Tongues natively defined inside assets/board/game.js (Old World CULT + Americas AMERICAS_PEOPLES).
+// Global historic maritime cities whose regional tongues are not yet in game.js found their urban street/estate
+// substrate with a compatible maritime tongue while Waterworld preserves their full regional architecture, attire,
+// allele pools, and landmarks via GLOBAL_HISTORIC_CITIES / regionalArchitectureStyleFor / regionalCultureForPort.
+const BOARD_MODEL_NATIVE_CULTURES = new Set([
+  'anglo', 'german', 'french', 'italian', 'norse', 'slavic', 'celtic', 'iberian', 'portuguese', 'dutch',
+  'iroquoian', 'massachusett', 'lenape', 'powhatan', 'taino', 'tupi',
+]);
+const BOARD_MODEL_CULTURE_FALLBACK = Object.freeze({
+  ottoman: 'italian',
+  maghreb: 'iberian',
+  levant: 'italian',
+  'persian-gulf': 'italian',
+  'west-african': 'portuguese',
+  swahili: 'portuguese',
+  malabar: 'portuguese',
+});
+function boardModelCulture(culture) {
+  if (BOARD_MODEL_NATIVE_CULTURES.has(culture)) return culture;
+  return BOARD_MODEL_CULTURE_FALLBACK[culture] ?? 'italian';
+}
 const RUNTIME_BOARD_WORK_KIND = Object.freeze({ tower: 'tower', 'artillery-tower': 'tower', battery: 'battery', enclosed: 'fort', bastioned: 'fort', citadel: 'fort' });
 const RUNTIME_BOARD_WORK_SIZE = Object.freeze({ tower: [12, 12], 'artillery-tower': [22, 22], battery: [44, 14], enclosed: [52, 52], bastioned: [76, 76], citadel: [120, 120] });
 
@@ -403,7 +424,7 @@ export function boardRequestFor({ region, heights, port, year: yearAsked = null,
   if (held) {
     people = oldWorldPeople(held, year);
     name = held.name;
-    culture = held.culture;
+    culture = boardModelCulture(held.culture);
     seat = held.seat ?? boardSeat(people);
     walls = held.walls ?? null;
     manner = held.manner ?? null;
@@ -479,7 +500,17 @@ export function boardRequestFor({ region, heights, port, year: yearAsked = null,
 }
 
 // A board founded in play: the request for any unbaked inhabited coast, under the key it is founded and kept by.
+// Ancient / synthetic monumental sites (e.g., Old Kingdom Giza along the Ancient Nile) supply their own authored
+// complex and must never be overwritten by a 1550 European Castle & Commons runtime board.
 export function runtimeBoardFor({ region, heights, port }) {
+  if (
+    region?.id === 'giza-nile' ||
+    region?.syntheticTerrain ||
+    region?.coastalArchetype === 'river-corridor' ||
+    (Number.isFinite(region?.year) && region.year < 1492)
+  ) {
+    return null;
+  }
   const asked = boardRequestFor({ region, heights, port });
   return asked && { port: runtimeBoardPortKey(region) ?? BOARD_PLACEHOLDERS.port, year: asked.year, request: asked.request, runtime: true, world: null };
 }
@@ -556,12 +587,17 @@ function makeCountry(region, heights, port, explicitBaked = null, opts = null) {
   const marked = () => { const w = new Uint8Array(heights.length); for (let k = 0; k < w.length; k++) w[k] = heights[k] <= 0.25 ? 1 : 0; return w; };
   const stood = layBoardCountry({ baked, region, grid, heights, heightAt, port, wet: marked(), LAND: OLD_WORLD_LAND, fieldAt, distanceTo, skipRiverCutPolys: Boolean(opts?.skipRiverCutPolys) });
   const { town, roads, plan, parcelAt } = stood, inland = town.inland;
-  // Matches js/coastal-world.js's subtropical/tropical forest threshold (|lat| < 28.5): temperate coasts draw
-  // cultivated apple, fig and olive trees through the vineyard/croft continuum (js/croft-layout.js), keeping wild
-  // forest trees out of garden beds and olive groves while preserving hedgerows, roadsides, and tropical shade trees.
-  const isTropical = region.climate === 'tropical'
-    || (Number.isFinite(region.latitude) && Math.abs(region.latitude) < 28.5);
-  if (stood.stamp) stood.stamp.tropical = isTropical;
+  // Matches js/coastal-world.js's bioclimatic rules: hyper-arid deserts (BWh/BWk such as Hormuz, Alexandria, Callao)
+  // are never treated as tropical rainforest despite low latitude, and suppress European meadow hedges & tree avenues.
+  const koppen = region.koppenCode || '';
+  const isHyperArid = koppen === 'BWh' || koppen === 'BWk' || (region.climate === 'arid' && (region.annualPrecipMm ?? 999) < 260);
+  const isArid = isHyperArid || koppen === 'BSh' || koppen === 'BSk' || region.climate === 'arid';
+  const isTropical = !isHyperArid && (region.climate === 'tropical'
+    || (Number.isFinite(region.latitude) && Math.abs(region.latitude) < 28.5));
+  if (stood.stamp) {
+    stood.stamp.tropical = isTropical;
+    stood.stamp.arid = isHyperArid ? 2 : isArid ? 1 : 0;
+  }
   const beyondTown = (x, z) => fieldAt(town.beyond, grid, x, z);
   const windmillClearings = stood.windmillClearings ?? [];
   const inWindmillClearing = (x, z) => {
@@ -572,10 +608,17 @@ function makeCountry(region, heights, port, explicitBaked = null, opts = null) {
     return false;
   };
   const roadNear = roads.length ? indexRoads(roads, region) : null;
-  // Trees line a road near the town and by stretches beyond it.
-  const roadLined = (way, x, z) => beyondTown(x, z) < 600 || unit(oldWorldHash(way.id, Math.floor(way.arc / 260), 0x2ffd72db)) < 0.5;
-  const VEGETATION = isTropical ? [0, 0.24, 0.28, 0, 0, 0, 0, 0, 0.96, 0] : [0, 0, 0, 0, 0, 0, 0, 0, 0.96, 0];
-  const SOME_TREES = 0.19;
+  // Trees line a road near the town and by stretches beyond it (suppressed on hyper-arid desert approaches).
+  const roadLined = (way, x, z) => !isHyperArid && (beyondTown(x, z) < 600 || unit(oldWorldHash(way.id, Math.floor(way.arc / 260), 0x2ffd72db)) < 0.5);
+  const isNativeBoard = Boolean(held?.native || port?.hasIndigenousSettlement);
+  const VEGETATION = isHyperArid
+    ? [0, 0.14, 0.10, 0, 0, 0, 0, 0, 0.22, 0]
+    : isTropical && isNativeBoard
+      ? [0, 0.42, 0.56, 0, 0.12, 0.46, 0.70, 0.90, 0.98, 0]
+      : isTropical
+        ? [0, 0.36, 0.46, 0, 0, 0.22, 0.46, 0.80, 0.96, 0]
+        : [0, 0, 0, 0, 0, 0, 0, 0.34, 0.96, 0];
+  const SOME_TREES = isHyperArid ? 0.08 : 0.19;
 
   // What stands at a point of dry ground: its use, and how much of it bears trees (as the vegetation mask counts it).
   // A board's country keeps the colours of its geography: its parcels, roads and town ground are stamped onto them by
@@ -584,8 +627,13 @@ function makeCountry(region, heights, port, explicitBaked = null, opts = null) {
     const hold = parcelAt(x, z), use = hold.use;
     const urban = fieldAt(town.urban, grid, x, z);
     let kind = use.kind;
-    // A furlong cannot farm a cliff: its steep corners go back to scrub.
-    if (slope > 0.44 && kind !== OLD_WORLD_LAND.WOOD) kind = OLD_WORLD_LAND.SCRUB;
+    // A furlong cannot farm a steep slope: temperate cliffs go to scrub; humid tropical/subtropical
+    // hillsides above plow grade (> ~11°) revert to dense monsoon/rainforest canopy instead of bare pasture.
+    if (isTropical && !isHyperArid && slope > 0.20 && kind !== OLD_WORLD_LAND.WOOD && kind !== OLD_WORLD_LAND.CITY) {
+      kind = OLD_WORLD_LAND.WOOD;
+    } else if (slope > 0.44 && kind !== OLD_WORLD_LAND.WOOD) {
+      kind = OLD_WORLD_LAND.SCRUB;
+    }
     if (urban >= 0.5) kind = OLD_WORLD_LAND.CITY;
     let vegetation = VEGETATION[kind];
     if (kind === OLD_WORLD_LAND.CITY) vegetation = plan.treesAt(x, z) !== CITY_TREES.NONE ? SOME_TREES : 0;
@@ -593,7 +641,7 @@ function makeCountry(region, heights, port, explicitBaked = null, opts = null) {
       if (hold.woodEdge > 0 && (kind === OLD_WORLD_LAND.PASTURE || kind === OLD_WORLD_LAND.SCRUB || kind === OLD_WORLD_LAND.FALLOW)) {
         vegetation = Math.max(vegetation, 0.18 + hold.woodEdge * 0.08);
       }
-      if (use.hedged && hold.edge < 10) vegetation = Math.max(vegetation, SOME_TREES);
+      if (!isHyperArid && use.hedged && hold.edge < 10) vegetation = Math.max(vegetation, SOME_TREES);
     }
     // Preserve walled gardens and olive groves right outside the town walls instead of attenuating them below biome < 42.
     if (urban > 0 && urban < 0.5 && kind !== OLD_WORLD_LAND.GARDEN && kind !== OLD_WORLD_LAND.OLIVES) {
@@ -615,8 +663,9 @@ function makeCountry(region, heights, port, explicitBaked = null, opts = null) {
   // tree's shape at an orchard tree's size. `scale` is the same for a pack of young trees: a share of the
   // prototype, least and range.
   const NO_TREES = OLD_WORLD_NO_TREES;
-  const TROPICAL_GARDEN_TREES = { spacing: 12, height: [7.2, 4.2], scale: [0.55, 0.25], species: ['oak', 'chestnut', 'maple', 'birch'], cohort: 'veteran', tint: [0.94, 0.98, 0.92] };
-  const TROPICAL_OLIVE_TREES = { spacing: 10.5, height: [10.0, 3.8], scale: [0.58, 0.22], species: ['oak'], cohort: 'veteran', tint: [0.86, 0.94, 0.9] };
+  const TROPICAL_GARDEN_TREES = { spacing: 12, height: [7.2, 4.2], scale: [0.55, 0.25], species: ['palm', 'royal_palm', 'ceiba'], cohort: 'veteran', tint: [0.94, 0.98, 0.92] };
+  const TROPICAL_OLIVE_TREES = { spacing: 10.5, height: [10.0, 3.8], scale: [0.58, 0.22], species: ['palm', 'royal_palm'], cohort: 'veteran', tint: [0.86, 0.94, 0.9] };
+  const TROPICAL_PASTURE_TREES = { spacing: 13.5, height: [10.5, 5.2], scale: [0.60, 0.28], species: ['royal_palm', 'palm', 'ceiba'], cohort: 'veteran', tint: [0.90, 0.96, 0.88], wild: true };
   const WOOD_EDGE = { spacing: 6.2, height: [10.2, 6.0], scale: [0.56, 0.32], species: ['birch', 'oak', 'maple', 'chestnut'], cohort: 'veteran', tint: [0.94, 0.99, 0.9], wild: true };
   const HEDGEROW = { spacing: 10, height: [11.5, 6.0], scale: [0.7, 0.35], species: ['elm', 'chestnut', 'maple'], cohort: 'veteran', tint: [0.96, 1, 0.92], wild: true };
   const ROADSIDE = { spacing: 11, height: [14.0, 8.0], scale: [0.85, 0.38], species: ['elm', 'maple', 'oak'], cohort: 'veteran', tint: [0.96, 1, 0.92], wild: true };
@@ -624,7 +673,7 @@ function makeCountry(region, heights, port, explicitBaked = null, opts = null) {
   const SQUARE_TREES = { spacing: 9, height: [11.5, 5.0], scale: [0.64, 0.25], species: ['maple', 'oak', 'elm'], cohort: 'veteran', tint: [0.96, 1, 0.92] };
   const PARK_TREES = { spacing: 8, height: [10.5, 5.5], scale: [0.58, 0.28], species: ['maple', 'birch', 'oak', 'chestnut'], cohort: 'veteran', tint: [0.94, 1, 0.9] };
   const YARD_TREES = { spacing: 13, height: [6.8, 3.8], scale: [0.55, 0.25], species: ['oak', 'maple', 'birch'], cohort: 'veteran', tint: [0.94, 0.98, 0.92] };
-  const treesAt = (x, z) => {
+  const treesAt = (x, z, slope = 0) => {
     if (fieldAt(inland, grid, x, z) < 4 || inWindmillClearing(x, z)) return NO_TREES;
     if (fieldAt(town.urban, grid, x, z) >= 0.5) {
       const where = plan.treesAt(x, z);
@@ -632,13 +681,22 @@ function makeCountry(region, heights, port, explicitBaked = null, opts = null) {
     }
     const way = roadNear ? roadNear(x, z) : null;
     if (way && way.distance < 4) return NO_TREES;
+    // Steep unplowable tropical/subtropical hillsides (> ~11°) revert to wild closed-canopy rainforest/monsoon wood
+    // (mirroring landAt) so GPU forest groves blanket coastal hills behind Macau, Havana, Manila, Goa & Salvador!
+    if (isTropical && !isHyperArid && slope > 0.20) return null;
     const hold = parcelAt(x, z), use = hold.use;
     if (use.kind === OLD_WORLD_LAND.WOOD) return null;
+    if (isTropical && use.kind === OLD_WORLD_LAND.SCRUB) return null;
+    if (isTropical && isNativeBoard && (use.kind === OLD_WORLD_LAND.PASTURE || use.kind === OLD_WORLD_LAND.FALLOW)) return null;
+    if (!isHyperArid && use.kind === OLD_WORLD_LAND.SCRUB) return WOOD_EDGE;
     if (way && way.distance < 8.5 && roadLined(way, x, z)) return ROADSIDE;
     if (use.hedged && hold.edge < 3.2) return HEDGEROW;
     if (hold.woodEdge > 0 && (use.kind === OLD_WORLD_LAND.PASTURE || use.kind === OLD_WORLD_LAND.SCRUB || use.kind === OLD_WORLD_LAND.FALLOW)) return WOOD_EDGE;
     if (isTropical) {
-      return use.kind === OLD_WORLD_LAND.GARDEN ? TROPICAL_GARDEN_TREES : use.kind === OLD_WORLD_LAND.OLIVES ? TROPICAL_OLIVE_TREES : NO_TREES;
+      return use.kind === OLD_WORLD_LAND.GARDEN ? TROPICAL_GARDEN_TREES
+        : use.kind === OLD_WORLD_LAND.OLIVES ? TROPICAL_OLIVE_TREES
+          : (use.kind === OLD_WORLD_LAND.PASTURE || use.kind === OLD_WORLD_LAND.FALLOW) ? TROPICAL_PASTURE_TREES
+            : NO_TREES;
     }
     return NO_TREES;
   };

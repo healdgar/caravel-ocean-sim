@@ -66,6 +66,7 @@ struct Rig {
   bones: array<u32, 24>,
   joints: array<Joint, ${CREW_JOINT_COUNT}>,
   binds: array<mat4x4f, ${CREW_JOINT_COUNT}>,
+  muscRest: array<vec4f, ${CREW_JOINT_COUNT}>,
 }
 // Where a sailor is in his clips, whether he is there at all, and where his steps start, how many they are, which
 // rig he is built on and where the pass keeps what it remembers of him.
@@ -227,8 +228,8 @@ fn neutral() {
 }
 fn fingers(left: f32, right: f32, direct: f32) {
   let modW = select(1.0, 0.0, direct > 0.5);
-  let lFinal = clamp(left + motorGripMod.x * modW, -0.45, 1.05);
-  let rFinal = clamp(right + motorGripMod.y * modW, -0.45, 1.05);
+  let lFinal = clamp(left + motorGripMod.x * modW, -0.45, 2.05);
+  let rFinal = clamp(right + motorGripMod.y * modW, -0.45, 2.05);
   for (var j = 0u; j < ${CREW_JOINT_COUNT}u; j++) {
     let side = rigs[RIG].joints[j].link.z;
     if (side == 0) { continue; }
@@ -321,19 +322,74 @@ fn gunBody(k: u32) {
     bootFlat(side, normals[side]);
   }
 }
+// Universal overhand/vertical grip basis for seated rowers, paddlers & helmsmen. Exact GPU mirror of js/crew-pose.js.
+fn seatedGripBasis(gripPoint: vec3f, shaftDir: vec3f, shoulder: vec3f, side: u32) -> mat3x3f {
+  let sgn = select(-1.0, 1.0, side == 0u);
+  let approach = unit(gripPoint - shoulder);
+  var X: vec3f; var Y: vec3f; var Z: vec3f;
+  if (abs(shaftDir.y) < 0.65) {
+    Z = shaftDir * -sgn;
+    let wantY = vec3f(approach.x, approach.y + 0.25, approach.z);
+    let yProj = wantY - Z * dot(wantY, Z);
+    Y = select(vec3f(0.0, 0.0, 1.0), unit(yProj), length(yProj) > 1e-4);
+    X = unit(cross(Y, Z));
+  } else {
+    Z = shaftDir * -sgn;
+    let pProj = approach - Z * dot(approach, Z);
+    let palmIn = select(vec3f(0.0, 0.0, 1.0), unit(pProj), length(pProj) > 1e-4);
+    X = palmIn * sgn;
+    Y = unit(cross(Z, X));
+  }
+  return mat3x3f(X, Y, Z);
+}
+fn seatedWristGoal(gripPoint: vec3f, shaftDir: vec3f, shoulder: vec3f, side: u32, gripScale: f32) -> vec3f {
+  if (gripScale <= 0.0) { return gripPoint; }
+  let sgn = select(-1.0, 1.0, side == 0u);
+  let basis = seatedGripBasis(gripPoint, shaftDir, shoulder, side);
+  let palmIn = basis[0] * sgn;
+  return gripPoint - (basis[1] * 0.068 + palmIn * 0.028) * gripScale;
+}
+fn orientSeatedHand(side: u32, gripPoint: vec3f, shaftDir: vec3f, shoulder: vec3f) {
+  let loSlot = bone(LOWERARM_L + 4u * side);
+  let hdSlot = bone(HAND_L + 4u * side);
+  let tw1 = select(${CREW_SLOT.lowerarm_twist_01_r}u, ${CREW_SLOT.lowerarm_twist_01_l}u, side == 0u);
+  let tw2 = select(${CREW_SLOT.lowerarm_twist_02_r}u, ${CREW_SLOT.lowerarm_twist_02_l}u, side == 0u);
+  rest(tw1); rest(tw2);
+  fkFrom(loSlot);
+  let basis = seatedGripBasis(gripPoint, shaftDir, shoulder, side);
+  let Z = basis[2];
+  let faAxis = unit(at(hdSlot) - at(loSlot));
+  let curZ = world(loSlot)[2];
+  let a0 = curZ - faAxis * dot(curZ, faAxis);
+  let a1 = Z - faAxis * dot(Z, faAxis);
+  if (length(a0) > 1e-4 && length(a1) > 1e-4) {
+    let u0 = unit(a0); let u1 = unit(a1);
+    let tw = clamp(atan2(dot(cross(u0, u1), faAxis), dot(u0, u1)), -1.55, 1.55);
+    worldTwist(tw2, faAxis, tw * 0.42);
+    worldTwist(tw1, faAxis, tw * 0.78);
+  }
+  let desQ = mquat(basis);
+  let qp = mquat(parentMatrix(hdSlot));
+  R[hdSlot] = qmul(vec4f(-qp.xyz, qp.w), desQ);
+  fkFrom(hdSlot);
+}
 // A body on a bench: pelvis over the seat, a bow from the hips if the hands are out of reach, heels down and
-// both hands on what they hold. js/crew-pose.js, poseSeatedCrew.
+// both hands wrapping cleanly over the oar or paddle shaft. js/crew-pose.js, poseSeatedCrew.
 fn seated(k: u32) {
-  let lean = ops[k].a.y; let hips = vec3f(ops[k].a.z, ops[k].a.w, ops[k].b.x);
+  let lean = ops[k].a.y; let hips = vec3f(ops[k].a.z, ops[k].a.w, ops[k].b.x); let gripScale = ops[k].b.y;
   let hands = array<vec3f, 2>(ops[k + 1u].a.xyz, ops[k + 1u].b.xyz);
   var feet = array<vec3f, 2>(ops[k + 2u].a.xyz, ops[k + 2u].b.xyz);
   let pelvis = bone(PELVIS);
   turn(pelvis, UP, vec3f(0.0, cos(lean), sin(lean)));
   moveTo(pelvis, hips);
+  let handSpan = hands[0] - hands[1];
+  let shaftDir = select(vec3f(1.0, 0.0, 0.0), unit(handSpan), length(handSpan) > 0.04);
   var excess = 0.0; var worstHand = vec3f(0.0);
   for (var c = 0u; c < 2u; c++) {
-    let over = armShort(c, hands[c], 0.0, 0.02);
-    if (over > excess) { excess = over; worstHand = hands[c]; }
+    let sh = at(bone(UPPERARM_L + 4u * c));
+    let goal = seatedWristGoal(hands[c], shaftDir, sh, c, gripScale);
+    let over = armShort(c, goal, 0.0, 0.02);
+    if (over > excess) { excess = over; worstHand = goal; }
   }
   if (excess > 0.0) {
     let chest = at(bone(SPINE3));
@@ -354,10 +410,11 @@ fn seated(k: u32) {
     for (var side = 0u; side < 2u; side++) {
       let clav = bone(CLAVICLE_L + 4u * side); let b = limbBase(side);
       let clP = at(clav); let shP = at(bone(b)); let elP = at(bone(b + 1u)); let wrP = at(bone(b + 2u));
+      let goal = seatedWristGoal(hands[side], shaftDir, shP, side, gripScale);
       let armReach = length(elP - shP) + length(wrP - elP) - 0.01;
-      let short = length(hands[side] - shP) - armReach;
+      let short = length(goal - shP) - armReach;
       if (short > 0.0) {
-        let cur = unit(shP - clP); let aim = unit(hands[side] - clP); let w = min(0.72, short / 0.11);
+        let cur = unit(shP - clP); let aim = unit(goal - clP); let w = min(0.72, short / 0.11);
         turn(clav, cur, cur * (1.0 - w) + aim * w);
       }
     }
@@ -372,7 +429,11 @@ fn seated(k: u32) {
     let raise = rigs[RIG].contact.z * cos(back) + rigs[RIG].contact.w * sin(back) - rigs[RIG].contact[side];
     if (raise > 0.002) { foot.y += raise; limb(2u + side, foot, pole); }
     bootFlat(side, vec3f(0.0, cos(back * 0.5), -sin(back * 0.5)));
-    limb(side, hands[side], vec3f(sgn * 0.6, 0.6, 0.15));
+    let sh = at(bone(UPPERARM_L + 4u * side));
+    let wristGoal = seatedWristGoal(hands[side], shaftDir, sh, side, gripScale);
+    let armPole = select(vec3f(sh.x + sgn * 0.90, sh.y - 0.28, sh.z - 0.18), vec3f(sh.x + sgn * 0.36, sh.y - 0.45, sh.z - 0.22), abs(shaftDir.y) >= 0.65);
+    limb(side, wristGoal, armPole);
+    orientSeatedHand(side, hands[side], shaftDir, sh);
   }
 }
 fn climbBody(k: u32) {
@@ -846,18 +907,17 @@ fn musculoPose(k: u32) {
   if (standY < 0.2) { return; }
 
   for (var j = 0u; j < ${CREW_JOINT_COUNT}u; j++) { rest(j); }
-  for (var j = 0u; j < ${CREW_JOINT_COUNT}u; j++) { place(j); }
-  var restQ: array<vec4f, ${CREW_JOINT_COUNT}>;
-  for (var j = 0u; j < ${CREW_JOINT_COUNT}u; j++) { restQ[j] = mquat(world(j)); }
-
   let pelvis = bone(PELVIS);
+  for (var j = 0u; j <= pelvis; j++) { place(j); }
   let glbPelvisY = at(pelvis).y;
   let hRatio = glbPelvisY / standY;
   let originX = a.z; let originY = a.w; let originZ = b.x;
   let actorYaw = b.y; let invSx = b.z; let invSy = b.w;
+  let rawInvSz = ops[k + 1u].a.x;
+  let invSz = select(invSx, rawInvSz, rawInvSz > 1e-4);
   let c = cos(actorYaw); let s = sin(actorYaw);
   let dx = hdr.x - originX; let dy = hdr.y - originY; let dz = hdr.z - originZ;
-  let pPelvisL = vec3f((c * dx - s * dz) * invSx, dy * hRatio * invSy, (s * dx + c * dz) * invSx);
+  let pPelvisL = vec3f((c * dx - s * dz) * invSx, dy * hRatio * invSy, (s * dx + c * dz) * invSz);
   let hy = -actorYaw * 0.5;
   let qInvY = vec4f(0.0, sin(hy), 0.0, cos(hy));
 
@@ -885,7 +945,7 @@ fn musculoPose(k: u32) {
         qW = slerp(musculoPoses[pBase + 36u], musculoPoses[pBase + 37u], 0.45);
       }
       let qActor = qmul(qInvY, qW);
-      let qDes = qmul(qActor, restQ[j]);
+      let qDes = qmul(qActor, rigs[RIG].muscRest[j]);
       let qPar = mquat(parentMatrix(j));
       R[j] = qmul(vec4f(-qPar.xyz, qPar.w), qDes);
     }
@@ -1395,7 +1455,7 @@ fn inertia(sailor: u32, flags: u32, weight: f32) {
       case ${CREW_SOLVE_OP.climbBody}u { climbBody(k); k += 2u; }
       case ${CREW_SOLVE_OP.ragdoll}u { ragdoll(k); k += 6u; }
       case ${CREW_SOLVE_OP.torquePose}u { torquePose(k); k += 13u; }
-      case ${CREW_SOLVE_OP.musculoPose}u { musculoPose(k); k += 1u; }
+      case ${CREW_SOLVE_OP.musculoPose}u { musculoPose(k); k += 2u; }
       // What a hand holds: a place it was sent to, or wherever its reach left it.
       case ${CREW_SOLVE_OP.grip}u { let side = u32(a.y); gripped[side] = 1u; grip[side] = select(vec3f(a.w, b.x, b.y), at(bone(HAND_L + 4u * side)), a.z > 0.5); k += 1u; }
       case ${CREW_SOLVE_OP.seaLegs}u { seaLegs(k); k += 2u; }

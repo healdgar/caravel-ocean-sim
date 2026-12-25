@@ -37,11 +37,11 @@ function loadBoard(file) {
   return { baked, region, heights, hAt, country };
 }
 
-test('all 47 baked boards: zero wall punches, zero deep-sea roads/streets, zero outlier jumps, zero quay house hits, exact polygonal plazas', () => {
+test('all 58 baked boards: zero wall punches, zero deep-sea roads/streets, zero outlier jumps, zero quay house hits, exact polygonal plazas', () => {
   const files = readdirSync(new URL('../assets/boards', import.meta.url))
     .filter((f) => f.endsWith('.json') && f !== 'partner-ports-1550.json')
     .sort();
-  assert.equal(files.length, 47, 'expected all 47 baked boards');
+  assert.equal(files.length, 58, 'expected all 58 baked boards');
 
   let wallPunches = 0;
   let deepSeaRoads = 0;
@@ -147,13 +147,13 @@ test('all 47 baked boards: zero wall punches, zero deep-sea roads/streets, zero 
     if (tables.polyVertCount !== expectedVerts) parkStoneErrors++;
   }
 
-  assert.equal(wallPunches, 0, `expected 0 wall punches across all 47 boards, got ${wallPunches}`);
-  assert.equal(deepSeaRoads, 0, `expected 0 deep-sea road points across all 47 boards, got ${deepSeaRoads}`);
-  assert.equal(deepSeaStreets, 0, `expected 0 deep-sea street points across all 47 boards, got ${deepSeaStreets}`);
-  assert.equal(deepSeaLanes, 0, `expected 0 deep-sea lane points across all 47 boards, got ${deepSeaLanes}`);
-  assert.equal(jumpChords, 0, `expected 0 outlier road jump chords across all 47 boards, got ${jumpChords}`);
-  assert.equal(roadCoreHits, 0, `expected 0 road-building core hits across all 47 boards, got ${roadCoreHits}`);
-  assert.ok(quayConnectors >= 80, `expected >= 80 quay connectors across 47 boards, got ${quayConnectors}`);
+  assert.equal(wallPunches, 0, `expected 0 wall punches across all 58 boards, got ${wallPunches}`);
+  assert.equal(deepSeaRoads, 0, `expected 0 deep-sea road points across all 58 boards, got ${deepSeaRoads}`);
+  assert.equal(deepSeaStreets, 0, `expected 0 deep-sea street points across all 58 boards, got ${deepSeaStreets}`);
+  assert.equal(deepSeaLanes, 0, `expected 0 deep-sea lane points across all 58 boards, got ${deepSeaLanes}`);
+  assert.equal(jumpChords, 0, `expected 0 outlier road jump chords across all 58 boards, got ${jumpChords}`);
+  assert.equal(roadCoreHits, 0, `expected 0 road-building core hits across all 58 boards, got ${roadCoreHits}`);
+  assert.ok(quayConnectors >= 80, `expected >= 80 quay connectors across 58 boards, got ${quayConnectors}`);
   assert.equal(quayHouseHits, 0, `expected 0 quay connectors piercing houses, got ${quayHouseHits}`);
   assert.equal(parkStoneErrors, 0, `expected 0 village-green stone stamping mismatches, got ${parkStoneErrors}`);
   assert.ok(polyPavingCount >= 100, `expected >= 100 polygonal market plazas in paving SDF, got ${polyPavingCount}`);

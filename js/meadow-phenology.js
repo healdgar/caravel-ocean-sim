@@ -67,15 +67,25 @@ const MEADOW_PALETTE = Object.freeze({
   tropWetTip: [0.066, 0.194, 0.030],
   tropDryFoot: [0.098, 0.088, 0.036],
   tropDryTip: [0.210, 0.172, 0.070],
+  desertFoot: [0.145, 0.112, 0.056],
+  desertTip: [0.285, 0.228, 0.118],
+  desertSageFoot: [0.088, 0.092, 0.054],
+  desertSageTip: [0.168, 0.162, 0.096],
 });
 
 // Derives smooth climate parameters from a coast's weather climate record (js/weather-state.js).
 export function meadowClimateProfile(swardName, climate = null, latitude = climate?.latitude ?? 39) {
-  const tropical = swardName === 'tropical' || climate?.forestPackKind === 'subtropical';
+  const koppen = climate?.koppenCode || '';
+  const isHyperArid = koppen === 'BWh' || koppen === 'BWk' || (climate?.climate === 'arid' && (climate?.annualPrecipMm ?? 999) < 260);
+  const isDesert = swardName === 'desert' || isHyperArid || koppen === 'BSh' || koppen === 'BSk' || climate?.climate === 'arid';
+  const tropical = !isDesert && (swardName === 'tropical' || climate?.forestPackKind === 'subtropical');
+  if (isDesert) {
+    return { tropical: false, desert: true, hyperArid: isHyperArid || swardName === 'desert', winterHardness: 0.05, summerDrought: 1.0, tropicalDryStrength: 0, springShiftDays: -25 };
+  }
   if (!climate) {
     return tropical
-      ? { tropical: true, winterHardness: 0, summerDrought: 0, tropicalDryStrength: 0.62, springShiftDays: 0 }
-      : { tropical: false, winterHardness: 0.12, summerDrought: 0.78, tropicalDryStrength: 0, springShiftDays: -22 };
+      ? { tropical: true, desert: false, hyperArid: false, winterHardness: 0, summerDrought: 0, tropicalDryStrength: 0.62, springShiftDays: 0 }
+      : { tropical: false, desert: false, hyperArid: false, winterHardness: 0.12, summerDrought: 0.78, tropicalDryStrength: 0, springShiftDays: -22 };
   }
   const south = latitude < 0 ? 182 : 0;
   let coldest = Infinity, warmest = -Infinity, summerRain = 0, winterRain = 0, springTemp = 0;
@@ -105,6 +115,36 @@ export function meadowSeasonMetrics(swardName, day = 90, climate = null, latitud
   const d0 = ((Number.isFinite(day) ? day : 90) % 365 + 365) % 365;
   const simDrought = mpClamp01(Number.isFinite(drought) ? drought : 0);
   const prof = meadowClimateProfile(swardName, climate, latitude);
+
+  if (prof.desert) {
+    // True arid desert & xeric steppe calendar (Hormuz, Alexandria, Red Sea, Saharan/Atacama coasts):
+    // short sparse sun-cured golden-straw tufts & dusty saltbush scrub with ZERO lush turf carpet or basal thatch.
+    const briefWinterRain = mpYearWindow(d0, 335, 25, 70, 115) * (prof.hyperArid ? 0.22 : 0.48) * (1 - simDrought);
+    const roles = [0, 1, 2].map((role) => {
+      const dryness = mpClamp01((prof.hyperArid ? 0.90 : 0.74) - briefWinterRain * (role === 2 ? 0.24 : 0.16) + simDrought * 0.14);
+      const heightScale = mpLerp(prof.hyperArid ? 0.42 : 0.58, prof.hyperArid ? 0.56 : 0.76, briefWinterRain) * (role === 1 ? 0.82 : 1.0);
+      const densityScale = (prof.hyperArid ? (role === 1 ? 0.14 : role === 2 ? 0.28 : 0.20) : (role === 1 ? 0.30 : role === 2 ? 0.46 : 0.38)) * (1 - 0.30 * simDrought);
+      const leafFoot = mpLerp3(MEADOW_PALETTE.desertSageFoot, MEADOW_PALETTE.desertFoot, dryness);
+      const leafTip = mpLerp3(MEADOW_PALETTE.desertSageTip, MEADOW_PALETTE.desertTip, dryness);
+      return {
+        role,
+        heightScale,
+        densityScale,
+        droopAdd: 0.06 + 0.08 * dryness,
+        freshGreen: briefWinterRain * 0.25,
+        dryness,
+        senescence: dryness * 0.65,
+        dormancy: 0,
+        headScale: mpClamp01(0.35 + 0.40 * mpYearWindow(d0, 60, 110, 180, 240)),
+        flowerScale: 0,
+        thatchStrength: 0.0, // Desert sand & stony reg show cleanly between sparse scrub tufts (ZERO green thatch mat!)
+        thatchColor: [0.22, 0.175, 0.102],
+        leafFootTint: leafFoot,
+        leafTipTint: leafTip,
+      };
+    });
+    return { swardName: 'desert', day: d0, profile: prof, flowerColor: [0.46, 0.38, 0.20], roles };
+  }
 
   if (prof.tropical) {
     // Caribbean tropical calendar: dry season peaks Feb-Apr (day 30..110), lush wet season Jun-Nov (day 150..320).
@@ -272,6 +312,41 @@ function mpSeasonaliseSpecies(base, roleState, {
 export function meadowSeasonalWildMixes(swardName, day = 90, climate = null, latitude = climate?.latitude ?? 39, drought = 0) {
   const state = meadowSeasonMetrics(swardName, day, climate, latitude, drought);
   const [r0, r1, r2] = state.roles;
+
+  if (state.swardName === 'desert') {
+    const mixes = [
+      // 0: Arid desert plain / sabkha & sand margin — sparse low desert stipa/aristida bunchgrass & dry halophyte scrub
+      {
+        density: 0.24 * r0.densityScale,
+        thatch: [...r0.thatchColor, 0.0],
+        species: [
+          mpSeasonaliseSpecies(meadowSpecies(0.45, 0.26, 0.0032, [0.140, 0.108, 0.052], [0.270, 0.215, 0.108], 0.42, 11, { head: 0.28, headColour: [0.30, 0.24, 0.13], headLength: 0.24, dry: 0.86 }), r0, { dryBias: 1.15 }),
+          mpSeasonaliseSpecies(meadowSpecies(0.35, 0.19, 0.0046, [0.092, 0.090, 0.052], [0.172, 0.160, 0.094], 0.56, 9, { dry: 0.72 }), r0),
+          mpSeasonaliseSpecies(meadowSpecies(0.20, 0.14, 0.0062, [0.118, 0.096, 0.050], [0.220, 0.180, 0.096], 0.68, 8, { dry: 0.84 }), r0, { isProstrate: true }),
+        ],
+      },
+      // 1: Stony desert reg & wind-scoured upland ridge — ultra-sparse dry desert tussocks
+      {
+        density: 0.14 * r1.densityScale,
+        thatch: [...r1.thatchColor, 0.0],
+        species: [
+          mpSeasonaliseSpecies(meadowSpecies(0.60, 0.20, 0.0028, [0.148, 0.112, 0.055], [0.280, 0.222, 0.114], 0.36, 12, { head: 0.24, headColour: [0.30, 0.24, 0.13], headLength: 0.22, dry: 0.90 }), r1, { dryBias: 1.2 }),
+          mpSeasonaliseSpecies(meadowSpecies(0.40, 0.15, 0.0042, [0.096, 0.092, 0.054], [0.178, 0.164, 0.096], 0.52, 10, { dry: 0.78 }), r1),
+        ],
+      },
+      // 2: Wadi depression / desert oasis fringe — dusty sage, coastal saltbush & sun-cured desert reeds
+      {
+        density: 0.34 * r2.densityScale,
+        thatch: [...r2.thatchColor, 0.0],
+        species: [
+          mpSeasonaliseSpecies(meadowSpecies(0.42, 0.32, 0.0040, [0.110, 0.098, 0.050], [0.215, 0.184, 0.094], 0.44, 10, { head: 0.32, headColour: [0.28, 0.23, 0.12], headLength: 0.22, dry: 0.74 }), r2),
+          mpSeasonaliseSpecies(meadowSpecies(0.36, 0.22, 0.0052, [0.074, 0.088, 0.048], [0.138, 0.148, 0.084], 0.58, 8, { dry: 0.56 }), r2),
+          mpSeasonaliseSpecies(meadowSpecies(0.22, 0.16, 0.0068, [0.126, 0.102, 0.052], [0.236, 0.194, 0.100], 0.66, 8, { dry: 0.80 }), r2, { isProstrate: true }),
+        ],
+      },
+    ];
+    return { flower: state.flowerColor, mixes, state };
+  }
 
   if (state.swardName === 'tropical') {
     const mixes = [

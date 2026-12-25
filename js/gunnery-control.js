@@ -718,11 +718,15 @@ export function applyCrewCasualtiesAndMorale(targetBoat, event = {}, context = {
   }
 
   // Battle Morale impact: casualties, shock from grape/hot/magazine blasts, hull & rig loss.
+  // Scale per-hit shock resistance with ship complement so a single broadside shakes a small sloop
+  // while a 1st-rate ship of the line endures sustained multi-broadside action before striking colors.
   const casualtyRatio = (c.killed + c.wounded * 0.6) / Math.max(1, c.total);
+  const shipShockScale = Math.sqrt(24 / Math.max(24, c.total));
+  const ammoBaseShock = ammo === 'arrow' ? 0.002 : ammo === 'fire-arrow' ? 0.006 : ammo === 'grape' ? 0.048 : ammo === 'hot' ? 0.038 : 0.011;
   const shockAdd = Math.min(
-    0.45,
-    ((newKilled * 1.6 + newWounded * 0.85) / Math.max(8, c.total)) * 1.35 +
-      (ammo === 'arrow' ? 0.002 : ammo === 'fire-arrow' ? 0.006 : ammo === 'grape' ? 0.055 : ammo === 'hot' ? 0.045 : 0.018) +
+    0.42,
+    ((newKilled * 1.6 + newWounded * 0.85) / Math.max(8, c.total)) * 1.25 +
+      ammoBaseShock * shipShockScale +
       (context.isMagazineBlast ? 0.38 : 0),
   );
   damage.moraleShock = +Math.min(0.65, (damage.moraleShock ?? 0) + shockAdd).toFixed(4);
@@ -758,12 +762,19 @@ export function applyCrewCasualtiesAndMorale(targetBoat, event = {}, context = {
     });
   }
 
-  // Automatic surrender when battle morale breaks or the crew is decimated under heavy damage (AI/non-player vessels, or if autoSurrender !== false).
+  // Automatic surrender when battle morale breaks or the crew is decimated under sustained damage (AI/non-player vessels).
+  // Require real structural/casualty/rig punishment or a magazine blast before a warship strikes colors so an intact flagship
+  // never surrenders instantaneously on the opening volley.
+  const sustainedPunishment =
+    (damage.hullIntegrity ?? 1) < 0.72 ||
+    casualtyRatio >= 0.30 ||
+    (damage.rigIntegrity ?? 1) < 0.50 ||
+    Boolean(damage.magazineHit);
   if (
     !damage.surrendered &&
     !damage.sunk &&
     targetBoat.isPlayerVessel !== true &&
-    (damage.battleMorale <= 0.18 || (c.able / Math.max(1, c.total) <= 0.25 && (damage.hullIntegrity ?? 1) < 0.55))
+    ((damage.battleMorale <= 0.18 && sustainedPunishment) || (c.able / Math.max(1, c.total) <= 0.25 && (damage.hullIntegrity ?? 1) < 0.55))
   ) {
     strikeVesselColors(
       targetBoat,
@@ -1208,7 +1219,7 @@ export function sweepShipSegment(from, to, radius = 0.08, targetBoat, sourceBoat
     kind: 'ship',
     targetBoat,
     targetId: targetBoat.id ?? targetBoat.modelId ?? 'ship',
-    targetName: targetBoat.model?.name ?? targetBoat.modelId ?? 'Vessel',
+    targetName: targetBoat.shipName ?? targetBoat.model?.name ?? targetBoat.modelId ?? 'Vessel',
     hitZone,
     mastGroup: mast ? collider.masts[mast - 1] : null,
     hitPartId: hitPart?.id ?? null,
@@ -1239,7 +1250,7 @@ export function sweepShipRigging(from, to, radius = 0.08, targetBoat, sourceBoat
       kind: 'ship',
       targetBoat,
       targetId: targetBoat.id ?? targetBoat.modelId ?? 'ship',
-      targetName: targetBoat.model?.name ?? targetBoat.modelId ?? 'Vessel',
+      targetName: targetBoat.shipName ?? targetBoat.model?.name ?? targetBoat.modelId ?? 'Vessel',
       hitZone: 'rigging',
       riggingKind: kind,
       mastGroup: mast,
@@ -1336,7 +1347,7 @@ export function applyArrowImpact(targetBoat, event) {
     kind: 'ship',
     ammo: event.ammo,
     targetId: targetBoat.id ?? targetBoat.modelId ?? 'ship',
-    targetName: targetBoat.model?.name ?? targetBoat.modelId ?? 'Vessel',
+    targetName: targetBoat.shipName ?? targetBoat.model?.name ?? targetBoat.modelId ?? 'Vessel',
     hitZone,
     mastGroup: event.mastGroup ?? null,
     hitPartId: event.hitPartId ?? null,
@@ -2143,7 +2154,7 @@ export function applyShipImpactDamage(targetBoat, event) {
     kind: 'ship',
     ammo,
     targetId: targetBoat.id ?? targetBoat.modelId ?? 'ship',
-    targetName: targetBoat.model?.name ?? targetBoat.modelId ?? 'Vessel',
+    targetName: targetBoat.shipName ?? targetBoat.model?.name ?? targetBoat.modelId ?? 'Vessel',
     hitZone: event.hitZone ?? 'hull',
     mastGroup: event.mastGroup ?? null,
     hitPartId,
@@ -5116,6 +5127,10 @@ export function createShipGunnery(boat,{onEvent=()=>{},onOrder=()=>{},muzzleBloc
             const range=gunElevationRange(state.guns[0]);
             if(pending.minRollDeg<=0.15&&pending.maxRollDeg>=-0.15){
               pending.effectiveQuoin=pending.targetElevation;
+            }else if(Math.abs(rollRateDeg)<1.5){
+              // Hull is settled at a steady wind heel rather than swinging through zero:
+              // wedge quoins to the current heel so guns do not stall waiting for an old transient roll.
+              pending.effectiveQuoin=Math.max(range.min,Math.min(range.max,pending.targetElevation-rollElevDeg));
             }else{
               const meanHeel=0.5*(pending.minRollDeg+pending.maxRollDeg);
               pending.effectiveQuoin=Math.max(range.min,Math.min(range.max,pending.targetElevation-meanHeel));
@@ -5141,12 +5156,16 @@ export function createShipGunnery(boat,{onEvent=()=>{},onOrder=()=>{},muzzleBloc
             const predWorldElev=pending.effectiveQuoin+rollElevDeg+rollRateDeg*leadSeconds;
             const ePred=predWorldElev-pending.targetElevation;
             const waitTime=Math.max(0,state.time-pending.at);
+            const steadyNearLevel=Math.abs(rollElevDeg)<=1.25&&Math.abs(rollRateDeg)<=1.5;
             const crossedZero=pending.prevError!==null&&pending.prevError*ePred<=0&&Math.abs(pending.prevError-ePred)<6;
-            const withinWindow=Math.abs(ePred)<=0.45+0.35*waitTime;
-            const goodRollDirection=pending.targetElevation<-1?(rollRateDeg<=0.2||waitTime>2.8):(rollRateDeg>=-0.2||waitTime>2.8);
-            const portsClear=(pending.allowPartial||waitTime>=3.5)?clearCount>0:(readyCount>0&&allReadyClear);
+            const withinWindow=Math.abs(ePred)<=0.45+0.45*waitTime||(steadyNearLevel&&Math.abs(ePred)<=1.5);
+            const goodRollDirection=(steadyNearLevel||Math.abs(rollRateDeg)<0.6)
+              ?true
+              :(pending.targetElevation<-1?(rollRateDeg<=0.2||waitTime>2.2):(rollRateDeg>=-0.2||waitTime>2.2));
+            const mostlyClear=readyCount>0&&clearCount>=Math.max(1,Math.ceil(readyCount*0.8));
+            const portsClear=(pending.allowPartial||waitTime>=2.2)?clearCount>0:(waitTime>=0.8?mostlyClear:(readyCount>0&&allReadyClear));
             pending.prevError=ePred;
-            if(isFlatCalm||(portsClear&&(((crossedZero||withinWindow)&&goodRollDirection)||waitTime>=5.2))){
+            if(isFlatCalm||(portsClear&&(((crossedZero||withinWindow)&&goodRollDirection)||waitTime>=3.2))){
               if(weapon.usesPowder)onEvent({
                 type:'give-fire',
                 side:pending.side,

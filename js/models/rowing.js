@@ -29,24 +29,25 @@ function rowingModelBuild({id,modelCode,name,length,beam,draft,freeboard,sheer,r
       sparesKg:id==='oseberg'?350:id==='lusoria'?200:70,defaultProvisionDays:id==='oseberg'?7:id==='lusoria'?2:1,designIncludesManifest:true,gmBeamFraction:id==='oseberg'?.13:id==='lusoria'?.16:.18,
       structureFloorThicknessMetres:.025,
       provenance:'Authored service manifest; reported hull weight/tonnage is retained only as source metadata.'},
-    propulsion:{kind:propulsor,driveFraction:.44,cadence:.45,maxCadence:.70,catchAngle:.34,torsoLeanRadians:propulsor==='oar'?.32:.16,
+    propulsion:{kind:propulsor,driveFraction:.44,cadence:propulsor==='paddle'?.68:.54,maxCadence:propulsor==='paddle'?.95:.78,catchAngle:.30,torsoLeanRadians:propulsor==='oar'?.44:.16,
+      paddleStrokeHalfM:propulsor==='paddle'?.26:0,
       bladeLength:propulsor==='paddle'?.55:.62,bladeWidth:propulsor==='paddle'?.18:.15,bladeThickness:.018,
       ...(propulsor==='paddle'?{paddleGrip:{low:.87,high:1.18,loom:1.30,inboardMin:.60,inboardMax:.90,seatRimReference:.65}}:{}),
-      outboard:propulsor==='paddle'?0:id==='oseberg'?2.80:2.45,inboard:.60,shaftRadius:propulsor==='paddle'?.022:.028,
-      ...(footInset?{footInset}:{}),maxHandForce:300,maxPower:210,dragCoefficient:1.6,normalDragProvenance:'Authored effective plate drag and human force/power limits; not measured replica trials.'},
+      outboard:propulsor==='paddle'?0:id==='oseberg'?2.80:2.45,inboard:.58,shaftRadius:propulsor==='paddle'?.022:.028,
+      ...(footInset?{footInset}:{}),maxHandForce:propulsor==='oar'?520:320,maxPower:propulsor==='oar'?360:240,dragCoefficient:1.6,normalDragProvenance:'Authored effective plate drag and human force/power limits; not measured replica trials.'},
     ...(sail?rowingModelSail(runtime,sail):{masts:[],surfaces:[]}),stations:[],crewStations:{},equipment:{guns:[],bailer:true,anchor:propulsor!=='paddle',cargo:[{z:3.8,extent:[.32,.16,.5]}]},
   };
   for(let row=0;row<rowingPairs;row++)for(const side of [-1,1]){
     const stationZ=(stationFirst+(stationLast-stationFirst)*row/Math.max(1,rowingPairs-1))/sy;
-    // Place the oarlock/oarport 0.21 m aft (+Z) of the thwart with 0.60 m inboard loom and 0.34 rad catch angle,
-    // and centre the rower behind the handle midpoint (0.92 * inboard), so every oarsman (all scales 0.93..1.05,
-    // male & female) stays cleanly in front of the chest at finish (+0.14 m) and within natural arm reach at catch
-    // with zero emergency spine-folding, while keeping thwart positions unchanged.
+    // Place the oarlock/oarport 0.36 m aft (+Z) of the thwart with 0.58 m inboard loom, 0.30 rad catch angle
+    // and 0.44 rad (~25 deg) fixed-seat torso swing, and centre the rower behind the actual handle midpoint
+    // (lockWidth - 0.94 * inboard), so every oarsman (all bodies & scales 0.93..1.05) finishes cleanly in front
+    // of the chest/ribs with natural bent elbows and reaches the catch cleanly without spine collapse.
     const seatZ=stationZ-(propulsor==='oar'?.14/sy:0);
-    const z=propulsor==='oar'?seatZ+.21/sy:stationZ;
+    const z=propulsor==='oar'?seatZ+.36/sy:stationZ;
     const y=hullLoftDeck(profile,z),width=hullLoftWidth(profile,z,y)*sx;
     const lockY=y+(id==='oseberg'?-.12:.18)/sy,lockWidth=id==='oseberg'?hullLoftWidth(profile,z,lockY)*sx:width;
-    const inboard=Math.min(design.propulsion.inboard,width*.58),seatX=propulsor==='paddle'?side*Math.min(.32,width-.34):side*Math.max(.12,width-inboard*.92);
+    const inboard=Math.min(design.propulsion.inboard,width*.58),seatX=propulsor==='paddle'?side*Math.min(.32,width-.34):side*Math.max(.12,lockWidth-inboard*.94);
     const station={id:'rower.'+(side<0?'port':'starboard')+'.'+String(row+1).padStart(2,'0'),index:design.stations.length,row,side,z,
       seat:[seatX/sx,design.seatHeight+hullLoftSheer(profile,seatZ),seatZ],
       pivot:propulsor==='oar'?[side*lockWidth/sx,lockY,z]:null,oarlock:propulsor==='oar'?(id==='oseberg'?'hull-port':'tholepins'):null,
@@ -60,11 +61,11 @@ function rowingModelBuild({id,modelCode,name,length,beam,draft,freeboard,sheer,r
     const steering=i===remaining-1,z=(id==='taino-canoe'?3.50+Math.floor(i/2)*.70:steering?length*helmStation:-length*.40)/sy,x=(i%2?1:-1)*(id==='taino-canoe'?Math.min(.30,hullLoftWidth(profile,z,hullLoftDeck(profile,z))*sx-.30):steering?helmSeatOut:0)/sx;
     design.crewStations[steering?'helm':'passenger.'+(i+1)]={x,y:design.seatHeight+hullLoftSheer(profile,z),z,role:steering?'Helmsman':'Passenger',yaw:Math.PI};
   }
-  const helm=design.crewStations.helm,steerZ=helm.z,steerY=hullLoftDeck(profile,steerZ),steerX=propulsor==='paddle'?Math.min(1.65,hullLoftWidth(profile,steerZ,steerY)-.08):hullLoftWidth(profile,steerZ,steerY)+.035;
+  const helm=design.crewStations.helm,steerZ=helm.z,steerY=hullLoftDeck(profile,steerZ),steerX=propulsor==='paddle'?Math.min(1.70,hullLoftWidth(profile,steerZ,steerY)+.045):hullLoftWidth(profile,steerZ,steerY)+.035;
   design.steering={kind:design.capabilities.steering,pivot:[steerX,steerY,steerZ],handle:[steerX-steerLayout.inboard/sx,steerY+steerLayout.rise/sy,steerZ-steerLayout.forward/sy],
     blade:[steerX+steerLayout.bladeOut/sx,steerLayout.bladeY/sy,steerZ+.85/sy],hangsFromPivot:!!steerLayout.hangsFromPivot,bladeLength:.75,bladeWidth:.20,dragCoefficient:1.5,
     provenance:'Authored starboard steering-oar/paddle layout; not a recovered fitting arrangement.'};
-  design.helm={x:helm.x,z:helm.z,eyeAboveDeck:1.4};
+  design.helm={x:helm.x,z:helm.z,eyeAboveDeck:id==='oseberg'?1.68:id==='taino-canoe'?1.52:1.55};
   return design;
 }
 export const ROWING_DESIGNS=deepFreeze({

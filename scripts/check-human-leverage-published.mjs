@@ -29,6 +29,10 @@ const ROWS = [
   [/^gluteus maximus$/, 'thigh_l.flex', 0, -1, 40, 52, D86 + ': 46 mm'], [/^gluteus medius$/, 'thigh_l.abduct', 0, 1, 43, 67, D86 + ': 43-67 mm by part'],
   [/^rectus femoris$/, 'thigh_l.flex', 0, 1, 38, 48, D86 + ': 43 mm'], [/^long head of biceps femoris$/, 'thigh_l.flex', 0, -1, 54, 71, V90],
   [/^acromial part of deltoid$/, 'upperarm_l.abduct', -78, 1, 5, 12, A08 + ': 8 mm with the arm down'], [/^acromial part of deltoid$/, 'upperarm_l.abduct', -35, 1, 22, 34, A08 + ': 22-34 mm through mid elevation'],
+  [/^clavicular part of deltoid$/, 'upperarm_l.forward', 0, 1, 20, 36, A08 + ': ~28 mm anterior flexion at rest'], [/^clavicular part of deltoid$/, 'upperarm_l.abduct', -35, 1, 15, 28, A08 + ': 15-28 mm abduction at mid elevation'],
+  [/^spinal part of deltoid$/, 'upperarm_l.forward', 0, -1, 20, 38, A08 + ': ~29 mm posterior extension at rest'],
+  [/^supraspinatus$/, 'upperarm_l.abduct', -78, 1, 16, 26, A08 + ': ~21 mm abduction at rest'],
+  [/^long head of biceps brachii$/, 'upperarm_l.abduct', -78, 1, 5, 16, 'Kuechle 1997 / Ackland 2008: 5-16 mm superior humeral-head abduction via bicipital groove'],
 ];
 let pass = 0;
 console.log('muscle                                   joint               angle   model   measured   verdict   source');

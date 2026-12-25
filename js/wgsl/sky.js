@@ -286,7 +286,10 @@ fn surfaceAirCore(color:vec3f,world:vec3f,valleyConcavity:f32)->vec3f {
   // softens the far sea-to-sky transition without hazing close/mid-range harbors or cliffs.
   let horizonGraze=smoothstep(8000.0,32000.0,d)*(1.0-smoothstep(0.0,0.038,abs(direction.y)));
   let horizonExt=horizonGraze*(0.000048+0.000038*hazeNorm);
-  let extinction=rayleighDepth+marineSpec+vec3f(horizonExt+rain*0.0022);
+  // Nonlinear rainfall visibility: light squalls/sleet (rain ~0.25-0.35) preserve crisp 3-5 km mountain & cliff silhouettes,
+  // while heavy tropical downpours (rain ~0.85-1.0) still close in dramatic rain curtains around 550 m.
+  let rainExt=rain*0.00032+rain*rain*0.00140;
+  let extinction=rayleighDepth+marineSpec+vec3f(horizonExt+rainExt);
   let transmission=exp(-extinction*d);
   let zenith=overcastZenith(rain);
   let cosine=clamp(dot(direction,F.sunDir.xyz),-1.0,1.0);

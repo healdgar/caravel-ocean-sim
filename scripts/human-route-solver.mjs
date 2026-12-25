@@ -87,7 +87,7 @@ export function createRouteSolver(root, body, json, opts = {}) {
           r = Math.max(ROUTE_CLEAR, at(p)); sr = Math.max(0.001, Math.min(at([p[0] + sw * sa[0], p[1] + sw * sa[1], p[2] + sw * sa[2]]), at([p[0] - sw * sa[0], p[1] - sw * sa[1], p[2] - sw * sa[2]])));
         }
       }
-      pts.push({ b, p, r, sw, sr, sa, tall: strap ? strap.tall || 0.015 : 0, wide, fromEnd }); }
+      pts.push({ b, p, r, sw, sr, sa, tall: strap ? strap.tall || 0.015 : 0, wide, fromEnd, tie: src.points[i].tie ?? null }); }
     const chain = [...chainSet];
     // A line that ends kneecap, tuberosity: the string runs to the kneecap, whose place is found in each posture.
     let kneecap = null, last = np;
@@ -115,8 +115,12 @@ export function createRouteSolver(root, body, json, opts = {}) {
         // bed continuous rather than creating isolated single-node tie spikes amidst free nodes.
         let offA = FAR, offB = FAR;
         for (const cb of chainSet) { offA = Math.min(offA, local(cb, a.p[0], a.p[1], a.p[2])); offB = Math.min(offB, local(cb, b.p[0], b.p[1], b.p[2])); }
-        const free = a.b !== b.b && k > 0 && k < n && off >= 0.01 && (i === 0 || offA < 0.04) && (i + 1 === last - 1 || offB < 0.04);
-        nodes.push({ b: bb, l: [p[0] - c[0], p[1] - c[1], p[2] - c[2]], tie: free ? Infinity : sheathed(bb) ? SHEATH : fascia });
+        const baseTie = sheathed(bb) ? SHEATH : fascia;
+        const tA = a.tie ?? baseTie, tB = b.tie ?? baseTie;
+        const hasLocalTie = a.tie != null || b.tie != null;
+        const localTie = hasLocalTie ? ((1 - t) * tA + t * tB) : baseTie;
+        const free = !hasLocalTie && a.b !== b.b && k > 0 && k < n && off >= 0.01 && (i === 0 || offA < 0.04) && (i + 1 === last - 1 || offB < 0.04);
+        nodes.push({ b: bb, l: [p[0] - c[0], p[1] - c[1], p[2] - c[2]], tie: free ? Infinity : localTie });
       }
     }
     const N = nodes.length;

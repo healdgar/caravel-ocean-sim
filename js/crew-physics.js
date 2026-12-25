@@ -987,7 +987,7 @@ export function applyBipedTorquePose(a, s, ctrl) {
         const pos = s.position ?? [0, 0, 0];
         const groundOriginY = Number.isFinite(ctrl.lastGroundY) ? ctrl.lastGroundY : (pos[1] - 0.028);
         const sc = s.scale ?? [1, 1, 1];
-        a.put(CREW_SOLVE_OP.musculoPose, ctrl.slot, pos[0], groundOriginY, pos[2], s.yaw ?? 0, 1 / (sc[0] || 1), 1 / (sc[1] || 1));
+        a.put(CREW_SOLVE_OP.musculoPose, ctrl.slot, pos[0], groundOriginY, pos[2], s.yaw ?? 0, 1 / (sc[0] || 1), 1 / (sc[1] || 1), 1 / (sc[2] || 1));
         return true;
       }
       // CPU wound-raycast fallback while GPU musculoskeletal body is active.
@@ -1749,13 +1749,15 @@ export function stepCrewPhysicsState(s, boat, dt, company = null) {
 export function poseCrewFingers(a, s, leftGrip = null, rightGrip = null) {
   const m = getCrewMixerMasks(a);
   if (!m.fingers.l.length && !m.fingers.r.length) return;
-  const explicit = leftGrip !== null && rightGrip !== null;
+  let explicit = leftGrip !== null && rightGrip !== null;
 
   if (leftGrip === null || rightGrip === null) {
     const j = s.job;
     if (s.seatedPose) {
-      leftGrip = 0.84;
-      rightGrip = 0.84;
+      const grippingShaft = Boolean(s.stationId || s.role === 'Helmsman' || s.roles?.includes('helmsman'));
+      leftGrip = grippingShaft ? 1.90 : 0.35;
+      rightGrip = grippingShaft ? 1.90 : 0.35;
+      explicit = true;
     } else if (j && j.kind === 'lookout' && (j.lookoutAtStation || j.stage === 'working')) {
       // Left hand grips the crow's nest basket rim or shroud; right hand wraps around the brass spyglass
       leftGrip = 0.90;
@@ -1795,11 +1797,11 @@ export function poseCrewFingers(a, s, leftGrip = null, rightGrip = null) {
     }
   }
 
-  const grips = { l: crewPhysClamp(leftGrip, -0.45, 1.0), r: crewPhysClamp(rightGrip, -0.45, 1.0) };
+  const grips = { l: crewPhysClamp(leftGrip, -0.45, 2.05), r: crewPhysClamp(rightGrip, -0.45, 2.05) };
   if (a.record) { a.put(CREW_SOLVE_OP.fingers, grips.l, grips.r, explicit ? 1 : 0); return; }
   if (!explicit) {
-    grips.l = crewPhysClamp(grips.l + (s?._motorGripModL ?? 0), -0.45, 1.05);
-    grips.r = crewPhysClamp(grips.r + (s?._motorGripModR ?? 0), -0.45, 1.05);
+    grips.l = crewPhysClamp(grips.l + (s?._motorGripModL ?? 0), -0.45, 2.05);
+    grips.r = crewPhysClamp(grips.r + (s?._motorGripModR ?? 0), -0.45, 2.05);
   }
   for (const side of ['l', 'r']) {
     const g = grips[side];
@@ -1923,6 +1925,9 @@ const crewCmdObsScratch = new Float32Array(CMD_OBS_DIM);
 export function applySeaLegsAndBreathing(a, s, boat = null, dt = 1 / 60) {
   const phys = s.phys;
   if (!phys) return;
+  // Seated rowers, paddlers and cockpit helmsmen are solved on their exact bench/shaft frame by poseSeatedCrew;
+  // applying the standing deck balance MLP would twist their spine out of phase and overwrite their seated elbow poles & wrist grips.
+  if (s.seatedPose) return;
   const m = getCrewMixerMasks(a);
   if (!phys.motorObs) phys.motorObs = new Float32Array(MOTOR_OBS_DIM);
 

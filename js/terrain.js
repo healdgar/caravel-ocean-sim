@@ -13,6 +13,7 @@ import {loadForestGroves,forestGroveCover,forestGroveCoverAsync,forestGroveOccup
 import {foreshorePalmPlacement} from './forest-trunks.js';
 import {createPortFractures} from './building-fracture.js';
 import {bridgeDeckYAt,bridgeSurfaceAt,layTownStreets,paveCityStreets,streetEdgeAt,waterfrontDeckYAt} from './town-streets.js';
+import {scenePavingProfile} from './scene-grammar.js';
 import {layPortProps,layUrbanClutter} from './port-props.js';
 import {bakedBoardFor,oldWorldCityOf,oldWorldCountry,refreshOldWorldBoardCountry,registerBakedBoard,syncOldWorldHeights} from './old-world.js';
 import {nativeOwnGroundFor} from './native-towns.js';
@@ -46,6 +47,7 @@ import {createVineyardContinuum,requestVineyardContinuumAtlas,requestVineyardSur
 import {VINEYARD_CONTINUUM_MATERIAL_SPEC} from './wgsl/vineyard-continuum.js';
 import {createMarineFlora} from './marine-flora.js';
 import {createMarineFauna} from './marine-fauna.js';
+import {createDesertSandDrift} from './desert-sand-drift.js';
 import {estimateGlobalGeologyProfile,packGeologyFloat} from './geology.js';
 
 import {
@@ -138,7 +140,7 @@ function createForestRetargeter(
       proceduralPack.region?.longitude ?? -63.23,
       proceduralPack.region
     );
-  const densityMul = Math.max(0.65, Math.min(1.38, activeClimate.canopyDensityMultiplier ?? 1.0));
+  const densityMul = Math.max(0.03, Math.min(1.38, activeClimate.canopyDensityMultiplier ?? 1.0));
   const effectiveMaxCapacity =
     maxRootCapacity ?? (extraSections.length > 0 ? (isMobile ? 24000 : 112000) : (isMobile ? 16000 : 64000));
   // Keep center section's root budget stable across streaming arrivals so its planted & grove caches stay 100% warm.
@@ -278,8 +280,8 @@ function createForestRetargeter(
     const region = secPack.region;
     const span = region.span ?? 8192;
     const areaScale = span < 4096 ? Math.max(0.45, Math.min(1, Math.pow(span / 4096, 1.15))) : 1;
-    const effectiveSecMaxRoots = Math.max(64, Math.round(secMaxRoots * areaScale));
-    const cacheKey = `${activeClimate.koppenCode ?? activeClimate.climate}:${protoCount}:${span}:${heightFingerprint(secPack.heights)}:${secPack.port?.waterfront?.length ?? 0}:${secPack.city?.count ?? 0}`;
+    const effectiveSecMaxRoots = Math.max(32, Math.round(secMaxRoots * areaScale * densityMul));
+    const cacheKey = `${activeClimate.koppenCode ?? activeClimate.climate}:${densityMul.toFixed(2)}:${protoCount}:${span}:${heightFingerprint(secPack.heights)}:${secPack.port?.waterfront?.length ?? 0}:${secPack.city?.count ?? 0}`;
     const cachedPlanted = cachedFor(secPack._cachedForestPlanted, cacheKey);
     if (cachedPlanted && (!cachedPlanted.capped ? (cachedPlanted.roots.length / 12) <= effectiveSecMaxRoots : cachedPlanted.budget === effectiveSecMaxRoots)) {
       return cachedPlanted.roots;
@@ -427,7 +429,15 @@ function createForestRetargeter(
       const probByte = planted ? 255 : sampleBiomeByte(x, z);
       if (probByte < 42) return -1;
       if (probByte < 108 && (hash32Forest(key + 5) & 255) > probByte + 112) return -1;
-      const tended = explicitTended ?? (country ? country.treesAt(x, z) : null);
+      const gy = sampleSecGround(x, z);
+      const minGy = treeMinGy;
+      if (!Number.isFinite(gy) || gy < minGy || gy > 845) return -1;
+      const sx = (sampleSecGround(x + 2, z) - sampleSecGround(x - 2, z)) * 0.25;
+      const sz = (sampleSecGround(x, z + 2) - sampleSecGround(x, z - 2)) * 0.25;
+      const slope = Math.hypot(sx, sz);
+      const maxSlopeHere = hasMangrove ? 0.90 : 0.84;
+      if (!Number.isFinite(slope) || slope > maxSlopeHere || (gy < 6 && slope > (hasMangrove ? 0.56 : 0.48))) return -1;
+      const tended = explicitTended ?? (typeof country?.treesAt === 'function' ? country.treesAt(x, z, slope) : null);
       // No forest giants and no nurse rings among a farmer's trees.
       if (tended && (tended.none || isVeteran || isSatellite)) return -1;
 
@@ -446,14 +456,6 @@ function createForestRetargeter(
         if (streetEdgeAt(port.streets, x, z) < (planted ? 1.2 : PLANT_STREET_GAP_M)) return -1;
       }
       if (secWaterAt?.(x, z) || secCityBlocked?.(x, z)) return -1;
-
-      const gy = sampleSecGround(x, z);
-      const minGy = treeMinGy;
-      if (!Number.isFinite(gy) || gy < minGy || gy > 845) return -1;
-      const sx = (sampleSecGround(x + 2, z) - sampleSecGround(x - 2, z)) * 0.25;
-      const sz = (sampleSecGround(x, z + 2) - sampleSecGround(x, z - 2)) * 0.25;
-      const slope = Math.hypot(sx, sz);
-      if (!Number.isFinite(slope) || slope > 0.84 || (gy < 6 && slope > 0.48)) return -1;
 
       const isLagoonZone = hasMangrove && gy <= 2.35 && slope < 0.22;
       const isStrandZone = !isLagoonZone && gy <= 4.8 && slope <= 0.32;
@@ -499,9 +501,10 @@ function createForestRetargeter(
       const uScale = hash32Forest(key + 2) / 4294967296;
       const computeScaleAndRadius = (pid) => {
         const pr = forestPack.manifest.prototypes[pid];
+        const protoFullGrown = fullGrown || pr.stature === 'full-grown';
         let sMin;
         let sSpan;
-        if (fullGrown) {
+        if (protoFullGrown) {
           // A full-grown tree stands at its own size: a tenth under to a fifth over, the larger inland.
           sMin = (isVeteran || pr.cohort === 'veteran' ? 0.94 : 0.88) + inlandBlend * 0.06;
           sSpan = 0.2;
@@ -539,13 +542,13 @@ function createForestRetargeter(
         if (tended) {
           // A farmer's tree is kept to a height. Of a full-grown tree that is a share of its own height;
           // of a young one, the share the country names for it.
-          const kept = fullGrown && tended.height && pr.heightMetres > 0
+          const kept = protoFullGrown && tended.height && pr.heightMetres > 0
             ? (tended.height[0] + uScale * tended.height[1]) / pr.heightMetres
             : tended.scale[0] + uScale * tended.scale[1];
           return { scale: kept, crownR: baseCrownR * kept, proto: pr };
         }
         const sc = sMin + uScale * sSpan;
-        const spacingScale = fullGrown ? sc : hasCohorts ? (isVeteran || pr.cohort === 'veteran' ? 1.32 : 1.15) : Math.min(sc, 1.35);
+        const spacingScale = protoFullGrown ? sc : hasCohorts ? (isVeteran || pr.cohort === 'veteran' ? 1.32 : 1.15) : Math.min(sc, 1.35);
         return { scale: sc, crownR: baseCrownR * spacingScale, proto: pr };
       };
 
@@ -875,8 +878,13 @@ function createForestRetargeter(
       const proto = forestPack.manifest.prototypes[kind];
       if (!proto) return;
       if (x <= x0 + borderMargin || x >= x0 + span - borderMargin || z <= z0 + borderMargin || z >= z0 + span - borderMargin) return;
-      // A grove is wild wood: none stands on a farmer's ground, in a town or by a road.
-      if (country && country.treesAt(x, z) !== null) return;
+      const gy = ground(x, z);
+      if (!Number.isFinite(gy) || gy < groveMinGy || gy > 845) return;
+      const slope = Math.hypot(ground(x + 2, z) - ground(x - 2, z), ground(x, z + 2) - ground(x, z - 2)) * 0.25;
+      const maxGroveSlope = isTrop ? 0.90 : 0.84;
+      if (!Number.isFinite(slope) || slope > maxGroveSlope || (gy < 6 && slope > (isTrop ? 0.56 : 0.48))) return;
+      // A grove is wild wood: none stands on a farmer's ground, in a town or by a road (steep tropical slopes revert to wild forest).
+      if (typeof country?.treesAt === 'function' && country.treesAt(x, z, slope) !== null) return;
       if (port && (port.clearRadius > 0 || port.waterfront?.length > 0)) {
         const envPad = port.hasIndigenousSettlement ? 8.5 : 10;
         if (!portClearanceEnvelope(port, x, z, envPad)) return;
@@ -884,10 +892,6 @@ function createForestRetargeter(
         if (streetEdgeAt(port.streets, x, z) < PLANT_STREET_GAP_M) return;
       }
       if (waterAt?.(x, z) || cityBlocked?.(x, z)) return;
-      const gy = ground(x, z);
-      if (!Number.isFinite(gy) || gy < groveMinGy || gy > 845) return;
-      const slope = Math.hypot(ground(x + 2, z) - ground(x - 2, z), ground(x, z + 2) - ground(x, z - 2)) * 0.25;
-      if (!Number.isFinite(slope) || slope > 0.84 || (gy < 6 && slope > 0.48)) return;
       const rim = Math.min(4.5, (proto.crownRadius ?? proto.crownRadiusMetres ?? 8.5) * scale * 0.2), rimMinGy = proto.species === 'mangrove' ? 0.08 : groveRimMinGy;
       if (ground(x + rim, z) < rimMinGy || ground(x - rim, z) < rimMinGy || ground(x, z + rim) < rimMinGy || ground(x, z - rim) < rimMinGy) return;
       if (out.count >= maxTrees) { state.overflowed = true; return; }
@@ -1187,6 +1191,794 @@ const GROUND_PATCHES_PER_FRAME = 24;
 // stands on a quay, a pier or a deck.
 const GROUND_STANDING_M = 0.75;
 
+// Unmistakable European medieval shop/tavern/bakery/store prefixes generated by the pre-baked C&C board program.
+// Preserved verbatim on European & Macaronesian ports, and localized deterministically on non-European 1550 world ports.
+const TERRAIN_EUROPEAN_PORT_WORK_RE = /^(?:bottega|merceria|taverna|osteria|locanda|albergo|forno|il\s+pane|la\s+bilancia|magazzino|granaio|fucina|tienda|taberna|posada|mes[oó]n|venta|horno|el\s+pan|la\s+balanza|almac[eé]n|granero|loja|estalagem|albergaria|venda|o\s+p[aã]o|a\s+balan[cç]a|armaz[eé]m|celeiro|mercerie|boutique|boulangerie|taverne|auberge|magasin|grenier|la\s+balance|le\s+pain|b[äa]ckerei|b[äa]cker|schenke|gasthaus|krug|laden|kr[äa]mer|speicher|kornhaus|bakkerij|herberg|winkel|pakhuis)\b/i;
+
+const TERRAIN_EUROPEAN_PORTS_RE = /(?:^|[^a-z])(?:lisbon|lisboa|porto|set[uú]bal|seville|sevilla|c[aá]diz|sanl[uú]car|huelva|palos|coru[nñ]a|venice|venezia|genoa|genova|naples|antwerp|bruges|bordeaux|la-rochelle|nantes|rouen|bristol|london|l[uü]beck|hamburg|danzig|bergen|ragusa|funchal|madeira|angra|azores|las-palmas|tenerife|canar)/i;
+
+const TERRAIN_PORT_WORKS_CATALOG = Object.freeze({
+  hormuz: Object.freeze({
+    shops: Object.freeze([
+      'Qaysariya Bazaar',
+      'Caravanserai of the Pearl Brokers',
+      'Hormuz Spice Custom-House',
+      'Factoria Real de Ormuz',
+      'House of the Shiraz Silk Factors',
+      'Bazaar of the Bahrain Pearl Divers',
+      'Suq of the Muscat Horse Traders',
+      'Saray of the Gujarati Shroffs',
+      'Timcheh of the Basra Date Merchants',
+      'Dallal House of the Indigo Weighers',
+      'Bandar Jarun Cloth Exchange',
+      'Godown of the Malabar Pepper Factors',
+    ]),
+    taverns: Object.freeze([
+      'Qahwah-Khana of the Quay',
+      'Caravanserai of the Strait',
+      'Ribât of the Nakhudas',
+      'Tea-House of the Pearl Gate',
+      'Khan of the Gulf Pilots',
+      'Sherbet-Khana of the Old Souk',
+    ]),
+    stores: Object.freeze([
+      'Hormuz Royal Cistern & Granary',
+      'Tandoor-Khana of the Harbour Quarter',
+      'Biscuit & Date Store of Jarun',
+      'Salt-Fish & Rice Godown of the Quay',
+      'Caravanserai Provision Vault',
+      'Qishm Grain & Water Depot',
+    ]),
+    keepers: Object.freeze([
+      'Mirza Bahram Shirazi',
+      'Khwaja Mansur al-Hurmuzi',
+      'Nakhuda Sulayman al-Bahrani',
+      'Hajji Yusuf al-Basri',
+      'Shaykh Rashid al-Omani',
+      'Ustad Farhad Tabrizi',
+      'Bibi Pari of Jarun',
+      'Diogo Fernandes da Feitoria',
+      'Khwaja Hasan Kazeruni',
+      'Mulla Dawud al-Qishmi',
+      'Nakhuda Ahmad al-Suhari',
+      'Jamshid al-Khorramshahri',
+    ]),
+    quarters: Object.freeze(['Quay Quarter', 'Pearl Gate', 'Old Souk', 'Upper Bazaar', 'East Wharf', 'Strait Lane']),
+  }),
+  algiers: Object.freeze({
+    shops: Object.freeze([
+      'Souk el-Attarine',
+      'Funduq of the Coral Merchants',
+      'Qaysariya of the Bab el-Bahr',
+      'Souk of the Andalusian Silk Weavers',
+      'Dar el-Bahr Prize Exchange',
+      'Khan of the Kabyle Oil Factors',
+      'Souk el-Haddadin (Armourers’ Alley)',
+      'Funduq of the Wax & Hide Brokers',
+      'Bazaar of the Tlemcen Clothiers',
+      'Merchant House of the Casbah Quay',
+      'Suq al-Malahin (Salt & Grain Weighers)',
+      'Funduq of the Levant Traders',
+    ]),
+    taverns: Object.freeze([
+      'Qahwah of the Bab el-Bahr',
+      'Funduq of the Sea-Captains',
+      'Khan of the Raïs & Pilots',
+      'Moorish Tea-House of the Mole',
+      'Caravanserai of the Barbary Quay',
+      'Hostelry of the Andalusian Quarter',
+    ]),
+    stores: Object.freeze([
+      'Dar el-Khubz (Harbour Bakehouse)',
+      'Beylik Granary of Al-Jaza’ir',
+      'Olive-Oil & Biscuit Vault of the Mole',
+      'Mitidja Wheat Store',
+      'Provision House of the Casbah Quay',
+      'Naval Rusk & Water Cistern',
+    ]),
+    keepers: Object.freeze([
+      'Raïs Murad al-Jaza’iri',
+      'Sidi Tariq al-Andalusi',
+      'Hajj Brahim ibn Yusuf',
+      'Usta Karim al-Tlemceni',
+      'Lalla Aisha al-Qasbawi',
+      'Mustafa al-Bahri',
+      'Youssef ben Ali',
+      'Qasim al-Mursi',
+      'Hamza al-Kabyli',
+      'Idris al-Wahrani',
+    ]),
+    quarters: Object.freeze(['Bab el-Bahr', 'Lower Casbah', 'Mole Quarter', 'Andalusian Row', 'Old Souk', 'Harbour Gate']),
+  }),
+  alexandria: Object.freeze({
+    shops: Object.freeze([
+      'Wakala of the Spice Merchants',
+      'Khan al-Sharqiya (Eastern Harbour Exchange)',
+      'Souk al-Attarin of Alexandria',
+      'Funduq of the Red Sea Factors',
+      'Qaysariya of the Delta Linen Brokers',
+      'Wakala of the Maghrebi Clothiers',
+      'Diwan of the Pepper Weighers',
+      'Khan of the Rosetta Rice Factors',
+      'Bazaar of Syrian Glass & Silk',
+      'Wakala of the Cairo Sugar Merchants',
+      'Custom-House of the Pharos Mole',
+      'Souk al-Nahhasin (Coppersmiths’ Row)',
+    ]),
+    taverns: Object.freeze([
+      'Qahwah of the Eastern Harbour',
+      'Wakala of the Sea-Pilots',
+      'Khan al-Bahri (Seafarers’ Hostelry)',
+      'Sherbet-House of the Qaitbay Quay',
+      'Caravanserai of the Rosetta Gate',
+      'Tea-Room of the Galley Basin',
+    ]),
+    stores: Object.freeze([
+      'Shuna (Imperial Grain Store) of Alexandria',
+      'Forn al-Mina (Harbour Bakehouse)',
+      'Delta Wheat & Lentil Granary',
+      'Sea-Biscuit Vault of the Arsenal',
+      'Nile Cistern & Provision Store',
+      'Khan of Salted Mullet & Oil',
+    ]),
+    keepers: Object.freeze([
+      'Shaykh Ibrahim al-Iskandarani',
+      'Muallim Faraj al-Qahiri',
+      'Hajj Mansur al-Rashidi',
+      'Khwaja Salih al-Dimashqi',
+      'Sitt Zaynab al-Misriyya',
+      'Ustad Hasan al-Bahri',
+      'Qasim al-Suezawi',
+      'Yusuf ibn Dawud',
+      'Mahmud al-Fayyumi',
+      'Sulayman al-Tantawi',
+    ]),
+    quarters: Object.freeze(['Eastern Harbour', 'Pharos Mole', 'Rosetta Gate', 'Old Wakala', 'Attarin Row', 'Sea Wall']),
+  }),
+  istanbul: Object.freeze({
+    shops: Object.freeze([
+      'Balkapanı Merchant Han',
+      'Bedesten of the Golden Horn',
+      'Mısır Çarşısı (Spice Bazaar)',
+      'Kürkçü Han (Fur & Silk Exchange)',
+      'Galata Custom-House & Brokers’ Row',
+      'Tahtakale Cloth & Indigo Han',
+      'Yağkapanı (Oil & Provision Exchange)',
+      'Unkapanı Grain & Flour Factors',
+      'Çuhacı Han (Broadcloth Merchants)',
+      'Eminönü Wharf Weigh-House',
+      'Bursa Silk Depot of the Quay',
+      'Kalafat Yeri Chandlery',
+    ]),
+    taverns: Object.freeze([
+      'Kahvehane of Tahtakale',
+      'Kervansaray of the Golden Horn',
+      'Meyhane of Galata Quay',
+      'Han of the Black Sea Captains',
+      'Boza-House of Eminönü',
+      'Hostelry of the Kadırga Oarsmen',
+    ]),
+    stores: Object.freeze([
+      'Unkapanı Imperial Granary',
+      'Peksamet Fırını (Naval Biscuit Bakery)',
+      'Kasımpaşa Fleet Provision Vault',
+      'Eminönü Flour & Olive-Oil Store',
+      'Golden Horn Salt-Fish & Grain Depot',
+      'Tersane Ship-Bread Bakehouse',
+    ]),
+    keepers: Object.freeze([
+      'Hacı Mehmed Efendi',
+      'Usta Kemal Galatalı',
+      'Çelebi Sinan Bey',
+      'Kaptan İskender Reis',
+      'Yusuf Ağa of Eminönü',
+      'Hatice Hanım of Balat',
+      'Hüseyin Efendi',
+      'Murad Çelebi',
+      'Nikolaos of Galata',
+      'Baruch al-Qustantini',
+    ]),
+    quarters: Object.freeze(['Eminönü', 'Tahtakale', 'Galata Quay', 'Unkapanı', 'Balat Wharf', 'Golden Horn']),
+  }),
+  kilwa: Object.freeze({
+    shops: Object.freeze([
+      'Coral-Stone Dhow House of Kilwa',
+      'Soko la Dhahabu (Sofala Gold Exchange)',
+      'Ivory & Mangrove-Pole Custom-House',
+      'Godown of the Cambay Cloth Brokers',
+      'Merchant Court of Husuni',
+      'Dhow-Factors’ House of the Reef',
+      'Bazaar of the Omani Monsoon Traders',
+      'Bead & Copper-Ingot Weigh-House',
+      'Swahili Timber & Coir Rope Yard',
+      'House of the Kilwa Shipwrights',
+    ]),
+    taverns: Object.freeze([
+      'Baraza of the Nakhodas',
+      'Coral-Stone Hostelry of the Quay',
+      'Palm-Wine & Spice Court of Kisiwani',
+      'Guest-House of the Monsoon Pilots',
+      'Banda of the Dhow Crews',
+    ]),
+    stores: Object.freeze([
+      'Millet & Rice Store of Kisiwani',
+      'Coral-Lime Provision Cistern',
+      'Dried-Fish & Coconut Vault',
+      'Soko Bakehouse of Kilwa',
+      'Monsoon Victualling Godown',
+    ]),
+    keepers: Object.freeze([
+      'Mwalimu Suleiman al-Kilwawi',
+      'Nahodha Hasan bin Ali',
+      'Bwana Juma wa Kisiwani',
+      'Mwana Fatuma binti Said',
+      'Sheikh Yusuf al-Shirazi',
+      'Fundi Bakari wa Kilwa',
+      'Tajiri Omar bin Rashid',
+      'Madi wa Sofala',
+    ]),
+    quarters: Object.freeze(['Kisiwani Quay', 'Husuni Road', 'Reef Channel', 'Old Soko', 'Coral Terrace']),
+  }),
+  mombasa: Object.freeze({
+    shops: Object.freeze([
+      'Coral-Stone Dhow House of Mvita',
+      'Soko of the Old Harbour',
+      'Ivory & Ambergris Exchange of Mvita',
+      'Monsoon Cloth Godown of Mandhry',
+      'Merchant Court of the Nyali Channel',
+      'Dhow-Chandlery of Fort Point',
+      'Bazaar of Gujarati & Omani Factors',
+      'Mangrove-Timber & Pitch Store',
+      'House of the Malindi Pilots',
+      'Spice & Sesame Weigh-House',
+    ]),
+    taverns: Object.freeze([
+      'Baraza of the Old Harbour',
+      'Hostelry of the Monsoon Captains',
+      'Coffee & Cardamom Court of Mvita',
+      'Banda of the Swahili Seamen',
+      'Guest-House of the Nyali Crossing',
+    ]),
+    stores: Object.freeze([
+      'Mvita Coral-Stone Granary',
+      'Harbour Flatbread & Millet Oven',
+      'Cask-Water & Provision Cistern',
+      'Salted-Kingfish & Rice Godown',
+      'Old Harbour Victualling Store',
+    ]),
+    keepers: Object.freeze([
+      'Nahodha Ali bin Khamis',
+      'Bwana Musa wa Mvita',
+      'Sheikh Rashid al-Mandhry',
+      'Mwana Halima binti Juma',
+      'Fundi Salim wa Mombasa',
+      'Tajiri Ibrahim bin Nasir',
+      'Mwalimu Hamisi',
+      'Ustadh Said wa Nyali',
+    ]),
+    quarters: Object.freeze(['Old Harbour', 'Mandhry Quarter', 'Nyali Shore', 'Mvita Soko', 'Coral Point']),
+  }),
+  calicut: Object.freeze({
+    shops: Object.freeze([
+      'Zamorin’s Pepper Custom-House',
+      'Malabar Spice Godown of Beypore',
+      'Pandikasala (Quay Warehouse) of Kozhikode',
+      'Cardamom & Ginger Guild-House',
+      'Mappila Merchant Court of Kuttichira',
+      'Chettiar Bullion & Silk Exchange',
+      'Coir-Rope & Teak Chandlery',
+      'Bazaar of the Calicut Calico Weavers',
+      'Gujarati Factors’ Godown',
+      'Sandalwood & Clove Weigh-House',
+    ]),
+    taverns: Object.freeze([
+      'Choultry of the Monsoon Mariners',
+      'Toddy & Spice-Tea House of the Quay',
+      'Kuttichira Pilots’ Rest-House',
+      'Hostelry of the Beypore Shipwrights',
+      'Travellers’ Mandapam of Calicut',
+    ]),
+    stores: Object.freeze([
+      'Kozhikode Rice & Jaggery Granary',
+      'Malabar Provision Pandikasala',
+      'Dried-Fish & Coconut-Oil Store',
+      'Harbour Flatbread & Biscuit Oven',
+      'Fresh-Water & Victuals Godown',
+    ]),
+    keepers: Object.freeze([
+      'Kunjali Marakkar of Kuttichira',
+      'Shahbandar Koyamu',
+      'Subramanian Chettiar',
+      'Koran Nair of Kozhikode',
+      'Bibi Aminah Mappila',
+      'Damodaran Panikkar',
+      'Hajji Ahmad al-Malabari',
+      'Madhavan Menon',
+    ]),
+    quarters: Object.freeze(['Kuttichira', 'Spice Quay', 'Beypore Strand', 'Valiyangadi', 'South Beach']),
+  }),
+  goa: Object.freeze({
+    shops: Object.freeze([
+      'Rua Direita Spice & Jewel Bazaar',
+      'Alfândega Custom-House of Goa',
+      'Konkani Silk & Muslin Godown',
+      'Feitoria dos Mercadores da Índia',
+      'Saraswat Shroff & Bullion House',
+      'Mandovi Pepper & Cinnamon Warehouse',
+      'Ormuz Horse-Factors’ Court',
+      'Bazaar of the Cambay Clothiers',
+      'Casa dos Armadores de Goa',
+      'Goa Teak & Coir-Cable Chandlery',
+    ]),
+    taverns: Object.freeze([
+      'Hostelry of the Mandovi Quay',
+      'Konkani Toddy & Feni House of Pangim',
+      'Caravanserai of the Spice-Fleet Hands',
+      'Pilots’ House of the Carreira da Índia',
+      'Rest-House of the Ribeira Grande',
+    ]),
+    stores: Object.freeze([
+      'Mandovi Rice & Ship-Biscuit Bakery',
+      'Goa Royal Grain & Water Depot',
+      'Salted-Fish & Spice Provision Godown',
+      'Ribeira Victualling Store of Goa',
+      'Pangim Cask & Rusk Vault',
+    ]),
+    keepers: Object.freeze([
+      'Rama Kamat of Pangim',
+      'Narayana Shenoy',
+      'Gaspar Correia da Ribeira',
+      'Krishna Naik of Goa',
+      'Khwaja Ismail Bijapuri',
+      'Dona Inês de Albuquerque',
+      'Bento Vaz Armador',
+      'Vithoba Pai',
+    ]),
+    quarters: Object.freeze(['Rua Direita', 'Mandovi Quay', 'Pangim Strand', 'Ribeira Grande', 'Bazaar Gate']),
+  }),
+  malacca: Object.freeze({
+    shops: Object.freeze([
+      'Kampung Kling Spice Godown',
+      'Bandar Melaka Monsoon Exchange',
+      'Fujian Silk & Porcelain Kongsi',
+      'Feitoria das Especiarias de Malaca',
+      'Banda Nutmeg & Clove Warehouse',
+      'Gujarati Cloth & Indigo Godown',
+      'Javanese Rice & Teak Factors’ House',
+      'Tin-Ingot Weigh-House of the Quay',
+      'Shahbandar’s Custom-House',
+      'Bazaar of the Melaka River Bridge',
+    ]),
+    taverns: Object.freeze([
+      'Kedai Kopi & Arrack House of Upeh',
+      'Hostelry of the Monsoon Nakhodas',
+      'Balai of the Strait Pilots',
+      'Tea-House of Kampung Cina',
+      'Seafarers’ Rest of Bandar Melaka',
+    ]),
+    stores: Object.freeze([
+      'Melaka Rice & Sago Granary',
+      'Provision Godown of the River Mouth',
+      'Salted-Fish & Tamarind Store',
+      'Ship-Biscuit Bakehouse of the Quay',
+      'Fortaleza Victualling & Water Vault',
+    ]),
+    keepers: Object.freeze([
+      'Nakhoda Hang Iskandar',
+      'Nina Chatu of Kampung Kling',
+      'Towkay Lim Wei-Cheng',
+      'Datuk Bendahara Mahmud',
+      'Siti Aminah of Upeh',
+      'Raja Mudeliar',
+      'Simão Botelho da Feitoria',
+      'Ki Agung Demak',
+    ]),
+    quarters: Object.freeze(['Kampung Kling', 'Upeh Wharf', 'Kampung Cina', 'River Bridge', 'Bandar Quay']),
+  }),
+  macau: Object.freeze({
+    shops: Object.freeze([
+      'Canton Silk Hong of Macau',
+      'Feitoria da Seda e Prata',
+      'Fujian Porcelain & Lacquer Godown',
+      'Nam Van Wharf Merchant Hong',
+      'Guangdong Musk & Camphor House',
+      'Casa do Trato do Japão',
+      'Pearl River Tea & Brocade Exchange',
+      'Bazaar of the Inner Harbour',
+      'Silver-Assay & Bullion Hong',
+      'Macau Sampan & Rigging Chandlery',
+    ]),
+    taverns: Object.freeze([
+      'Tea-House of the Inner Harbour',
+      'Nanban Pilots’ Hostelry',
+      'Guangdong Noodle & Wine House',
+      'Seamen’s Hall of the A-Ma Quay',
+      'Guest-House of Praia Grande',
+    ]),
+    stores: Object.freeze([
+      'Pearl River Rice & Grain Granary',
+      'Inner Harbour Provision Godown',
+      'Ship-Biscuit & Dried-Fish Store',
+      'Victualling Store of Macau',
+      'Tea & Fresh-Water Depot of Nam Van',
+    ]),
+    keepers: Object.freeze([
+      'Chen Guang-Fu of Xiangshan',
+      'Lin Ming-De',
+      'Leonel de Sousa',
+      'Huang Shi-Jie',
+      'Mei-Ling of Porto Interior',
+      'Zheng Bo-Ren',
+      'Duarte da Silva',
+      'Wu Tian-Bao',
+    ]),
+    quarters: Object.freeze(['Porto Interior', 'Nam Van', 'A-Ma Quay', 'Praia Grande', 'Bazaar Lane']),
+  }),
+  nagasaki: Object.freeze({
+    shops: Object.freeze([
+      'Nagasaki Silk & Silver Tonya',
+      'Nanban Merchant House of Ōmura Quay',
+      'Kyushu Lacquer & Sword-Steel Shop',
+      'Machiya of the Chinese Silk Brokers',
+      'Hakata Camphor & Copper Exchange',
+      'Sakai Bullion & Porcelain Hong',
+      'Nagasaki Timber & Hemp-Rope Chandlery',
+      'Tea & Ceramic Warehouse of the Bay',
+      'Kura (Plaster-Walled Vault) of the Quay',
+      'Kyushu Sulphur & Iron Factor’s House',
+    ]),
+    taverns: Object.freeze([
+      'Chaya (Tea-House) of Nagasaki Bay',
+      'Hatago (Wayfarers’ Inn) of the Quay',
+      'Sake-Ya of the Harbour Steps',
+      'Nanban Mariners’ Lodging',
+      'Harbour Inn of the Fishing Cove',
+    ]),
+    stores: Object.freeze([
+      'Kome-Gura (Harbour Rice Granary)',
+      'Nagasaki Ship-Provisions Kura',
+      'Dried-Bonito & Miso Victualling Store',
+      'Kyushu Sea-Biscuit & Water Depot',
+      'Ōmura Wharf Grain Vault',
+    ]),
+    keepers: Object.freeze([
+      'Takagi Sōemon',
+      'Gotō Sōin',
+      'Suetsugu Kōzen',
+      'Machida Gorōbei',
+      'O-Kiku of the Quay',
+      'Shimai Sōshitsu',
+      'Kamiya Sōtan',
+      'Takaoka Jinzaemon',
+    ]),
+    quarters: Object.freeze(['Ōmura Quay', 'Harbour Steps', 'Machiya Row', 'Inner Cove', 'South Wharf']),
+  }),
+  goree: Object.freeze({
+    shops: Object.freeze([
+      'Gorée Gum-Arabic & Hide Factoría',
+      'Lebou Ivory & Wax Exchange',
+      'Feitoria da Ilha de Palma',
+      'Senegambia Salt & Cotton-Cloth House',
+      'Cayor Beeswax & Ambergris Depot',
+      'Lançado Merchant Court of the Cove',
+      'Pirogue-Builders’ & Rope Chandlery',
+      'Cap-Vert Copper & Coral Weigh-House',
+    ]),
+    taverns: Object.freeze([
+      'Palm-Wine Court of the Cove',
+      'Hostelry of the Cap-Vert Pilots',
+      'Seamen’s House of Ilha de Palma',
+      'Banda of the Senegambia Mariners',
+    ]),
+    stores: Object.freeze([
+      'Millet & Sorghum Granary of Gorée',
+      'Dried-Fish & Water Cistern of the Cove',
+      'Provision Store of Ilha de Palma',
+      'Ship-Biscuit & Salt-Beef Depot',
+    ]),
+    keepers: Object.freeze([
+      'Ndiaye Diop of Cayor',
+      'Mamadou Fall',
+      'Aminata Seck',
+      'Diogo Gomes Lançado',
+      'Biram Sarr',
+      'Kumba Ndiaye',
+      'Vasco Fernandes de Cabo Verde',
+      'Modou Gueye',
+    ]),
+    quarters: Object.freeze(['East Cove', 'Palma Strand', 'Basalt Cliff', 'Lower Landing']),
+  }),
+  elmina: Object.freeze({
+    shops: Object.freeze([
+      'Casa da Mina Gold-Dust Exchange',
+      'Edina Brass-Manilla & Cloth Market',
+      'Akan Gold-Weights & Ivory Court',
+      'Feitoria de São Jorge da Mina',
+      'Benya Lagoon Salt & Pepper House',
+      'Guinea Cloth & Bead Factor’s Store',
+      'Canoe-Men’s Rigging & Oar Chandlery',
+      'Gold Coast Custom & Weigh-House',
+    ]),
+    taverns: Object.freeze([
+      'Palm-Wine Compound of Edina',
+      'Hostelry of the Mina Mariners',
+      'Benya Wharf Pilots’ House',
+      'Seafarers’ Rest of São Jorge',
+    ]),
+    stores: Object.freeze([
+      'Edina Yam & Millet Provision Store',
+      'Castle Water-Cistern & Biscuit Vault',
+      'Benya Smoked-Fish & Palm-Oil Depot',
+      'Victualling Store of São Jorge da Mina',
+    ]),
+    keepers: Object.freeze([
+      'Nana Kwamina Ansah',
+      'Kofi Mensah of Edina',
+      'Abena Boateng',
+      'Yaw Osei',
+      'Pêro da Costa da Mina',
+      'Kwadwo Appiah',
+      'Efua Bentsi',
+      'Afonso de Azambuja',
+    ]),
+    quarters: Object.freeze(['Benya Lagoon', 'Edina Point', 'Castle Quay', 'Old Market']),
+  }),
+  'cape-verde': Object.freeze({
+    shops: Object.freeze([
+      'Feitoria de Cabo Verde',
+      'Armazém de Panos e Sal da Ribeira',
+      'Casa dos Contratadores da Guiné',
+      'Armazém de Couros e Cera',
+      'Balança Real da Ribeira Grande',
+      'Casa de Algodão e Índigo da Ilha',
+    ]),
+    taverns: Object.freeze([
+      'Estalagem da Carreira da Guiné',
+      'Casa dos Pilotos da Ribeira',
+      'Pousada do Cais de Santiago',
+    ]),
+    stores: Object.freeze([
+      'Forno de Biscoito da Aguada',
+      'Celeiro de Milho e Sal da Ribeira',
+      'Armazém de Mantimentos do Porto',
+    ]),
+    keepers: null,
+    quarters: Object.freeze(['Ribeira', 'Cais Velho', 'Pelourinho', 'Aguada']),
+  }),
+  caribbean: Object.freeze({
+    shops: Object.freeze([
+      'Factoría Real del Puerto',
+      'Almacén de Azúcar y Cueros',
+      'Bodega de la Flota de Indias',
+      'Lonja de Perlas y Añil',
+      'Casa de Jarcia y Lona del Muelle',
+      'Casa de Mercaderes de la Plaza',
+      'Almacén de Caoba y Brea',
+      'Depósito de Tabaco y Gengibre',
+    ]),
+    taverns: Object.freeze([
+      'Posada de los Pilotos de Indias',
+      'Mesón del Muelle Real',
+      'Fonda de los Mareantes del Caribe',
+      'Casa de la Carrera de Indias',
+    ]),
+    stores: Object.freeze([
+      'Horno de Bizcocho de la Flota',
+      'Almacén de Casabe y Tasajo',
+      'Depósito de Agua y Bastimentos',
+      'Pósito de Maíz del Puerto',
+    ]),
+    keepers: null,
+    quarters: Object.freeze(['Muelle Real', 'Plaza de Armas', 'La Ribera', 'Puerto Viejo']),
+  }),
+  'new-spain': Object.freeze({
+    shops: Object.freeze([
+      'Almacén de Plata y Grana Cochinilla',
+      'Factoría Real de Nueva España',
+      'Bodega de Cacao y Palo de Tinte',
+      'Casa de Mercaderes del Muelle',
+      'Lonja de los Arrieros de México',
+      'Almacén de Jarcia y Alquitrán',
+      'Depósito de Cueros y Zarzaparrilla',
+    ]),
+    taverns: Object.freeze([
+      'Posada de los Pilotos de Nueva España',
+      'Mesón del Camino Real',
+      'Fonda de los Mareantes del Muelle',
+      'Casa de Descanso de la Flota',
+    ]),
+    stores: Object.freeze([
+      'Horno de Bizcocho de la Flota',
+      'Pósito de Maíz y Frijol',
+      'Almacén de Tasajo y Aguada',
+      'Bodega de Bastimentos del Puerto',
+    ]),
+    keepers: null,
+    quarters: Object.freeze(['Muelle', 'Camino Real', 'La Playa', 'Plaza Mayor']),
+  }),
+  peru: Object.freeze({
+    shops: Object.freeze([
+      'Almacén de Plata del Callao',
+      'Factoría Real de la Mar del Sur',
+      'Bodega de Mercurio y Paños de Quito',
+      'Casa de Mercaderes de Lima',
+      'Depósito de Brea y Jarcia del Pacífico',
+      'Lonja de los Navieros del Callao',
+    ]),
+    taverns: Object.freeze([
+      'Posada de los Pilotos del Callao',
+      'Mesón de la Mar del Sur',
+      'Fonda de los Mareantes del Muelle',
+    ]),
+    stores: Object.freeze([
+      'Pósito de Trigo y Maíz del Callao',
+      'Horno de Bizcocho de la Armada',
+      'Almacén de Charqui y Bastimentos',
+    ]),
+    keepers: null,
+    quarters: Object.freeze(['Muelle del Callao', 'Camino de Lima', 'La Punta', 'Plaza del Puerto']),
+  }),
+  brazil: Object.freeze({
+    shops: Object.freeze([
+      'Trapiche do Açúcar da Baía',
+      'Feitoria do Pau-Brasil',
+      'Armazém dos Senhores de Engenho',
+      'Casa dos Mercadores da Ribeira',
+      'Depósito de Algodão e Breu do Porto',
+      'Balança Real do Açúcar',
+    ]),
+    taverns: Object.freeze([
+      'Estalagem dos Mareantes da Baía',
+      'Pousada do Cais do Açúcar',
+      'Casa dos Pilotos do Atlântico',
+    ]),
+    stores: Object.freeze([
+      'Casa da Farinha de Mandioca',
+      'Forno de Biscoito da Armada',
+      'Armazém de Carne-Seca e Aguada',
+    ]),
+    keepers: null,
+    quarters: Object.freeze(['Cidade Baixa', 'Cais do Trapiche', 'Ribeira', 'Praia Grande']),
+  }),
+});
+
+function terrainHashPortWork(text) {
+  const s = String(text ?? '');
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h = Math.imul(h ^ s.charCodeAt(i), 16777619) >>> 0;
+  }
+  return h >>> 0;
+}
+
+export function terrainPortWorksProfileFor({ region = null, port = null, seat = '' } = {}) {
+  const key = [port?.id, port?.regionId, region?.id, region?.name, port?.name, seat]
+    .filter(Boolean)
+    .map((v) => String(v))
+    .join(' ')
+    .toLowerCase();
+  // Preserve every European & Macaronesian port untouched.
+  if (key && TERRAIN_EUROPEAN_PORTS_RE.test(key)) return null;
+  if (/hormuz|ormuz|jarun|muscat|aden|jeddah|basra|bandar/.test(key)) return 'hormuz';
+  if (/algiers|al-jaza|tunis|oran|tangier|ceuta|sal[eé]|tripoli|maghreb|barbary/.test(key)) return 'algiers';
+  if (/alexandria|iskandariyya|cairo|rosetta|damietta|beirut/.test(key)) return 'alexandria';
+  if (/istanbul|konstantiniyye|constantinople|galata|izmir|smyrna|rhodes/.test(key)) return 'istanbul';
+  if (/kilwa|sofala/.test(key)) return 'kilwa';
+  if (/mombasa|mvita|malindi|zanzibar|mogadishu/.test(key)) return 'mombasa';
+  if (/calicut|kozhikode|cochin|kochi|diu|surat|cambay|khambhat|malabar/.test(key)) return 'calicut';
+  if (/(?:^|[^a-z])goa(?:$|[^a-z])|pangim|panaji|velha goa/.test(key)) return 'goa';
+  if (/malacca|melaka|malaca|aceh|banten|batavia|ternate|tidore|manila/.test(key)) return 'malacca';
+  if (/macau|macao|canton|guangzhou|quanzhou|ningbo|fuzhou/.test(key)) return 'macau';
+  if (/nagasaki|hirado|sakai|hakata|kyushu|kyoto|edo/.test(key)) return 'nagasaki';
+  if (/gor[eé]e|ilha de palma|dakar|senegal|cayor/.test(key)) return 'goree';
+  if (/elmina|s[aã]o jorge da mina|edina|benya|accra|guinea|luanda/.test(key)) return 'elmina';
+  if (/ribeira-grande|ribeira grande|cabo-verde|cape-verde/.test(key)) return 'cape-verde';
+  if (/callao|lima/.test(key)) return 'peru';
+  if (/veracruz|buitr[oó]n|campeche|acapulco/.test(key)) return 'new-spain';
+  if (/salvador|bahia|olinda|recife|s[aã]o-vicente|sao-vicente|s[aã]o vicente|rio-de-janeiro|rio de janeiro/.test(key)) return 'brazil';
+  if (/havana|habana|santo-domingo|santo domingo|san-juan|san juan|cartagena|nombre-de-dios|nombre de dios|panama|santa-marta|santa marta|cuman[aá]|coro|santiago-de-cuba|santiago de cuba|trujillo|portobelo|(?:^|[^a-z])saba(?:$|[^a-z])/.test(key)) return 'caribbean';
+  const lat = Number(region?.latitude ?? port?.latitude ?? port?.lat);
+  const lon = Number(region?.longitude ?? port?.longitude ?? port?.lon);
+  if (Number.isFinite(lat) && Number.isFinite(lon)) {
+    if (lon >= 123 && lat >= 26 && lat <= 45) return 'nagasaki';
+    if (lon >= 106 && lon < 123 && lat >= 16 && lat <= 32) return 'macau';
+    if (lon >= 92 && lon < 130 && lat >= -12 && lat < 17) return 'malacca';
+    if (lon >= 66 && lon < 92 && lat >= 4 && lat <= 28) return 'calicut';
+    if (lon >= 42 && lon < 66 && lat >= 10 && lat <= 32) return 'hormuz';
+    if (lon >= 25 && lon < 42 && lat >= 36 && lat <= 44) return 'istanbul';
+    if (lon >= 24 && lon < 37 && lat >= 28 && lat < 36) return 'alexandria';
+    if (lon >= -10 && lon < 24 && lat >= 24 && lat <= 35.5) return 'algiers';
+    if (lon >= 34 && lon < 52 && lat >= -20 && lat <= 12) return lat < -6 ? 'kilwa' : 'mombasa';
+    if (lon >= -20 && lon < 16 && lat >= -16 && lat <= 18) return lon < -10 ? 'goree' : 'elmina';
+    if (lon >= -84 && lon <= -68 && lat >= -20 && lat <= 0) return 'peru';
+    if (lon >= -52 && lon <= -33 && lat >= -26 && lat <= 6) return 'brazil';
+    if (lon >= -106 && lon <= -88 && lat >= 14 && lat <= 26) return 'new-spain';
+    if (lon >= -88 && lon <= -58 && lat >= 8 && lat <= 26) return 'caribbean';
+  }
+  return null;
+}
+
+function localizePortWorkEntry({ name, keeper = null, arch = 'shop', key = 0, profileKey = null, usedNames = null, localizeKeeper = true } = {}) {
+  if (!profileKey || !name || !TERRAIN_EUROPEAN_PORT_WORK_RE.test(String(name))) {
+    return { name, keeper };
+  }
+  const catalog = TERRAIN_PORT_WORKS_CATALOG[profileKey];
+  if (!catalog) return { name, keeper };
+  const category = (arch === 'tavern' || arch === 'inn')
+    ? 'taverns'
+    : (arch === 'bakery' || arch === 'granary' || arch === 'warehouse' || arch === 'mill')
+      ? 'stores'
+      : 'shops';
+  const pool = catalog[category];
+  if (!pool || !pool.length) return { name, keeper };
+  // Idempotency guard: if the name already belongs to this port's localized catalog, leave it untouched.
+  const rawStr = String(name);
+  if (pool.some((entry) => rawStr === entry || rawStr.startsWith(`${entry} · `) || rawStr.startsWith(`${entry} #`))) {
+    if (usedNames) usedNames.add(rawStr);
+    return { name: rawStr, keeper };
+  }
+  const seed = terrainHashPortWork(`${profileKey}|${category}|${key}|${name}`);
+  const baseIdx = seed % pool.length;
+  let picked = pool[baseIdx];
+  if (usedNames) {
+    let found = null;
+    for (let step = 0; step < pool.length; step++) {
+      const cand = pool[(baseIdx + step) % pool.length];
+      if (!usedNames.has(cand)) { found = cand; break; }
+    }
+    if (!found) {
+      const quarters = catalog.quarters;
+      for (let q = 0; quarters && q < quarters.length && !found; q++) {
+        const cand = `${pool[baseIdx]} · ${quarters[(seed + q) % quarters.length]}`;
+        if (!usedNames.has(cand)) found = cand;
+      }
+      if (!found) {
+        let n = 2;
+        while (usedNames.has(`${pool[baseIdx]} #${n}`)) n++;
+        found = `${pool[baseIdx]} #${n}`;
+      }
+    }
+    picked = found;
+    usedNames.add(picked);
+  }
+  let outKeeper = keeper;
+  if (localizeKeeper && keeper && catalog.keepers?.length) {
+    const kSeed = terrainHashPortWork(`${profileKey}|keeper|${key}|${keeper}`);
+    outKeeper = catalog.keepers[kSeed % catalog.keepers.length];
+  }
+  return { name: picked, keeper: outKeeper };
+}
+
+export function localizePortWorks(works, { region = null, port = null } = {}) {
+  if (!works) return works;
+  const profileKey = terrainPortWorksProfileFor({ region, port, seat: works.place ?? '' });
+  if (!profileKey) return works;
+  const localizeList = (items) => {
+    const usedNames = new Set();
+    return (items ?? []).map((item, idx) => {
+      if (!item) return item;
+      const loc = localizePortWorkEntry({
+        name: item.name,
+        keeper: item.keeper ?? null,
+        arch: item.arch ?? 'shop',
+        key: item.ref ?? idx,
+        profileKey,
+        usedNames,
+        localizeKeeper: true,
+      });
+      return loc.name === item.name && loc.keeper === (item.keeper ?? null)
+        ? item
+        : { ...item, name: loc.name, keeper: loc.keeper };
+    });
+  };
+  return {
+    ...works,
+    taverns: localizeList(works.taverns),
+    stores: localizeList(works.stores),
+    shops: localizeList(works.shops),
+  };
+}
+
 export async function createTerrain({device,frameUBO,transView,skyView,sampler,envCubeView,clouds,shader,computePipe,mipPipe,format,samples,waterOptics=null,oceanBridge=null,
   region:explicitRegion=null,placement=null,options={},
   canopyMode=typeof location==='undefined'?'auto':new URLSearchParams(location.search).get('canopy')||'auto',portDamage=null,landShadows=null,boardKept=null,sceneryGate=null}){
@@ -1208,7 +2000,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   let astroYear=null;
   if(rawYearParam==null&&search.has('astroDate')){
     const parsedAstroYear=new Date(search.get('astroDate')).getUTCFullYear();
-    if(Number.isFinite(parsedAstroYear)&&parsedAstroYear>=1492&&parsedAstroYear<=1689)astroYear=parsedAstroYear;
+    if(Number.isFinite(parsedAstroYear)&&parsedAstroYear>=-3500&&parsedAstroYear<=2026)astroYear=parsedAstroYear;
   }
   const coordPresetMatch=hasCustomCoords
     ?Object.values(SPANISH_MAIN_1550_REGIONS).find(r=>Math.abs(rawLat-r.latitude)<0.05&&Math.abs(rawLon-r.longitude)<0.05)??null
@@ -1223,7 +2015,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     ?resolveColonialEra(rawYearParam).year
     :astroYear!=null
       ?resolveColonialEra(astroYear).year
-      :(colonialPortPreset?.foundedYear>1550?Math.min(1685,colonialPortPreset.foundedYear+15):1550);
+      :(colonialPortPreset?.foundedYear<0?-2550:(colonialPortPreset?.foundedYear>1550?Math.min(1685,colonialPortPreset.foundedYear+15):1550));
   const ownNativePreset=regionParam?nativeOwnGroundFor(regionParam,resolvedYear):null;
   // The id the land is made under and its board fetched, kept and looked for by (coastalRegionId): a native town asked
   // for by its own name stands on its coast's, never under a second one.
@@ -1323,18 +2115,24 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     deferSurfaces:Boolean(chooseForestSurfaceCodec(device,search.get('forestSurfaces')||'auto')),
     signal:disposeAbort.signal,
   }).catch(error=>{if(error?.name!=='AbortError')forestFailure=error.message;return null;});
+  const isSyntheticRiverCorridor=Boolean(effectivePreset?.syntheticTerrain||effectivePreset?.coastalArchetype==='river-corridor'||explicitObj?.syntheticTerrain||explicitObj?.coastalArchetype==='river-corridor');
   // A grove is the wood of a generated coast beyond its planted trees, planted as roots of the forest pack
   // (js/forest-groves.js). A coast that cannot load its grove keeps its planted trees alone, and says why.
   let groveFailure=null;
   const groveAssets=useSubtropicalForest?SUBTROPICAL_FOREST_GROVE_ASSETS:useNorthernForest?NORTHERN_FOREST_GROVE_ASSETS:usePortugalForest?PORTUGAL_FOREST_GROVE_ASSETS:null;
-  const startGroveLoad=()=>canopyMode==='off'||!useProcedural||!groveAssets||search.get('forestGroves')==='0'?Promise.resolve(null):loadForestGroves({assets:groveAssets,signal:disposeAbort.signal}).catch(error=>{if(error?.name!=='AbortError')groveFailure=error.message;return null;});
+  const startGroveLoad=()=>canopyMode==='off'||!useProcedural||!groveAssets||isSyntheticRiverCorridor||search.get('forestGroves')==='0'?Promise.resolve(null):loadForestGroves({assets:groveAssets,signal:disposeAbort.signal}).catch(error=>{if(error?.name!=='AbortError')groveFailure=error.message;return null;});
   let meadowFailure=null;
-  // Every coast grows the grass of its climate, as its forest does: the tropical sward where the place's climate is
-  // subtropical (Saba's among them), the Portuguese elsewhere. Mediterranean coasts (e.g. Venice at 45.4° N) stay temperate.
-  const tropicalSward=forestMixParam?useSubtropicalForest:activeClimate.forestPackKind==='subtropical';
-  const borealSward=!tropicalSward&&(forestMixParam?useNorthernForest:(activeClimate.forestPackKind==='northern'||(Number.isFinite(activeClimate.coldestMonthTempC)&&activeClimate.coldestMonthTempC<0.0)));
+  // Every coast grows the sward of its climate, as its forest does: sparse arid desert tufts on BWh/BWk/BSh/BSk
+  // desert coasts (Hormuz, Alexandria, Callao, Cape Verde), tropical on subtropical humid coasts, boreal on cold
+  // northern coasts, and Portuguese elsewhere.
+  const koppenCode=activeClimate.koppenCode||'';
+  const polarIceCoast=Boolean(effectivePreset?.seaIce||explicitObj?.seaIce)||koppenCode==='EF'||Math.abs(effectivePreset?.latitude??explicitObj?.latitude??activeClimate?.latitude??0)>=59.5;
+  const aridSward=!forestMixParam&&!polarIceCoast&&(koppenCode==='BWh'||koppenCode==='BWk'||koppenCode==='BSh'||koppenCode==='BSk'||activeClimate.climate==='arid');
+  const tropicalSward=!polarIceCoast&&!aridSward&&(forestMixParam?useSubtropicalForest:activeClimate.forestPackKind==='subtropical');
+  const borealSward=!polarIceCoast&&!aridSward&&!tropicalSward&&(forestMixParam?useNorthernForest:(activeClimate.forestPackKind==='northern'||(Number.isFinite(activeClimate.coldestMonthTempC)&&activeClimate.coldestMonthTempC<0.0)));
   // The sward is a table of species (js/meadow-grass.js MEADOW_SWARDS): its blades are made on the GPU, nothing loaded.
-  const startMeadowLoad=()=>Promise.resolve({sward:tropicalSward?'tropical':borealSward?'boreal':'portugal'});
+  // Polar ice-cap coasts (Antarctica / Elephant Island) grow zero grassy meadow sward.
+  const startMeadowLoad=()=>polarIceCoast?Promise.resolve(null):Promise.resolve({sward:aridSward?'desert':tropicalSward?'tropical':borealSward?'boreal':'portugal'});
   const terrainYieldFrame=()=>typeof requestAnimationFrame==='function'?new Promise(r=>requestAnimationFrame(()=>setTimeout(r,0))):Promise.resolve();
   const isLateSpawn=Boolean(options?.lateSpawn);
   const lateYield=()=>isLateSpawn?terrainYieldFrame():Promise.resolve();
@@ -1345,15 +2143,15 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   const meadowPromise=(isMobile||isLateSpawn)?null:startMeadowLoad();
   // During a live voyage (lateSpawn), run the 1550 discovery/DEM pipeline once up front (frame-sliced) instead of
   // building a full 2026 DEM pack and throwing it away to rebuild a 1550 pack 120 ms later.
-  const autoCurated1550=(isKnownSpanishMain||isLateSpawn)&&search.get('discover')!=='1'&&search.get('era')!=='2026'&&search.get('realDEM')!=='off';
-  const useRealDEM=useProcedural&&search.get('realDEM')!=='off'&&!autoCurated1550;
+  const autoCurated1550=!isSyntheticRiverCorridor&&(isKnownSpanishMain||isLateSpawn)&&search.get('discover')!=='1'&&search.get('era')!=='2026'&&search.get('realDEM')!=='off';
+  const useRealDEM=!isSyntheticRiverCorridor&&useProcedural&&search.get('realDEM')!=='off'&&!autoCurated1550;
   const proceduralGridOpts=isMobile
     ?{size:257,biomeSize:256,albedoSize:512,vegetationCandidates:12000,deferSynthesis:useRealDEM||autoCurated1550,skipMesh:true}
     :{size:513,biomeSize:512,albedoSize:1024,vegetationCandidates:24000,deferSynthesis:useRealDEM||autoCurated1550,skipMesh:true};
   const placedX=Number.isFinite(placement?.x)?Number(placement.x):Number.isFinite(explicitObj?.x)?Number(explicitObj.x):undefined;
   const placedZ=Number.isFinite(placement?.z)?Number(placement.z):Number.isFinite(explicitObj?.z)?Number(explicitObj.z):undefined;
   const hasPlacementOverride=placedX!==undefined||placedZ!==undefined;
-  const proceduralSpec=isKnownSpanishMain&&!hasPlacementOverride&&(resolvedYear===1550||bakedBoardYear===1550)
+  const proceduralSpec=isKnownSpanishMain&&!hasPlacementOverride&&resolvedYear===1550
     ?regionParam
     :{
       ...(effectivePreset||{}),
@@ -1646,6 +2444,15 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   const biomeTexture=device.createTexture({label:'regional vegetation probability',size:[activeRegion.biomeSize,activeRegion.biomeSize],format:'r8unorm',usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
   device.queue.writeTexture({texture:biomeTexture},biome,{bytesPerRow:activeRegion.biomeSize},[activeRegion.biomeSize,activeRegion.biomeSize]);
   const landSampler=device.createSampler({minFilter:'linear',magFilter:'linear',mipmapFilter:'linear',addressModeU:'clamp-to-edge',addressModeV:'clamp-to-edge',maxAnisotropy:8});
+  const hyperAridDrift=aridSward&&(koppenCode==='BWh'||koppenCode==='BWk'||(activeClimate.annualPrecipMm??999)<300);
+  let desertSandDrift=null;
+  if(aridSward){
+    createDesertSandDrift({
+      device,frameUBO,elevationView:elevation.createView(),albedoView:albedo.createView(),landSampler,
+      envView:envCubeView,transView,shader,computePipe,region:activeRegion,
+      aridStrength:hyperAridDrift?1.0:0.48,format,samples,
+    }).then(drift=>{if(terrainDisposed)drift.destroy();else{drift.setWorldOffset(worldOffset.x,worldOffset.z);desertSandDrift=drift;}},error=>console.error('desert sand drift',error));
+  }
   const [lightPipe,cityView,landPipe]=await terrainPipesPromise;
   const cityPipe=cityView.pipeline;
   fractureView=cityView;
@@ -1724,7 +2531,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       return !inlandWaterSampler?.(x,z);
     };
     for(let i=0;i<GROUND_PATCHES_PER_FRAME&&groundWanted.length&&groundFreeBlocks.length;i++){
-      const patch=groundWanted.pop(),block=groundFreeBlocks.pop(),perVariant=groundCoverInstances(patch,baseGroundSample,mayPlaceBoulder,rockinessAtLocal);
+      const patch=groundWanted.pop(),block=groundFreeBlocks.pop(),perVariant=groundCoverInstances(patch,baseGroundSample,mayPlaceBoulder,rockinessAtLocal,aridSward);
       const floats=new Float32Array(groundBlock*8),slotGroups=new Uint32Array(groundBlock).fill(0xffffffff);let slot=0;
       perVariant.forEach((data,variant)=>{for(let k=0;k<data.length;k+=8){floats.set(data.subarray(k,k+8),slot*8);slotGroups[slot++]=variant;}});
       boulderContinuum?.setInstances(block*groundBlock,floats,slotGroups);
@@ -1902,7 +2709,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   // The forest's trees as the meadow reads them, for the litter under them (js/meadow-crops.js), and the game's date
   // for the season its crops and litter follow.
   const meadowTreesOf=pack=>pack?.sections?{sections:pack.sections,prototypes:pack.manifest?.prototypes??[]}:null;
-  let meadowTrees=null,meadowDateMs=null,meadowClimate=null;
+  let meadowTrees=null,meadowDateMs=null,meadowClimate=activeClimate;
   const forestReadyPromise=(async()=>{
     if(sceneryGate)await sceneryGate;
     if(isLateSpawn){await terrainYieldFrame();await terrainYieldFrame();}
@@ -1926,25 +2733,54 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     if(forest){forestSectionsReleased=activeForestPack?.sectionsReleased??0;forestHeldAt=forestNear??activeRegion;forest.setWorldOffset?.(worldOffset.x,worldOffset.z);}
     return forest;
   })();
-  // The town's ways as a distance field. A coast without a town binds an empty one.
-  const townField=streets=>{
-    const size=streets?.size??1;
-    const texture=device.createTexture({label:'town ways',size:[size,size],format:'rg8unorm',usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
-    device.queue.writeTexture({texture},streets?.field??new Uint8Array([255,0]),{bytesPerRow:size*2},[size,size]);
-    const window=buffer(new Float32Array(streets?[streets.window.x,streets.window.z,streets.window.span,0]:[0,0,0,0]),GPUBufferUsage.UNIFORM,'town ways window');
-    let lastX=streets?.window?.x??NaN,lastZ=streets?.window?.z??NaN;
+  // The town's ways, plazas & analytical building-footprint contact AO (R=edge SDF, G=paving, B=wall contact AO, A=255).
+  const packTownFieldRgba=(streets,out)=>{
+    const size=streets?.size??1, n=size*size;
+    const rgba=out&&out.length===n*4?out:new Uint8Array(n*4);
+    const src=streets?.field, ao=streets?.contactAoField;
+    if(!src){rgba[0]=255;rgba[1]=0;rgba[2]=255;rgba[3]=255;return rgba;}
+    for(let k=0;k<n;k++){
+      const o=k*4;
+      rgba[o]=src[k*2];
+      rgba[o+1]=src[k*2+1];
+      rgba[o+2]=ao?ao[k]:255;
+      rgba[o+3]=255;
+    }
+    return rgba;
+  };
+  const nearTownWindow=buffer(new Float32Array([0,0,0,0]),GPUBufferUsage.UNIFORM,'town ways window');
+  const retiredNearTownTextures=[];
+  let nearResourcesEpoch=0;
+  const townField=(initialStreets,sharedWindow=null)=>{
+    let curStreets=initialStreets??null;
+    const size=curStreets?.size??1;
+    const texture=device.createTexture({label:'town ways',size:[size,size],format:'rgba8unorm',usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
+    let rgbaScratch=packTownFieldRgba(curStreets,null);
+    device.queue.writeTexture({texture},rgbaScratch,{bytesPerRow:size*4},[size,size]);
+    const winData=new Float32Array(curStreets?[curStreets.window.x,curStreets.window.z,curStreets.window.span,0]:[0,0,0,0]);
+    const window=sharedWindow??buffer(winData,GPUBufferUsage.UNIFORM,'town ways window');
+    if(sharedWindow)device.queue.writeBuffer(window,0,winData);
+    let lastX=curStreets?.window?.x??NaN,lastZ=curStreets?.window?.z??NaN;
+    const updateInPlace=nextStreets=>{
+      curStreets=nextStreets??null;
+      rgbaScratch=packTownFieldRgba(curStreets,rgbaScratch);
+      device.queue.writeTexture({texture},rgbaScratch,{bytesPerRow:size*4},[size,size]);
+      device.queue.writeBuffer(window,0,new Float32Array(curStreets?[curStreets.window.x,curStreets.window.z,curStreets.window.span,0]:[0,0,0,0]));
+      lastX=curStreets?.window?.x??NaN;lastZ=curStreets?.window?.z??NaN;
+    };
     const follow=pt=>{
-      if(!streets?.stampAt||!pt||!Number.isFinite(pt.x)||!Number.isFinite(pt.z))return;
+      if(!curStreets?.stampAt||!pt||!Number.isFinite(pt.x)||!Number.isFinite(pt.z))return;
       if(Math.hypot(pt.x-lastX,pt.z-lastZ)<140)return;
       lastX=pt.x;lastZ=pt.z;
-      if(streets.stampAt(pt.x,pt.z)){
-        device.queue.writeTexture({texture},streets.field,{bytesPerRow:size*2},[size,size]);
-        device.queue.writeBuffer(window,0,new Float32Array([streets.window.x,streets.window.z,streets.window.span,0]));
+      if(curStreets.stampAt(pt.x,pt.z)){
+        rgbaScratch=packTownFieldRgba(curStreets,rgbaScratch);
+        device.queue.writeTexture({texture},rgbaScratch,{bytesPerRow:size*4},[size,size]);
+        device.queue.writeBuffer(window,0,new Float32Array([curStreets.window.x,curStreets.window.z,curStreets.window.span,0]));
       }
     };
-    return {texture,window,resources:[[14,texture.createView()],[15,{buffer:window}]],follow};
+    return {size,texture,window,sharedWindow:Boolean(sharedWindow),resources:[[14,texture.createView()],[15,{buffer:window}]],follow,updateInPlace};
   };
-  let activeTownField=townField(proceduralPack?.port?.streets);
+  let activeTownField=townField(proceduralPack?.port?.streets,nearTownWindow);
   let nearResources=[...resources,[12,{buffer:nearDomain}],[13,nearAlbedo.createView()],...activeTownField.resources,...groundDetail.resources,...neuralPbr.terrainResources,...ssrResources()];
   let cityGroup=bind(cityPipe,cityEntries(nearResources));const cityClouds=clouds.bindVolume(cityPipe,'shadow');
   const [submerged,citySubmerged]=await submergedPipesPromise;
@@ -2100,7 +2936,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
         sections.push({board:sec.board,region:sec.region,city:sec.city??null,port:sec.port??null});
       }
     }
-    if(!sections.length||tropicalSward){
+    if(!sections.length||tropicalSward||aridSward){
       vineyardClipped=false;vineyardHasNeighbors=false;
       vineyardContinuum.setInstances([]);
       return;
@@ -2120,25 +2956,36 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     vineyardContinuum.setInstances(list);
   };
   let herds=null;
-  const startHerds=()=>proceduralPack?createLivestockHerds({device,shader,format,samples,frameUBO,landUniform:uniform,nearDomain,elevation,landShadowUniform:activeLandShadows.uniform,resources:nearResources,clouds,initialHerds:proceduralPack.herds??null,initialBridges:proceduralPack.port?.country?.bridges??null,isMobile}).then(h=>{
-    if(terrainDisposed){h?.destroy?.();return null;}
-    herds=h;
-    return herds;
-  }).catch(error=>{console.error('livestock herds',error);return null;}):Promise.resolve(null);
+  const startHerds=()=>{
+    if(!proceduralPack)return Promise.resolve(null);
+    const resEpoch=nearResourcesEpoch;
+    return createLivestockHerds({device,shader,format,samples,frameUBO,landUniform:uniform,nearDomain,elevation,landShadowUniform:activeLandShadows.uniform,resources:nearResources,clouds,initialHerds:proceduralPack.herds??null,initialBridges:proceduralPack.port?.country?.bridges??null,isMobile}).then(h=>{
+      if(terrainDisposed){h?.destroy?.();return null;}
+      if(nearResourcesEpoch!==resEpoch)h?.rebind?.(nearResources);
+      herds=h;
+      return herds;
+    }).catch(error=>{console.error('livestock herds',error);return null;});
+  };
   let pendingTradeSharedCrew=options?.sharedCrew??null;
   let pendingTradePeople=null;
-  const startTradeVessels=()=>proceduralPack?createTradeVessels({device,format,samples,shader,computePipe,oceanBridge,coastalField,resources:nearResources,clouds,shadowUniform:activeLandShadows.uniform,shadowFormat:activeLandShadows.format,sharedCrew:pendingTradeSharedCrew,submerged:submerged??null,isMobile}).then(tv=>{
-    if(terrainDisposed){tv?.destroy?.();return null;}
-    tradeVessels=tv;
-    tradeVessels.setWorldOffset?.(worldOffset.x,worldOffset.z);
-    if(tradeVessels&&pendingTradeSharedCrew)tradeVessels.setSharedCrew?.(pendingTradeSharedCrew);
-    if(tradeVessels&&pendingTradePeople)tradeVessels.setPeople?.(pendingTradePeople);
-    if(tradeVessels&&proceduralPack?.port?.country?.board){
-      tradeVessels.setTraffic(null,activeRegion,proceduralPack.port.country.riverReaches??[],proceduralPack.port.country.places??[],{heights,region:activeRegion,port:proceduralPack.port,bridges:proceduralPack.port.country.bridges??[],inlandWaterAt:(wx,wz)=>inlandWaterSampler?inlandWaterSampler(wx-worldOffset.x,wz-worldOffset.z):null});
-    }
-    return tradeVessels;
-  }).catch(error=>{console.error('trade vessels',error);return null;}):Promise.resolve(null);
+  const startTradeVessels=()=>{
+    if(!proceduralPack)return Promise.resolve(null);
+    const resEpoch=nearResourcesEpoch;
+    return createTradeVessels({device,format,samples,shader,computePipe,oceanBridge,coastalField,resources:nearResources,clouds,shadowUniform:activeLandShadows.uniform,shadowFormat:activeLandShadows.format,sharedCrew:pendingTradeSharedCrew,submerged:submerged??null,isMobile}).then(tv=>{
+      if(terrainDisposed){tv?.destroy?.();return null;}
+      if(nearResourcesEpoch!==resEpoch)tv?.rebind?.(nearResources);
+      tradeVessels=tv;
+      tradeVessels.setWorldOffset?.(worldOffset.x,worldOffset.z);
+      if(tradeVessels&&pendingTradeSharedCrew)tradeVessels.setSharedCrew?.(pendingTradeSharedCrew);
+      if(tradeVessels&&pendingTradePeople)tradeVessels.setPeople?.(pendingTradePeople);
+      if(tradeVessels&&(proceduralPack?.port?.country?.board||proceduralPack?.port?.country?.places?.length||proceduralPack?.port?.country?.riverReaches?.length)){
+        tradeVessels.setTraffic(null,activeRegion,proceduralPack.port.country.riverReaches??[],proceduralPack.port.country.places??[],{heights,region:activeRegion,port:proceduralPack.port,bridges:proceduralPack.port.country.bridges??[],inlandWaterAt:(wx,wz)=>inlandWaterSampler?inlandWaterSampler(wx-worldOffset.x,wz-worldOffset.z):null});
+      }
+      return tradeVessels;
+    }).catch(error=>{console.error('trade vessels',error);return null;});
+  };
   let tradeVessels=null;
+  const initInlandResEpoch=nearResourcesEpoch;
   const [boulderRes, inlandWaterRes] = await Promise.all([
     Promise.all([requestBoulderContinuumAtlas(device),requestContinuumPrograms({device,shader,shadowFormat:activeLandShadows.format}),boulderViewPromise])
       .then(([atlas,programs,view])=>{
@@ -2167,7 +3014,11 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
         }).catch(error=>console.error('Boulder octahedral card bake failed:',error));
         return made;
       }).catch(error=>{console.error('boulder continuum',error);return null;}),
-    proceduralPack?createInlandWater({device,shader,format,samples,resources:nearResources,clouds,coastalField,oceanBridge,initialGeometry:proceduralPack.inlandWater??null}):Promise.resolve(null),
+    proceduralPack?createInlandWater({device,shader,format,samples,resources:nearResources,clouds,coastalField,oceanBridge,initialGeometry:proceduralPack.inlandWater??null}).then(iw=>{
+      if(terrainDisposed){iw?.destroy?.();return null;}
+      if(nearResourcesEpoch!==initInlandResEpoch)iw?.rebind?.(nearResources);
+      return iw;
+    }):Promise.resolve(null),
     isMobile||isLateSpawn?Promise.resolve(null):startHerds(),
     isMobile||isLateSpawn?Promise.resolve(null):startTradeVessels(),
   ]);
@@ -2178,7 +3029,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   // Physical 3D cultivated botanicals (vineyards, apple/fig orchards, olive groves): on desktop start immediately
   // alongside meadow grass; on mobile or live-voyage lateSpawn stagger inside sceneryReady so frames stay smooth.
   const startVineyards=()=>{
-    if(terrainDisposed||tropicalSward)return Promise.resolve(null);
+    if(terrainDisposed||tropicalSward||polarIceCoast)return Promise.resolve(null);
     return Promise.all([
       requestVineyardContinuumAtlas(device,{mobile:useCompactScenery}),
       requestVineyardSurfaces({device,shader,isMobile}),
@@ -2244,9 +3095,11 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     const meadowPack=await (meadowPromise??startMeadowLoad());
     if(!meadowPack||terrainDisposed)return null;
     try{
+      const resEpoch=nearResourcesEpoch;
       const made=await createMeadowGrass({device,shader,pack:meadowPack,region:activeRegion,heights,biome,beaches:proceduralPack?.beaches??null,port:proceduralPack?.port??null,city:proceduralPack?.city??null,board:proceduralPack?.board??null,inlandWater:proceduralPack?.inlandWater??null,elevation,nearDomain,resources:nearResources,clouds,format,samples,shadowFormat:activeLandShadows.format,shadowUniform:activeLandShadows.uniform,waterOptics:waterOpticsResolvedPromise,isMobile,worldOffset,trees:meadowTrees,dateMs:meadowDateMs,climate:meadowClimate});
       loadedMeadowPack=meadowPack;
       if(terrainDisposed){made?.destroy?.();return null;}
+      if(nearResourcesEpoch!==resEpoch)made?.rebind?.(nearResources);
       meadowGrass=made;
       if(simDrought>0)meadowGrass?.setDrought?.(simDrought);
       if(craters)meadowGrass.bindCraters?.(craters);
@@ -2258,15 +3111,19 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   let marineFlora=null;
   const startMarineFlora=()=>{
     if(terrainDisposed||marineFlora)return Promise.resolve(marineFlora);
+    const resEpoch=nearResourcesEpoch;
     return createMarineFlora({
       device,shader,landUBO:uniform,elevationView:elevation.createView(),nearDomain,nearElevation,
       coastalField,oceanBridge,
       rockyShoreMask:proceduralPack?.beaches?.rockyShoreMask??null,
       rockyShoreSize:activeRegion?.biomeSize??0,
+      climateProfile:activeClimate,
+      region:activeRegion,
       resources:nearResources,clouds,waterOptics:waterOpticsResolvedPromise,
       format,samples,shadowFormat:activeLandShadows.format,shadowUniform:activeLandShadows.uniform,isMobile,
     }).then(made=>{
       if(terrainDisposed){made?.destroy?.();return null;}
+      if(nearResourcesEpoch!==resEpoch)made?.rebind?.({resources:nearResources});
       made.setWorldOffset(worldOffset.x,worldOffset.z);
       if(cityAim)made.setAim(cityAim);
       marineFlora=made;
@@ -2277,6 +3134,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   let marineFauna=null;
   const startMarineFauna=()=>{
     if(terrainDisposed||marineFauna)return Promise.resolve(marineFauna);
+    const resEpoch=nearResourcesEpoch;
     return createMarineFauna({
       device,shader,landUBO:uniform,elevationView:elevation.createView(),nearDomain,nearElevation,
       coastalField,oceanBridge,
@@ -2288,6 +3146,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       format,samples,shadowFormat:activeLandShadows.format,shadowUniform:activeLandShadows.uniform,isMobile,
     }).then(made=>{
       if(terrainDisposed){made?.destroy?.();return null;}
+      if(nearResourcesEpoch!==resEpoch)made?.rebind?.({resources:nearResources});
       made.setWorldOffset(worldOffset.x,worldOffset.z);
       if(cityAim)made.setAim(cityAim);
       marineFauna=made;
@@ -2624,8 +3483,14 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
   }
 
   function rebindNearTownField(streets){
+    const nextSize=streets?.size??1;
+    if(activeTownField&&activeTownField.size===nextSize){
+      activeTownField.updateInPlace(streets);
+      return;
+    }
     const oldTownField=activeTownField;
-    activeTownField=townField(streets);
+    activeTownField=townField(streets,nearTownWindow);
+    nearResourcesEpoch++;
     nearResources=[...resources,[12,{buffer:nearDomain}],[13,nearAlbedo.createView()],...activeTownField.resources,...groundDetail.resources,...neuralPbr.terrainResources,...ssrResources()];
     cityGroup=bind(cityPipe,cityEntries(nearResources));
     submergedGroup=submerged?.bindGroup(landCaptureEntries(nearResources).map(([binding,resource])=>({binding,resource})));
@@ -2639,12 +3504,14 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     marineFlora?.rebind({resources:nearResources});
     marineFauna?.rebind({resources:nearResources});
     tradeVessels?.rebind(nearResources);
-    if(oldTownField)retireGPU(()=>{oldTownField.texture?.destroy?.();oldTownField.window?.destroy?.();});
+    // Keep replaced near town-ways textures alive until terrain disposal so in-flight async init can never UAF.
+    if(oldTownField?.texture)retiredNearTownTextures.push(oldTownField.texture);
   }
   function setSSRResources(waterCopyView,hiZUniformBuf=null){
     if(terrainDisposed)return;
     activeSSRView=waterCopyView??ssrFallbackView;
     if(hiZUniformBuf)activeSSRHiZ=hiZUniformBuf;
+    nearResourcesEpoch++;
     nearResources=[...resources,[12,{buffer:nearDomain}],[13,nearAlbedo.createView()],...activeTownField.resources,...groundDetail.resources,...neuralPbr.terrainResources,...ssrResources()];
     landContinuum?.rebind('0,0',bind(landPipe,landEntries(nearResources)),submergedGroup??null);
     inlandWater?.rebind(nearResources);
@@ -2673,7 +3540,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
         biomeSize:64,
         albedoSize:proceduralPack.regionalDem?128:64,
         vegetationCandidates:isMobile?180:320,
-        taperUnconnectedOuter:true,
+        taperUnconnectedOuter:!isSyntheticRiverCorridor,
         skipStaticPalms:Boolean(forest&&forestPack),
         skipMesh:true,
       }
@@ -2707,7 +3574,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
         try{
           if(!existing||existing.isMock){
             if(existing?.isMock)existing.state='generating';
-            const useDem=Boolean(wantRealDEM&&search.get('realDEM')!=='off');
+            const useDem=Boolean(!isSyntheticRiverCorridor&&wantRealDEM&&search.get('realDEM')!=='off');
             const secPack=await generateCoastalNeighborSection(
               {...proceduralPack,region:activeRegion,heights,rawHeights:proceduralPack.rawHeights||heights},
               secX,
@@ -2720,7 +3587,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
                 vegetationCandidates:isMobile?1600:6400,
                 useRealDEM:useDem,
                 use1550:Boolean(discovery?.applied),
-                taperUnconnectedOuter:true,
+                taperUnconnectedOuter:!isSyntheticRiverCorridor,
                 skipStaticPalms:Boolean(forest&&forestPack),
                 skipMesh:true,
               }
@@ -3064,8 +3931,8 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     }
     // A coast laid out wider or narrower puts every piece of land on another grid.
     if(landGrid.g!==activeRegion.span/1024){landBakeEpoch++;landGrid=landGridFor();landContinuum?.regrid(landGrid);for(const key of landSpecs.keys())landDirty.add(key);}
-    landCentre(proceduralPack.port?.riverCut);
     rebindNearTownField(upgradedPack.port?.streets);
+    landCentre(proceduralPack.port?.riverCut);
     inlandWaterSampler=createInlandWaterSampler(upgradedPack.port?.country??null);
     inlandWater?.setGeometry(upgradedPack.inlandWater??null);
     herds?.setBridges?.(upgradedPack.port?.country?.bridges??null);
@@ -3110,7 +3977,9 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     groundPatches=createGroundCoverPatches(activeRegion,baseGroundSample,null);
     groundStats.patches=groundPatches.length;
     clearGroundResidency();
+    coastalField?.setClarity?.(coastalClarity(activeRegion.latitude??0,activeRegion.coastalArchetype));
     marineFlora?.setRockyShore?.(proceduralPack?.beaches?.rockyShoreMask??null,activeRegion?.biomeSize??0);
+    marineFlora?.setBiome?.(activeClimate,activeRegion);
     marineFauna?.setRockyShore?.(proceduralPack?.beaches?.rockyShoreMask??null,activeRegion?.biomeSize??0);
     marineFauna?.setBiome?.(activeClimate,activeRegion);
     lastCamera=null;
@@ -3195,7 +4064,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     }).catch(()=>{/* retain fallback climate */});
   }
 
-  if(proceduralPack&&!preloaded1550&&search.get('realDEM')!=='off'){
+  if(proceduralPack&&!preloaded1550&&!isSyntheticRiverCorridor&&search.get('realDEM')!=='off'){
     const forceFirstExplorer=search.get('discover')==='1';
     const autoApply1550=!forceFirstExplorer&&search.get('era')!=='2026';
     whenStartupSettled(()=>{
@@ -3351,7 +4220,12 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       portObj.props=layPortProps(portObj,sampleGround);
       portObj.urbanClutter=layUrbanClutter(portObj,sampleGround);
       if(country.plan?.paving?.length){
-        portObj.streets=paveCityStreets(portObj.streets,country.plan.paving);
+        portObj.streets=paveCityStreets(portObj.streets,country.plan.paving,{
+          lots:country.plan.lots,
+          waterfront:portObj.waterfront,
+          works:portObj.works,
+          paving:scenePavingProfile(activeRegion,portObj),
+        });
       }
       rebindNearTownField(portObj.streets);
     }
@@ -3389,7 +4263,9 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
     groundPatches=createGroundCoverPatches(activeRegion,baseGroundSample,null);
     groundStats.patches=groundPatches.length;
     clearGroundResidency();
+    coastalField?.setClarity?.(coastalClarity(activeRegion.latitude??0,activeRegion.coastalArchetype));
     marineFlora?.setRockyShore?.(proceduralPack?.beaches?.rockyShoreMask??null,activeRegion?.biomeSize??0);
+    marineFlora?.setBiome?.(activeClimate,activeRegion);
     marineFauna?.setRockyShore?.(proceduralPack?.beaches?.rockyShoreMask??null,activeRegion?.biomeSize??0);
     marineFauna?.setBiome?.(activeClimate,activeRegion);
     rebuildNeighborTreeInstances();
@@ -3594,8 +4470,12 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       const city=activeCity,B=city?.boardBuildings,k=city?.typedRefs?.[index]??-1,name=city?.typedNames?.[index]??null;
       if(!(k>=0)||!B?.kinds)return name?{place:-1,name,keeper:null}:null;
       const own=B.name?.[k]??-1,keeper=B.keeper?.[k]??-1,place=B.kinds[k*6];
-      return {place,placeName:B.places?.[place]??'',arch:B.arches?.[B.kinds[k*6+1]]??'',x:B.stand[k*6],z:B.stand[k*6+1],
-        name:own>=0?B.names[own]:null,keeper:keeper>=0?B.names[keeper]:null,keeperId:B.keeperId?.[k]??-1};
+      const placeName=B.places?.[place]??'',arch=B.arches?.[B.kinds[k*6+1]]??'';
+      const rawName=own>=0?B.names[own]:null;
+      const profileKey=terrainPortWorksProfileFor({region:activeRegion,port:proceduralPack?.port,seat:B.places?.[0]??placeName});
+      const localized=rawName?localizePortWorkEntry({name:rawName,keeper:keeper>=0?B.names[keeper]:null,arch,key:k,profileKey,localizeKeeper:false}):null;
+      return {place,placeName,arch,x:B.stand[k*6],z:B.stand[k*6+1],
+        name:localized?localized.name:rawName,keeper:keeper>=0?B.names[keeper]:null,keeperId:B.keeperId?.[k]??-1};
     },
     // The works of the town in view that a ship's business is done at (js/career-port.js), as they stand: its yard (an
     // arsenal its record pins, else the slipway or careening shed its waterfront lays), and the seat's taverns and inns,
@@ -3609,12 +4489,21 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
         if(city.typedRefs[i]>=0)stood.add(city.typedRefs[i]);
         else if(!arsenal&&city.typedNames?.[i]&&cityTypeTarget(city.typedTypes[i])?.prefabId==='city_arsenal')arsenal=city.typedNames[i];
       }
-      const seat=B.places?.[0]??'',of=(...arches)=>{
+      const seat=B.places?.[0]??'';
+      const profileKey=terrainPortWorksProfileFor({region:activeRegion,port:proceduralPack?.port,seat});
+      const of=(...arches)=>{
         const out=[];
+        const usedNames=profileKey?new Set():null;
         for(const k of stood){
           if(B.kinds[k*6]!==0||B.state?.[k])continue;
           const arch=B.arches[B.kinds[k*6+1]],own=B.name?.[k]??-1,keeper=B.keeper?.[k]??-1;
-          if(arches.includes(arch)&&own>=0)out.push({name:B.names[own],keeper:keeper>=0?B.names[keeper]:null,arch});
+          if(arches.includes(arch)&&own>=0){
+            const rawName=B.names[own],rawKeeper=keeper>=0?B.names[keeper]:null;
+            const loc=profileKey
+              ? localizePortWorkEntry({name:rawName,keeper:rawKeeper,arch,key:k,profileKey,usedNames,localizeKeeper:true})
+              : {name:rawName,keeper:rawKeeper};
+            out.push({name:loc.name,keeper:loc.keeper,arch});
+          }
         }
         return out;
       };
@@ -3763,6 +4652,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       landContinuum?.setWorldOffset(nx,nz);
       tradeVessels?.setWorldOffset?.(nx,nz);
       coastalField?.setWorldOffset?.(nx,nz);
+      desertSandDrift?.setWorldOffset?.(nx,nz);
       writeNearDomainUniform();
     },
     getWorldOffset(out=null){
@@ -3816,6 +4706,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       tradeVessels?.setWorldOffset?.(0,0);
       tradeVessels?.resetWaves?.();
       coastalField?.setWorldOffset?.(0,0);
+      desertSandDrift?.setWorldOffset?.(0,0);
       writeNearDomainUniform();
       continuumHiZReset?.(device);
       lastCamera=null;
@@ -3840,7 +4731,10 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       portFractures?.destroy();
       uniform?.destroy?.();nearDomain?.destroy?.();nearElevation?.destroy?.();coastalField?.destroy();
       elevation?.destroy?.();lighting?.destroy?.();albedo?.destroy?.();groundDetail.dispose();boardStamp?.dispose();ssrFallbackTex?.destroy?.();
-      activeTownField?.texture.destroy();activeTownField?.window.destroy();
+      activeTownField?.texture.destroy();
+      for(const tex of retiredNearTownTextures)tex?.destroy?.();
+      retiredNearTownTextures.length=0;
+      nearTownWindow?.destroy?.();
       if(nearAlbedo&&nearAlbedo!==albedo)nearAlbedo?.destroy?.();
       biomeTexture?.destroy?.();
       boulderContinuum?.destroy();boulderCardAtlas?.destroy();boulderCardAtlas=null;
@@ -3851,6 +4745,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       meadowGrass?.destroy?.();
       marineFlora?.destroy?.();marineFlora=null;
       marineFauna?.destroy?.();marineFauna=null;
+      desertSandDrift?.destroy?.();desertSandDrift=null;
       tradeVessels?.destroy?.();
       forest?.destroy?.();forest=null;
       forestPack?.releaseSurfaces?.();forestPack=null;
@@ -3974,9 +4869,10 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       // The step's clock (Frame.camPos.w), so the herd's shot test places each beast at the same instant.
       if(herds){split('Cut: herds');herds.encode(p,frame?frame[19]:null);}
       if(meadowGrass){split('Cut: meadow');meadowGrass.encode(p);}
-      for(const sec of loadedSections.values())if(sec.meadowGrass&&(!lastCamera||isSectionVisible(sec.region,lastCamera,lastView,9500)))sec.meadowGrass.encode(p);
+      for(const sec of loadedSections.values())if(sec.meadowGrass&&(!lastCamera||isSectionVisible(sec.region,lastCamera,lastView,900)))sec.meadowGrass.encode(p);
       if(marineFlora){split('Cut: marine flora');marineFlora.encode(p);}
       if(marineFauna){split('Cut: marine fauna');marineFauna.encode(p);}
+      if(desertSandDrift){split('Desert sand drift');desertSandDrift.encode(p);}
       if(tradeVessels?.encode){split('Cut: trade vessels');tradeVessels.encode(p);}
       if((tick++%16)===0||changed){
         const wg=Math.ceil(lightSize/8);
@@ -3992,7 +4888,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
         for(const sec of loadedSections.values())if(sec.portFractures&&isSectionVisible(sec.region,camera,viewProjection,6500))sec.portFractures.draw(pass,sec.cityGroup,cityClouds);
       }else if(which==='meadow'){
         meadowGrass?.draw(pass);
-        for(const sec of loadedSections.values())if(sec.meadowGrass&&isSectionVisible(sec.region,camera,viewProjection,9500))sec.meadowGrass.draw(pass);
+        for(const sec of loadedSections.values())if(sec.meadowGrass&&isSectionVisible(sec.region,camera,viewProjection,900))sec.meadowGrass.draw(pass);
       }else if(which==='forest')forest?.draw(pass);
       else if(which==='other'){
         if(boulderContinuum&&isSectionVisible(activeRegion,camera,viewProjection,8500))boulderContinuum.draw(pass);
@@ -4048,7 +4944,7 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       forest?.draw(pass);
       if(vineyardContinuum&&(!lastCamera||isSectionVisible(activeRegion,lastCamera,lastView,vineyardHasNeighbors?18000:9000)))vineyardContinuum.draw(pass);
       meadowGrass?.draw(pass);
-      for(const sec of loadedSections.values())if(sec.meadowGrass&&(!lastCamera||isSectionVisible(sec.region,lastCamera,lastView,9500)))sec.meadowGrass.draw(pass);
+      for(const sec of loadedSections.values())if(sec.meadowGrass&&(!lastCamera||isSectionVisible(sec.region,lastCamera,lastView,900)))sec.meadowGrass.draw(pass);
       marineFlora?.draw?.(pass);
       marineFauna?.draw?.(pass);
     },
@@ -4056,6 +4952,12 @@ export async function createTerrain({device,frameUBO,transView,skyView,sampler,e
       this.drawOpaqueCity(pass,camera,viewProjection);
       this.drawOpaqueLand(pass,camera,viewProjection);
       this.drawFoliage(pass);
+    },
+    updateAtmosphere(frame,dt){
+      desertSandDrift?.update?.(frame,dt);
+    },
+    drawAtmosphere(pass){
+      desertSandDrift?.draw?.(pass);
     },
     drawWater(pass,camera={x:0,y:6,z:0},viewProjection=null){
       if(inlandWater&&isSectionVisible(activeRegion,camera,viewProjection,10000)){

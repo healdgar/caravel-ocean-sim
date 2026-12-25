@@ -183,22 +183,48 @@ function assignCrewToRailAction(company, boat, kind, side = 'starboard', { isAtt
   const sailors = company?.crew ?? company?.sailors;
   if (!sailors || !boat) return;
   const sideSign = side === 'port' ? -1 : 1;
-  const zSlots = [-2.2, -1.1, 0.0, 1.1, 2.2, -1.65, 0.55, 1.65];
+  // Space hands strictly along the walkable open waist deck (never stacking multiple bodies at one point,
+  // never straddling raised quarterdeck/forecastle sheer cliffs, and always well inboard of the bulwark rail).
+  const zSlots = kind === 'mooring'
+    ? [-1.95, -1.05, -0.15, 0.72, 1.38]
+    : [-2.15, -1.45, -0.75, -0.05, 0.65, 1.30, -1.80, 0.30];
+  const maxHands = zSlots.length;
+  const waistRefY = modelDeck(boat, 0.0);
+  // Prefer deckhands already stationed near the waist so mooring looks natural and avoids vertical deck leaps.
+  const candidates = sailors.filter((s) =>
+    s &&
+    s.id !== 'ines' &&
+    s.role !== 'helmsman' &&
+    s.role !== 'Helmsman' &&
+    !s.seatedPose &&
+    !s.overboard &&
+    s.casualtyState !== 'fallen' &&
+    s.wounded !== 'incapacitated',
+  ).sort((a, b) => Math.abs((a.z ?? 0) + 0.3) - Math.abs((b.z ?? 0) + 0.3));
+
   let idx = 0;
   let partySlot = 0;
-  for (const s of sailors) {
-    if (s.id === 'ines' || s.role === 'helmsman' || s.role === 'Helmsman') continue;
-    if (s.casualtyState === 'fallen' || s.wounded === 'incapacitated') continue;
+  for (const s of candidates) {
+    if (idx >= maxHands) break;
     s.home ??= [s.x ?? 0, s.z ?? 0];
-    const z = bdClamp(zSlots[idx % zSlots.length], -3.0, 3.0);
-    const hb = Math.max(0.55, modelDeckWidth(boat, z) - 0.24);
+    let z = bdClamp(zSlots[idx], -2.35, 1.55);
+    let y = modelDeck(boat, z);
+    // If a ship's raised castle starts before this z-slot, nudge toward mid-waist so feet stay on one continuous deck.
+    if (Math.abs(y - waistRefY) > 0.32) {
+      z = bdClamp(z * 0.55, -1.5, 1.15);
+      y = modelDeck(boat, z);
+    }
+    const hb = Math.max(0.35, modelDeckWidth(boat, z) - 0.44);
     const x = sideSign * hb;
-    const y = modelDeck(boat, z);
     const boardingParty = kind === 'boarding' && isAttacker && (idx % 3 !== 2);
     const plankIndex = (idx % 2 === 0) ? 1 : 2;
     s.x = x;
     s.z = z;
     s.intent = 'work';
+    s._snapMusculo = true;
+    s.posedOnce = false;
+    s.knockbackVx = 0;
+    s.knockbackVz = 0;
     s.job = {
       kind,
       stage: 'working',
@@ -242,6 +268,8 @@ function releaseCrewRailAction(company, boat) {
       if (Array.isArray(s.home)) {
         s.x = s.home[0];
         s.z = s.home[1];
+        s._snapMusculo = true;
+        s.posedOnce = false;
       }
     }
   }

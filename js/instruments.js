@@ -75,7 +75,7 @@ export function createSailingInstruments(boat,search,controls){
     }
     if(sightEl){
       const nav=r.navigation;
-      const polarisReady=Boolean(nav?.polaris?.visible&&(!nav?.solar?.visible||(nav.solar.altitude??0)<-4));
+      const polarisReady=Boolean(!boat.manualDaylightSky&&nav?.polaris?.visible&&(!nav?.solar?.visible||(nav.solar.altitude??0)<-4));
       const noonReady=Boolean(nav?.solar?.visible&&Math.abs((nav.solar.localSolarHours??0)-12)<=1.5);
       const label=polarisReady?`✶ Polaris ${nav.polaris.sextantAltitude.toFixed(1)}° · Sight ready (N)`:noonReady?`☉ Sun ${nav.solar.sextantAltitude.toFixed(1)}° · Noon sight (N)`:'';
       sightEl.hidden=!label;

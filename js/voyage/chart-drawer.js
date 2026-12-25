@@ -1173,7 +1173,7 @@ const CHART_TOOL_HINTS = Object.freeze({
  * @param {(tierId:string)=>void} [o.onWarp]
  * @param {()=>object} [o.getSnapshot] polled about every 250 ms while the drawer is open
  */
-export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json', onSetCourse, onSetDestination, onWaypointsChange, onSailWaypoints, onPlotCharter, onTakeSight, onTalkMate, canTalkMate, onOpen, onClose, onWarp, getSnapshot } = {}) {
+export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json', onSetCourse, onSetDestination, onWaypointsChange, onSailWaypoints, onPlotCharter, onTakeSight, onTalkMate, canTalkMate, onPutToSea, onOpen, onClose, onWarp, getSnapshot } = {}) {
   const button = controlIcon(document.createElement('button'), 'chart', 'Chart');
   button.id = 'chart-button';
   button.setAttribute('aria-controls', 'chart-drawer');
@@ -1202,6 +1202,7 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
           <p class="chart-readout-text"></p>
           <output class="chart-cursor" aria-live="off"></output>
           <div class="chart-readout-actions">
+            <button type="button" data-action="chart-put-to-sea" hidden>Cast off &amp; sail</button>
             <button type="button" data-action="plot-port" hidden>Plot course to port</button>
             <button type="button" data-action="sail-waypoints" hidden>Sail route</button>
             <button type="button" data-action="add-waypoint" hidden>Add waypoint</button>
@@ -1253,7 +1254,7 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
   const stage = $('.chart-stage'), canvas = $('.chart-canvas'), ctx = canvas.getContext('2d');
   const portTip = $('.chart-port-tip');
   const subtitle = $('.chart-subtitle'), readoutText = $('.chart-readout-text'), cursorOut = $('.chart-cursor'), srStatus = $('.chart-sr-only');
-  const layButton = $('[data-action=lay]'), destButton = $('[data-action=destination]'), clearButton = $('[data-action=clear]'), plotPortButton = $('[data-action=plot-port]');
+  const layButton = $('[data-action=lay]'), destButton = $('[data-action=destination]'), clearButton = $('[data-action=clear]'), plotPortButton = $('[data-action=plot-port]'), putToSeaButton = $('[data-action=chart-put-to-sea]');
   const sailWaypointsButton = $('[data-action=sail-waypoints]'), addWaypointButton = $('[data-action=add-waypoint]'), undoWaypointButton = $('[data-action=undo-waypoint]'), clearWaypointsButton = $('[data-action=clear-waypoints]');
   const sideSailWaypointsButton = $('[data-action=side-sail-waypoints]'), sideClearWaypointsButton = $('[data-action=side-clear-waypoints]');
   const waypointsBlock = $('.chart-waypoints-block'), waypointsSummary = $('.chart-waypoints-summary'), waypointsList = $('.chart-waypoints-list');
@@ -1277,7 +1278,7 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
   let drag = null, pinch = null, rafId = 0, pollId = 0, anim = null, hover = null;
   let hoveredPort = null, selectedPort = null, plottedPorts = [];
   let hoveredZone = null, selectedZone = null, plottedZones = [];
-  let hoveredWaypoint = null, plottedWaypoints = [], draftWaypoints = null;
+  let hoveredWaypoint = null, plottedWaypoints = [], draftWaypoints = null, pendingWarpTier = null;
   const pointers = new Map();
 
   // --- view helpers ---
@@ -1526,9 +1527,15 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
         ctx.beginPath(); ctx.arc(p.x + 5.5, p.y - 5.5, 2.3, 0, Math.PI * 2); ctx.fill();
       }
 
-      // Suppress duplicate port label when the active destination reticle already prints this exact port name.
+      // Suppress duplicate port label when the active destination reticle or an active waypoint pin already prints this exact port name.
+      const wpsForDedup = activeWaypoints(s);
+      const duplicatedByWp = wpsForDedup.some((wp) => {
+        if (!wp || !Number.isFinite(wp.lat) || !Number.isFinite(wp.lon)) return false;
+        const wpt = P(wp.lat, wp.lon);
+        return Math.hypot(p.x - wpt.x, p.y - wpt.y) <= 14 && (!wp.name || wp.name === port.name);
+      });
       const duplicatedByDest = Boolean(destPt && Math.hypot(p.x - destPt.x, p.y - destPt.y) <= 10 && (!destName || destName === port.name));
-      const showLabel = !duplicatedByDest && (isHovered || isSelected || charter || hasCrisis || isVisited || view.scale >= 8 || (port.baseTier ?? 2) >= 3);
+      const showLabel = !duplicatedByDest && !duplicatedByWp && (isHovered || isSelected || charter || hasCrisis || isVisited || view.scale >= 8 || (port.baseTier ?? 2) >= 3);
       if (showLabel) {
         const size = isHovered || isSelected || charter ? 11 : 9.8;
         const weight = charter || isSelected ? '700' : isVisited ? '600' : '500';
@@ -1821,7 +1828,10 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
         alpha: 0.96,
         color: isActive ? '#f7ebd0' : (i === 0 ? '#8b2a1a' : '#3a2412'),
       });
-      if (wp.name) {
+      const destPtForWp = s.destination ? P(chartLL(s.destination)?.[0] ?? NaN, chartLL(s.destination)?.[1] ?? NaN) : null;
+      const destNameForWp = s.destination?.name || '';
+      const wpDupByDest = Boolean(destPtForWp && Number.isFinite(destPtForWp.x) && Math.hypot(p.x - destPtForWp.x, p.y - destPtForWp.y) <= 14 && (!destNameForWp || destNameForWp === wp.name));
+      if (wp.name && !wpDupByDest) {
         smallLabel(wp.name, p.x + r + 5, p.y - 1, {
           size: 10.5,
           weight: '600',
@@ -1874,6 +1884,15 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
       if (destSub) {
         ctx.font = `italic 400 10px ${CHART_FONT}`;
         occupiedRects.push(chartLabelBox(destPt.x + 10, destPt.y + (isCorsairDest ? 22 : 5), ctx.measureText(destSub).width, 12, 'left'));
+      }
+    }
+    for (const wp of activeWaypoints(s)) {
+      if (!wp || !Number.isFinite(wp.lat) || !Number.isFinite(wp.lon)) continue;
+      const wpt = P(wp.lat, wp.lon);
+      occupiedRects.push({ x0: wpt.x - 11, y0: wpt.y - 11, x1: wpt.x + 11, y1: wpt.y + 11 });
+      if (wp.name) {
+        ctx.font = `italic 600 10.5px ${CHART_FONT}`;
+        occupiedRects.push(chartLabelBox(wpt.x + 14, wpt.y - 1, ctx.measureText(wp.name).width, 13, 'left'));
       }
     }
     if (dr) {
@@ -2181,6 +2200,15 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
       sailWaypointsButton.hidden = !(hasWps && (tool === 'waypoint' || (tool === 'pan' && !selectedPort && !selectedZone)));
       sailWaypointsButton.textContent = snap.followingWaypoints ? 'Following route ✓' : `Sail route (${wps.length} leg${wps.length === 1 ? '' : 's'})`;
     }
+    if (putToSeaButton) {
+      const canDepartFromChart = Boolean(onPutToSea && snap?.moored && (hasWps || snap?.destination || pendingWarpTier));
+      putToSeaButton.hidden = !canDepartFromChart;
+      if (canDepartFromChart) {
+        const tiers = Array.isArray(snap?.warpTiers) ? snap.warpTiers : [];
+        const reqLabel = pendingWarpTier ? (tiers.find((t) => String(t.id) === String(pendingWarpTier))?.label || pendingWarpTier) : null;
+        putToSeaButton.textContent = reqLabel ? `Put to sea & ${reqLabel}` : 'Put to sea & sail';
+      }
+    }
     if (undoWaypointButton) {
       undoWaypointButton.hidden = !(hasWps && tool === 'waypoint');
     }
@@ -2242,8 +2270,16 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
               // Say what she is doing, not what was asked: the order may be refused, or held to a slower clock.
               const took = !now?.tier || String(now.tier) === String(t.id);
               const running = Number.isFinite(now?.warp) ? Math.round(now.warp) : Number(t.rate);
+              if (!took && now?.moored && onPutToSea) {
+                pendingWarpTier = String(t.id);
+                refreshReadout(false);
+              } else if (took) {
+                pendingWarpTier = null;
+              }
               readoutText.textContent = !took
-                ? `Time warp refused: ${t.label} is not safe here. The deck has the reason.`
+                ? (now?.warpRefusalReason
+                  ? `Cannot start ${t.label}: ${now.warpRefusalReason}`
+                  : `Cannot start ${t.label}: clear moorings, anchor, or hazards on deck first.`)
                 : running < Number(t.rate) - 1
                 ? `Time warp: ${t.label}, held to ${running.toLocaleString('en-US')}× for now — press M or Esc to watch from the deck`
                 : `Time warp: ${t.label} (${Number(t.rate).toLocaleString('en-US')}×) — press M or Esc to watch from the deck`;
@@ -2551,6 +2587,20 @@ export function createChartDrawer({ dock, landRingsUrl = 'assets/world/land.json
   };
   sailWaypointsButton?.addEventListener('click', triggerSailWaypoints);
   sideSailWaypointsButton?.addEventListener('click', triggerSailWaypoints);
+  putToSeaButton?.addEventListener('click', () => {
+    const reqTier = pendingWarpTier || 'crossing';
+    pendingWarpTier = null;
+    onPutToSea?.(reqTier);
+    const now = getSnapshot?.();
+    if (now) update(now);
+    refreshReadout();
+    const label = now?.tier && now.tier !== 'deck'
+      ? `Underway! Time warp active (${now.tier}) — press M or Esc to watch from deck.`
+      : 'Cast off and standing out to sea — select Watch, Passage, or Crossing.';
+    readoutText.textContent = label;
+    announce(label);
+    requestDraw();
+  });
   const triggerClearWaypoints = () => {
     commitWaypoints([], 'Charted waypoint route cleared.');
   };

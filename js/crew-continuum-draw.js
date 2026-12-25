@@ -23,7 +23,7 @@ import {
 import { HAIR_BODY_ANCHORS, HAIR_REF_ANCHORS, hairContinuumFitWordsFor, hairContinuumShiftsFor, loadHairContinuum } from './hair-continuum.js';
 import { loadSkeletonContinuum } from './skeleton-continuum.js';
 import {
-  CREW_CONTINUUM_MATERIAL, CREW_CONTINUUM_POSE_VEC4S, CREW_FACE_SPEAKER_MATE_ID, CREW_FACE_UNIFORM_FLOATS, HAIR_CONTINUUM_MATERIAL,
+  CREW_CONTINUUM_MATERIAL, CREW_CONTINUUM_POSE_VEC4S, CREW_FACE_SPEAKER_MATE_ID, CREW_FACE_UNIFORM_FLOATS, CREW_STAND_FLAG_CLOTHED, HAIR_CONTINUUM_MATERIAL,
   crewContinuumGarmentStandWGSL, crewContinuumHairStandWGSL, crewContinuumPoseWGSL, crewContinuumStandWGSL,
 } from './wgsl/crew-continuum.js';
 import {
@@ -554,7 +554,7 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
   const viewGroups = () => (view ??= [device.createBindGroup({ label: `crew continuum ${activeBody.id}`, layout: P.view.pipeline.getBindGroupLayout(0), entries: bodyEntries(activeBody) }), shadows.bind(P.view.pipeline)]);
   const capture = () => (under === undefined ? (under = continuumCaptureDraw(P.capture, bodyEntries(activeBody), shadows)) : under);
 
-  let count = 0, armed = false, destroyed = false, batchCanSubmerge = true;
+  let count = 0, armed = false, destroyed = false, batchCanSubmerge = true, batchSkeletonActive = false;
   let bodyUpgradeTimer = null, hairUpgradeTimer = null;
 
   // Paired algorithmic strand hair & beard scene sharing `scene.poses`.
@@ -748,6 +748,7 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
     update(people, orderOf = () => 0, castShadows = true, at = first) {
       count = Math.min(typeof people === 'number' ? people : people.length, capacity);
       let anySubmerge = !Array.isArray(people);
+      let anySevered = false;
       if (!counted) {
         for (let i = 0; i < count; i++) {
           const p = people[i];
@@ -755,11 +756,23 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
           if (!anySubmerge && (!p || typeof p !== 'object' || p.overboard || p.aloftFall || (!p.transform && !p.position))) {
             anySubmerge = true;
           }
+          if (!anySevered && p && typeof p === 'object' && (p.severed || p.dismembered || p.severedLimb || p.amputated || (p.wounds && p.wounds.length > 0))) {
+            anySevered = true;
+          }
         }
       }
       batchCanSubmerge = sea && anySubmerge;
+      batchSkeletonActive = Boolean(skeletonScene) && (crewSkeletonMode > HUMAN_SKELETON_MODE.INTERNAL || anySevered);
+      const share = wardrobe ? crewContinuumGarmentShare(wardrobe.kind, crewContinuumAirC) : 0;
+      if (share > 0 && !garmentAsked && P.garmentStand) {
+        garmentAsked = true;
+        loadCrewContinuumBody(device, wardrobe.id, { fetchAsset: P.fetchAsset ?? fetch }).then(attachGarment, (error) => crewContinuumRecordAssetError(`crew garment ${wardrobe.id}`, error));
+      }
+      garmentCount = garmentScene && share > 0 ? count : 0;
+      // Enable smooth watertight GPU under-cloth body inset whenever an outer cold-weather garment wraps the whole batch.
+      const clothedFlag = (garmentCount > 0 && share >= 0.92) ? CREW_STAND_FLAG_CLOTHED : 0;
       if (count && !counted) device.queue.writeBuffer(orders, 0, orderWords, 0, Math.max(4, count));
-      runWords.set([at, count, counted ? counted.offset / 4 : 0, (counted ? 1 : 0) | (sea ? 2 : 0)]);
+      runWords.set([at, count, counted ? counted.offset / 4 : 0, (counted ? 1 : 0) | (sea ? 2 : 0) | clothedFlag]);
       device.queue.writeBuffer(run, 0, runWords);
       scene.setCount(count);
       scene.setShadows(castShadows);
@@ -769,12 +782,6 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
         hairScene.setCount(count * 3);
         hairScene.setShadows(castShadows);
       }
-      const share = wardrobe ? crewContinuumGarmentShare(wardrobe.kind, crewContinuumAirC) : 0;
-      if (share > 0 && !garmentAsked && P.garmentStand) {
-        garmentAsked = true;
-        loadCrewContinuumBody(device, wardrobe.id, { fetchAsset: P.fetchAsset ?? fetch }).then(attachGarment, (error) => crewContinuumRecordAssetError(`crew garment ${wardrobe.id}`, error));
-      }
-      garmentCount = garmentScene && share > 0 ? count : 0;
       if (garmentScene) {
         garmentRunWords[0] = garmentCount; garmentRunFloats[1] = share; garmentRunWords[2] = garmentSeed;
         device.queue.writeBuffer(garmentRun, 0, garmentRunWords);
@@ -783,7 +790,7 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
         // skipping redundant outer-cloak shadow casting avoids doubling skinned shadow triangles in cold climates.
         garmentScene.setShadows(false);
       }
-      if (skeletonScene) {
+      if (batchSkeletonActive) {
         skeletonRunWords[0] = count >>> 0;
         skeletonRunWords[1] = (sea ? 2 : 0) >>> 0;
         device.queue.writeBuffer(skeletonRun, 0, skeletonRunWords);
@@ -810,7 +817,7 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
           pass.setBindGroup(0, garmentStandGroup);
           pass.dispatchWorkgroups(garmentCount);
         }
-        if (skeletonScene && skeletonStandGroup) {
+        if (batchSkeletonActive && skeletonStandGroup) {
           pass.setPipeline(P.skeletonStand);
           pass.setBindGroup(0, skeletonStandGroup);
           pass.dispatchWorkgroups(count);
@@ -819,20 +826,20 @@ export function createCrewContinuumBatch({ device, pipelines: P, body, capacity,
       scene.encode(pass);
       if (hairScene) hairScene.encode(pass);
       if (garmentScene) garmentScene.encode(pass);
-      if (skeletonScene) skeletonScene.encode(pass);
+      if (batchSkeletonActive) skeletonScene.encode(pass);
     },
     drawOpaque(pass) {
       if (!count) return;
       scene.draw(pass, ...viewGroups());
       if (hairScene) hairScene.draw(pass, ...hairViewGroups());
       if (garmentCount) garmentScene.draw(pass, ...garmentViewGroups());
-      if (skeletonScene) skeletonScene.draw(pass, ...skeletonViewGroups());
+      if (batchSkeletonActive) skeletonScene.draw(pass, ...skeletonViewGroups());
     },
     drawShadow(pass) {
       if (!count) return;
       scene.drawShadow(pass);
       if (hairScene) hairScene.drawShadow(pass);
-      if (skeletonScene) skeletonScene.drawShadow(pass);
+      if (batchSkeletonActive) skeletonScene.drawShadow(pass);
     },
     // Under water, single-sampled, through the water's own capture.
     // Dry-deck crews (none overboard/aloftFall) and ashore batches (!sea) stand clear of submerged refraction (!above),

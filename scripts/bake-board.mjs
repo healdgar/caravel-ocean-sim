@@ -29,7 +29,7 @@ import { BOARD_RIVERS, boardGroundDigest, boardGroundOff, boardGroundSurvey, boa
 import { coastalRegionStageURL } from '../js/landfall.js';
 import { boardRequestFor } from '../js/old-world.js';
 import { NATIVE_TOWNS } from '../js/native-towns.js';
-import { COLONIAL_TOWNS } from '../js/colonial-towns.js';
+import { COLONIAL_TOWNS, GLOBAL_HISTORIC_CITIES } from '../js/colonial-towns.js';
 import { openBoard } from './board-host.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -38,7 +38,7 @@ const option = (name, fallback) => { const k = args.indexOf('--' + name); return
 const year = Number(option('year', 1550));
 const say = (text) => process.stderr.write(text + '\n');
 // A native or planted town's coast is asked for in its own year: the coast's own year is its colony's.
-const recordedTown = NATIVE_TOWNS.find((town) => town.port === port) ?? COLONIAL_TOWNS.find((town) => town.port === port) ?? null;
+const recordedTown = NATIVE_TOWNS.find((town) => town.port === port) ?? COLONIAL_TOWNS.find((town) => town.port === port) ?? GLOBAL_HISTORIC_CITIES.find((town) => town.port === port) ?? null;
 
 // The land as the game makes it for a player arriving at this port in this year: the page's own pipeline, read the
 // moment the land is made (window.oceanLand), before anything is drawn. A board is founded on the land as it is with

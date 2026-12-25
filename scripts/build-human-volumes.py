@@ -128,21 +128,21 @@ def main():
         return idx
 
     # 1. Midline horizontal L-R capsules for torso/pelvis using true vertical Y-band slices of the
-    #    combined trunk+pelvis outer skin. Depth & Z-center are measured on the lateral flank (|X| >= 0.08 m)
-    #    where arms actually graze the ribcage, latissimus dorsi, waist, and greater trochanters (not just the
-    #    anterior sternum tip), while clamping inside shoulder socket clearance so anatomicalPose (-80°) has zero jam.
+    #    combined trunk+pelvis outer skin (UNCLAMPED true BodyParts3D bare skin + subcutaneous tissue,
+    #    ~15.5-17.5 cm chest/lats/hips — no artificial narrow max_xh clamp!). Depth & Z-center are measured
+    #    on the lateral flank (|X| >= 0.08 m) where arms actually graze the ribcage, latissimus dorsi, waist,
+    #    and greater trochanters.
     trunk_ids = {name_to[n] for n in ("pelvis", "spine_01", "spine_02", "spine_03", "spine_04", "spine_05", "clavicle_l", "clavicle_r") if n in name_to}
     tpts = sw[np.isin(v_seg, list(trunk_ids))]
     tpts = np.vstack([tpts, tpts * np.array([-1.0, 1.0, 1.0])])
-    sh_x = 0.5 * (abs(segs[name_to["upperarm_l"]]["centre"][0]) + abs(segs[name_to["upperarm_r"]]["centre"][0]))
     torso_specs = [
-        ("pelvis",   0.955, 0.055, 0.92, 0.94, 0.96, 0.148),
-        ("spine_01", 1.080, 0.050, 0.92, 0.94, 0.95, 0.136),
-        ("spine_02", 1.200, 0.055, 0.92, 0.94, 0.96, 0.142),
-        ("spine_03", 1.310, 0.050, 0.90, 0.94, 0.94, sh_x - 0.056),
-        ("spine_04", 1.385, 0.040, 0.88, 0.92, 0.92, sh_x - 0.060),
+        ("pelvis",   0.955, 0.055, 0.92, 0.94, 0.97),
+        ("spine_01", 1.080, 0.050, 0.92, 0.94, 0.96),
+        ("spine_02", 1.200, 0.055, 0.92, 0.94, 0.97),
+        ("spine_03", 1.310, 0.050, 0.90, 0.93, 0.96),
+        ("spine_04", 1.385, 0.040, 0.88, 0.91, 0.94),
     ]
-    for seg_name, y_mid, y_hb, q_depth, q_width, margin, max_xh in torso_specs:
+    for seg_name, y_mid, y_hb, q_depth, q_width, margin in torso_specs:
         band = tpts[(tpts[:, 1] >= y_mid - y_hb) & (tpts[:, 1] <= y_mid + y_hb)]
         flank = band[np.abs(band[:, 0]) >= 0.08]
         z_src = flank if len(flank) >= 40 else band
@@ -150,8 +150,8 @@ def main():
         z_hi = float(np.percentile(z_src[:, 2], 100 * q_depth))
         z_mid = 0.5 * (z_lo + z_hi)
         r_depth = 0.5 * (z_hi - z_lo) * margin
-        x_half = min(float(np.percentile(np.abs(band[:, 0]), 100 * q_width)) * margin, max_xh)
-        r = float(np.clip(r_depth, 0.082, min(0.105, max_xh - 0.018)))
+        x_half = float(np.percentile(np.abs(band[:, 0]), 100 * q_width)) * margin
+        r = float(np.clip(r_depth, 0.082, min(0.118, x_half - 0.018)))
         span = max(0.018, x_half - r)
         add_cap(seg_name, [-span, y_mid, z_mid], [span, y_mid, z_mid], r)
 
@@ -260,10 +260,54 @@ def main():
             print(f"  WARN T-pose overlap {ca['name']} vs {cb['name']}: pen={pen*100:.1f} cm")
     print(f"Max T-pose capsule overlap: {worst_t*100:.2f} cm")
 
+    # 4. Measure per-segment canonical tissue composition fractions [fBone, fMuscle, fFat] directly from
+    #    BodyParts3D cortical bone volumes, BodyParts3D muscle mesh volumes, and segment total mass (zero guesswork!).
+    mus_path = ROOT / "assets/crew/musculature/muscles.json"
+    seg_musc_vol = np.zeros(len(segs), dtype=float)
+    if mus_path.exists():
+        mdata = json.loads(mus_path.read_text())
+        for mrec in mdata.get("muscles", []):
+            vol = float(mrec.get("volumeM3", 0.0))
+            if vol <= 0.0:
+                continue
+            for ln in mrec.get("lines", []):
+                pts_l = ln.get("points", [])
+                if not pts_l:
+                    continue
+                lvol = vol * float(ln.get("share", 1.0))
+                w_pt = lvol / len(pts_l)
+                for pt in pts_l:
+                    si = bone_seg.get(pt.get("bone"), -1)
+                    if si >= 0:
+                        seg_musc_vol[si] += w_pt
+    bone_density, musc_density = 1500.0, 1060.0
+    for si, s in enumerate(segs):
+        bv = 0.0
+        for b in s.get("bones", []):
+            v, f = fr.bone_ww(b)
+            t = v[f]
+            bv += abs(float(np.einsum("ij,ij->i", t[:, 0], np.cross(t[:, 1], t[:, 2])).sum()) / 6.0)
+        mtot = max(float(s.get("mass", 0.01)), 1e-4)
+        mb = min(0.85 * mtot, bv * bone_density)
+        mm = min(max(0.0, 0.92 * mtot - mb), seg_musc_vol[si] * musc_density)
+        mf = max(0.0, mtot - mb - mm)
+        s_tot = max(mb + mm + mf, 1e-6)
+        s["tissue"] = [round(mb / s_tot, 4), round(mm / s_tot, 4), round(mf / s_tot, 4)]
+    # Symmetrize L <-> R tissue fractions for exact bilateral symmetry.
+    for si, s in enumerate(segs):
+        nm = s["name"]
+        if nm.endswith("_l") and (nm[:-2] + "_r") in name_to:
+            sj = name_to[nm[:-2] + "_r"]
+            avg = [round(0.5 * (s["tissue"][k] + segs[sj]["tissue"][k]), 4) for k in range(3)]
+            s_a = sum(avg)
+            avg = [round(v / s_a, 4) for v in avg]
+            s["tissue"] = avg
+            segs[sj]["tissue"] = avg
+
     body["capsules"] = [{k: v for k, v in c.items() if k not in ("aWorld", "bWorld")} for c in capsules]
     body["selfPairs"] = self_pairs
     body_path.write_text(json.dumps(body))
-    print(f"Updated {body_path.relative_to(ROOT)} with {len(capsules)} capsules and {len(self_pairs)} self-collision pairs.")
+    print(f"Updated {body_path.relative_to(ROOT)} with {len(capsules)} unclamped bare-skin capsules, {len(self_pairs)} pairs, and BodyParts3D [fBone, fMuscle, fFat] tissue fractions for all {len(segs)} segments.")
 
 
 if __name__ == "__main__":

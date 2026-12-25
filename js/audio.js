@@ -53,10 +53,11 @@ export function soundcraftLufsTrim(id){
 
 export function indigenousVoiceClipForCulture(cultureId=''){
   const id=String(cultureId??'').toLowerCase();
-  if(id.includes('kalinago')||id.includes('lesser-antilles'))return 'indigenous-kalinago';
-  if(id.includes('algonquian')||id.includes('abenaki')||id.includes('powhatan')||id.includes('mid-atlantic'))return 'indigenous-algonquian';
-  if(id.includes('tupinamba')||id.includes('tupi')||id.includes('brazil')||id.includes('guiana'))return 'indigenous-tupinamba';
-  if(id.includes('maya')||id.includes('mesoamerica')||id.includes('yucatan'))return 'indigenous-maya';
+  if(/goa|malacca|nagasaki|manila|batavia|venice|lisbon|seville|porto|cadiz|ottoman|barbary|africa|elmina|ribeira-grande|europe/.test(id))return null;
+  if(id.includes('kalinago')||id.includes('lesser-antilles')||id.includes('carib'))return 'indigenous-kalinago';
+  if(id.includes('algonquian')||id.includes('abenaki')||id.includes('wabanaki')||id.includes('powhatan')||id.includes('tsenacommacah')||id.includes('mid-atlantic')||id.includes('iroquoian')||id.includes('lenape')||id.includes('massachusett'))return 'indigenous-algonquian';
+  if(id.includes('tupinamba')||id.includes('tupi')||id.includes('tamoios')||id.includes('brazil')||id.includes('guiana'))return 'indigenous-tupinamba';
+  if(id.includes('maya')||id.includes('mesoamerica')||id.includes('yucatan')||id.includes('nahua')||id.includes('totonac'))return 'indigenous-maya';
   return 'indigenous-taino';
 }
 
@@ -778,6 +779,7 @@ export function createSceneAudio({onStatus=()=>{},getVoiceContext=null,onVoiceSp
         }
         case 'indigenous-voice':{
           const clip=indigenousVoiceClipForCulture(ev.cultureId);
+          if(!clip)return false;
           play(clip,ev.gain??0.30,p,ev.rate??1,true,{reach:ev.reach??95,cultureId:ev.cultureId});
           return true;
         }
@@ -998,23 +1000,41 @@ export function createSceneAudio({onStatus=()=>{},getVoiceContext=null,onVoiceSp
       if(indigenousCulture&&indigenousPos){
         // Their speech is fetched when they are first in earshot, ahead of the first words.
         const indClip=indigenousVoiceClipForCulture(indigenousCulture);
-        if(indigenousCulture!==warmedCulture){
-          warmedCulture=indigenousCulture;
-          if(commandVoices.active)commandVoices.warmIds([indClip],{cultureId:indigenousCulture});
-          else load(indClip);
-        }
-        if(time>=nextIndigenousVoice){
-          // The long wait follows only words that were spoken; with every voice taken they try again shortly.
-          const spoken=play(indClip,0.26,indigenousPos,0.97+Math.random()*0.06,true,{reach:95,cultureId:indigenousCulture})>0;
-          nextIndigenousVoice=time+(spoken?12+Math.random()*16:1.5);
+        if(indClip){
+          if(indigenousCulture!==warmedCulture){
+            warmedCulture=indigenousCulture;
+            if(commandVoices.active)commandVoices.warmIds([indClip],{cultureId:indigenousCulture});
+            else load(indClip);
+          }
+          if(time>=nextIndigenousVoice){
+            // The long wait follows only words that were spoken; with every voice taken they try again shortly.
+            const spoken=play(indClip,0.26,indigenousPos,0.97+Math.random()*0.06,true,{reach:95,cultureId:indigenousCulture})>0;
+            nextIndigenousVoice=time+(spoken?12+Math.random()*16:1.5);
+          }
         }
       }
 
-      // Coastal shorebirds near land/ports
-      if(((shore.active&&shore.distance<260)||(townState.active&&townState.distance<300))&&sunElev>-8&&(weather?.intensity??0)<0.75&&time>=nextShoreBird){
+      // Biome-aware coastal shorebirds & dry desert sand-wind stillness:
+      // On arid/desert coasts (Hormuz, Callao, Sahara), keep birds strictly at the shoreline and replace inland
+      // bird chatter with subtle dry desert wind & fine blowing-sand hiss modulated by live wind speed.
+      const regionClimate=terrain?.region?.climate??terrain?.climateProfile?.climate??'';
+      const isAridLand=regionClimate==='arid';
+      if(isAridLand&&listener.y>3.0&&(!shore.active||shore.distance>95)){
+        const sandWind=Math.min(1,Math.max(0,(wind-2.5)/12));
+        levels['wind-steady']=Math.max(levels['wind-steady']??0,0.06+sandWind*0.18);
+        if(sandWind>0.12){
+          startLoop('sleet-deck',ALL_SOUNDS['sleet-deck']);
+          levels['sleet-deck']=Math.max(levels['sleet-deck']??0,sandWind*0.075);
+        }
+      }
+      const allowShoreBirds=isAridLand
+        ?(shore.active&&shore.distance<115)
+        :((shore.active&&shore.distance<240)||(townState.active&&townState.distance<240));
+      if(allowShoreBirds&&sunElev>-8&&(weather?.intensity??0)<0.75&&time>=nextShoreBird){
         const birdPos=shore.shorePosition??townState.position??listener;
-        play('shore-birds',0.18,{x:birdPos.x,y:birdPos.y+6,z:birdPos.z},0.95+Math.random()*0.1,true,{reach:120});
-        nextShoreBird=time+14+Math.random()*24;
+        const birdOffset=Math.random()*0.9;
+        play('shore-birds',isAridLand?0.11:0.15,{x:birdPos.x,y:birdPos.y+6,z:birdPos.z},0.86+Math.random()*0.26,true,{offset:birdOffset,duration:0.85+Math.random()*0.95,reach:115});
+        nextShoreBird=time+(isAridLand?34+Math.random()*38:22+Math.random()*34);
       }
 
       // Bubbling & gurgling water escaping a flooding or sinking ship

@@ -687,10 +687,44 @@ const CARAVAN_SURNAMES = Object.freeze([
   'Martins', 'Mendes', 'Nunes', 'Pereira', 'Pires', 'Ribeiro', 'Rodrigues', 'Sousa',
 ]);
 
-function caravanPersonName(key, salt) {
-  const fIdx = Math.floor(caravanHash(key, salt * 13 + 3) * CARAVAN_FIRST_NAMES.length) % CARAVAN_FIRST_NAMES.length;
-  const sIdx = Math.floor(caravanHash(key, salt * 13 + 7) * CARAVAN_SURNAMES.length) % CARAVAN_SURNAMES.length;
-  return { name: CARAVAN_FIRST_NAMES[fIdx], surname: CARAVAN_SURNAMES[sIdx] };
+const CARAVAN_NAMES_BY_CULTURE = Object.freeze({
+  spanish: Object.freeze({
+    first: ['Alonso', 'Andrés', 'Bartolomé', 'Diego', 'Esteban', 'Francisco', 'Gaspar', 'Gonzalo', 'Juan', 'Lorenzo', 'Martín', 'Mateo', 'Miguel', 'Pedro', 'Rodrigo', 'Sebastián'],
+    surname: ['Aguilar', 'Álvarez', 'Castillo', 'Delgado', 'Díaz', 'Fernández', 'García', 'Gómez', 'Hernández', 'López', 'Martín', 'Morales', 'Navarro', 'Pérez', 'Ruiz', 'Sánchez'],
+  }),
+  english: Object.freeze({
+    first: ['Arthur', 'Edward', 'Francis', 'George', 'Henry', 'Hugh', 'James', 'John', 'Nicholas', 'Peter', 'Richard', 'Robert', 'Roger', 'Thomas', 'Walter', 'William'],
+    surname: ['Baker', 'Carter', 'Clarke', 'Cooper', 'Fletcher', 'Green', 'Harris', 'Miller', 'Parker', 'Smith', 'Taylor', 'Turner', 'Walker', 'Wright'],
+  }),
+  dutch: Object.freeze({
+    first: ['Adriaen', 'Barent', 'Claes', 'Cornelis', 'Dirck', 'Gerrit', 'Hendrick', 'Jacob', 'Jan', 'Pieter', 'Willem'],
+    surname: ['Bakker', 'Brouwer', 'de Vries', 'Jansen', 'Koster', 'Kuiper', 'Mulder', 'Smit', 'van Dijk', 'Visser'],
+  }),
+  french: Object.freeze({
+    first: ['Antoine', 'Charles', 'Étienne', 'François', 'Guillaume', 'Henri', 'Jacques', 'Jean', 'Louis', 'Nicolas', 'Pierre', 'René'],
+    surname: ['Bernard', 'Blanc', 'Chevalier', 'Dubois', 'Dupont', 'Fournier', 'Girard', 'Laurent', 'Lefèvre', 'Mercier', 'Moreau', 'Roux'],
+  }),
+  italian: Object.freeze({
+    first: ['Andrea', 'Antonio', 'Bartolomeo', 'Domenico', 'Francesco', 'Giacomo', 'Giovanni', 'Lorenzo', 'Marco', 'Matteo', 'Niccolò', 'Pietro'],
+    surname: ['Bianchi', 'Conti', 'Contarini', 'De Luca', 'Esposito', 'Ferrari', 'Lombardi', 'Marino', 'Moretti', 'Ricci', 'Romano', 'Rossi'],
+  }),
+});
+
+function caravanNamePoolFor(cultureHint) {
+  const k = String(cultureHint ?? '').toLowerCase();
+  if (/sevill|cadiz|sanlucar|huelva|palos|coruna|las-palmas|tenerife|santo-domingo|havana|habana|san-juan|cartagena|veracruz|campeche|santa-marta|cumana|coro|panama|acapulco|trujillo|callao|manila|iberian|castil|spain|spanish/.test(k)) return CARAVAN_NAMES_BY_CULTURE.spanish;
+  if (/jamestown|plymouth|boston|philadelphia|charleston|bridgetown|port-royal|nassau|anglo|england|english/.test(k)) return CARAVAN_NAMES_BY_CULTURE.english;
+  if (/new-amsterdam|curacao|batavia|cape-town|antwerp|amsterdam|dutch|nether/.test(k)) return CARAVAN_NAMES_BY_CULTURE.dutch;
+  if (/quebec|tortuga|martinique|cap-francois|french|france/.test(k)) return CARAVAN_NAMES_BY_CULTURE.french;
+  if (/venice|venezia|genoa|genova|naples|napoli|palermo|ragusa|italian|italy/.test(k)) return CARAVAN_NAMES_BY_CULTURE.italian;
+  return { first: CARAVAN_FIRST_NAMES, surname: CARAVAN_SURNAMES };
+}
+
+function caravanPersonName(key, salt, cultureHint = '') {
+  const pool = caravanNamePoolFor(cultureHint);
+  const fIdx = Math.floor(caravanHash(key, salt * 13 + 3) * pool.first.length) % pool.first.length;
+  const sIdx = Math.floor(caravanHash(key, salt * 13 + 7) * pool.surname.length) % pool.surname.length;
+  return { name: pool.first[fIdx], surname: pool.surname[sIdx] };
 }
 
 function caravanKeyHash(keyStr) {
@@ -1187,7 +1221,7 @@ export function caravanRiderWaySeeds(list, origin, bridges = null, { heightAt = 
 // we share cached sanitized routes with `caravanHerdSeeds` and emit compact 2-point start/end anchor samples (`count = 2 >= 2`)
 // per unique road instead of running dense 1.25 m ground-height sweeps.
 // Merge into `port.streets` with `mergeStreetPeople(port.streetsTown, caravanPeople)` before `townsfolk.refresh(port)`.
-export function caravanPeopleWaySeeds(list, origin, bridges = null, { heightAt = null, inlandWaterAt = null, bridgeAt = null, furniture = null, solids = null, indigenous = false } = {}) {
+export function caravanPeopleWaySeeds(list, origin, bridges = null, { heightAt = null, inlandWaterAt = null, bridgeAt = null, furniture = null, solids = null, indigenous = false, culture = '' } = {}) {
   if (indigenous) {
     return {
       samples: new Float32Array(0),
@@ -1251,10 +1285,11 @@ export function caravanPeopleWaySeeds(list, origin, bridges = null, { heightAt =
       caravanLinkKeys.push(linkKey);
     };
 
+    const nameHint = c.culture ?? c.crown ?? culture ?? c.key ?? '';
     if (isRider) {
       const riderCount = Math.max(1, Math.min(8, Math.round(c.riders || c.qty || 1)));
       for (let r = 0; r < riderCount; r++) {
-        const fallback = caravanPersonName(key, r + 101);
+        const fallback = caravanPersonName(key, r + 101, nameHint);
         const age = c.age ?? (24 + Math.floor(caravanHash(key, r + 71) * 24));
         const sex = c.sex ?? 'm';
         const linkKey = `${baseLinkKey}:r${r}`;
@@ -1287,7 +1322,7 @@ export function caravanPeopleWaySeeds(list, origin, bridges = null, { heightAt =
     const drove = CARAVAN_DROVE_SPECIES[c.good];
     const isGenuineDrove = drove !== undefined && (c.drove === true || (c.drove !== false && (c.qty ?? 0) >= 6 && !c.carts));
     if (isGenuineDrove) {
-      const person = caravanPersonName(key, 37);
+      const person = caravanPersonName(key, 37, nameHint);
       const age = 22 + Math.floor(caravanHash(key, 43) * 32);
       const goodName = String(c.good ?? 'livestock');
       pushWalker({
@@ -1320,7 +1355,7 @@ export function caravanPeopleWaySeeds(list, origin, bridges = null, { heightAt =
       const { vehicleSpecies } = isPlow
         ? { vehicleSpecies: 14 }
         : chooseRoadVehicleArchetype(goodName, key, k);
-      const person = caravanPersonName(key, k * 11 + 5);
+      const person = caravanPersonName(key, k * 11 + 5, nameHint);
       const age = 24 + Math.floor(caravanHash(key, k * 17 + 29) * 30);
       const role = isPlow ? 'plowman' : (vehicleSpecies === 5 ? 'coachman' : (vehicleSpecies === 6 ? 'carter' : 'wagoner'));
       const there = isPlow
@@ -1615,9 +1650,9 @@ export function evaluateHerdStateAt(seeds, routes, fates, idx, clock = 0, elevat
   const traitW = seeds[so + 7] || 0;
   const isPlow = species === 14;
   const isVehicle = (species >= 4 && species <= 6) || isPlow;
-  const isBird = species === 12 || species === 13;
+  const isBird = species === 12 || species === 13 || species === 16 || species === 17;
   if (isBird) {
-    const isGull = species === 13;
+    const isGull = species === 13 || species === 17;
     const rawW = Math.max(0, traitW);
     const modeBits = Math.floor(rawW);
     const bTint = rawW - modeBits;
@@ -1843,7 +1878,7 @@ export function evaluateHerdStateAt(seeds, routes, fates, idx, clock = 0, elevat
   if (!isVehicle && fState > 0.5 && fState < 1.5) {
     const panicAge = secondsSinceCPU(fTime, t);
     if (panicAge < 14) {
-      const topSpeed = species === 10 ? 7.6 : (species === 11 ? 5.4 : (species === 3 ? 6.4 : 4.5));
+      const topSpeed = species === 10 ? 7.6 : (species === 15 ? 6.2 : (species === 11 ? 5.4 : (species === 3 ? 6.4 : 4.5)));
       const runDist = topSpeed * (panicAge - 0.35 * panicAge * panicAge / 14);
       const rx = fSavedX + fDirX * runDist, rz = fSavedZ + fDirZ * runDist;
       const safe = elev(rx, rz) >= 0.45;
@@ -1903,7 +1938,7 @@ export function evaluateHerdStateAt(seeds, routes, fates, idx, clock = 0, elevat
 export function herdAvoidSlack(seeds, idx) {
   const so = idx * HERD_SEED_FLOATS, roamR = seeds[so + 2];
   const species = Math.round(seeds[so + 6] || 0);
-  if (species === 12 || species === 13) return 0;
+  if (species === 12 || species === 13 || species === 16 || species === 17) return 0;
   if (roamR <= -10) return Infinity;
   if (((species >= 4 && species <= 6) || species === 14) || (roamR < 0 && seeds[so + 4] < 1)) return 0;
   return Math.max(Math.abs(roamR) + HERD_AVOID_BEYOND_ROAM_M, HERD_AVOID_LEAST_M);
@@ -2041,6 +2076,7 @@ export function sweepHerdHit(seeds, routes, fates, clock, elevationFn, from, to,
     else if (st.species === 3) { hitH = (st.hasTack ? 2.20 : 1.75) * st.scale; hitR = 0.86 * st.scale; }
     else if (st.species === 10) { hitH = 1.60 * st.scale; hitR = 0.62 * st.scale; }
     else if (st.species === 11) { hitH = 0.36 * st.scale; hitR = 0.22 * st.scale; }
+    else if (st.species === 15) { hitH = 2.15 * st.scale; hitR = 0.94 * st.scale; }
     else if (st.isVehicle) { hitH = 2.02 * st.scale; hitR = 1.45 * st.scale; }
 
     const cx = st.x, cy = st.y + hitH * 0.5, cz = st.z;
@@ -2325,7 +2361,7 @@ export async function createLivestockHerds({
     const birdSrc = [];
     for (let i = 0; i < rawCount; i++) {
       const sp = Math.round(herdData[i * HERD_SEED_FLOATS + 6] || 0);
-      if (sp >= 12) birdSrc.push(i);
+      if (sp === 12 || sp === 13 || sp === 16 || sp === 17) birdSrc.push(i);
       else groundSrc.push(i);
     }
     const pickMobileSubset = (indices, frac) => {

@@ -32,7 +32,7 @@ export function careerSaveSummary(save) {
   ].filter(Boolean).join(' · ');
 }
 
-export function showCareerPrompt(parent, { save, onContinue, onNewVoyage }) {
+export function showCareerPrompt(parent, { save, onContinue, onNewVoyage, onScenarios = null }) {
   const backdrop = document.createElement('div');
   backdrop.id = 'career-prompt';
   backdrop.innerHTML = `<div class="career-card" role="dialog" aria-modal="true" aria-labelledby="career-title">
@@ -40,17 +40,25 @@ export function showCareerPrompt(parent, { save, onContinue, onNewVoyage }) {
     <p class="career-summary"></p>
     <div class="career-actions">
       <button type="button" class="career-continue">Continue voyage</button>
+      ${onScenarios ? '<button type="button" class="career-scenarios">Play scenarios</button>' : ''}
       <button type="button" class="career-new">New voyage</button>
     </div>
   </div>`;
   backdrop.querySelector('.career-summary').textContent = careerSaveSummary(save);
   const continueButton = backdrop.querySelector('.career-continue');
+  const scenariosButton = backdrop.querySelector('.career-scenarios');
   const newButton = backdrop.querySelector('.career-new');
   const close = () => backdrop.remove();
   continueButton.onclick = () => {
     close();
     onContinue?.();
   };
+  if (scenariosButton) {
+    scenariosButton.onclick = () => {
+      close();
+      onScenarios?.();
+    };
+  }
   // Erasing a voyage takes a second, deliberate click.
   armBeforeErasing(newButton, { prompt: 'Erase saved voyage?', onConfirm: () => { close(); onNewVoyage?.(); } });
   parent.append(backdrop);
@@ -213,7 +221,19 @@ export function showPortPanel(parent, port, { getDateLabel = () => '', onClose =
     return bar;
   }
 
-  function chartersSection(view) {
+  const charterRequiredTonnes = (c) => Math.max(0, (c?.tonnes ?? c?.quantity ?? 0) - (c?.deliveredTonnes ?? 0));
+
+  const computeCharterBuyOption = (view, good, need) => {
+    const freeRoom = Math.max(0, Math.floor((view.hold?.capacity ?? 0) - (view.hold?.used ?? 0)));
+    const closed = Boolean(view.marketClosed || good?.closed);
+    const offered = Boolean(good && good.offered && !closed);
+    const liveStock = good?.live ? Math.max(0, Math.floor(good.availTonnes ?? 0)) : Infinity;
+    const maxAffordable = good && good.buy > 0 ? Math.floor((view.purse ?? 0) / good.buy) : 0;
+    const canBuy = offered && need > 0 ? Math.min(need, freeRoom, maxAffordable, liveStock) : 0;
+    return { freeRoom, closed, offered, liveStock, maxAffordable, canBuy };
+  };
+
+  function chartersSection(view, jumpTo) {
     const money = (n) => careerMoney(view.currency, n);
     const ch = view.charters ?? { active: [], offers: [], maxActive: 3, completed: 0 };
     const section = careerEl('section', { class: 'port-section', id: 'port-sec-charters' },
@@ -223,6 +243,13 @@ export function showPortPanel(parent, port, { getDateLabel = () => '', onClose =
     if (ch.active.length) {
       for (const c of ch.active) {
         const actions = careerEl('div', { class: 'port-actions' });
+        const targetTonnes = charterRequiredTonnes(c);
+        const isCargoCharter = Boolean(c.goodId && targetTonnes > 0);
+        const good = isCargoCharter ? (view.goods ?? []).find((g) => g.id === c.goodId) ?? null : null;
+        const held = good?.held ?? 0;
+        const need = isCargoCharter ? Math.max(0, targetTonnes - held) : 0;
+        let cargoHintEl = null;
+
         if (c.canDeliver) {
           actions.append(careerButton(
             c.kind === 'bounty' ? `Claim ${money(c.reward)}` : `Deliver (+${money(c.reward)})`,
@@ -231,7 +258,47 @@ export function showPortPanel(parent, port, { getDateLabel = () => '', onClose =
             act(() => port.deliverCharter(c.id)),
             'port-primary',
           ));
+        } else if (isCargoCharter && need > 0) {
+          const opt = computeCharterBuyOption(view, good, need);
+          if (opt.offered && opt.canBuy > 0) {
+            actions.append(careerButton(
+              `Buy ${opt.canBuy} t ${good.name} (${money(opt.canBuy * good.buy)})`,
+              `buy-charter-${c.id}`,
+              false,
+              act(() => port.buy(c.goodId, opt.canBuy)),
+              'port-primary',
+            ));
+            if (opt.canBuy >= need) {
+              cargoHintEl = careerEl('span', { class: 'port-rumor-hint', text: `Available in this market — stow ${need} t before casting off.` });
+            } else if (opt.freeRoom === opt.canBuy && opt.freeRoom < need) {
+              cargoHintEl = careerEl('span', { class: 'port-rumor-hint', text: `Only ${opt.canBuy} t free in your hold — sell cargo below to stow all ${need} t.` });
+            } else if (opt.liveStock === opt.canBuy && opt.liveStock < need) {
+              cargoHintEl = careerEl('span', { class: 'port-rumor-hint', text: `Only ${opt.canBuy} t stocked on the quay today (${need} t needed).` });
+            } else {
+              cargoHintEl = careerEl('span', { class: 'port-rumor-hint', text: `Chest covers ${opt.canBuy} of ${need} t needed (${money(good.buy)}/t).` });
+            }
+          } else if (opt.offered && opt.canBuy === 0) {
+            if (opt.freeRoom < 1) {
+              actions.append(jumpTo
+                ? careerButton('Hold full · Market', `market-charter-${c.id}`, false, jumpTo('port-sec-market'))
+                : careerButton('Hold full', `buy-charter-${c.id}`, true, () => {}));
+              cargoHintEl = careerEl('span', { class: 'port-rumor-hint', text: `Hold full (${view.hold.used}/${view.hold.capacity} t) — sell cargo in Market below to load ${good.name.toLowerCase()}.` });
+            } else if (opt.liveStock < 1) {
+              actions.append(careerButton('Out of stock here', `buy-charter-${c.id}`, true, () => {}));
+              cargoHintEl = careerEl('span', { class: 'port-rumor-hint', text: `No ${good.name.toLowerCase()} stocked on the quay today.` });
+            } else {
+              actions.append(careerButton(`Need ${money(good.buy)}/t`, `buy-charter-${c.id}`, true, () => {}));
+              cargoHintEl = careerEl('span', { class: 'port-rumor-hint', text: `Chest short for ${good.name.toLowerCase()} (${money(good.buy)}/t) — sell cargo or fulfil a dispatch first.` });
+            }
+          } else if (opt.closed) {
+            cargoHintEl = careerEl('span', { class: 'port-rumor-hint', text: `Market closed — ${c.goodName || 'charter cargo'} cannot be bought until the gates reopen.` });
+          } else {
+            cargoHintEl = careerEl('span', { class: 'port-rumor-hint', text: `${c.goodName || 'This cargo'} is not sold at ${view.port.name} — procure ${need} t at a supplying port.` });
+          }
+        } else if (isCargoCharter && need === 0) {
+          cargoHintEl = careerEl('span', { class: 'port-profit-hint is-gain', text: `All ${targetTonnes} t ${c.goodName || good?.name || 'cargo'} stowed aboard — ready to sail for ${c.destinationPortName || 'port'}.` });
         }
+
         const hasPlotTarget = Boolean(
           (c.objective && Number.isFinite(c.objective.lat) && Number.isFinite(c.objective.lon))
           || (c.kind === 'bounty' && !c.readyToClaim && Number.isFinite(c.patrolLat) && Number.isFinite(c.patrolLon))
@@ -239,13 +306,15 @@ export function showPortPanel(parent, port, { getDateLabel = () => '', onClose =
         );
         if (onPlotCharter && hasPlotTarget) {
           const chartLabel = c.kind === 'bounty' && !c.readyToClaim ? 'Chart patrol' : 'Plot & Chart';
-          actions.append(careerButton(chartLabel, `plot-charter-${c.id}`, false, () => { close(); onPlotCharter(c); }));
+          const readyToSail = !c.canDeliver && (!isCargoCharter || need === 0);
+          actions.append(careerButton(chartLabel, `plot-charter-${c.id}`, false, () => { close(); onPlotCharter(c); }, readyToSail ? 'port-primary' : ''));
         }
         actions.append(careerButton('Abandon', `abandon-charter-${c.id}`, false, act(() => port.abandonCharter(c.id))));
         section.append(careerEl('div', { class: 'port-row port-charter-active', 'data-charter': c.id },
           careerEl('div', { class: 'port-good' },
             careerEl('strong', { text: `[${charterKindBadge(c.kind)}] ${c.title}` }),
-            careerEl('span', { text: `${c.progressLabel} · Bonus ${money(c.reward)}` })),
+            careerEl('span', { text: `${c.progressLabel} · Bonus ${money(c.reward)}` }),
+            cargoHintEl),
           actions));
       }
     }
@@ -282,7 +351,8 @@ export function showPortPanel(parent, port, { getDateLabel = () => '', onClose =
         careerEl('span', { class: 'port-milestone-meta', text: `${statusTxt}${ms.detail ? ` · ${ms.detail}` : ''}` })),
       bar);
     if (jumpTo && ms.sectionId) {
-      box.append(careerButton(ms.ready ? 'Go to Yard →' : 'View goal', 'jump-milestone', false, jumpTo(ms.sectionId), ms.ready ? 'port-primary' : ''));
+      const readyLabel = ms.sectionId === 'port-sec-fleet' ? 'Go to Squadron →' : 'Go to Yard →';
+      box.append(careerButton(ms.ready ? readyLabel : 'View goal', 'jump-milestone', false, jumpTo(ms.sectionId), ms.ready ? 'port-primary' : ''));
     }
     return box;
   }
@@ -290,8 +360,23 @@ export function showPortPanel(parent, port, { getDateLabel = () => '', onClose =
   function marketSection(view, jumpTo) {
     const money = (n) => careerMoney(view.currency, n);
     const room = view.hold.capacity - view.hold.used;
+    const charterNeedsByGood = new Map();
+    for (const c of view.charters?.active ?? []) {
+      const targetT = charterRequiredTonnes(c);
+      if (!c.goodId || !(targetT > 0)) continue;
+      const entry = charterNeedsByGood.get(c.goodId) ?? { totalTarget: 0, dests: [] };
+      entry.totalTarget += targetT;
+      const dest = c.destinationPortName || c.targetName;
+      if (dest && !entry.dests.includes(dest)) entry.dests.push(dest);
+      charterNeedsByGood.set(c.goodId, entry);
+    }
+    const charterNeedFor = (good) => {
+      const entry = charterNeedsByGood.get(good.id);
+      return entry ? Math.max(0, entry.totalTarget - (good.held ?? 0)) : 0;
+    };
     const rows = [...view.goods].sort((a, b) =>
-      Number(b.held > 0) - Number(a.held > 0)
+      Number(charterNeedFor(b) > 0) - Number(charterNeedFor(a) > 0)
+      || Number(b.held > 0) - Number(a.held > 0)
       || Number(Boolean(b.rumorHint)) - Number(Boolean(a.rumorHint))
       || Number(b.offered) - Number(a.offered)
       || a.name.localeCompare(b.name));
@@ -311,10 +396,16 @@ export function showPortPanel(parent, port, { getDateLabel = () => '', onClose =
       const closed = Boolean(view.marketClosed || good.closed);
       const affordable = !closed && good.buy <= view.purse && room >= 1;
       const canBuy5 = affordable && room >= 5 && (!good.live || (good.availTonnes ?? 0) >= 5);
+      const charterEntry = charterNeedsByGood.get(good.id) ?? null;
+      const charterNeed = charterEntry ? Math.max(0, charterEntry.totalTarget - (good.held ?? 0)) : 0;
+      const charterBuy = charterNeed > 0 ? computeCharterBuyOption(view, good, charterNeed).canBuy : 0;
       const actions = careerEl('div', { class: 'port-actions' });
       if (good.offered && !closed) {
-        actions.append(careerButton('Buy 1', `buy-${good.id}`, !affordable, act(() => port.buy(good.id, 1))));
-        actions.append(careerButton('Buy 5', `buy5-${good.id}`, !canBuy5, act(() => port.buy(good.id, 5))));
+        if (charterBuy > 1 && charterBuy !== 5) {
+          actions.append(careerButton(`Buy ${charterBuy} (charter)`, `buy-charter-good-${good.id}`, false, act(() => port.buy(good.id, charterBuy)), 'port-primary'));
+        }
+        actions.append(careerButton('Buy 1', `buy-${good.id}`, !affordable, act(() => port.buy(good.id, 1)), charterBuy === 1 ? 'port-primary' : ''));
+        actions.append(careerButton('Buy 5', `buy5-${good.id}`, !canBuy5, act(() => port.buy(good.id, 5)), charterBuy === 5 ? 'port-primary' : ''));
       }
       if (good.held > 0) {
         actions.append(careerButton('Sell 1', `sell-${good.id}`, closed, act(() => port.sell(good.id, 1))));
@@ -330,10 +421,19 @@ export function showPortPanel(parent, port, { getDateLabel = () => '', onClose =
           text: `Bought ${good.avgCost.toLocaleString('en-US')} → Pays ${good.sell.toLocaleString('en-US')} (${sign}${good.unitProfit.toLocaleString('en-US')}/t · ${sign}${good.totalProfit.toLocaleString('en-US')} ${view.currency.plural})`,
         });
       }
-      section.append(careerEl('div', { class: 'port-row', 'data-good': good.id },
+      let charterHintEl = null;
+      if (charterNeed > 0) {
+        const destLabel = charterEntry.dests.length ? ` for ${charterEntry.dests.join(' & ')}` : '';
+        charterHintEl = careerEl('span', { class: 'port-rumor-hint', text: `Charter cargo: need ${charterNeed} t more${destLabel}` });
+      } else if (charterEntry && good.held > 0) {
+        const destLabel = charterEntry.dests.length ? ` for ${charterEntry.dests.join(' & ')}` : '';
+        charterHintEl = careerEl('span', { class: 'port-profit-hint is-gain', text: `Charter cargo stowed (${good.held} t aboard${destLabel})` });
+      }
+      section.append(careerEl('div', { class: charterNeed > 0 ? 'port-row port-charter-active' : 'port-row', 'data-good': good.id },
         careerEl('div', { class: 'port-good' },
           careerEl('strong', { text: good.name }),
           careerEl('span', { text: `${closed ? 'Closed · ' : ''}${good.offered ? `Costs ${good.buy.toLocaleString('en-US')} · ` : ''}Pays ${good.sell.toLocaleString('en-US')}${stockText}${good.held ? ` · ${good.held} t aboard` : ''}` }),
+          charterHintEl,
           profitEl,
           good.rumorHint ? careerEl('span', { class: 'port-rumor-hint', text: good.rumorHint }) : null),
         actions));
@@ -604,18 +704,42 @@ export function showPortPanel(parent, port, { getDateLabel = () => '', onClose =
       }, retireArmed ? 'port-danger' : ''));
     return section;
   }
+  let activeNavSection = 'port-sec-charters';
   function render() {
     const view = port.view();
     if (!view) { close(); return; }
     const focused = document.activeElement?.dataset?.action, scroll = card.scrollTop;
-    const jumpTo = (id) => () => card.querySelector(`#${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const syncNavHighlight = (secId) => {
+      activeNavSection = secId;
+      for (const b of card.querySelectorAll('.port-nav .port-button')) {
+        if (b.dataset.sec === secId) b.setAttribute('aria-current', 'true');
+        else b.removeAttribute('aria-current');
+      }
+    };
+    const jumpTo = (id) => () => {
+      syncNavHighlight(id);
+      const target = card.querySelector(`#${id}`);
+      if (!target) return;
+      const stickyH = card.querySelector('.port-sticky-chrome')?.offsetHeight ?? 120;
+      if (typeof card.scrollTo === 'function') {
+        card.scrollTo({ top: Math.max(0, target.offsetTop - stickyH - 2), behavior: 'smooth' });
+      } else {
+        target.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+      }
+    };
+    const makeNavBtn = (label, action, secId) => {
+      const b = careerButton(label, action, false, jumpTo(secId));
+      b.dataset.sec = secId;
+      if (activeNavSection === secId) b.setAttribute('aria-current', 'true');
+      return b;
+    };
     const nav = careerEl('nav', { class: 'port-nav', 'aria-label': 'Port sections' },
-      careerButton('Charters', 'nav-charters', false, jumpTo('port-sec-charters')),
-      careerButton('Market', 'nav-market', false, jumpTo('port-sec-market')),
-      careerButton('Ship’s business', 'nav-business', false, jumpTo('port-sec-business')),
-      careerButton('Refits & Yard', 'nav-yard', false, jumpTo('port-sec-yard')),
-      careerButton('Squadron', 'nav-fleet', false, jumpTo('port-sec-fleet')),
-      careerButton('Dynasty', 'nav-dynasty', false, jumpTo('port-sec-retire')));
+      makeNavBtn('Charters', 'nav-charters', 'port-sec-charters'),
+      makeNavBtn('Market', 'nav-market', 'port-sec-market'),
+      makeNavBtn('Ship’s business', 'nav-business', 'port-sec-business'),
+      makeNavBtn('Refits & Yard', 'nav-yard', 'port-sec-yard'),
+      makeNavBtn('Squadron', 'nav-fleet', 'port-sec-fleet'),
+      makeNavBtn('Dynasty', 'nav-dynasty', 'port-sec-retire'));
     const prevAnchorEl = anchorSectionId ? card.querySelector(`#${anchorSectionId}`) : null;
     const prevAnchorTop = prevAnchorEl ? prevAnchorEl.offsetTop - card.scrollTop : null;
     card.replaceChildren(
@@ -629,7 +753,7 @@ export function showPortPanel(parent, port, { getDateLabel = () => '', onClose =
         nav),
       mateBanner(view),
       standingBanner(view) ?? '',
-      chartersSection(view),
+      chartersSection(view, jumpTo),
       marketSection(view, jumpTo),
       businessSection(view),
       yardSection(view) ?? '',

@@ -5,6 +5,8 @@
 //   - Provides smooth A->B cinematic dolly/pan keyframe tracks for effortless 60 FPS MediaRecorder movies
 //   - Captures pure native-resolution PNG stills directly from the WebGPU swapchain (zero UI ever baked in)
 
+import { lookAtAngles, sampleSplineShot } from './camera.js';
+
 const PHOTO_D2R = Math.PI / 180;
 const PHOTO_R2D = 180 / Math.PI;
 
@@ -94,6 +96,9 @@ export function createPhotoMode({
   restoreAstronomy,
   closePanels,
   requestCanvasPNG,
+  groundHeightAt = null,
+  resolveCamera = null,
+  discoverAnchors = null,
   onEnter = null,
   onExit = null,
 }) {
@@ -133,6 +138,18 @@ export function createPhotoMode({
     playing: false,
     autoStopRecord: false,
     elapsed: 0,
+  };
+
+  // Multi-waypoint MCP / Director Catmull-Rom spline flyover state
+  const spline = {
+    waypoints: null,
+    duration: 10.0,
+    easing: 'smooth',
+    minClearM: 1.8,
+    playing: false,
+    autoStopRecord: false,
+    elapsed: 0,
+    onDone: null,
   };
 
   // Recording state
@@ -816,15 +833,157 @@ export function createPhotoMode({
     return false;
   }
 
+  function applyShotPose(shot, { allowWallClip = false } = {}) {
+    if (!shot) return null;
+    if (getCameraMode() !== 'free') setCameraMode('free');
+    let ex = shot.eye[0], ey = shot.eye[1], ez = shot.eye[2];
+    if (!allowWallClip && typeof resolveCamera === 'function') {
+      const safe = resolveCamera(ex, ey, ez, cam.x, cam.y, cam.z);
+      if (safe) { ex = safe.x; ey = safe.y; ez = safe.z; }
+    }
+    cam.x = ex;
+    cam.y = ey;
+    cam.z = ez;
+    if (shot.target) {
+      const a = lookAtAngles([ex, ey, ez], shot.target);
+      cam.yaw = a.yaw;
+      cam.pitch = a.pitch;
+    } else {
+      cam.yaw = shot.yaw;
+      cam.pitch = shot.pitch;
+    }
+    cam.roll = (shot.roll ?? 0) * PHOTO_D2R;
+    if (Number.isFinite(shot.fov)) {
+      cam.fovY = Math.max(12, Math.min(110, shot.fov)) * PHOTO_D2R;
+      fovSlider.set(cam.fovY * PHOTO_R2D);
+    }
+    rollSlider.set((cam.roll || 0) * PHOTO_R2D);
+    if (Number.isFinite(shot.dofStrength)) {
+      dof.strength = Math.max(0, Math.min(1, shot.dofStrength));
+      dof.enabled = dof.strength > 0.001;
+      dofStrengthSlider.set(dof.strength);
+    }
+    if (Number.isFinite(shot.dofFocus)) {
+      dof.focus = Math.max(0.6, Math.min(600, shot.dofFocus));
+      dofFocusSlider.set(focusToU(Math.min(60, dof.focus)));
+    }
+    if (Number.isFinite(shot.dofStrength) || Number.isFinite(shot.dofFocus)) syncDoF();
+    return shot;
+  }
+
+  function lookAt(eye, target, { fov, roll = 0, dofFocus, dofStrength } = {}) {
+    if (!Array.isArray(eye) || !Array.isArray(target)) return null;
+    const { yaw, pitch } = lookAtAngles(eye, target);
+    return applyShotPose({ eye, target, yaw, pitch, fov, roll, dofFocus, dofStrength });
+  }
+
+  function setSpline(waypoints, { duration = 10.0, easing = 'smooth', minClearM = 1.8 } = {}) {
+    if (!Array.isArray(waypoints) || waypoints.length < 2) return false;
+    spline.waypoints = waypoints.map((w) => ({
+      eye: [Number(w.eye[0]), Number(w.eye[1]), Number(w.eye[2])],
+      target: [Number(w.target[0]), Number(w.target[1]), Number(w.target[2])],
+      ...(Number.isFinite(w.fov) ? { fov: Number(w.fov) } : {}),
+      ...(Number.isFinite(w.roll) ? { roll: Number(w.roll) } : {}),
+      ...(Number.isFinite(w.dofFocus) ? { dofFocus: Number(w.dofFocus) } : {}),
+      ...(Number.isFinite(w.dofStrength) ? { dofStrength: Number(w.dofStrength) } : {}),
+    }));
+    spline.duration = Math.max(0.5, Number(duration) || 10.0);
+    spline.easing = easing;
+    spline.minClearM = Math.max(0, Number(minClearM) || 0);
+    spline.elapsed = 0;
+    spline.playing = false;
+    return true;
+  }
+
+  function seekSpline(u) {
+    if (!spline.waypoints?.length) return null;
+    const clamped = Math.max(0, Math.min(1, Number(u) || 0));
+    spline.elapsed = clamped * spline.duration;
+    const shot = sampleSplineShot(spline.waypoints, clamped, {
+      easing: spline.easing,
+      groundHeightAt,
+      minClearM: spline.minClearM,
+      resolveCamera,
+    });
+    return applyShotPose(shot);
+  }
+
+  function seekSplineSeconds(sec) {
+    return seekSpline((Number(sec) || 0) / Math.max(0.5, spline.duration));
+  }
+
+  function stopSpline() {
+    const wasAuto = spline.autoStopRecord;
+    const cb = spline.onDone;
+    spline.playing = false;
+    spline.autoStopRecord = false;
+    spline.onDone = null;
+    if (wasAuto && recorder) stopRecording();
+    cb?.();
+  }
+
+  function playSpline({ record = false, onDone = null } = {}) {
+    if (!spline.waypoints?.length) return false;
+    if (!active) enter({ hideUI: true });
+    stopTrack();
+    spline.elapsed = 0;
+    spline.playing = true;
+    spline.autoStopRecord = Boolean(record);
+    spline.onDone = typeof onDone === 'function' ? onDone : null;
+    seekSpline(0);
+    if (record && !recorder) startRecording();
+    return true;
+  }
+
+  function state() {
+    return {
+      active,
+      uiHidden,
+      cleanMode,
+      cameraMode: getCameraMode(),
+      eye: [cam.x, cam.y, cam.z],
+      yaw: cam.yaw,
+      pitch: cam.pitch,
+      rollDeg: (cam.roll || 0) * PHOTO_R2D,
+      fovDeg: cam.fovY * PHOTO_R2D,
+      look: { ...grade },
+      dof: { ...dof },
+      sunElev: params.sunElev,
+      sunAzim: params.sunAzim,
+      recording: Boolean(recorder),
+      spline: {
+        count: spline.waypoints?.length ?? 0,
+        duration: spline.duration,
+        playing: spline.playing,
+        progress: spline.duration > 0 ? Math.min(1, spline.elapsed / spline.duration) : 0,
+      },
+    };
+  }
+
   function step(realDt) {
+    if (spline.playing && spline.waypoints?.length) {
+      spline.elapsed += Math.max(0, Math.min(0.1, realDt));
+      const rawT = spline.elapsed / Math.max(0.5, spline.duration);
+      seekSpline(rawT);
+      if (rawT >= 1.0) stopSpline();
+      return;
+    }
     if (!active || !track.playing || !track.a || !track.b) return;
     track.elapsed += Math.max(0, Math.min(0.1, realDt));
     const rawT = track.elapsed / Math.max(0.5, track.duration);
     const t = photoEase(rawT, track.easing);
     const a = track.a, b = track.b;
-    cam.x = a.x + (b.x - a.x) * t;
-    cam.y = a.y + (b.y - a.y) * t;
-    cam.z = a.z + (b.z - a.z) * t;
+    const prevX = cam.x, prevY = cam.y, prevZ = cam.z;
+    let nx = a.x + (b.x - a.x) * t;
+    let ny = a.y + (b.y - a.y) * t;
+    let nz = a.z + (b.z - a.z) * t;
+    if (typeof resolveCamera === 'function') {
+      const safe = resolveCamera(nx, ny, nz, prevX, prevY, prevZ);
+      if (safe) { nx = safe.x; ny = safe.y; nz = safe.z; }
+    }
+    cam.x = nx;
+    cam.y = ny;
+    cam.z = nz;
     cam.yaw = photoLerpAngle(a.yaw, b.yaw, t);
     cam.pitch = a.pitch + (b.pitch - a.pitch) * t;
     cam.roll = (a.roll || 0) + ((b.roll || 0) - (a.roll || 0)) * t;
@@ -894,6 +1053,14 @@ export function createPhotoMode({
     setTrackB,
     playTrack,
     stopTrack,
+    lookAt,
+    setSpline,
+    seekSpline,
+    seekSplineSeconds,
+    playSpline,
+    stopSpline,
+    discoverAnchors: () => (typeof discoverAnchors === 'function' ? discoverAnchors() : null),
+    state,
     capturePNG,
     startRecording,
     stopRecording,

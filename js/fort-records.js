@@ -469,6 +469,103 @@ export const FORT_RECORDS = Object.freeze({
       { name: "Batavia Castle", phases: [[1619, 'bastioned']], lat: -6.131, lon: 106.812, role: "waterfront", side: "west", shape: "star", sizeM: [120,120], rough: true },
     ],
   }),
+  // Iberian ports: Seville (Torre del Oro), Cádiz (Castillo de la Villa & Santa Catalina), Porto (São João da Foz),
+  // La Coruña (Torre de Hércules & San Antón), and Setúbal (Forte de São Filipe).
+  "seville": fortPortRecord({
+    seaward: 215,
+    forts: [
+      { name: "Torre del Oro", phases: [[1221, 'artillery-tower', { round: true }]], lat: 37.3824, lon: -5.9965, role: "waterfront", side: "east", shape: "drum", sizeM: [24,24] },
+    ],
+  }),
+  "cadiz": fortPortRecord({
+    seaward: 290,
+    forts: [
+      { name: "Castillo de la Villa", phases: [[1467, 'enclosed']], lat: 36.5284, lon: -6.2947, role: "waterfront", side: "south", shape: "star", rough: true },
+      { name: "Castillo de Santa Catalina", phases: [[1598, 'bastioned']], lat: 36.5330, lon: -6.3082, role: "headland", side: "west", shape: "star", rough: true },
+    ],
+  }),
+  "porto": fortPortRecord({
+    seaward: 265,
+    forts: [
+      { name: "Castelo de São João da Foz", phases: [[1570, 'bastioned']], lat: 41.1483, lon: -8.6746, role: "mouth", side: "north", shape: "star", rough: true },
+    ],
+  }),
+  "la-coruna": fortPortRecord({
+    seaward: 25,
+    forts: [
+      { name: "Torre de Hércules", phases: [[1492, 'tower']], lat: 43.3859, lon: -8.4065, role: "headland", side: "north", shape: "drum", sizeM: [22,22] },
+      { name: "Castillo de San Antón", phases: [[1587, 'bastioned']], lat: 43.3658, lon: -8.3883, role: "island", side: "east", shape: "star", rough: true },
+    ],
+  }),
+  "setubal": fortPortRecord({
+    seaward: 235,
+    forts: [
+      { name: "Forte de São Filipe de Setúbal", phases: [[1582, 'bastioned']], lat: 38.5179, lon: -8.9024, role: "citadel", side: "west", shape: "star", rough: true },
+    ],
+  }),
+  // Global "Elsewhere" strongholds: Mediterranean/Ottoman, West/East Africa, Persian Gulf, Malabar, and Macau.
+  "algiers": fortPortRecord({
+    seaward: 70,
+    forts: [
+      { name: "Borj el-Fanar (Peñón de Argel)", phases: [[1529, 'enclosed']], lat: 36.7842, lon: 3.0686, role: "island", side: "east", shape: "drum", rough: true },
+      { name: "Kasbah of Algiers", phases: [[1516, 'enclosed']], lat: 36.7830, lon: 3.0580, role: "citadel", side: "west", shape: "star", rough: true },
+    ],
+  }),
+  "alexandria": fortPortRecord({
+    seaward: 345,
+    forts: [
+      { name: "Citadel of Qaitbay", phases: [[1477, 'enclosed']], lat: 31.2140, lon: 29.8856, role: "headland", side: "west", shape: "star", rough: true },
+    ],
+  }),
+  "istanbul": fortPortRecord({
+    seaward: 145,
+    forts: [
+      { name: "Yedikule Fortress", phases: [[1458, 'enclosed']], lat: 40.9933, lon: 28.9234, role: "waterfront", side: "south", shape: "star", rough: true },
+      { name: "Topkapı Sea Walls", phases: [[1459, 'enclosed']], lat: 41.0115, lon: 28.9834, role: "headland", side: "east", shape: "headland", rough: true },
+    ],
+  }),
+  "goree": fortPortRecord({
+    seaward: 120,
+    forts: [
+      { name: "Forte de Palma (Gorée)", phases: [[1588, 'battery']], lat: 14.6660, lon: -17.3976, role: "headland", side: "south", shape: "battery", rough: true },
+    ],
+  }),
+  "elmina": fortPortRecord({
+    seaward: 175,
+    forts: [
+      { name: "Castelo de São Jorge da Mina", phases: [[1482, 'enclosed'], [1550, 'bastioned']], lat: 5.0827, lon: -1.3481, role: "headland", side: "south", shape: "star", rough: true },
+    ],
+  }),
+  "kilwa": fortPortRecord({
+    seaward: 80,
+    forts: [
+      { name: "Gereza (Fort Santiago of Kilwa)", phases: [[1505, 'enclosed']], lat: -8.9585, lon: 39.5060, role: "waterfront", side: "north", shape: "star", rough: true },
+    ],
+  }),
+  "mombasa": fortPortRecord({
+    seaward: 105,
+    forts: [
+      { name: "Fort Jesus of Mombasa", phases: [[1593, 'bastioned']], lat: -4.0628, lon: 39.6796, role: "mouth", side: "south", shape: "star", rough: true },
+    ],
+  }),
+  "hormuz": fortPortRecord({
+    seaward: 5,
+    forts: [
+      { name: "Forte de Nossa Senhora da Conceição", phases: [[1507, 'enclosed'], [1550, 'bastioned']], lat: 27.1003, lon: 56.4533, role: "headland", side: "north", shape: "star", rough: true },
+    ],
+  }),
+  "calicut": fortPortRecord({
+    seaward: 265,
+    forts: [
+      { name: "Chaliyam Sea Fort", phases: [[1531, 'enclosed']], lat: 11.1636, lon: 75.8058, role: "mouth", side: "south", shape: "star", rough: true },
+    ],
+  }),
+  "macau": fortPortRecord({
+    seaward: 145,
+    forts: [
+      { name: "Fortaleza do Monte", phases: [[1617, 'bastioned']], lat: 22.1971, lon: 113.5422, role: "citadel", side: "east", shape: "star", rough: true },
+    ],
+  }),
   // Van Riebeeck's earthen fort of four bastions (1652) and the Castle's pentagon (1666–1679).
   "cape-town": fortPortRecord({
     seaward: 340,

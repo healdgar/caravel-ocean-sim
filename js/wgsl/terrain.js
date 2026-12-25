@@ -117,18 +117,23 @@ fn landGroundCover(source:vec3f,slope:f32,cliff:f32,patchA:f32,patchB:f32,grain:
   let greenness=(source.g-max(source.r,source.b))/max(top,.02);
   let hueless=1.0-smoothstep(.1,.3,saturation);
   let saltLimit=smoothstep(1.5,6.0,altitude);
+  // Warm golden-ochre desert sand & sun-baked terracotta reg (R clearly above G and much above B in linear light):
+  // never overwrite arid desert sand with European olive grass or dark scrub cover!
+  let aridSand=smoothstep(0.055,0.165,(source.r-source.g)/max(top,0.02))*smoothstep(0.32,0.58,(source.r-source.b)/max(top,0.02))*smoothstep(0.09,0.22,source.r);
   // Pitch decides, whatever the imagery says: turf slips off a slope steeper than about 35 degrees.
   let barePitch=smoothstep(.16,.34,slope+patchA*.07+patchB*.09+grain*.05+fine*.05);
-  let grass=smoothstep(-.12,.3,.56+greenness*2.0+patchA*.4+patchB*.62+grain*.5+fine*.22-slope*.95)*(1.0-cliff)*saltLimit*(1.0-barePitch);
-  let shrub=smoothstep(.26,.5,patchA*.7+patchB*.35+fine*.3+greenness*.3-slope*.2)*grass*.8;
-  let leaf=mix(vec3f(.045,.07,.019),vec3f(.1,.14,.035),smoothstep(-.4,.4,patchB+patchA*.4+grain*.4+fine*.25));
+  let grass=smoothstep(-.12,.3,.56+greenness*2.0+patchA*.4+patchB*.62+grain*.5+fine*.22-slope*.95)*(1.0-cliff)*saltLimit*(1.0-barePitch)*(1.0-aridSand*0.97);
+  let shrub=smoothstep(.20,.48,patchA*.72+patchB*.38+fine*.32+greenness*.34-slope*.18)*grass*.86;
+  let leaf=mix(vec3f(.036,.056,.018),vec3f(.078,.108,.030),smoothstep(-.4,.4,patchB+patchA*.4+grain*.4+fine*.25));
   let soil=mix(vec3f(.13,.078,.058),vec3f(.19,.13,.07),smoothstep(-.3,.3,patchB-patchA*.4+fine*.2));
+  let desertSoil=mix(vec3f(.32,.215,.092),vec3f(.48,.335,.148),smoothstep(-.4,.4,patchB+grain*.45+fine*.2));
   let rockHue=mix(vec3f(.045,.022,.019),vec3f(.085,.07,.057),smoothstep(-.3,.35,patchA+grain*.5+fine*.3));
+  let aridRock=mix(vec3f(.18,.115,.068),vec3f(.28,.195,.118),smoothstep(-.3,.35,patchA+grain*.4+fine*.2));
   let outcrop=max(cliff,smoothstep(.26,.46,slope+patchA*.2+grain*.12+fine*.1));
-  let cover=mix(mix(soil,rockHue,outcrop),mix(leaf,vec3f(.014,.028,.01),shrub),grass);
+  let cover=mix(mix(mix(soil,desertSoil,aridSand),mix(rockHue,aridRock,aridSand),outcrop),mix(leaf,vec3f(.014,.028,.01),shrub),grass);
   // Keep the imagery's ridges and gullies as light and dark within the cover.
   let shape=clamp(pow(dot(source,vec3f(.3,.59,.11))/.14,.3),.72,1.18);
-  return vec4f(mix(source,cover*shape,max(mix(select(.38,.2,detailedImage),.96,hueless),barePitch*select(.92,.6,detailedImage))*exposed),grass);
+  return vec4f(mix(source,cover*shape,max(mix(select(.38,.2,detailedImage),.96,hueless),barePitch*select(.92,.6,detailedImage))*exposed*(1.0-aridSand*0.58)),grass);
 }
 fn landFilteredBump(n:vec3f,dx:vec3f,dy:vec3f,hx:f32,hy:f32)->vec3f{
   let sx=cross(dy,n);let sy=cross(n,dx);let det=dot(dx,sx);
@@ -636,10 +641,10 @@ fn coastalBody(body:vec3f,bed:f32)->vec3f{
   let clarity=coastalWindowU.bounds.w;
   let light=(sunIlluminance()*max(F.sunDir.y,0.0)+lunarIlluminance()*max(lunarDirection().y,0.0))/PI+skyAtmo(vec3f(0,1,0));
   let shallowFade=smoothstep(-0.18,-2.2,bed);
-  let shelf=smoothstep(-30.0,-7.0,bed)*smoothstep(-0.15,-1.6,bed);
-  let sand=smoothstep(-8.5,-1.6,bed)*shallowFade;
-  var col=mix(body,vec3f(0.014,0.145,0.195)*light,shelf*0.76*clarity);
-  col=mix(col,vec3f(0.072,0.255,0.245)*light,sand*0.36*clarity);
+  let shelf=smoothstep(-32.0,-6.5,bed)*smoothstep(-0.15,-1.5,bed);
+  let sand=smoothstep(-9.5,-1.4,bed)*shallowFade;
+  var col=mix(body,vec3f(0.014,0.155,0.205)*light,shelf*0.84*clarity);
+  col=mix(col,vec3f(0.068,0.275,0.260)*light,sand*0.52*clarity);
   let coldShelf=smoothstep(-42.0,-3.5,bed);
   let coldCove=smoothstep(-14.0,-0.40,bed)*smoothstep(-0.08,-1.1,bed);
   let bgRatio=F.waterCol.b/max(F.waterCol.g,1e-4);
@@ -1044,7 +1049,7 @@ fn archMaterialFrame(matIdx:i32,world:vec3f,n:vec3f,dx:vec3f,dy:vec3f,scale:vec2
   let bN=vec3f(n.x*cY-n.z*sY,n.y,n.x*sY+n.z*cY);
   let bDx=vec3f(dx.x*cY-dx.z*sY,dx.y,dx.x*sY+dx.z*cY);
   let bDy=vec3f(dy.x*cY-dy.z*sY,dy.y,dy.x*sY+dy.z*cY);
-  let isTop=abs(bN.y)>0.88;
+  let isTop=abs(bN.y)>select(0.88,0.62,matIdx==1||matIdx==6);
   let isWallX=abs(bN.x)>=abs(bN.z);
   let axisX=vec3f(cY,0.0,-sY);
   let axisZ=vec3f(sY,0.0,cY);
@@ -1139,9 +1144,11 @@ const TERRAIN_LAND_MATERIAL_BLOCK = /* wgsl */ `
     let canopyWeight=smoothstep(0.14,0.62,vegetation)*(1.0-rocky*0.85);
     // The crowns painted on far forest give way to the floor beneath them, where the real trees stand.
     let crownKeep=1.0-gd.near;
-    // Bare slopes below about 55 degrees rest as loose stone; steeper faces & glaciated coastal ledges expose local bedrock.
+    // Bare slopes below about 50 degrees rest as loose stone; steeper faces, eroded ridge spines & glaciated coastal ledges expose local bedrock.
     let geo=unpackGeologyCode(nearTerrain.grid.w);
-    let cliff=max(groundDetailEdge(smoothstep(.26,.52,1.0-n.y+grain*.05),breakup,gd.near),coastRock*0.52);
+    let macroCav=textureSampleLevel(landLight,sampC,clamp(uv,vec2f(0.0),vec2f(1.0)),0.0).b*select(0.0,1.0,LAND.domain.w>0.05);
+    let ridgeExpose=max(macroCav,0.0)*0.24;
+    let cliff=max(groundDetailEdge(smoothstep(.19,.45,1.0-n.y+grain*.07+ridgeExpose),breakup,gd.near),coastRock*0.52);
     // Steep sea & inland cliffs (basalt, gneiss, chalk, limestone, sandstone) carry exposed local bedrock all the way up!
     // Gate cleanly above spring low-water datum so exposed low-tide ledges show authentic coastal bedrock instead of seabed mud!
     let tideL=tideState();
@@ -1153,9 +1160,8 @@ const TERRAIN_LAND_MATERIAL_BLOCK = /* wgsl */ `
     let worldAboveSea=world.y-tideY;
     let worldAboveDamp=world.y-ebbDampY;
     let coldCoast=max(smoothstep(0.40,0.82,rainWeather().w),geo.glaciated*0.85);
-    let macroCav=textureSampleLevel(landLight,sampC,clamp(uv,vec2f(0.0),vec2f(1.0)),0.0).b*select(0.0,1.0,LAND.domain.w>0.05);
     let cliffBench=smoothstep(0.56,0.82,n.y)*smoothstep(tideHi+2.2,tideHi+6.8,world.y);
-    let cliffGeoRock=cliff*geo.enabled*smoothstep(0.14,0.36,1.0-n.y)*select(1.0,0.28,geo.style==7u);
+    let cliffGeoRock=cliff*geo.enabled*smoothstep(0.11,0.34,1.0-n.y+ridgeExpose*0.65)*select(1.0,0.28,geo.style==7u);
     let aboveSeaRock=smoothstep(tideLo-0.45,tideLo+0.25,world.y);
     let geoRock=max(coastRock,cliffGeoRock*(1.0-cliffBench*0.52))*aboveSeaRock;
     let screeWeight=groundDetailEdge(smoothstep(.10,.30,1.0-n.y+grain*.07),breakup,gd.near)*(1.0-canopyWeight)*(1.0-cliff*.45)*(1.0-geoRock*0.52);
@@ -1391,11 +1397,12 @@ const TERRAIN_LAND_MATERIAL_BLOCK = /* wgsl */ `
     // Mid/Far Macro-Geology Normal Layer (24 m, 82 m, 210 m analytically footprint-filtered):
     // gives distant mountain flanks, escarpments, and volcanic buttresses crisp sculptural raking-sun relief!
     let camDistLand=distance(world,F.camPos.xyz);
-    let macroGeoMask=smoothstep(24.0,95.0,camDistLand)*(1.0-smoothstep(2200.0,4800.0,camDistLand))*(0.28+0.72*rocky)*(1.0-beachSand);
-    let mGeo24=landFilteredNoise(world.xz*(1.0/24.0)+vec2f(world.y*0.028,-world.y*0.019),footprint*(1.0/24.0));
+    let macroGeoMask=smoothstep(16.0,75.0,camDistLand)*(1.0-smoothstep(2600.0,5600.0,camDistLand))*(0.44+0.56*rocky)*(1.0-beachSand);
+    let mGeo24=landFilteredNoise(world.xz*(1.0/24.0)+vec2f(world.y*0.032,-world.y*0.022),footprint*(1.0/24.0));
     let mGeo82=landFilteredNoise(world.xz*(1.0/82.0)+vec2f(17.4,-9.2),footprint*(1.0/82.0));
     let mGeo210=landFilteredNoise(world.xz*(1.0/210.0)+vec2f(-23.1,14.8),footprint*(1.0/210.0));
-    let macroGeoRelief=(mGeo24*0.22+mGeo82*0.48+mGeo210*0.65)*macroGeoMask;
+    let macroGeoRelief=(mGeo24*0.38+mGeo82*0.72+mGeo210*0.92)*macroGeoMask;
+    albedo*=1.0+(mGeo24*0.085+mGeo82*0.105)*macroGeoMask;
     let soil=stone*(0.025+vegetation*0.012)+pores*(0.006+vegetation*0.006)+sandRipple*0.42+(crownBillow*0.42-crownGap*0.32)*crownBumpFade+drainRelief;
     let rockRelief=(stone*0.15+blocks*.24+cliffStrata*0.048+ledgeStep*0.042+cragFacet*0.035-fissure*0.075-coarseFissure*.11)*isoRockMod+drainRelief;
     relief=screeRelief*rockKeep+mix(soil,rockRelief,rocky*rockKeep)+macroGeoRelief+coastRockRelief;
@@ -1409,7 +1416,9 @@ const TERRAIN_LAND_MATERIAL_BLOCK = /* wgsl */ `
     let ridgeT=clamp(macroCav*1.45,0.0,0.42)*(1.0-beachSand);
     albedo*=mix(vec3f(1.0),vec3f(0.84,0.87,0.80),valleyT)*mix(vec3f(1.0),vec3f(1.08,1.05,0.96),ridgeT);
     let turfFoot=footprint*0.018;
-    let turfFade=landDetailWeight(turfFoot)*(1.0-rocky)*(1.0-beachSand)*(1.0-effCanopy*0.68)*smoothstep(tideHi+1.6,tideHi+7.0,world.y);
+    let srcTopA=max(baseSource.r,max(baseSource.g,baseSource.b));
+    let aridLand=smoothstep(0.055,0.165,(baseSource.r-baseSource.g)/max(srcTopA,0.02))*smoothstep(0.32,0.58,(baseSource.r-baseSource.b)/max(srcTopA,0.02))*smoothstep(0.09,0.22,baseSource.r)*(1.0-effCanopy*0.85);
+    let turfFade=landDetailWeight(turfFoot)*(1.0-rocky)*(1.0-beachSand)*(1.0-effCanopy*0.68)*smoothstep(tideHi+1.6,tideHi+7.0,world.y)*(1.0-aridLand*0.95);
     if(turfFade>0.01){
       let mBroad=landFilteredNoise(world.xz*0.014+vec2f(11.3,-7.9),footprint*0.014);
       let mMid=landFilteredNoise(vec2f(world.x*0.031-world.z*0.024,world.x*0.024+world.z*0.031)+vec2f(crownN2,crownN1)*0.65,footprint*0.039);
@@ -1428,6 +1437,59 @@ const TERRAIN_LAND_MATERIAL_BLOCK = /* wgsl */ `
       turfCol*=1.0+mTuft*0.18*pastureMask;
       albedo=mix(albedo,turfCol,turfFade*mix(0.34,0.52,pastureMask));
       relief+=((mottle-0.5)*0.006+mTuft*0.010*pastureMask)*turfFade;
+    }
+    // Aeolian desert dune shading: wind-aligned asymmetric ripples on windward stoss slopes, smooth gravity-streaked
+    // leeward slip faces, stratified desert sandstone outcrops, live wind-advected surface saltation shimmer & quartz sparkle.
+    let desertMask=aridLand*(1.0-beachSand)*smoothstep(tideHi+0.4,tideHi+2.8,world.y);
+    if(desertMask>0.01){
+      let sandOpen=desertMask*(1.0-rocky*0.82);
+      let dWind=normalize(F.windP[0].xy+vec2f(0.0001,0.0));
+      let dCross=vec2f(-dWind.y,dWind.x);
+      let dSpd=max(F.windP[0].z,4.8);
+      let uW=dot(world.xz,dWind);
+      let vW=dot(world.xz,dCross);
+      let slopeXZ=length(n.xz);
+      let windDot=dot(n.xz,dWind);
+      // Leeward slip face (> ~14° facing downwind): smooth avalanche sand with vertical slide striations, ZERO wind ripples!
+      let slipFace=smoothstep(0.11,0.30,windDot)*smoothstep(0.14,0.34,slopeXZ);
+      let stossFace=1.0-slipFace;
+      let crestRim=smoothstep(0.06,0.36,macroCav)*(1.0-rocky*0.75);
+      // Meso-scale asymmetric static dune swells (λ ≈ 18 m) & braided windward sand ripples (λ ≈ 0.72 m & 0.32 m)
+      let duneWarp=landFilteredNoise(world.xz*0.017+vec2f(7.1,-13.4),footprint*0.017)*4.2;
+      let mesoP=uW*0.32+duneWarp;
+      let mesoWave=sin(mesoP+0.58*sin(mesoP))*landDetailWeight(footprint*0.10)*sandOpen*stossFace;
+      let ripWarp=landFilteredNoise(vec2f(uW*0.14,vW*0.19)+vec2f(-5.3,11.8),footprint*0.18)*2.85;
+      let ripP1=uW*7.2+ripWarp;
+      let ripP2=uW*14.8-ripWarp*0.95+vW*2.2;
+      let ripW1=landDetailWeight(footprint*1.35)*sandOpen*stossFace*(1.0-smoothstep(0.18,0.42,slopeXZ));
+      let ripW2=landDetailWeight(footprint*2.65)*sandOpen*stossFace*(1.0-smoothstep(0.12,0.30,slopeXZ));
+      let asymRip=(sin(ripP1+0.52*sin(ripP1))*0.68+sin(ripP2+0.42*sin(ripP2))*0.32);
+      let windRip=asymRip*(ripW1*0.72+ripW2*0.28);
+      // Delicate down-slope gravity avalanche lines on smooth steep leeward slip faces
+      let slipFlow=landFilteredNoise(vec2f(vW*1.9,uW*0.38)+vec2f(3.4,-9.1),footprint*0.95)*slipFace*sandOpen*landDetailWeight(footprint*0.55);
+      // Live wind-advected surface saltation shimmer streaks skimming across windward faces & dune crests!
+      let driftT=F.camPos.w*dSpd*0.34;
+      let saltW=smoothstep(2.4,11.0,dSpd)*(0.28+0.72*crestRim+0.32*stossFace)*(1.0-slipFace*0.78)*sandOpen*(1.0-smoothstep(180.0,420.0,distance(world,F.camPos.xyz)));
+      let saltA=smoothstep(0.08,0.72,landFilteredNoise(vec2f(uW*0.11-driftT*0.42,vW*0.52+duneWarp*0.25),footprint*0.38));
+      let saltB=smoothstep(0.18,0.82,landFilteredNoise(vec2f(uW*0.24-driftT*0.76,vW*1.15-ripWarp*0.35),footprint*0.75));
+      let saltVeil=saltA*(0.45+0.55*saltB)*saltW;
+      // Subtle distance-damped sunlit silica/quartz micro-glint
+      let halfV=normalize(normalize(F.camPos.xyz-world)+F.sunDir.xyz);
+      let glintAlign=pow(max(dot(n,halfV),0.0),18.0)*step(0.05,F.sunDir.y);
+      let glintCell=fract(sin(dot(floor(world.xz*18.0),vec2f(127.1,311.7)))*43758.5453);
+      let quartzSparkle=smoothstep(0.92,0.99,glintCell)*glintAlign*sandOpen*(1.0-smoothstep(12.0,58.0,distance(world,F.camPos.xyz)))*0.26;
+      // Warm golden-buff sunlit crests, rich warm ochre shaded slip faces, pale caliche reg patches & stratified outcrop shelves
+      let calichePatch=smoothstep(0.22,0.70,landFilteredNoise(world.xz*0.058+vec2f(-14.2,9.7),footprint*0.058))*sandOpen;
+      let crestGold=albedo*vec3f(1.10,1.03,0.90);
+      let slipOchre=albedo*vec3f(0.90,0.80,0.66);
+      let paleCaliche=mix(albedo,vec3f(0.56,0.46,0.30),0.30);
+      var duneCol=mix(mix(crestGold,paleCaliche,calichePatch*0.36),slipOchre,slipFace*0.68);
+      duneCol=mix(duneCol,vec3f(0.84,0.68,0.44),saltVeil*0.44)+vec3f(0.90,0.78,0.54)*quartzSparkle;
+      albedo=mix(albedo,duneCol,sandOpen*0.68)*(1.0+mesoWave*0.055+windRip*0.036+slipFlow*0.018);
+      relief+=(mesoWave*0.030+windRip*0.016+slipFlow*0.005)*sandOpen;
+      // Wind-drifted golden sand pooling on horizontal shelves of desert bedrock outcroppings
+      let outcropSandShelf=desertMask*rocky*smoothstep(0.54,0.86,n.y)*(0.5+0.5*landFilteredNoise(world.xz*0.14,footprint*0.14));
+      albedo=mix(albedo,vec3f(0.56,0.43,0.24),outcropSandShelf*0.65);
     }
     // Item 4: Canopy-floor contact AO under dense forests beyond the real-time shadow-map range (260 m).
     let farCanopyAO=effCanopy*(1.0-landShadowCoverage(world));
@@ -1469,7 +1531,8 @@ const TERRAIN_CITY_MATERIAL_BLOCK = /* wgsl */ `
     roughness=clamp(0.90-luma*0.12,0.74,0.94);
     ambientVisibility=0.46+0.36*max(n.y,0.0);
   }else if(in.kind.x>=9.5){
-    let portShade=clamp(in.kind.y,0.18,1.0);
+    let kindSub=floor(max(in.kind.y-0.02,0.0));
+    let portShade=clamp(select(in.kind.y,fract(in.kind.y),kindSub>=1.0&&in.kind.x<18.5&&abs(floor(in.kind.x+0.01)-14.0)>0.5),0.18,1.0);
     let aoVis=0.32+0.68*portShade;
     let shadeAlbedo=0.52+0.48*portShade;
     let instYaw=clamp((fract(in.kind.x)-0.02)/0.46,0.0,1.0)*PI;
@@ -1502,11 +1565,14 @@ const TERRAIN_CITY_MATERIAL_BLOCK = /* wgsl */ `
     if(in.kind.x<10.5){
       // Kind 10: MaterialCraft-cooked dressed Iberian oak, weathered cedar & pitch-pine timber
       let timberLuma=dot(pbr.albedo,vec3f(0.299,0.587,0.114));
-      let agedTimber=mix(vec3f(timberLuma),pbr.albedo,0.72)*vec3f(0.93,0.96,1.02);
-      albedo=agedTimber*shadeAlbedo*(0.96+detailA*0.07+detailB*0.03);
-      archNormalOffset=pbr.normalOffset*0.32;
-      relief=detailA*0.0024*archLodFade;
-      roughness=clamp(pbr.roughness-0.16+detailB*0.025,0.44,0.72);
+      let agedTimber=mix(vec3f(timberLuma),pbr.albedo,0.76)*vec3f(0.90,0.92,0.96);
+      let timberCourse=fract(pbr.uv.y*3.2);
+      let timberSeam=(1.0-smoothstep(0.02,0.08,min(timberCourse,1.0-timberCourse)))*archLodFade;
+      let timberPlankVar=0.90+0.18*fract(sin(floor(pbr.uv.y*3.2)*91.7)*43758.5)*archLodFade;
+      albedo=agedTimber*timberPlankVar*(1.0-timberSeam*0.36)*shadeAlbedo*(0.94+detailA*0.08+detailB*0.04);
+      archNormalOffset=pbr.normalOffset*0.56;
+      relief=(detailA*0.0036-timberSeam*0.008)*archLodFade;
+      roughness=clamp(pbr.roughness-0.14+detailB*0.03+timberSeam*0.18,0.44,0.82);
       ambientVisibility=(0.44+0.34*max(n.y,0.0))*aoVis*pbr.ao;
       // Intertidal marine algae (anchored to spring high water), capillary wet darkening, and glossy splash sheen on dock pilings & water stairs (excluding canoes, kind.y > 0.85)
       let tideC=tideState();
@@ -1527,44 +1593,139 @@ const TERRAIN_CITY_MATERIAL_BLOCK = /* wgsl */ `
       let vertWall=1.0-smoothstep(0.35,0.85,abs(n.y));
       let damp=smoothstep(max(tideQ.z,0.0)+0.2,max(tideQ.z,0.0)+3.8,world.y);
       let liozWarmth=vec3f(1.00,0.99,0.96);
-      let pomFadeA=(1.0-smoothstep(16.0,36.0,camDist))*archLodFade;
+      let stoneMacro=landOrientedDetail(texWorld*0.16+vec3f(5.1,1.7,-8.3),texN,texDx*0.16,texDy*0.16,1.0)*archLodFade;
+      let slabCell=floor(pbr.uv*vec2f(2.0,3.0));
+      let slabHash=fract(sin(dot(slabCell,vec2f(127.1,311.7)))*43758.5453)-0.5;
+      let slabVar=1.0+slabHash*0.11*archLodFade+stoneMacro*0.09;
+      let topWear=(1.0-vertWall)*smoothstep(-0.35,0.45,stoneMacro)*0.08*archLodFade;
+      let pomFadeA=(1.0-smoothstep(18.0,54.0,camDist))*archLodFade;
       var courseRelief=0.0;
-      var mortarSelfAO=1.0;
+      var mortarSelfAO=mix(1.0,smoothstep(0.16,0.88,pbr.ao),0.34*archLodFade);
       if(pomFadeA>0.01){
         let vA=normalize(F.camPos.xyz-world);
         let vAT=vec2f(dot(vA,pbr.tanU),dot(vA,pbr.tanV))/max(abs(dot(vA,n)),0.35);
         let hA0=clamp(pbr.ao,0.0,1.0);
-        let offA=clamp(-vAT*archScale*(1.0-hA0)*0.024*pomFadeA,vec2f(-0.035),vec2f(0.035));
+        let offA=clamp(-vAT*archScale*(1.0-hA0)*0.026*pomFadeA,vec2f(-0.038),vec2f(0.038));
         let pShift=sampleArchNormalMip(3,pbr.uv+offA,pbr.ddx,pbr.ddy);
         let hA1=clamp(pShift.a,0.0,1.0);
-        courseRelief=(hA1-0.55)*0.020*pomFadeA;
-        mortarSelfAO=mix(1.0,smoothstep(0.18,0.88,min(hA0,hA1)),0.42*pomFadeA);
+        courseRelief=(hA1-0.55)*0.024*pomFadeA;
+        mortarSelfAO=mix(mortarSelfAO,smoothstep(0.16,0.88,min(hA0,hA1)),0.48*pomFadeA);
       }
-      let stoneBase=pbr.albedo*mix(vec3f(0.76,0.75,0.72),liozWarmth,damp)*(0.96+detailA*0.06+detailB*0.03)*mortarSelfAO;
+      // Temper over-bright sunlit ashlar slabs with authentic warm Pedra Lioz mineral variation,
+      // mortar-crevice shadow depth, local-floor tower/bastion base grounding, and horizontal quay traffic patina.
+      let stoneMacro2=landOrientedDetail(texWorld*0.055+vec3f(-11.4,2.3,7.9),texN,texDx*0.055,texDy*0.055,1.0)*archLodFade;
+      let slabVar2=1.0+slabHash*0.18*archLodFade+stoneMacro*0.12+stoneMacro2*0.09;
+      let quayTraffic=(1.0-vertWall)*clamp(0.45+0.55*stoneMacro2+0.35*stoneMacro,0.0,1.0)*archLodFade;
+      let quayDampPatch=(1.0-vertWall)*smoothstep(0.28,0.72,stoneMacro-stoneMacro2*0.5)*archLodFade;
+      let stoneTint=mix(vec3f(0.73,0.70,0.64),vec3f(0.84,0.80,0.72),clamp(0.5+slabHash*1.1+stoneMacro2*0.35,0.0,1.0));
+      let baseMortarAO=mix(1.0,smoothstep(0.14,0.86,pbr.ao),0.48*archLodFade);
+      let effMortarAO=min(mortarSelfAO,baseMortarAO);
+      var stoneBase=pbr.albedo*stoneTint*mix(vec3f(0.70,0.68,0.63),liozWarmth,damp)*slabVar2*(0.94+detailA*0.09+detailB*0.04)*effMortarAO*(1.0-topWear*1.35-quayTraffic*0.11);
+      // Horizontal quay slabs gather salt grime, dark mortar grit, and cart/foot-traffic wear across wide expanses.
+      stoneBase=mix(stoneBase,stoneBase*vec3f(0.78,0.76,0.71),quayDampPatch*0.32);
+      // Vertical ashlar towers/keeps/walls receive local-floor plinth grime & ground contact shadow even when built above sea level.
+      let wallLocalH11=select(99.0,max(0.0,-in.leafUV.y-1.0),in.leafUV.y<-0.5);
+      let towerFootAO=(1.0-smoothstep(0.0,1.15+detailA*0.22,wallLocalH11))*vertWall*archLodFade;
+      stoneBase*=mix(1.0,0.62,towerFootAO*0.72);
       let seaSplashH=clamp(select(0.75,F.cascL[1].z,F.cascL[1].w>1.0)+F.windP[0].z*0.04,0.35,2.2);
       let quaySplashTop=mix(0.65,1.65,clamp((seaSplashH-0.35)/1.85,0.0,1.0))+detailA*0.18;
       let tidalMoss=(1.0-smoothstep(max(tideQ.z,0.12)-0.25,max(tideQ.z,0.25)+min(1.15,quaySplashTop*0.72),world.y))*vertWall*clamp(0.55+0.45*detailA,0.0,1.0);
       let quayWet=(1.0-smoothstep(min(tideQ.x,ebbQ)+0.04,max(tideQ.x+quaySplashTop,ebbQ+0.35),world.y))*(0.55+0.45*vertWall);
       let fouledStone=mix(stoneBase,vec3f(0.075,0.120,0.048),tidalMoss*0.56);
       albedo=fouledStone*shadeAlbedo*mix(1.0,0.48,quayWet);
-      archNormalOffset=pbr.normalOffset*mix(0.65,0.84,pomFadeA);
-      relief=detailA*0.004*archLodFade+courseRelief;
-      roughness=clamp(mix(pbr.roughness+(1.0-damp)*0.05+tidalMoss*0.10,0.22,quayWet*0.85),0.18,0.92);
-      surfaceWet=max(surfaceWet,quayWet*0.86);
-      ambientVisibility=(0.46+0.34*max(n.y,0.0))*aoVis*pbr.ao*mortarSelfAO;
+      archNormalOffset=pbr.normalOffset*mix(0.78,0.96,pomFadeA);
+      relief=detailA*0.006*archLodFade+courseRelief;
+      roughness=clamp(mix(pbr.roughness+(1.0-damp)*0.05+tidalMoss*0.10-topWear*1.4-quayDampPatch*0.10,0.22,quayWet*0.85),0.18,0.94);
+      surfaceWet=max(surfaceWet,max(quayWet*0.86,quayDampPatch*0.16));
+      ambientVisibility=(0.44+0.36*max(n.y,0.0))*aoVis*pbr.ao*effMortarAO*(1.0-towerFootAO*0.36);
+      if(kindSub>0.5&&kindSub<1.5){
+        // Sub 1 (lead_dome): Ottoman weathered pewter-lead dome sheeting with raised standing-seam ribs
+        let seamU=atan2(texN.z,texN.x)*4.0;
+        let seamRib=1.0-smoothstep(0.05,0.14,abs(fract(seamU*2.5)-0.5))*archLodFade;
+        let patina=clamp(0.5+0.5*detailA,0.0,1.0);
+        let leadCol=mix(vec3f(0.19,0.21,0.24),vec3f(0.32,0.34,0.36),patina*0.55+seamRib*0.25);
+        albedo=leadCol*shadeAlbedo*(0.92+0.08*pbr.ao);
+        archNormalOffset=pbr.normalOffset*0.26;
+        relief=(seamRib*0.012+detailB*0.002)*archLodFade;
+        roughness=clamp(0.44+patina*0.14-seamRib*0.08,0.32,0.62);
+        surfaceWet=-0.16;
+      }else if(kindSub>1.5&&kindSub<2.5){
+        // Sub 2 (iznik_tile): 16th-century Ottoman & Islamic glazed Iznik turquoise-cobalt geometric tilework
+        let tUV=pbr.uv*3.2;
+        let tFw=max(length(pbr.ddx),length(pbr.ddy))*3.2;
+        let tileFade=1.0-smoothstep(0.18,0.65,tFw);
+        let fUV=fract(tUV)-0.5;
+        let grout=1.0-smoothstep(0.42,0.48,max(abs(fUV.x),abs(fUV.y)));
+        let diam=abs(fUV.x)+abs(fUV.y);
+        let star=smoothstep(0.32,0.26,diam);
+        let centerDot=smoothstep(0.13,0.09,length(fUV));
+        let cobalt=vec3f(0.032,0.115,0.34);
+        let turq=vec3f(0.045,0.335,0.375);
+        let ivory=vec3f(0.76,0.74,0.68);
+        let glazePattern=mix(mix(cobalt,turq,star),ivory,centerDot*0.85+smoothstep(0.36,0.41,diam)*0.35);
+        let tileMean=vec3f(0.075,0.245,0.345);
+        let glazed=mix(tileMean,mix(vec3f(0.36,0.35,0.32),glazePattern,grout),tileFade);
+        albedo=glazed*shadeAlbedo*(0.95+0.05*detailA);
+        archNormalOffset=pbr.normalOffset*0.22;
+        relief=(grout*0.010+star*0.003)*tileFade*archLodFade;
+        roughness=mix(0.68,0.20,grout*tileFade);
+        surfaceWet=max(surfaceWet,0.42*grout*tileFade);
+      }else if(kindSub>2.5&&kindSub<3.5){
+        // Sub 3 (istrian_marble / Tura dressed limestone): carved warm travertine & golden-ivory monumental ashlar courses
+        let marbleVein=0.5+0.5*sin((texWorld.x*1.7+texWorld.y*2.3+texWorld.z*1.3)+detailA*3.2);
+        let courseBand=0.95+0.05*cos(texWorld.y*2.6+detailA*0.8);
+        let marbleTone=mix(vec3f(0.67,0.60,0.48),vec3f(0.80,0.73,0.60),0.52+0.36*marbleVein)*courseBand;
+        albedo=marbleTone*shadeAlbedo*(0.92+0.08*pbr.ao)*mortarSelfAO*mix(0.84,1.0,damp);
+        archNormalOffset=pbr.normalOffset*0.48;
+        relief=(courseBand-0.95)*0.12*archLodFade+detailA*0.004*archLodFade;
+        roughness=clamp(0.48+detailB*0.08,0.38,0.66);
+      }else if(kindSub>3.5){
+        // Sub 4 (ishigaki_stone): Japanese battered dry-laid volcanic basalt castle masonry
+        let blockCol=mix(vec3f(0.085,0.090,0.098),vec3f(0.165,0.162,0.155),clamp(0.5+detailA*0.65,0.0,1.0));
+        let dryMoss=smoothstep(0.30,0.72,detailB)*(1.0-pbr.ao)*0.45;
+        albedo=mix(blockCol*mortarSelfAO,vec3f(0.075,0.115,0.052),dryMoss)*shadeAlbedo;
+        archNormalOffset=pbr.normalOffset*0.86;
+        roughness=clamp(0.82+detailB*0.08,0.72,0.95);
+      }
     }else if(in.kind.x<12.5){
-      // Kind 12: MaterialCraft-cooked Iberian limewashed stucco & weathered limestone plaster
+      // Kind 12: MaterialCraft-cooked Iberian limewashed stucco & regional architectural plasters
       let damp=smoothstep(max(tideState().z,0.0)+0.5,max(tideState().z,0.0)+4.2,world.y);
       let wallVar=fract(instYaw*2.37+in.leafUV.x*1.73);
       let stLuma=dot(pbr.albedo,vec3f(0.299,0.587,0.114));
       let chalkBase=mix(vec3f(stLuma),pbr.albedo,0.58);
-      let plasterTint=mix(vec3f(0.99,0.98,0.96),vec3f(0.95,0.91,0.84),smoothstep(0.45,0.92,wallVar)*0.45);
-      let warmStucco=chalkBase*mix(vec3f(0.76,0.74,0.70),plasterTint,damp);
-      albedo=warmStucco*shadeAlbedo*(0.97+detailA*0.05+detailB*0.03);
-      archNormalOffset=pbr.normalOffset*0.42;
-      relief=detailA*0.005*archLodFade;
-      roughness=clamp(pbr.roughness+detailB*0.03,0.70,0.92);
+      let plasterTint=mix(vec3f(0.77,0.75,0.70),vec3f(0.74,0.67,0.57),smoothstep(0.32,0.92,wallVar)*0.58);
+      let wallLocalH12=max(0.0,-in.leafUV.y-1.0);
+      let wallUpright12=1.0-smoothstep(0.35,0.75,abs(n.y));
+      let plinthMask12=(1.0-smoothstep(0.65,0.95+detailA*0.18,wallLocalH12))*wallUpright12*step(kindSub,0.5)*step(in.leafUV.y,-0.5);
+      let plinthJoint12=landOrientedJoint(texWorld*1.15,texN,texDx*1.15,texDy*1.15)*archLodFade;
+      var warmStucco=chalkBase*mix(vec3f(0.58,0.56,0.52),plasterTint,damp);
+      let rubbleStone12=vec3f(0.35,0.33,0.30)*(0.92+detailA*0.14-plinthJoint12*0.26);
+      warmStucco=mix(warmStucco,rubbleStone12,plinthMask12*0.72);
+      albedo=warmStucco*shadeAlbedo*(0.93+detailA*0.09+detailB*0.04);
+      archNormalOffset=pbr.normalOffset*0.58;
+      relief=detailA*0.008*archLodFade;
+      roughness=clamp(pbr.roughness+detailB*0.04,0.74,0.94);
       ambientVisibility=(0.48+0.36*max(n.y,0.0))*aoVis*pbr.ao;
+      if(kindSub>0.5&&kindSub<1.5){
+        // Sub 1 (venetian_plaster): Aged Venetian coral-ochre / rose terracotta intonaco palazzo plaster
+        let venBase=mix(vec3f(0.64,0.34,0.20),vec3f(0.70,0.47,0.24),smoothstep(0.25,0.85,wallVar));
+        let saltWash=mix(vec3f(0.58,0.54,0.48),venBase,damp);
+        albedo=chalkBase*saltWash*shadeAlbedo*(0.94+detailA*0.09+detailB*0.04);
+      }else if(kindSub>1.5){
+        // Sub 2 (namako_kabe): Japanese black-tile & raised white shikkui mortar diamond wainscot
+        let nUV=pbr.uv*2.8;
+        let rotUV=vec2f(nUV.x+nUV.y,nUV.x-nUV.y)*0.70710678;
+        let nFw=max(length(pbr.ddx),length(pbr.ddy))*3.4;
+        let nFade=1.0-smoothstep(0.16,0.55,nFw);
+        let dRib=min(abs(fract(rotUV.x)-0.5),abs(fract(rotUV.y)-0.5));
+        let rib=1.0-smoothstep(0.055,0.115+nFw*0.35,dRib);
+        let slateTile=vec3f(0.068,0.072,0.080)*(0.94+0.08*detailA);
+        let whiteRib=vec3f(0.72,0.71,0.67);
+        let pat=mix(vec3f(0.21,0.21,0.21),mix(slateTile,whiteRib,rib),nFade);
+        albedo=pat*shadeAlbedo*(0.92+0.08*pbr.ao);
+        relief=(rib*0.018+detailA*0.003)*nFade*archLodFade;
+        roughness=mix(0.62,0.86,rib);
+      }
     }else if(in.kind.x<13.5){
       // Kind 13: MaterialCraft-cooked weathered Iberian clay barrel roof tiles with 3-step analytic barrel-pantile POM
       let horizLen=length(n.xz);
@@ -1604,21 +1765,31 @@ const TERRAIN_CITY_MATERIAL_BLOCK = /* wgsl */ `
       let courseWave=landFilteredCourse(slopeCoord,slopeDx,slopeDy,1.8);
       let courseStep=max(0.0,courseWave-0.26)*archLodFade;
       let rawTile=pbr.albedo*shadeAlbedo*(0.96+detailA*0.07+flute*0.032-courseStep*0.055)*pantileAO;
-      // Temper neon-orange kiln saturation into realistic earthy sun-baked clay sienna & dusty terracotta.
+      // Temper neon-orange kiln saturation into realistic earthy sun-baked clay sienna & dusty terracotta;
+      // Sub 1 (kawara_tile): smoked silver-charcoal Japanese glazed ceramic pantiles with crisp barrel-tile POM!
       let tileLuma=dot(rawTile,vec3f(0.299,0.587,0.114));
-      albedo=mix(vec3f(tileLuma)*vec3f(1.08,0.88,0.74),rawTile*vec3f(0.84,0.88,0.96),0.48);
-      // A city's roofs are not of one firing: muted terracotta, bleached buff-clay, weathered brown umber, and grey lichen.
-      if(in.leafUV.y<-0.5){
-        let age=in.leafUV.x;
-        let grey=dot(albedo,vec3f(0.3,0.5,0.2));
-        // Old tile browns and loses its chroma; lichen greys the oldest; sun-bleached tiles turn dusty tan.
-        albedo=mix(albedo,grey*vec3f(1.06,0.90,0.76),smoothstep(0.22,0.90,age)*0.64);
-        albedo=mix(albedo,grey*vec3f(0.95,0.96,0.88),smoothstep(0.48,0.98,fract(age*5.3))*(0.28+0.20*detailA));
-        albedo=albedo*mix(1.04,0.82,fract(age*3.7));
+      if(kindSub>0.5){
+        let kawaraSlate=vec3f(tileLuma)*vec3f(0.42,0.45,0.50)*(0.92+0.12*flute);
+        let mortarEdge=smoothstep(0.20,0.55,courseStep)*0.12;
+        albedo=mix(kawaraSlate,vec3f(0.42,0.43,0.42),mortarEdge);
+      }else{
+        albedo=mix(vec3f(tileLuma)*vec3f(1.08,0.88,0.74),rawTile*vec3f(0.84,0.88,0.96),0.48);
+        // A city's roofs are not of one firing: muted terracotta, bleached buff-clay, weathered brown umber, and grey lichen.
+        if(in.leafUV.y<-0.5){
+          let age=in.leafUV.x;
+          let grey=dot(albedo,vec3f(0.3,0.5,0.2));
+          let kilnShift=fract(age*7.91+0.23);
+          let kilnTint=mix(vec3f(0.96,0.82,0.68),vec3f(1.12,0.92,0.74),kilnShift);
+          albedo*=kilnTint;
+          // Old tile browns and loses its chroma; lichen greys the oldest; sun-bleached tiles turn dusty tan.
+          albedo=mix(albedo,grey*vec3f(1.06,0.88,0.72),smoothstep(0.20,0.90,age)*0.68);
+          albedo=mix(albedo,grey*vec3f(0.94,0.96,0.86),smoothstep(0.45,0.98,fract(age*5.3))*(0.32+0.22*detailA));
+          albedo=albedo*mix(1.04,0.80,fract(age*3.7));
+        }
       }
       archNormalOffset=pbr.normalOffset*0.72+eaveDir*(-sin(dot(pantileWorld,eaveDir)*13.4+detailA*0.35)*0.24*pomFadeT);
       relief=detailA*0.003*archLodFade+pantileRelief;
-      roughness=clamp(pbr.roughness+detailB*0.03,0.52,0.82);
+      roughness=clamp(select(pbr.roughness+detailB*0.03,0.48+detailB*0.06,kindSub>0.5),0.40,0.82);
       ambientVisibility=(0.48+0.36*max(n.y,0.0))*aoVis*pbr.ao*pantileAO;
     }else if(in.kind.x<14.5){
       // Kind 14: MaterialCraft-cooked 16th-century leaded-glass casements (vidrieras emplomadas) & deep arched portals
@@ -1739,13 +1910,21 @@ const TERRAIN_CITY_MATERIAL_BLOCK = /* wgsl */ `
       roughness=clamp(pbr.roughness,0.70,0.90);
       ambientVisibility=(0.48+0.36*max(n.y,0.0))*aoVis*pbr.ao;
     }else if(in.kind.x<18.5){
-      // Kind 18: MaterialCraft-cooked sand-cast ordnance iron & forged harbor metal
+      // Kind 18: MaterialCraft-cooked sand-cast ordnance iron (sub 0) & hammered gilded architectural bronze (sub 1)
       let bareIron=clamp(0.18+detailA*0.14+max(0.0,n.y)*0.08-max(0.0,-detailB)*0.08,0.06,0.34);
-      albedo=pbr.albedo*(0.75+0.25*bareIron)*(0.68+0.32*portShade);
-      archNormalOffset=pbr.normalOffset*0.48;
-      relief=(detailA*0.003+detailB*0.003)*archLodFade;
-      roughness=clamp(pbr.roughness-bareIron*0.12,0.44,0.74);
-      surfaceWet=-0.08;
+      if(kindSub>0.5){
+        albedo=vec3f(0.78,0.56,0.16)*(0.86+0.14*bareIron)*(0.74+0.26*portShade);
+        archNormalOffset=pbr.normalOffset*0.24;
+        relief=(detailA*0.002+detailB*0.002)*archLodFade;
+        roughness=clamp(0.30+detailB*0.05,0.22,0.42);
+        surfaceWet=-0.48;
+      }else{
+        albedo=pbr.albedo*(0.75+0.25*bareIron)*(0.68+0.32*portShade);
+        archNormalOffset=pbr.normalOffset*0.48;
+        relief=(detailA*0.003+detailB*0.003)*archLodFade;
+        roughness=clamp(pbr.roughness-bareIron*0.12,0.44,0.74);
+        surfaceWet=-0.08;
+      }
       ambientVisibility=(0.46+0.38*max(n.y,0.0))*aoVis*pbr.ao;
     }else{
       // Kind 19: a city house's wall. Limewash over rubble, tinted house by house, with its
@@ -1759,7 +1938,7 @@ const TERRAIN_CITY_MATERIAL_BLOCK = /* wgsl */ `
       let isWorn=(maintBits&2u)!=0u;
       let isRepaired=(maintBits&4u)!=0u;
       let tone=0.72+0.28*fract(in.kind.y);
-      var wash=vec3f(0.98,0.98,0.96);
+      var wash=vec3f(0.77,0.75,0.71);
       // Past the washes, the paints of a street's cloth and boards (js/old-world-buildings.js CITY_PAINT); past
       // those, the leaf laid on a sign's picture: gold, silver and bronze, a metal to the light.
       let leaf=tint>10.5;
@@ -1772,24 +1951,34 @@ const TERRAIN_CITY_MATERIAL_BLOCK = /* wgsl */ `
       else if(tint>6.5){wash=vec3f(0.48,0.36,0.14);}
       else if(tint>5.5){wash=vec3f(0.060,0.135,0.300);}
       else if(tint>4.5){wash=vec3f(0.38,0.085,0.055);}
-      else if(tint>3.5){wash=vec3f(0.80,0.79,0.76);}
-      else if(tint>2.5){wash=vec3f(0.90,0.83,0.80);}
-      else if(tint>1.5){wash=vec3f(0.91,0.86,0.77);}
-      else if(tint>0.5){wash=vec3f(0.95,0.93,0.88);}
+      else if(tint>3.5){wash=vec3f(0.62,0.61,0.58);}
+      else if(tint>2.5){wash=vec3f(0.74,0.64,0.58);}
+      else if(tint>1.5){wash=vec3f(0.76,0.68,0.56);}
+      else if(tint>0.5){wash=vec3f(0.75,0.72,0.66);}
       let damp=max(smoothstep(0.5,4.2,world.y),step(4.5,tint));
+      let wallLocalH=select(max(0.0,-in.leafUV.y-1.0),in.leafUV.y*3.1,in.leafUV.y>=0.0);
+      let footDamp=1.0-smoothstep(0.0,1.45,wallLocalH);
+      let wallUpright=1.0-smoothstep(0.35,0.75,abs(n.y));
+      // Grounded dressed-stone/rubble masonry plinth along the lowest 0.92 m of vertical limewashed facades:
+      // eliminates sterile "white cardboard box" foundations across every city & colonial port skyline.
+      let plinthMask=(1.0-smoothstep(0.68,0.98+detailA*0.18,wallLocalH))*wallUpright*step(tint,4.5);
+      let plinthEdgeShadow=smoothstep(0.84,0.96,wallLocalH)*(1.0-smoothstep(0.96,1.18,wallLocalH))*wallUpright*step(tint,4.5);
+      let plinthJoint=landOrientedJoint(texWorld*1.15,texN,texDx*1.15,texDy*1.15)*archLodFade;
       let stBaseLuma=dot(pbr.albedo,vec3f(0.299,0.587,0.114));
-      let neutralPlaster=mix(vec3f(stBaseLuma),pbr.albedo,select(0.58,0.75,tint>4.5));
-      let stucco=neutralPlaster*wash*mix(vec3f(0.76,0.74,0.70),vec3f(0.99,0.98,0.96),damp);
-      albedo=stucco*tone*(0.97+detailA*0.05+detailB*0.03);
+      let neutralPlaster=mix(vec3f(stBaseLuma),pbr.albedo,select(0.62,0.78,tint>4.5));
+      var stucco=neutralPlaster*wash*mix(vec3f(0.68,0.66,0.62),vec3f(0.93,0.92,0.88),damp)*mix(1.0,0.72,footDamp*wallUpright*step(tint,4.5));
+      let rubbleStone=vec3f(0.34,0.32,0.29)*(0.92+detailA*0.14-plinthJoint*0.26);
+      stucco=mix(stucco,rubbleStone,plinthMask*0.72)*(1.0-plinthEdgeShadow*0.14);
+      albedo=stucco*tone*(0.92+detailA*0.10+detailB*0.045);
       if(isVacant||isWorn){
         let grime=clamp(0.42+0.58*detailA,0.0,1.0);
         albedo=mix(albedo,albedo*vec3f(0.74,0.73,0.66)+vec3f(0.010,0.015,0.006),select(0.32,0.48,isVacant)*grime);
       }else if(isRepaired){
-        albedo=min(albedo*vec3f(1.06,1.05,1.03),vec3f(0.96));
+        albedo=min(albedo*vec3f(1.06,1.05,1.03),vec3f(0.84));
       }
-      archNormalOffset=pbr.normalOffset*0.42;
-      relief=detailA*0.005*archLodFade;
-      roughness=clamp(pbr.roughness+detailB*0.03+select(0.0,0.08,isVacant||isWorn),0.70,0.96);
+      archNormalOffset=pbr.normalOffset*0.58;
+      relief=detailA*0.008*archLodFade;
+      roughness=clamp(pbr.roughness+detailB*0.04+select(0.0,0.08,isVacant||isWorn),0.74,0.96);
       if(leaf){
         albedo=wash*tone*(0.95+detailA*0.04);
         archNormalOffset=pbr.normalOffset*0.12;
@@ -1864,11 +2053,16 @@ const TERRAIN_CITY_MATERIAL_BLOCK = /* wgsl */ `
         roughness=mix(roughness,0.94,wet*0.55);
         ambientVisibility*=1.0-foot*0.32;
         if(in.kind.x>=18.5){
-          albedo*=1.0+blotch*0.17;
-          albedo=mix(albedo,albedo*vec3f(0.76,0.74,0.68),clamp(streak-0.04,0.0,1.0)*upright*0.66);
+          // Break up wide limewashed party walls with broad aged-plaster mottling, rain-streak runoff, and storey-band eave shade.
+          let eaveCycle=fract(above/2.9);
+          let eaveDrop=smoothstep(0.76,0.98,eaveCycle)*smoothstep(2.2,3.4,above)*upright*archLodFade;
+          albedo*=1.0+blotch*0.21;
+          albedo=mix(albedo,albedo*vec3f(0.72,0.70,0.64),clamp(streak-0.02,0.0,1.0)*upright*0.72);
+          albedo*=1.0-eaveDrop*0.13;
+          ambientVisibility*=1.0-eaveDrop*0.18;
         }else{
-          albedo*=1.0+blotch*0.11;
-          albedo=mix(albedo,albedo*vec3f(0.82,0.80,0.75),clamp(streak-0.08,0.0,1.0)*upright*0.38);
+          albedo*=1.0+blotch*0.15;
+          albedo=mix(albedo,albedo*vec3f(0.78,0.76,0.70),clamp(streak-0.05,0.0,1.0)*upright*0.48);
         }
       }
     }
@@ -1877,12 +2071,12 @@ const TERRAIN_CITY_MATERIAL_BLOCK = /* wgsl */ `
 `;
 
 const TERRAIN_TOWN_WAYS_BLOCK = /* wgsl */ `
-  // A town's ways, from a distance field baked when it was laid out. Its red channel is how far
-  // this point lies outside a way, its green how the way is surfaced: earth, a rutted road, cobbles.
+  // A town's ways, cobbled waterfront aprons & analytical building-footprint contact AO (R=SDF, G=paving, B=wall AO).
   if(townWindow.z>0.0){
     let townUV=(world.xz-townWindow.xy)/townWindow.z+.5;
     if(all(townUV>vec2f(0.0))&&all(townUV<vec2f(1.0))){
-      let way=textureSampleLevel(townField,landSampler,townUV,0.0).rg;
+      let way=textureSampleLevel(townField,landSampler,townUV,0.0);
+      let wallAO=mix(0.40,1.0,way.b);
       if(way.r<.52){
         // Grass laps over a way's edge blade by blade.
         let fringe=gd.fine.r*.5+gd.mid.r*.55+gd.mid.a*.7+gd.big.a*.6;
@@ -1982,6 +2176,11 @@ const TERRAIN_TOWN_WAYS_BLOCK = /* wgsl */ `
           roughness=mix(roughness,mix(.93,.82,paved),onWay);
           canopyBackscatter*=1.0-onWay;
         }
+      }
+      // Analytical building-footprint & quay-wall contact occlusion grounds every facade/tower cleanly onto plazas & cobbles.
+      if(way.b<0.995){
+        ambientVisibility*=wallAO;
+        albedo*=mix(0.76,1.0,wallAO);
       }
     }
   }

@@ -119,7 +119,7 @@ def toward(axis, centre, probe, want):
 def main():
     fr = Frame(physics=True)
     spec = fr.spec
-    names, parents, rest = spec["crewNames"], spec["crewParents"], np.asarray(spec["maleRest"], dtype=float)
+    names, parents, rest = spec["crewNames"], spec["crewParents"], np.asarray(fr.phys_rest, dtype=float)
     slot = spec["crewSlot"]
     is_seg = lambda n: n != "root" and not n.startswith("FACIAL_") and ("_twist_" not in n or n.startswith("lowerarm_twist_01_"))
     seg_names = [n for n in names if is_seg(n)]
@@ -285,38 +285,51 @@ def main():
         elif n.startswith("calf_"):
             fem = ww[f"femur_{sd}"]
             a, b = rest[slot[f"thigh_{sd}"]], rest[slot[f"calf_{sd}"]]
-            cond = end_cap(fem, a, b, 0.07, True)
-            ax = toward(hinge_axis(cond, b - a), c, rest[slot[f"foot_{sd}"]], -Z)
+            # True anatomical knee flexion-extension hinge axis (Churchill et al. 1998, Hollister et al. 1993):
+            # the cylinder axis joining the posterior articular sphere centres of the medial and lateral femoral
+            # condyles. Raw distal-femur point-cloud PCA picked up the anterolateral-to-posteromedial diagonal
+            # (-11.5 deg inward), causing the heel to whip sideways outward whenever the knee flexed!
+            fy0, fy1 = fem[:, 1].min(), fem[:, 1].max()
+            cond = fem[fem[:, 1] <= fy0 + 0.09 * (fy1 - fy0)]
+            c_midx = cond[:, 0].mean()
+            post_c = cond[cond[:, 2] <= np.median(cond[:, 2])]
+            lat_c = post_c[(post_c[:, 0] - c_midx) * side > 0.008]
+            med_c = post_c[(post_c[:, 0] - c_midx) * side < -0.008]
+            cl, rl = sphere_fit(lat_c)
+            cm, rm = sphere_fit(med_c)
+            cyl = (cl - cm) * side
+            ax = toward(cyl / np.linalg.norm(cyl), 0.5 * (cl + cm), rest[slot[f"foot_{sd}"]], -Z)
             c0 = cond.mean(axis=0)
-            # The knee turns about the middle of the femoral condyles' rounded backs and undersides, some 2 cm above
-            # the gap between femur and tibia. Outline taken from straight back, round underneath, to 30 deg forward.
-            fwd_k = np.cross(ax, a - b); fwd_k = fwd_k if (ww[f"patella_{sd}"].mean(axis=0) - c0) @ fwd_k > 0 else -fwd_k
-            ax_k = ax if np.cross(ax, a - b) @ fwd_k > 0 else -ax
-            c_new, rad = hinge_centre(fem[np.linalg.norm(fem - c0, axis=1) < 0.09], c0, ax_k, a - b, 0.95 * math.pi, 1.65 * math.pi)
-            measured[n] = f"hinge through the middle of the femoral condyles (r {rad * 1000:.0f} mm), {math.degrees(math.acos(min(1, abs(ax @ X)))):.0f} deg from the left-right line, {np.linalg.norm(c_new - c0) * 1000:.0f} mm from the joint gap"
+            c_new, rad = 0.5 * (cl + cm), 0.5 * (rl + rm)
+            measured[n] = f"posterior femoral condyle spheres (r {rad * 1000:.0f} mm), {math.degrees(math.acos(min(1, abs(ax @ X)))):.1f} deg from X, {np.linalg.norm(c_new - c0) * 1000:.0f} mm from condyle mean"
             c = c_new
             dofs = [dof("flex", ax, 0.0, D(140))]
         elif n.startswith("foot_"):
-            tib, fib = ww[f"tibia_{sd}"], ww[f"fibula_{sd}"]
+            tib, fib, tal = ww[f"tibia_{sd}"], ww[f"fibula_{sd}"], ww[f"talus_{sd}"]
             mm, lm = tib[np.argsort(tib[:, 1])[:25]].mean(axis=0), fib[np.argsort(fib[:, 1])[:25]].mean(axis=0)
             toe = rest[slot[f"ball_{sd}"]]
-            ax1 = toward(lm - mm, c, toe, Y)
-            # The ankle's axis, as Inman measured it on the bones (The Joints of the Ankle, 1976): 5 mm below the tip of
-            # the medial malleolus, and 3 mm below and 8 mm in front of the tip of the lateral one.
+            # Ankle tibiotalar hinge (Inman 1976, Rajagopal et al. 2016): horizontal transmalleolar yaw measured
+            # directly from the tibia/fibula malleoli (+8 mm anterior on lateral malleolus per Inman), passing
+            # through the talus trochlea centre with physiological 8.0 deg downward-lateral inclination (avoiding
+            # the BodyParts3D fibula mesh's abnormally low -20 mm distal tip which created a -23 deg oblique tilt).
             f0 = toe - 0.5 * (mm + lm); f0[1] = 0; f0 /= np.linalg.norm(f0)
             pm, pl = mm - 0.005 * Y, lm - 0.003 * Y + 0.008 * f0
-            ax1 = toward(pl - pm, c, toe, Y)
+            h_dir = (pl - pm) * side; h_dir[1] = 0.0; h_dir /= max(np.linalg.norm(h_dir), 1e-9)
+            ax1_raw = math.cos(D(8.0)) * h_dir - math.sin(D(8.0)) * side * Y
             c = 0.5 * (pm + pl)
+            c[1] = float(tal.mean(axis=0)[1])
+            ax1 = toward(ax1_raw, c, toe, Y)
             fwd = toe - c; fwd[1] = 0; fwd /= np.linalg.norm(fwd)
             medial = -side * X
             ax2 = math.cos(D(42)) * (math.cos(D(23)) * fwd + math.sin(D(23)) * medial) + math.sin(D(42)) * Y
-            measured[n] = f"ankle hinge just below the malleolar tips (Inman 1976; tips {np.linalg.norm(lm - mm) * 1000:.0f} mm apart); subtalar axis from Inman's 42/23 deg"
+            measured[n] = f"tibiotalar hinge through talus (malleolar yaw {math.degrees(math.atan2(-side * h_dir[2], h_dir[0])):.1f} deg, Inman 8 deg tilt); subtalar 42/23 deg"
             dofs = [dof("dorsiflex", ax1, D(-50), D(25)), dof("invert", toward(ax2, c, c + medial * 0.03 - Y * 0.05, Y), D(-20), D(25))]
         elif n.startswith("ball_"):
             m1, m5 = ww[f"metatarsale_1_{sd}"], ww[f"metatarsale_5_{sd}"]
-            h1, h5 = m1[np.argsort(-m1[:, 2])[:20]].mean(axis=0), m5[np.argsort(-m5[:, 2])[:20]].mean(axis=0)
+            fwd = rest[slot[f"ball_{sd}"]] - rest[slot[f"foot_{sd}"]]; fwd[1] = 0; fwd /= max(np.linalg.norm(fwd), 1e-9)
+            h1, h5 = m1[np.argsort(-(m1 @ fwd))[:20]].mean(axis=0), m5[np.argsort(-(m5 @ fwd))[:20]].mean(axis=0)
             c = 0.5 * (h1 + h5)
-            dofs = [dof("extend", toward(h5 - h1, c, c + Z * 0.05, Y), D(-25), D(60))]
+            dofs = [dof("extend", toward(h5 - h1, c, c + fwd * 0.05, Y), D(-25), D(60))]
             measured[n] = "hinge through the heads of metatarsals 1 and 5"
         # Hand joints sit in the bones themselves: each knuckle at the head of the bone before it, the wrist between
         # lunate and capitate. At this size the rig's pivots are too far off the bones for tendons to pass the right side.
@@ -457,6 +470,11 @@ def main():
             idx = idx[depth[idx] < 0.022]
         elif is_hand_ball:
             idx = idx[depth[idx] < 0.045]
+        elif s["name"].startswith("calf_"):
+            # Reject outer-heel skin vertices misassigned to the low distal fibula tip (they belong to foot_*,
+            # not calf_* — leaving them on calf_* made the shin scrape the floor as non-foot contact while standing).
+            foot_y = segs[seg_idx["foot_" + s["name"][-1]]]["centre"][1]
+            idx = idx[sw[idx, 1] >= foot_y + 0.025]
         s["contacts"] = []
         if len(idx) < 4:
             continue
@@ -646,31 +664,80 @@ def main():
                 hc = segs[iu]["centre"]; along = seg_axis[iu]; sgn = 1.0 if side == "l" else -1.0
                 if ig_key not in landmark_at:
                     sc = ww[f"scapula_{side}"]
-                    band = sc[(sc[:, 1] > hc[1] - 0.038) & (sc[:, 1] < hc[1] - 0.012) & (sc[:, 0] * sgn > hc[0] * sgn - 0.060)]
-                    landmark_at[ig_key] = band[band[:, 2] <= np.percentile(band[:, 2], 12)].mean(axis=0)
+                    # True infraglenoid tubercle: the lateral-most scapular rim directly below the glenoid fossa
+                    # (~20 mm medial and ~16-22 mm inferior to humeral head centre, never 47 mm medial on the blade).
+                    band = sc[(sc[:, 1] > hc[1] - 0.032) & (sc[:, 1] < hc[1] - 0.012) & (sc[:, 0] * sgn > hc[0] * sgn - 0.042)]
+                    lat_band = band[band[:, 0] * sgn >= np.percentile(band[:, 0] * sgn, 70)]
+                    landmark_at[ig_key] = lat_band[lat_band[:, 2] <= np.percentile(lat_band[:, 2], 40)].mean(axis=0)
                     e = landmark_at[ig_key] - hc
-                    print(f"  infraglenoid_{side}: triceps long head arises {-e[1]*1000:.0f} mm below and {-e[2]*1000:.0f} mm behind shoulder")
+                    print(f"  infraglenoid_{side}: triceps long head arises {abs(e[0])*1000:.0f} mm med, {-e[1]*1000:.0f} mm below, {-e[2]*1000:.0f} mm behind shoulder")
                 arm_pts = [q for q in head if q["seg"] == iu and float((np.asarray(q["p"], dtype=float) - hc) @ along) >= 0.07]
                 head = [dict(seg=int(icl), bone=f"scapula_{side}", p=[float(x) for x in landmark_at[ig_key]], landmark=True)] + arm_pts
             return head + [dict(seg=int(name_to[f"lowerarm_{side}"]), bone=f"ulna_{side}", p=[float(x) for x in landmark_at[key]], landmark=True, strap=landmark_at[(side, "triceps_strap")])] if head else pts
-        if base in ("long head of biceps brachii", "short head of biceps brachii"):
-            # Both heads of biceps end in one tendon on the tuberosity of the radius, the knob on the side of the radius
-            # facing the ulna, 3-5 cm below the elbow. The meshes' ends lay 16 mm below the elbow's axis, or (the short
-            # head) on the humerus, never crossing the elbow at all.
-            key = (side, "radial tuberosity")
+        if base in ("long head of biceps brachii", "short head of biceps brachii", "coracobrachialis"):
+            # Anatomical proximal + distal routing for all anterior shoulder flexors / biceps:
+            # - Long head of biceps arises 100% from the supraglenoid tubercle, arches over the superior humeral head,
+            #   and passes through the osteofibrous bicipital groove (transverse humeral ligament, tie=6 mm) to the
+            #   radial tuberosity — giving positive abduction stabilization (+5..12 mm) and clean sagittal flexion
+            #   rather than cutting underneath the armpit (-49 mm adduction).
+            # - Short head of biceps and coracobrachialis arise from the real coracoid process tip (~31 mm medial,
+            #   +32 mm anterior to humeral head) and descend along the anteromedial proximal humerus without wild
+            #   axillary bowstringing.
+            iu, icl = name_to[f"upperarm_{side}"], name_to[f"clavicle_{side}"]
             ie, ir = name_to[f"lowerarm_{side}"], name_to[f"radius_{side}"]
+            hc = segs[iu]["centre"]; along = seg_axis[iu]; sgn = 1.0 if side == "l" else -1.0
+            bic_key = (side, "biceps_coracoid")
+            if bic_key not in landmark_at:
+                sc, hm = ww[f"scapula_{side}"], ww[f"humerus_{side}"]
+                cor_tip = sc[sc[:, 2] >= np.percentile(sc[:, 2], 97)].mean(axis=0)
+                # Supraglenoid tubercle: superior lateral rim of glenoid directly under the acromion
+                gl_cand = sc[(sc[:, 0] * sgn > hc[0] * sgn - 0.036) & (sc[:, 1] > hc[1] - 0.008) & (sc[:, 1] < hc[1] + 0.022)]
+                sgl = gl_cand[gl_cand[:, 1] >= np.percentile(gl_cand[:, 1], 75)].mean(axis=0) if len(gl_cand) >= 5 else (hc + np.array([-0.018 * sgn, 0.012, -0.002]))
+                # Bicipital (intertubercular) groove on anterior proximal humerus
+                h_ax = (hm - hc) @ along
+                gr_band = hm[(h_ax > 0.018) & (h_ax < 0.045)]
+                gr_pt = gr_band[gr_band[:, 2] >= np.percentile(gr_band[:, 2], 88)].mean(axis=0) + np.array([0.0, 0.003, 0.004])
+                landmark_at[bic_key] = dict(
+                    cor=cor_tip,
+                    sgl=sgl,
+                    bic_arch=hc + np.array([0.004 * sgn, 0.026, 0.012]),
+                    bic_groove=gr_pt,
+                    conj_via=hc + np.array([0.032 * sgn, -0.002, 0.016]),
+                )
+                ec = cor_tip - hc
+                print(f"  coracoid_{side}: {abs(ec[0])*1000:.0f} mm med, {ec[1]*1000:+.0f} mm sup, {ec[2]*1000:+.0f} mm ant")
+            bm = landmark_at[bic_key]
+            if base == "coracobrachialis":
+                arm_pts = [dict(q) for q in pts if q["seg"] == iu and float((np.asarray(q["p"], dtype=float) - hc) @ along) >= 0.045]
+                if not arm_pts:
+                    arm_pts = [dict(pts[-1])]
+                return [
+                    dict(seg=int(icl), bone=f"scapula_{side}", p=[float(x) for x in bm["cor"]], landmark=True),
+                    dict(seg=int(iu), bone=f"humerus_{side}", p=[float(x) for x in bm["conj_via"]], landmark=True, tie=0.010),
+                ] + arm_pts
+            key = (side, "radial tuberosity")
             if key not in landmark_at:
-                ec = segs[ie]["centre"]; along = seg_axis[ie]
+                ec = segs[ie]["centre"]; along_e = seg_axis[ie]
                 rad, uln = ww[f"radius_{side}"], ww[f"ulna_{side}"]
-                hr, hu = (rad - ec) @ along, (uln - ec) @ along
+                hr, hu = (rad - ec) @ along_e, (uln - ec) @ along_e
                 band, other = rad[(hr > 0.03) & (hr < 0.05)], uln[(hu > 0.03) & (hu < 0.05)]
-                to_ulna = other.mean(axis=0) - band.mean(axis=0); to_ulna = to_ulna - (to_ulna @ along) * along; to_ulna = to_ulna / np.linalg.norm(to_ulna)
+                to_ulna = other.mean(axis=0) - band.mean(axis=0); to_ulna = to_ulna - (to_ulna @ along_e) * along_e; to_ulna = to_ulna / np.linalg.norm(to_ulna)
                 d = band @ to_ulna
                 landmark_at[key] = band[d >= np.percentile(d, 90)].mean(axis=0)
-                print(f"  radial_tuberosity_{side}: biceps tendon meets the radius {(landmark_at[key] - ec) @ along * 1000:.0f} mm below the elbow's axis")
+                print(f"  radial_tuberosity_{side}: biceps tendon meets the radius {(landmark_at[key] - ec) @ along_e * 1000:.0f} mm below the elbow's axis")
             fore = (ie, ir, name_to[f"hand_{side}"])
-            head = [dict(q) for q in pts if q["seg"] not in fore]
-            return head + [dict(seg=int(ir), bone=f"radius_{side}", p=[float(x) for x in landmark_at[key]], landmark=True)] if head else pts
+            arm_pts = [dict(q) for q in pts if q["seg"] == iu and float((np.asarray(q["p"], dtype=float) - hc) @ along) >= 0.055]
+            dist_pt = dict(seg=int(ir), bone=f"radius_{side}", p=[float(x) for x in landmark_at[key]], landmark=True)
+            if base == "long head of biceps brachii":
+                return [
+                    dict(seg=int(icl), bone=f"scapula_{side}", p=[float(x) for x in bm["sgl"]], landmark=True, tie=0.006),
+                    dict(seg=int(icl), bone=f"scapula_{side}", p=[float(x) for x in bm["bic_arch"]], landmark=True, tie=0.006),
+                    dict(seg=int(iu), bone=f"humerus_{side}", p=[float(x) for x in bm["bic_groove"]], landmark=True, tie=0.006),
+                ] + arm_pts + [dist_pt]
+            return [
+                dict(seg=int(icl), bone=f"scapula_{side}", p=[float(x) for x in bm["cor"]], landmark=True),
+                dict(seg=int(iu), bone=f"humerus_{side}", p=[float(x) for x in bm["conj_via"]], landmark=True, tie=0.010),
+            ] + arm_pts + [dist_pt]
         if base in ("latissimus dorsi", "teres major"):
             # Latissimus dorsi and teres major pass over the inferior angle and posterior-lateral axillary border of the
             # scapula (~3.5-4 cm behind the glenohumeral joint) before winding up to the floor/medial lip of the
@@ -721,40 +788,49 @@ def main():
                 gtub = np.array([hc[0] + sgn * max(0.014, (gtub_raw[0] - hc[0]) * sgn), gtub_raw[1] + 0.004, hc[2]])
                 ltub_raw = hm_prox[hm_prox[:, 2] >= np.percentile(hm_prox[:, 2], 92)].mean(axis=0)
                 ltub = np.array([hc[0] + sgn * max(0.015, (ltub_raw[0] - hc[0]) * sgn), hc[1], ltub_raw[2] + 0.004])
-                acr_top = sc[sc[:, 1] >= np.percentile(sc[:, 1], 97)].mean(axis=0)
-                cl_lat = cl[(cl[:, 0] - hc[0]) * sgn >= np.percentile((cl[:, 0] - hc[0]) * sgn, 68)]
+                acr_mask = ((sc[:, 0] - hc[0]) * sgn >= np.percentile((sc[:, 0] - hc[0]) * sgn, 80)) & (sc[:, 1] >= np.percentile(sc[:, 1], 88))
+                acr_top = sc[acr_mask].mean(axis=0)
+                cl_lat = cl[(cl[:, 0] - hc[0]) * sgn >= np.percentile((cl[:, 0] - hc[0]) * sgn, 65)]
                 cl_ant = cl_lat[cl_lat[:, 2] >= np.percentile(cl_lat[:, 2], 70)].mean(axis=0)
-                sp_band = sc[(sc[:, 1] > hc[1] - 0.015) & (sc[:, 1] < hc[1] + 0.035) & ((sc[:, 0] - cc[0]) * sgn > 0.025)]
-                sc_spine = sp_band[sp_band[:, 2] <= np.percentile(sp_band[:, 2], 10)].mean(axis=0)
-                sf_band = sc[(sc[:, 1] > hc[1] - 0.020) & ((sc[:, 0] - hc[0]) * sgn < -0.045)]
-                sfossa = sf_band[sf_band[:, 1] >= np.percentile(sf_band[:, 1], 65)].mean(axis=0)
-                sb_hi = sc[(sc[:, 1] < hc[1] - 0.010) & (sc[:, 1] > hc[1] - 0.055) & ((sc[:, 0] - hc[0]) * sgn < -0.045)]
-                sb_lo = sc[(sc[:, 1] <= hc[1] - 0.055) & (sc[:, 1] > hc[1] - 0.105) & ((sc[:, 0] - hc[0]) * sgn < -0.045)]
+                sp_band = sc[(sc[:, 1] > hc[1] - 0.005) & (sc[:, 1] < hc[1] + 0.040) & ((sc[:, 0] - hc[0]) * sgn < -0.020)]
+                sc_spine = sp_band[sp_band[:, 2] <= np.percentile(sp_band[:, 2], 12)].mean(axis=0)
+                sf_band = sc[(sc[:, 1] > hc[1] + 0.002) & ((sc[:, 0] - hc[0]) * sgn < -0.030)]
+                sfossa = sf_band[sf_band[:, 1] >= np.percentile(sf_band[:, 1], 65)].mean(axis=0) if len(sf_band) >= 5 else (hc + np.array([-0.060 * sgn, 0.022, -0.010]))
+                sb_hi = sc[(sc[:, 1] < hc[1] + 0.015) & (sc[:, 1] > hc[1] - 0.045) & ((sc[:, 0] - hc[0]) * sgn < -0.030)]
+                sb_lo = sc[(sc[:, 1] <= hc[1] - 0.045) & (sc[:, 1] > hc[1] - 0.095) & ((sc[:, 0] - hc[0]) * sgn < -0.030)]
                 sub_hi = sb_hi[sb_hi[:, 2] >= np.percentile(sb_hi[:, 2], 75)].mean(axis=0)
                 sub_lo = sb_lo[sb_lo[:, 2] >= np.percentile(sb_lo[:, 2], 75)].mean(axis=0)
+                # Rounded anatomical deltoid hood over the spherical humeral head (r ~ 2.3 cm):
+                # With the scapula restored to its true MRI position (acromion roof +34 mm above hc), all three
+                # deltoid heads drape smoothly over the superior-lateral humeral head with circumferential hood
+                # aponeurosis tethering (tie=0.008 m) so neither anterior nor posterior heads can slip underneath
+                # the humeral head into the armpit during hanging arm swing.
                 landmark_at[sh_key] = dict(
                     dtub=dtub, gtub=gtub, ltub=ltub, acr_top=acr_top, cl_ant=cl_ant,
                     sc_spine=sc_spine, sfossa=sfossa, sub_hi=sub_hi, sub_lo=sub_lo,
-                    cap_mid=hc + np.array([0.026 * sgn, 0.026, 0.000]),
-                    cap_ant=hc + np.array([0.012 * sgn, 0.022, 0.032]),
-                    cap_post=hc + np.array([0.010 * sgn, 0.022, -0.032]),
-                    cap_sup=hc + np.array([-0.005 * sgn, 0.028, 0.000]),
+                    cap_mid_p=hc + np.array([0.002 * sgn, 0.025, 0.000]),
+                    cap_mid_d=hc + np.array([0.011 * sgn, 0.021, 0.000]),
+                    cap_ant_p=hc + np.array([0.004 * sgn, 0.027, 0.020]),
+                    cap_ant_d=hc + np.array([0.016 * sgn, 0.022, 0.017]),
+                    cap_post_p=hc + np.array([0.004 * sgn, 0.025, -0.020]),
+                    cap_post_d=hc + np.array([0.016 * sgn, 0.020, -0.017]),
+                    cap_sup=hc + np.array([-0.004 * sgn, 0.030, 0.000]),
                     glenoid_ant=hc + np.array([-0.015 * sgn, -0.004, 0.026]),
                 )
-                print(f"  shoulder_{side}: dtub {(dtub - hc) @ along * 1000:.0f} mm down humerus; gtub {(gtub[1] - hc[1]) * 1000:.0f} mm sup; ltub {(ltub[2] - hc[2]) * 1000:.0f} mm ant")
+                print(f"  shoulder_{side}: acr ({(acr_top[0]-hc[0])*sgn*1000:+.0f},{(acr_top[1]-hc[1])*1000:+.0f})mm; dtub {(dtub - hc) @ along * 1000:.0f} mm down; gtub {(gtub[1] - hc[1]) * 1000:.0f} mm sup")
             lm = landmark_at[sh_key]
-            P = lambda seg_i, bone, arr: dict(seg=int(seg_i), bone=bone, p=[float(x) for x in arr], landmark=True)
+            P = lambda seg_i, bone, arr, tie=None: dict(seg=int(seg_i), bone=bone, p=[float(x) for x in arr], landmark=True, **({"tie": tie} if tie is not None else {}))
             if base == "acromial part of deltoid":
-                return [P(icl, f"scapula_{side}", lm["acr_top"]), P(icl, f"scapula_{side}", lm["cap_mid"]), P(iu, f"humerus_{side}", lm["dtub"])]
+                return [P(icl, f"scapula_{side}", lm["acr_top"], 0.008), P(icl, f"scapula_{side}", lm["cap_mid_p"], 0.008), P(iu, f"humerus_{side}", lm["cap_mid_d"], 0.008), P(iu, f"humerus_{side}", lm["dtub"])]
             if base == "clavicular part of deltoid":
-                return [P(icl, f"clavicula_{side}", lm["cl_ant"]), P(icl, f"clavicula_{side}", lm["cap_ant"]), P(iu, f"humerus_{side}", lm["dtub"] + np.array([0.0, -0.004, 0.006]))]
+                return [P(icl, f"clavicula_{side}", lm["cl_ant"], 0.008), P(icl, f"clavicula_{side}", lm["cap_ant_p"], 0.008), P(iu, f"humerus_{side}", lm["cap_ant_d"], 0.008), P(iu, f"humerus_{side}", lm["dtub"] + np.array([0.0, -0.004, 0.006]))]
             if base == "spinal part of deltoid":
-                return [P(icl, f"scapula_{side}", lm["sc_spine"]), P(icl, f"scapula_{side}", lm["cap_post"]), P(iu, f"humerus_{side}", lm["dtub"] + np.array([0.0, -0.004, -0.006]))]
+                return [P(icl, f"scapula_{side}", lm["sc_spine"], 0.008), P(icl, f"scapula_{side}", lm["cap_post_p"], 0.008), P(iu, f"humerus_{side}", lm["cap_post_d"], 0.008), P(iu, f"humerus_{side}", lm["dtub"] + np.array([0.0, -0.004, -0.006]))]
             if base == "supraspinatus":
-                return [P(icl, f"scapula_{side}", lm["sfossa"]), P(icl, f"scapula_{side}", lm["cap_sup"]), P(iu, f"humerus_{side}", lm["gtub"])]
+                return [P(icl, f"scapula_{side}", lm["sfossa"]), P(icl, f"scapula_{side}", lm["cap_sup"], 0.008), P(iu, f"humerus_{side}", lm["gtub"], 0.008)]
             if base == "subscapularis":
-                orig = lm["sub_lo"] if pts and pts[0]["p"][1] < hc[1] - 0.085 else lm["sub_hi"]
-                return [P(icl, f"scapula_{side}", orig), P(icl, f"scapula_{side}", lm["glenoid_ant"]), P(iu, f"humerus_{side}", lm["ltub"])]
+                orig = lm["sub_lo"] if pts and pts[0]["p"][1] < hc[1] - 0.055 else lm["sub_hi"]
+                return [P(icl, f"scapula_{side}", orig), P(icl, f"scapula_{side}", lm["glenoid_ant"], 0.008), P(iu, f"humerus_{side}", lm["ltub"])]
         if base in ("gluteus minimus", "tensor fasciae latae"):
             # Anatomical anterior hip abductor/internal-rotator routing measured on os_coxae and greater trochanter:
             # Scan centroids had collapsed gluteus minimus behind the hip axis (-21 Nm external rotation instead of
@@ -1092,12 +1168,17 @@ def main():
         sources=dict(rig="js/crew-skeleton.js CREW_REST_MALE_PLACES", bones="BodyParts3D 4.0 via scripts/build-human-skeleton-206.py", soft="BodyParts3D 4.0 skin FJ2810 and muscle meshes (CC BY-SA 2.1 JP)"),
         totalMass=TOTAL_MASS,
         segments=[dict(name=s["name"], rig=s["rig"], parent=s["parent"], centre=R(s["centre"]), dofs=s["dofs"], passive=s["passive"], bones=s["bones"], mass=round(s["mass"], 5), com=R(s["com"]), inertia=R(s["inertia"]),
+                       **({"glbToPhys": R(fr.glb_to_phys[s["name"]])} if s["name"] in fr.glb_to_phys else {}),
                        contacts=[dict(p=R(c["p"]), radius=round(c["radius"], 4), depth=round(c["depth"], 4), area=round(c["area"], 5), normal=R(c["normal"])) for c in s["contacts"]]) for s in segs],
         muscles=out_m,
     )
     out = ROOT / "assets/crew/human-body/body-male.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(body))
+    # Always fit volumetric flesh+muscle self-collision capsules immediately after rebuilding body-male.json so
+    # arm-torso / leg-leg collision volumes can never be silently dropped on a body rebuild.
+    import subprocess
+    subprocess.run([sys.executable, str(ROOT / "scripts/build-human-volumes.py")], check=True)
 
     ndof = sum(len(s["dofs"]) for s in segs)
     print(f"{len(segs)} segments, {ndof} joint degrees of freedom (+6 for the pelvis), {n_contacts} skin contact points, {len(out_m)} muscle lines ({n_table} with table fibre lengths)")

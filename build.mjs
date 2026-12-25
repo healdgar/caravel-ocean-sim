@@ -25,6 +25,7 @@ import { CLOTHING_CONTINUUM_ASSETS } from './js/clothing-continuum.js';
 import { CITY_CONTINUUM_ASSETS, CITY_CONTINUUM_MOBILE_ASSETS } from './js/city-continuum.js';
 import { PROP_CONTINUUM_ASSETS } from './js/prop-continuum.js';
 import { BOULDER_CONTINUUM_ASSETS } from './js/boulder-continuum.js';
+import { SEA_ICE_CONTINUUM_ASSETS } from './js/sea-ice-continuum.js';
 import { VINEYARD_CONTINUUM_ASSETS, VINEYARD_CONTINUUM_MOBILE_ASSETS } from './js/vineyard-continuum.js';
 import { MARINE_FLORA_ASSETS } from './js/marine-flora.js';
 import { MARINE_FAUNA_ASSETS } from './js/marine-fauna.js';
@@ -46,8 +47,8 @@ order.splice(order.indexOf('js/terrain.js'),0,'js/coastal-field.js');
 order.splice(order.indexOf('js/terrain.js'),0,'js/sea-colour.js');
 order.splice(order.indexOf('js/gltf.js'),0,'js/crew-pose-cadence.js');
 order.splice(order.indexOf('js/crew-work.js'),0,'js/crew-navigation.js','js/crew-motion.js','js/models/crew-deck-masks.js','js/crew-deck.js','js/crew-traffic.js');
-order.splice(order.indexOf('js/wgsl/crew-solve.js'),0,'js/world-physics-core.js','js/biped-torque-sim.js','js/hand-torque-sim.js','js/biped-torque-policy.js','js/models/human-biped-torque-weights.js','js/biped-getup-policy.js','js/models/human-biped-getup-weights.js','js/biped-torque-controller.js','js/human-body.js','js/human-body-sim.js','js/human-muscle-teacher.js','js/human-policy.js','js/human-rise-poses.js','js/human-action-poses.js','js/wgsl/human-body-physics.js','js/wgsl/human-body-physics-live.js','js/wgsl/human-musculo-runtime.js','js/human-musculo-gpu.js','js/human-musculo-controller.js','js/human-motor-policy.js','js/human-command-policy.js','js/models/human-motor-weights.js','js/models/human-recovery-weights.js','js/models/human-command-weights.js');
-wgslModules.push('js/wgsl/human-body-physics.js','js/wgsl/human-body-physics-live.js','js/wgsl/human-musculo-runtime.js');
+order.splice(order.indexOf('js/wgsl/crew-solve.js'),0,'js/world-physics-core.js','js/biped-torque-sim.js','js/hand-torque-sim.js','js/biped-torque-policy.js','js/models/human-biped-torque-weights.js','js/biped-getup-policy.js','js/models/human-biped-getup-weights.js','js/biped-torque-controller.js','js/human-body.js','js/human-body-morph.js','js/human-body-sim.js','js/human-muscle-teacher.js','js/human-policy.js','js/human-rise-poses.js','js/human-action-poses.js','js/wgsl/human-body-physics.js','js/wgsl/human-body-morph.js','js/wgsl/human-body-physics-live.js','js/wgsl/human-musculo-runtime.js','js/human-musculo-gpu.js','js/human-musculo-controller.js','js/human-motor-policy.js','js/human-command-policy.js','js/models/human-motor-weights.js','js/models/human-recovery-weights.js','js/models/human-command-weights.js');
+wgslModules.push('js/wgsl/human-body-physics.js','js/wgsl/human-body-morph.js','js/wgsl/human-body-physics-live.js','js/wgsl/human-musculo-runtime.js');
 order.splice(order.indexOf('js/crew-pose.js'),0,'js/crew-physics.js');
 order.splice(order.indexOf('js/crew.js'),0,'js/crew-clip-pose.js');
 order.splice(order.indexOf('js/crew.js'),0,'js/crew-solve.js');
@@ -78,7 +79,7 @@ wgslModules.push('js/wgsl/human-morph.js','js/wgsl/human-genome.js','js/wgsl/par
 // Shaders read these constants as they are built, so they come first, after the fort plan and building footprints the streets import.
 order.unshift('js/version.js','js/asset-cache.js','js/geology.js','js/tides.js','js/fort-plan.js','js/fort-records.js','js/harbour-geography.js','js/harbour-defences.js','js/native-works.js','js/old-world-works.js','js/sign-pictures.js','js/old-world-buildings.js','js/town-streets.js','js/indigenous-dress.js');
 order.splice(order.indexOf('js/main.js'),0,'js/prop-continuum.js','js/wgsl/prop-continuum.js','js/wgsl/townsfolk.js','js/town-clips.js','js/town-shots.js','js/townsfolk.js','js/board-armies.js','js/wgsl/vessel-cargo.js','js/vessel-cargo.js','js/gunnery-tools.js','js/props.js','js/free-cannon.js','js/castle-duel.js');
-order.splice(order.indexOf('js/coastal-world.js'),0,'js/port-props.js','js/tripo-pier-assets.js');
+order.splice(order.indexOf('js/coastal-world.js'),0,'js/scene-grammar.js','js/port-props.js','js/tripo-pier-assets.js','js/models/giza-sphinx-mesh.js');
 wgslModules.push('js/wgsl/ship-fracture.js');
 order.splice(order.indexOf('js/wgsl/vessel-pose.js')+1,0,'js/wgsl/part-assembly.js');
 order.splice(order.indexOf('js/wgsl/part-assembly.js')+1,0,'js/wgsl/ship-fracture.js');
@@ -116,8 +117,8 @@ order.splice(order.indexOf('js/trade-vessels.js'),0,'js/ship-continuum.js');
 // The fleet's own ships in the same continuum (js/vessel-continuum.js), drawn by main.js.
 order.splice(order.indexOf('js/main.js'),0,'js/vessel-continuum.js');
 // A city's buildings as the guns meet them: after the fracture code it hands them to, ahead of the land it is drawn with.
-order.splice(order.indexOf('js/terrain.js'),0,'js/city-targets.js','js/boulder-continuum.js','js/wgsl/boulder-continuum.js','js/vineyard-continuum.js','js/wgsl/vineyard-continuum.js','js/continuum-scene.js','js/continuum-cards.js','js/city-continuum-draw.js','js/wgsl/marine-flora.js','js/marine-flora.js','js/wgsl/marine-fauna.js','js/marine-fauna.js');
-wgslModules.push('js/wgsl/marine-flora.js','js/wgsl/marine-fauna.js');
+order.splice(order.indexOf('js/terrain.js'),0,'js/city-targets.js','js/boulder-continuum.js','js/wgsl/boulder-continuum.js','js/vineyard-continuum.js','js/wgsl/vineyard-continuum.js','js/continuum-scene.js','js/continuum-cards.js','js/city-continuum-draw.js','js/wgsl/marine-flora.js','js/marine-flora.js','js/wgsl/marine-fauna.js','js/marine-fauna.js','js/wgsl/desert-sand-drift.js','js/desert-sand-drift.js','js/wgsl/sea-ice-continuum.js','js/sea-ice-continuum.js');
+wgslModules.push('js/wgsl/marine-flora.js','js/wgsl/marine-fauna.js','js/wgsl/desert-sand-drift.js','js/wgsl/sea-ice-continuum.js');
 // The land's continuum: its programs ahead of the land shader its drawing is appended to, its bake and cut ahead of the land.
 order.splice(order.indexOf('js/wgsl/terrain.js'),0,'js/wgsl/land-banks.js','js/wgsl/land-continuum.js');
 wgslModules.push('js/wgsl/land-banks.js','js/wgsl/land-continuum.js');
@@ -208,6 +209,7 @@ const runtimeAssetTypes = new Map([
   ['assets/neural-pbr/neural-pbr-latents.bin.gz','application/octet-stream'],
   ['assets/neural-pbr/neural-light-weights.bin','application/octet-stream'],
   ['assets/crew/human-body/body-male.json','application/json'],
+  ['assets/crew/human-body/garment-pads.json','application/json'],
   ['assets/crew/human-body/motor-policies.json','application/json'],
   ['assets/crew/human-body/motor-policies.bin','application/octet-stream'],
 ]);
@@ -253,6 +255,9 @@ for(const file of Object.values(PROP_CONTINUUM_ASSETS))runtimeAssetTypes.set(fil
 // The boulder continuum's atlas (scripts/prepare-boulder-continuum.mjs), kept in git: ground-cover rocks are drawn
 // from nothing else.
 for(const file of Object.values(BOULDER_CONTINUUM_ASSETS))runtimeAssetTypes.set(file,file.endsWith('.json')?'application/json':'application/octet-stream');
+for(const file of Object.values(SEA_ICE_CONTINUUM_ASSETS)){
+  if(fs.existsSync(path.join(root,file)))runtimeAssetTypes.set(file,file.endsWith('.json')?'application/json':'application/octet-stream');
+}
 for(const file of [...Object.values(VINEYARD_CONTINUUM_ASSETS),...Object.values(VINEYARD_CONTINUUM_MOBILE_ASSETS)]){
   if(fs.existsSync(path.join(root,file)))runtimeAssetTypes.set(file,file.endsWith('.json')?'application/json':file.endsWith('.png')?'image/png':file.endsWith('.webp')?'image/webp':'application/octet-stream');
 }
@@ -381,7 +386,7 @@ write('ocean.html', page.replace(SCRIPT_TAG, () => `${buildBootstrap}\n<script t
 // WGSL has no string literals, so comments and whitespace can be removed safely. Spaces are
 // kept around + - / so that e.g. "a - -b" or "x / *p" never fuse into other tokens.
 const TIGHT_WGSL_RELS = new Set([
-  'js/trade-vessels.js', 'js/meadow-grass.js', 'js/wgsl/meadow-continuum.js', 'js/wgsl/meadow-blades.js', 'js/wgsl/botanical-flora.js', 'js/wgsl/boulder-continuum.js', 'js/wgsl/vineyard-continuum.js', 'js/wgsl/marine-flora.js', 'js/marine-flora.js', 'js/wgsl/marine-fauna.js', 'js/marine-fauna.js',
+  'js/trade-vessels.js', 'js/meadow-grass.js', 'js/wgsl/meadow-continuum.js', 'js/wgsl/meadow-blades.js', 'js/wgsl/botanical-flora.js', 'js/wgsl/boulder-continuum.js', 'js/wgsl/vineyard-continuum.js', 'js/wgsl/marine-flora.js', 'js/marine-flora.js', 'js/wgsl/marine-fauna.js', 'js/marine-fauna.js', 'js/wgsl/desert-sand-drift.js', 'js/desert-sand-drift.js', 'js/wgsl/sea-ice-continuum.js',
   'js/wgsl/herds.js', 'js/wgsl/townsfolk.js', 'js/wgsl/gunnery.js',
   'js/wgsl/crew-solve.js', 'js/wgsl/inland-water.js', 'js/wgsl/shallow-water.js', 'js/wgsl/surf-spray.js', 'js/wgsl/hull-flood.js',
   'js/wgsl/land-craters.js', 'js/wgsl/part-assembly.js',
@@ -621,10 +626,19 @@ write('ocean.min.html', minifyPage(minJs));
 // Pages serves cached assets; the two ocean downloads remain self-contained. The published page opens on deck, so
 // it writes boat=1 into a bare address; whether the address was bare is kept first, for the game to ask a returning
 // captain about a saved voyage (js/main.js) instead of taking the visit for a scene of its own.
+// Emit pagesJs as an external content-hashed immutable module (`assets/app.<16hex>.js`) so docs/index.html stays a
+// tiny ~25 KiB shell and browsers keep V8/JSC bytecode caches across reloads instead of re-downloading 7 MiB inline JS.
+const pagesJsBuf = Buffer.from(pagesJs, 'utf8');
+const pagesJsSha = createHash('sha256').update(pagesJsBuf).digest('hex');
+const pagesJsUrl = `assets/app.${pagesJsSha.slice(0, 16)}.js`;
 const assetIndex = Object.fromEntries([...pagesAssets.values()].map((r) => [r.sha256.slice(0, 16), r.bytes]));
-const pagesBootstrap = `<script>window.__WATERWORLD_ASSET_INDEX__=${JSON.stringify(assetIndex)};const siteURL=new URL(location.href);window.oceanOpenedBare=!siteURL.search;if(!siteURL.searchParams.has("boat")){siteURL.searchParams.set("boat","1");history.replaceState(null,"",siteURL);}</script>`;
+const pagesBootstrap = `<script>window.__WATERWORLD_ASSET_INDEX__=${JSON.stringify(assetIndex)};const siteURL=new URL(location.href);window.oceanOpenedBare=!siteURL.search;if(!siteURL.searchParams.has("boat")&&!siteURL.searchParams.has("view")&&siteURL.searchParams.get("broadside")!=="1"&&siteURL.searchParams.get("scenario")!=="broadside"&&siteURL.searchParams.get("situation")!=="broadside"){siteURL.searchParams.set("boat","1");history.replaceState(null,"",siteURL);}</script>`;
 fs.mkdirSync(path.join(root, 'docs'), { recursive: true });
 const activeDocsAssets = new Set();
+const pagesJsDest = path.join(root, 'docs', pagesJsUrl);
+activeDocsAssets.add(pagesJsDest);
+fs.mkdirSync(path.dirname(pagesJsDest), { recursive: true });
+fs.writeFileSync(pagesJsDest, pagesJsBuf);
 for(const [file,record]of pagesAssets){
   const destination=path.join(root,'docs',record.url);
   activeDocsAssets.add(destination);
@@ -649,10 +663,16 @@ if (fs.existsSync(docsAssetsRoot)) {
 }
 fs.writeFileSync(path.join(root,'docs','assets-manifest.json'),JSON.stringify(Object.fromEntries(pagesAssets),null,2)+'\n');
 fs.writeFileSync(path.join(root,'docs','build-info.json'),JSON.stringify(buildInfo,null,2)+'\n');
-// Oak planking albedo is already fetched immediately in js/main.js in parallel with WebGPU init;
-// omitting <link rel="preload"> prevents Chromium's unused-preload warnings across port reloads.
-const startupPreloads='';
-write('docs/index.html', minifyPage(pagesJs).replace('</head>','<meta name="robots" content="noindex, nofollow, noarchive">'+startupPreloads+'</head>')
-  .replace('<script type="module">', pagesBootstrap + '<script type="module">'));
-console.log(`stamped build #${buildInfo.build} (v${buildInfo.version} ${buildInfo.commit}${buildInfo.dirty ? '*' : ''})`);
+const oakRecord = pagesAssets.get('assets/caravel-oak-albedo.webp');
+const startupPreloads = `<link rel="modulepreload" href="${pagesJsUrl}">${oakRecord ? `<link rel="preload" as="fetch" href="${oakRecord.url}" crossorigin="anonymous">` : ''}`;
+const licenseNotice = `<!--\n${fs.readFileSync(path.join(root, 'LICENSE'), 'utf8').trim()}\nAdapted cloud rendering: Copyright (c) 2025 Joshua Brewster.\n-->`;
+const pagesShellHtml = page
+  .replace(/<script>([\s\S]*?)<\/script>/, (_, b) => `<script>${esbuild ? esbuild.transformSync(b, { loader: 'js', minify: true, legalComments: 'none' }).code.trim() : b.trim()}</script>`)
+  .replace(/<style>([\s\S]*?)<\/style>/, (_, css) => `<style>${esbuild ? esbuild.transformSync(css, { loader: 'css', minify: true, legalComments: 'none' }).code.trim() : css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s+/g, ' ').replace(/ ?([{}:;,>]) ?/g, '$1').trim()}</style>`)
+  .replace(/<[a-z][^>]*>/gi, tag => tag.replace(/\s+/g, ' '))
+  .replace(/>\s+</g, '><')
+  .replace('</head>', `<meta name="robots" content="noindex, nofollow, noarchive">${startupPreloads}</head>`)
+  .replace(SCRIPT_TAG, () => `${licenseNotice}${buildBootstrap}${pagesBootstrap}<script type="module" src="${pagesJsUrl}"></script>`);
+write('docs/index.html', pagesShellHtml);
+console.log(`stamped build #${buildInfo.build} (v${buildInfo.version} ${buildInfo.commit}${buildInfo.dirty ? '*' : ''}) · docs bundle ${pagesJsUrl} (${(pagesJsBuf.byteLength / 1048576).toFixed(2)} MiB)`);
 fs.writeFileSync(path.join(root, 'docs', '.nojekyll'), '');

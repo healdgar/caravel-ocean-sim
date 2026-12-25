@@ -411,6 +411,16 @@ export function requestMarineFaunaStandPrograms(device, shader) {
 }
 
 // Runtime GPU shallow-water marine fauna continuum manager owned by terrain.js.
+export function marineFaunaBasinCode(region = null, climateProfile = null) {
+  const lat = Number(climateProfile?.latitude ?? region?.latitude);
+  const lon = Number(climateProfile?.longitude ?? region?.longitude);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return 0;
+  if (lat >= 30 && lat <= 46 && lon >= -5.5 && lon <= 38) return 3; // Mediterranean
+  if (lon >= 30 && lon <= 155 && lat >= -45 && lat <= 42) return 1; // Indo-Pacific
+  if (lon <= -102 || (lon <= -70 && lat <= 18 && lat >= -56 && !(lat >= 8 && lon >= -85))) return 2; // Eastern Pacific
+  return 0; // Atlantic / Caribbean
+}
+
 export async function createMarineFauna({
   device,
   shader,
@@ -517,11 +527,12 @@ export async function createMarineFauna({
   const countsFlags = () => (oceanBridge?.dispView ? 1 : 0) | (hasRockyMask ? 2 : 0);
   const tempNorm = marineFaunaWaterTempNorm(climateProfile, region);
   const absLat = Math.abs(Number(climateProfile?.latitude ?? region?.latitude ?? 20)) || 20;
+  const basinCode = marineFaunaBasinCode(region, climateProfile);
   cfgF.set([benthicCellM, gridSide * 0.5, maxDist, fadeStart], 0);
   cfgU.set([capacity, gridSide, coastalField ? 1 : 0, countsFlags()], 4);
   const win = coastalField?.window ?? [0, 0, 6144, tempNorm >= 0.66 ? 0.85 : 0.20];
   cfgF.set([win[0], win[1], win[2], win[3]], 8);
-  cfgF.set([tempNorm, fishCellM, absLat, 0], 12);
+  cfgF.set([tempNorm, fishCellM, absLat, basinCode], 12);
   for (let i = 0; i < Math.min(12, atlas.manifest.types.length); i++) {
     cfgF[16 + i] = atlas.manifest.types[i].height ?? 0.2;
     cfgF[28 + i] = atlas.manifest.types[i].span ?? 0.3;
@@ -617,8 +628,10 @@ export async function createMarineFauna({
       if (destroyed) return;
       const nextT = marineFaunaWaterTempNorm(nextClimate, nextRegion);
       const nextLat = Math.abs(Number(nextClimate?.latitude ?? nextRegion?.latitude ?? 20)) || 20;
+      const nextBasin = marineFaunaBasinCode(nextRegion, nextClimate);
       cfgF[12] = nextT;
       cfgF[14] = nextLat;
+      cfgF[15] = nextBasin;
       device.queue.writeBuffer(cfgBuf, 48, cfgData, 48, 16);
     },
     setRockyShore(mask, side) {

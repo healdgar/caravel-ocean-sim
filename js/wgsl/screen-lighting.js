@@ -44,6 +44,9 @@ export function createScreenLightingComputeWGSL({ samples = 4 } = {}) {
   const loadFrontDepth = sampleCount === 1
     ? `fn slLoadFrontDepth(px: vec2i, dims: vec2i) -> f32 {
   return textureLoad(sceneDepth, clamp(px, vec2i(0), dims - vec2i(1)), 0);
+}
+fn slLoadFastDepth(px: vec2i, dims: vec2i) -> f32 {
+  return textureLoad(sceneDepth, clamp(px, vec2i(0), dims - vec2i(1)), 0);
 }`
     : `fn slLoadFrontDepth(px: vec2i, dims: vec2i) -> f32 {
   let c = clamp(px, vec2i(0), dims - vec2i(1));
@@ -52,6 +55,9 @@ export function createScreenLightingComputeWGSL({ samples = 4 } = {}) {
     d = max(d, textureLoad(sceneDepth, c, s));
   }
   return d;
+}
+fn slLoadFastDepth(px: vec2i, dims: vec2i) -> f32 {
+  return textureLoad(sceneDepth, clamp(px, vec2i(0), dims - vec2i(1)), 0);
 }`;
 
   return FRAME_WGSL + SCREEN_LIGHT_COMMON + /* wgsl */ `
@@ -67,10 +73,10 @@ fn slDepthToLinear(d: f32) -> f32 {
 }
 
 fn slReconstructNormal(px: vec2i, dims: vec2i, d0: f32, p0: vec3f) -> vec3f {
-  let dL = slLoadFrontDepth(px + vec2i(-2, 0), dims);
-  let dR = slLoadFrontDepth(px + vec2i( 2, 0), dims);
-  let dU = slLoadFrontDepth(px + vec2i(0, -2), dims);
-  let dD = slLoadFrontDepth(px + vec2i(0,  2), dims);
+  let dL = slLoadFastDepth(px + vec2i(-2, 0), dims);
+  let dR = slLoadFastDepth(px + vec2i( 2, 0), dims);
+  let dU = slLoadFastDepth(px + vec2i(0, -2), dims);
+  let dD = slLoadFastDepth(px + vec2i(0,  2), dims);
   let z0 = slDepthToLinear(d0);
   let zL = select(1e6, slDepthToLinear(dL), dL > 1e-6);
   let zR = select(1e6, slDepthToLinear(dR), dR > 1e-6);
@@ -167,7 +173,7 @@ fn screenLightingAO(@builtin(global_invocation_id) gid: vec3u) {
       // Positive direction along slice
       let qP = px + vec2i(round(pixOff));
       if (qP.x >= 0 && qP.y >= 0 && qP.x < dims.x && qP.y < dims.y) {
-        let dP = slLoadFrontDepth(qP, dims);
+        let dP = slLoadFastDepth(qP, dims);
         if (dP > 1e-6) {
           let zP = slDepthToLinear(dP);
           let pP = slWorldRel((vec2f(qP) + 0.5) / fDims, zP);
@@ -184,7 +190,7 @@ fn screenLightingAO(@builtin(global_invocation_id) gid: vec3u) {
       // Negative direction along slice
       let qN = px - vec2i(round(pixOff));
       if (qN.x >= 0 && qN.y >= 0 && qN.x < dims.x && qN.y < dims.y) {
-        let dN = slLoadFrontDepth(qN, dims);
+        let dN = slLoadFastDepth(qN, dims);
         if (dN > 1e-6) {
           let zN = slDepthToLinear(dN);
           let pN = slWorldRel((vec2f(qN) + 0.5) / fDims, zN);
@@ -229,7 +235,7 @@ fn screenLightingAO(@builtin(global_invocation_id) gid: vec3u) {
       let proj = slProjectUVZ(samplePos);
       if (proj.z <= SL_NEAR_Z || any(proj.xy <= vec2f(0.002)) || any(proj.xy >= vec2f(0.998))) { break; }
       let sPx = vec2i(clamp(proj.xy * fDims, vec2f(0.0), fDims - vec2f(1.0)));
-      let sDepth = slLoadFrontDepth(sPx, dims);
+      let sDepth = slLoadFastDepth(sPx, dims);
       if (sDepth > 1e-6) {
         let sceneZ = slDepthToLinear(sDepth);
         let dz = proj.z - sceneZ;

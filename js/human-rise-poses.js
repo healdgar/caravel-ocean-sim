@@ -148,49 +148,47 @@ export function solveHumanRisePoses(model) {
   const thighLen = riseSegDist(model, 'thigh_l', 'calf_l');
   const standY = model.standPelvisY;
 
-  // W0: hands and knees (same start posture as crawl's poseQuadruped, open flat palms on floor).
-  const W0 = riseSolveOne(model, st, 'quad', 1.75, {
-    'thigh_*.flex': 1.31, 'calf_*.flex': 1.67, 'foot_*.dorsiflex': -0.6,
-    'upperarm_*.abduct': 0, 'upperarm_*.forward': 1.00, 'lowerarm_*.flex': 0.05,
-    'radius_*.pronate': -0.41, 'hand_*.flex': -1.38,
-  }, [], () => 0, true);
-
-  // W1: tucked-toes quadruped — shins dropped, toe-balls tucked onto the floor, flat palms and knees planted.
-  const W1 = riseSolveOne(model, st, 'tucked', 1.70, {
-    'thigh_*.flex': 1.62, 'calf_*.flex': 1.48, 'foot_*.dorsiflex': 0.35, 'ball_*.extend': 0.85,
-    'upperarm_*.abduct': 0, 'upperarm_*.forward': 1.02, 'lowerarm_*.flex': 0.05,
-    'radius_*.pronate': -0.41, 'hand_*.flex': -1.38,
-  }, ['pitch', 'thigh_*.flex', 'calf_*.flex', 'foot_*.dorsiflex', 'ball_*.extend', 'upperarm_*.forward', 'hand_*.flex'], (s, g) => {
-    const midZ = 0.45 * g.palm_l.z + 0.55 * g.knee_l.z;
-    return 250 * g.palm_l.y ** 2 + 180 * g.tip_l.y ** 2 + 250 * g.knee_l.y ** 2 + 250 * g.ball_l.y ** 2
-      + 15 * (s.comWorld[2] - midZ) ** 2;
-  }, true);
-
-  // W2: downward-dog / bear crouch — BOTH palms flat on floor AND BOTH balls planted, knees lifted off ground.
-  const W2 = riseSolveOne(model, st, 'bear', 1.55, {
-    'thigh_*.flex': 1.90, 'thigh_*.abduct': 0.16, 'calf_*.flex': 1.55, 'foot_*.dorsiflex': 0.38, 'ball_*.extend': 0.35,
-    'spine_01.flex': 0.22, 'spine_02.flex': 0.18,
-    'upperarm_*.abduct': -0.20, 'upperarm_*.forward': 1.30, 'lowerarm_*.flex': 0.05,
+  // W0: hands and knees with rebuilt MRI scapula neutral (upperarm.abduct = -1.30 puts palms straight beneath shoulders at ±18 cm).
+  const W0 = riseSolveOne(model, st, 'quad', 1.65, {
+    'thigh_*.flex': 1.45, 'calf_*.flex': 1.60, 'foot_*.dorsiflex': -0.6,
+    'upperarm_*.abduct': -1.30, 'upperarm_*.forward': 1.50, 'lowerarm_*.flex': 0.08,
     'radius_*.pronate': -0.35, 'hand_*.flex': -1.35,
-  }, ['pitch', 'thigh_*.flex', 'calf_*.flex', 'foot_*.dorsiflex', 'ball_*.extend', 'upperarm_*.abduct', 'upperarm_*.forward', 'hand_*.flex'], (s, g) => {
-    const midZ = 0.40 * g.palm_l.z + 0.60 * g.ball_l.z;
-    const ky = s.p_w[riseSegBody(model, 'calf_l') * 3 + 1];
-    return 280 * g.palm_l.y ** 2 + 200 * g.tip_l.y ** 2 + 280 * g.ball_l.y ** 2 + 20 * g.heel_l.y ** 2
-      + 220 * Math.max(0, 0.22 - ky) ** 2 + 25 * (s.comWorld[2] - midZ) ** 2;
+  }, ['pitch', 'thigh_*.flex', 'calf_*.flex', 'upperarm_*.forward', 'hand_*.flex'], (s, g) => {
+    const midZ = 0.45 * g.palm_l.z + 0.55 * g.knee_l.z;
+    return 250 * g.palm_l.y ** 2 + 160 * g.tip_l.y ** 2 + 250 * g.knee_l.y ** 2 + 15 * (s.comWorld[2] - midZ) ** 2;
   }, true);
 
-  // W3: low athletic split-lunge — lead foot flat in front, rear ball planted behind, both knees clear, COM centered!
-  const W3 = riseSolveOne(model, st, 'frog', 0.55, {
-    'thigh_l.flex': 1.75, 'thigh_l.abduct': 0.14, 'calf_l.flex': 1.20, 'foot_l.dorsiflex': 0.20,
-    'thigh_r.flex': 0.25, 'thigh_r.abduct': 0.10, 'calf_r.flex': 1.15, 'foot_r.dorsiflex': 0.10, 'ball_r.extend': 0.45,
-    'spine_01.flex': 0.20, 'spine_02.flex': 0.16,
-    'upperarm_*.abduct': -1.15, 'upperarm_*.forward': 0.65, 'lowerarm_*.flex': 0.35, 'radius_*.pronate': -0.21,
+  // W1: tucked sit-back — hips shifted back over knees & tucked toes, torso rising halfway (~55 deg), palms near knees pushing off floor.
+  const W1 = riseSolveOne(model, st, 'tucked', 0.95, {
+    'thigh_*.flex': 1.75, 'calf_*.flex': 1.85, 'foot_*.dorsiflex': 0.35, 'ball_*.extend': 0.85,
+    'upperarm_*.abduct': -1.30, 'upperarm_*.forward': 0.95, 'lowerarm_*.flex': 0.12,
+    'radius_*.pronate': -0.35, 'hand_*.flex': -1.05,
+  }, ['pitch', 'thigh_*.flex', 'calf_*.flex', 'foot_*.dorsiflex', 'ball_*.extend', 'upperarm_*.forward', 'hand_*.flex'], (s, g, p) => {
+    const midZ = 0.30 * g.palm_l.z + 0.70 * g.knee_l.z;
+    return 240 * g.palm_l.y ** 2 + 250 * g.knee_l.y ** 2 + 250 * g.ball_l.y ** 2
+      + 40 * (s.comWorld[2] - midZ) ** 2 + 30 * (p - 0.95) ** 2;
+  }, true);
+
+  // W2: tall kneeling (upright torso over both planted knees & tucked toes — natural human bridge from quadruped without any gymnastic bear->frog teleport!).
+  const W2 = riseSolveOne(model, st, 'kneel', 0.25, {
+    'thigh_*.flex': 0.30, 'calf_*.flex': 1.55, 'foot_*.dorsiflex': 0.35, 'ball_*.extend': 0.75,
+    'spine_01.flex': 0.10, 'spine_02.flex': 0.08,
+    'upperarm_*.abduct': -1.35, 'upperarm_*.forward': 0.35, 'lowerarm_*.flex': 0.35, 'radius_*.pronate': -0.21,
+  }, ['pitch', 'thigh_*.flex', 'calf_*.flex', 'foot_*.dorsiflex', 'ball_*.extend'], (s, g, p) => {
+    const supZ = 0.55 * g.knee_l.z + 0.45 * g.ball_l.z;
+    return 320 * g.knee_l.y ** 2 + 280 * g.ball_l.y ** 2 + 220 * (s.comWorld[2] - supZ) ** 2 + 25 * (p - 0.22) ** 2;
+  });
+
+  // W3: half-kneeling lunge (universal human get-up step: lead foot flat in front, rear knee & tucked toes behind, torso upright, COM centered!).
+  const W3 = riseSolveOne(model, st, 'half', 0.28, {
+    'thigh_l.flex': 1.48, 'thigh_l.abduct': 0.10, 'calf_l.flex': 1.48, 'foot_l.dorsiflex': 0.12,
+    'thigh_r.flex': 0.10, 'thigh_r.abduct': 0.06, 'calf_r.flex': 1.45, 'foot_r.dorsiflex': 0.35, 'ball_r.extend': 0.70,
+    'spine_01.flex': 0.14, 'spine_02.flex': 0.10,
+    'upperarm_*.abduct': -1.32, 'upperarm_*.forward': 0.45, 'lowerarm_*.flex': 0.35, 'radius_*.pronate': -0.21,
   }, ['pitch', 'thigh_l.flex', 'calf_l.flex', 'foot_l.dorsiflex', 'thigh_r.flex', 'calf_r.flex', 'foot_r.dorsiflex', 'ball_r.extend'], (s, g, p) => {
-    const supZ = 0.25 * (g.heel_l.z + g.ball_l.z + g.heel_r.z + g.ball_r.z);
-    const kR = s.p_w[riseSegBody(model, 'calf_r') * 3 + 1];
-    return 350 * g.heel_l.y ** 2 + 350 * g.ball_l.y ** 2 + 450 * g.ball_r.y ** 2
-      + 350 * (s.comWorld[2] - supZ) ** 2 + 220 * Math.max(0, 0.20 - kR) ** 2
-      + 20 * (p - 0.52) ** 2 + 25 * (s.pos[1] - 0.56 * standY) ** 2;
+    const supZ = 0.30 * (g.heel_l.z + g.ball_l.z) + 0.40 * g.knee_r.z;
+    return 350 * g.heel_l.y ** 2 + 350 * g.ball_l.y ** 2 + 350 * g.knee_r.y ** 2 + 260 * g.ball_r.y ** 2
+      + 260 * (s.comWorld[2] - supZ) ** 2 + 20 * (p - 0.28) ** 2;
   });
 
   // W4: low athletic crouch on both feet — hands lifted off the floor, COM squarely over both feet (already stands in 0.7 s!).
@@ -267,9 +265,9 @@ export function advanceHumanRiseStage(model, pack, st, stage, lead) {
   if (stage === 1) {
     if (ballLY < th.ballDownMaxY && ballRY < th.ballDownMaxY && kneeLY < th.kneeDownMaxY && kneeRY < th.kneeDownMaxY && pelvH > th.tuckPelvisMinY && thoraxH > th.tuckThoraxMinY) return 2;
   } else if (stage === 2) {
-    if (kneeLY > th.kneesClearedMinY && kneeRY > th.kneesClearedMinY && footF > 0.25 * W && pelvH > th.kneelPelvisMinY) return 3;
+    if ((up > 0.78 && pelvH > th.kneelPelvisMinY && palmF < 0.10 * W) || (kneeLY > th.kneesClearedMinY && kneeRY > th.kneesClearedMinY && footF > 0.25 * W && pelvH > th.kneelPelvisMinY)) return 3;
   } else if (stage === 3) {
-    if (kneeLY > th.kneeDownMaxY && kneeRY > th.kneeDownMaxY && footF > 0.50 * W && up > 0.35 && pelvH > th.tuckPelvisMinY) return 4;
+    if (Math.max(kneeLY, kneeRY) > th.leadKneeUpMinY && footF > 0.35 * W && up > 0.72 && pelvH > th.kneelPelvisMinY && palmF < 0.10 * W) return 4;
   } else if (stage === 4) {
     if (kneeLY > th.kneesClearedMinY && kneeRY > th.kneesClearedMinY && footF > 0.70 * W && (st.otherForce + palmF) < 0.08 * W && up > 0.75 && pelvH > th.kneelPelvisMinY) return 5;
   }

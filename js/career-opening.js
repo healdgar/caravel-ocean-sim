@@ -120,6 +120,7 @@ export function formatAshoreLeadCue({
   portName = null,
   deliverableChartersCount = 0,
   profitableCargoCount = 0,
+  isTouch = false,
 } = {}) {
   const charters = Array.isArray(activeCharters) ? activeCharters : [];
   const cleanPort = portName ? String(portName).split(' · ')[0].trim() : 'port';
@@ -130,7 +131,9 @@ export function formatAshoreLeadCue({
       }
       return `Lead: ${trackedLead.name} (${trackedLead.role || 'mariner'}) · ${trackedLead.doing || 'along the waterfront'}`;
     }
-    return 'Ask waterfront citizens [E / Click] for First Mate leads & overseas trade rumours';
+    return isTouch
+      ? 'Tap waterfront citizens for First Mate leads & overseas trade rumours'
+      : 'Ask waterfront citizens [E / Click] for First Mate leads & overseas trade rumours';
   }
   if (deliverableChartersCount > 0 || profitableCargoCount > 0) {
     const what = deliverableChartersCount > 0 && profitableCargoCount > 0
@@ -148,11 +151,12 @@ export function formatAshoreLeadCue({
       ? `First Mate: ${firstMate.name} beside you · Ask ${cleanPort} folk for outward trade rumours or visit Harbour Master & Market${rumBit}`
       : `First Mate: ${firstMate.name} beside you · Visit Harbour Master & Market${rumBit}`;
   }
+  const boardCue = isTouch ? 'tap Aboard' : 'return aboard [B]';
   if (outwardCharter?.destinationPortName) {
     const dest = String(outwardCharter.destinationPortName).split(' · ')[0];
-    return `First Mate: ${firstMate.name} beside you · Bound for ${dest} — return aboard [B] and put to sea`;
+    return `First Mate: ${firstMate.name} beside you · Bound for ${dest} — ${boardCue} and put to sea`;
   }
-  return `First Mate: ${firstMate.name} beside you · Ready to return aboard [B] and put to sea`;
+  return `First Mate: ${firstMate.name} beside you · Ready to ${boardCue} and put to sea`;
 }
 
 /**
@@ -170,6 +174,7 @@ export function createOpeningArcController(parent, {
   let card = null;
   let dismissed = false;
   let visible = false;
+  let collapsed = typeof globalThis.matchMedia === 'function' ? globalThis.matchMedia('(max-width:720px), (pointer:coarse)').matches : false;
   let lastSig = '';
   let currentProgress = null;
 
@@ -265,16 +270,44 @@ export function createOpeningArcController(parent, {
       text: progress.primaryLabel,
       onclick: () => triggerAction(progress.nextAction),
     });
+    const secondaryPortBtn = progress.nextAction !== 'port'
+      ? coEl('button', {
+          type: 'button',
+          class: 'port-button',
+          'data-action': 'opening-port',
+          text: 'Market & Charters',
+          onclick: () => triggerAction('port'),
+        })
+      : null;
 
+    const doneCount = progress.steps.filter((s) => s.done).length;
+    const toggleBtn = coEl('button', {
+      type: 'button',
+      class: 'opening-log-toggle',
+      'aria-expanded': String(!collapsed),
+      text: collapsed ? `Tasks (${doneCount}/${progress.steps.length}) ▾` : `Hide ▴`,
+      onclick: () => {
+        collapsed = !collapsed;
+        if (card) card.classList.toggle('is-collapsed', collapsed);
+        toggleBtn.setAttribute('aria-expanded', String(!collapsed));
+        toggleBtn.textContent = collapsed ? `Tasks (${doneCount}/${progress.steps.length}) ▾` : `Hide ▴`;
+        syncLayoutClearance();
+      },
+    });
+    const headRight = coEl('div', { style: 'display:inline-flex;align-items:center;gap:6px;flex:none' },
+      toggleBtn,
+      coEl('button', { type: 'button', class: 'opening-log-close', 'aria-label': 'Dismiss fitting-out log', text: '✕', onclick: dismiss }),
+    );
     card.replaceChildren(
       coEl('div', { class: 'opening-log-head' },
         coEl('span', { class: 'opening-log-kicker', text: `CAPTAIN’S LOG · ${progress.portName.toUpperCase()}, ${progress.year}` }),
-        coEl('button', { type: 'button', class: 'opening-log-close', 'aria-label': 'Dismiss fitting-out log', text: '✕', onclick: dismiss })),
+        headRight),
       coEl('h2', { id: 'opening-log-title', text: progress.headline }),
       coEl('p', { class: 'opening-log-body', text: progress.summary }),
       list,
-      coEl('div', { class: 'opening-log-actions' }, primaryBtn),
+      coEl('div', { class: 'opening-log-actions' }, primaryBtn, secondaryPortBtn),
     );
+    card.classList.toggle('is-collapsed', collapsed);
     card.classList.toggle('is-prepared', Boolean(progress.allPrepared));
     syncLayoutClearance();
     if (typeof globalThis.requestAnimationFrame === 'function') {

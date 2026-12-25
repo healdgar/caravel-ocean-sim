@@ -326,7 +326,8 @@ export function mountPlayerEmoteTray(parent, {
   const head = documentRef.createElement('div');
   head.className = 'emote-tray-head';
   const title = documentRef.createElement('strong');
-  title.textContent = 'Emotes (1–9, 0)';
+  const isCoarseTouch = typeof globalThis.matchMedia === 'function' && globalThis.matchMedia('(pointer:coarse)').matches;
+  title.textContent = isCoarseTouch ? 'Emotes' : 'Emotes (1–9, 0)';
   const stopBtn = documentRef.createElement('button');
   stopBtn.type = 'button';
   stopBtn.className = 'emote-stop-btn';

@@ -502,8 +502,8 @@ fn continuumCardSampleCell(cell:vec2u,layer:i32,tileOffset:vec2f,invTiles:f32,p0
         matFlag=(tb.matFlag*wL+tBare.matFlag*wB)*wInv;
       }
     }else{
-      // Sharpened barycentric weights prevent cross-view ghosting: cubic on rigid gables/masts/boulders, quadratic on foliage boughs.
-      let sharpRigid=tintMode==${CONTINUUM_CARD_TINT_CITY}u||tintMode==${CONTINUUM_CARD_TINT_VESSEL}u||tintMode==${CONTINUUM_CARD_TINT_BOULDER}u;
+      // Sharpened barycentric weights prevent cross-view ghosting: cubic on rigid gables/masts/boulders/props, quadratic on foliage boughs.
+      let sharpRigid=tintMode==${CONTINUUM_CARD_TINT_NONE}u||tintMode==${CONTINUUM_CARD_TINT_CITY}u||tintMode==${CONTINUUM_CARD_TINT_VESSEL}u||tintMode==${CONTINUUM_CARD_TINT_BOULDER}u;
       let rw0=select(w0*w0,w0*w0*w0,sharpRigid);
       let rw1=select(w1*w1,w1*w1*w1,sharpRigid);
       let rw2=select(w2*w2,w2*w2*w2,sharpRigid);
@@ -537,7 +537,9 @@ fn continuumCardSampleCell(cell:vec2u,layer:i32,tileOffset:vec2f,invTiles:f32,p0
   let bareTile=v.season.x!=0xffffffffu&&layerU==v.season.x;
   var effAlpha=alpha;
   let crispW=1.0-smoothstep(1.0,2.8,mipF);
-  if(tintMode==${CONTINUUM_CARD_TINT_CITY}u){
+  if(tintMode==${CONTINUUM_CARD_TINT_NONE}u){
+    effAlpha=mix(alpha,smoothstep(0.14,0.56,alpha),crispW);
+  }else if(tintMode==${CONTINUUM_CARD_TINT_CITY}u){
     effAlpha=mix(alpha,smoothstep(0.16,0.68,alpha),crispW);
   }else if(tintMode==${CONTINUUM_CARD_TINT_VESSEL}u){
     effAlpha=mix(alpha,smoothstep(0.08,0.45,alpha),crispW);
@@ -642,6 +644,13 @@ fn continuumCardSampleCell(cell:vec2u,layer:i32,tileOffset:vec2f,invTiles:f32,p0
     roughness=mix(0.78,0.18,tidal);
     let rockShAt=worldPos+nWorld*max(0.14,baseR*0.024)+F.sunDir.xyz*max(0.22,baseR*0.032);
     if(landShadowCoverage(rockShAt)>0.001){shadowVis=landShadowVisibility(rockShAt,nWorld);}
+  }else if(tintMode==${CONTINUUM_CARD_TINT_NONE}u){
+    // Sculpted port/waterfront props (barrels, crates, sacks, baskets, benches, bollards, carts) receive live
+    // building & tower cast shadows on their cards so they stay anchored in shaded plazas instead of glowing.
+    ambient=0.40+0.32*max(nWorld.y,0.0);
+    roughness=0.80;
+    let propShAt=worldPos+nWorld*max(0.08,baseR*0.035)+F.sunDir.xyz*max(0.12,baseR*0.045);
+    if(landShadowCoverage(propShAt)>0.001){shadowVis=landShadowVisibility(propShAt,nWorld);}
   }
 
   // What the rain leaves, as on the near clusters: bark, thatch, limewash and canvas drink it, leaves and stone less.

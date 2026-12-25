@@ -292,7 +292,7 @@ test('herd, vessel and city WGSL: zero discard and the city continuum\'s sample-
 });
 
 test('harbor fleet archetypes, bathymetry & berth safety, caravan bridge decks, and Lisbon street bridges', async () => {
-  assert.equal(TRADE_VESSEL_ARCHETYPES, 7);
+  assert.equal(TRADE_VESSEL_ARCHETYPES, 10);
 
   // Synthetic bay basin heightmap: land north of z=0 (+4 m), slopes into deep harbor south (-8 m).
   const n = 33, span = 1600, region = { id: 'harbor_test', x: 0, z: 0, span, size: n };

@@ -22,7 +22,9 @@ export async function createOpticalDoF({ device, shader, frameUBO, format = 'rgb
   const paramsData = new Float32Array(12);
 
   let width = 0, height = 0;
+  let lastHdrView = null, lastDepthView = null;
   let outTex = null, outView = null, group = null;
+  let idleFrames = 0;
   let enabled = true;
   let currentStrength = 0;
   let lastMode = 0;
@@ -35,11 +37,28 @@ export async function createOpticalDoF({ device, shader, frameUBO, format = 'rgb
   const disposeTargets = () => {
     outTex?.destroy();
     outTex = outView = group = null;
+    idleFrames = 0;
+  };
+
+  const ensureTargets = () => {
+    if (destroyed || !width || !height || !lastHdrView || !lastDepthView || outTex) return;
+    outTex = device.createTexture({ label: 'optical DoF out', size: [width, height], format, usage: T.STORAGE_BINDING | T.COPY_SRC });
+    outView = outTex.createView();
+    group = device.createBindGroup({
+      label: 'optical DoF',
+      layout: pipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: paramsBuf } },
+        { binding: 1, resource: lastHdrView },
+        { binding: 2, resource: lastDepthView },
+        { binding: 3, resource: outView },
+      ],
+    });
   };
 
   return {
     get enabled() { return enabled; },
-    set enabled(v) { enabled = Boolean(v); if (!enabled) currentStrength = 0; },
+    set enabled(v) { enabled = Boolean(v); if (!enabled) { currentStrength = 0; disposeTargets(); } },
     get strength() { return currentStrength; },
     get focusDist() { return lastFocusDist; },
     get active() { return enabled && currentStrength > 0.001; },
@@ -54,24 +73,13 @@ export async function createOpticalDoF({ device, shader, frameUBO, format = 'rgb
     resize({ width: w, height: h, hdrView, depthView }) {
       if (destroyed || !w || !h || !hdrView || !depthView) return;
       disposeTargets();
-      width = w; height = h;
-      outTex = device.createTexture({ label: 'optical DoF out', size: [w, h], format, usage: T.STORAGE_BINDING | T.COPY_SRC });
-      outView = outTex.createView();
-      group = device.createBindGroup({
-        label: 'optical DoF',
-        layout: pipe.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: { buffer: paramsBuf } },
-          { binding: 1, resource: hdrView },
-          { binding: 2, resource: depthView },
-          { binding: 3, resource: outView },
-        ],
-      });
+      width = w; height = h; lastHdrView = hdrView; lastDepthView = depthView;
     },
 
     encode(encoder, { hdrTex, spyglass = false, dialogue = false, focusDist = 2.6, dt = 0.016, underwater = false, profiler } = {}) {
-      if (destroyed || !enabled || underwater || !group || !hdrTex || !outTex) {
+      if (destroyed || !enabled || underwater || !hdrTex || !width || !height) {
         currentStrength = 0;
+        if (outTex && ++idleFrames > 180) disposeTargets();
         return false;
       }
 
@@ -79,7 +87,13 @@ export async function createOpticalDoF({ device, shader, frameUBO, format = 'rgb
       const step = Math.min(1.0, Math.max(0.04, (Number.isFinite(dt) ? dt : 0.016) * 8.0));
       currentStrength += (targetStrength - currentStrength) * step;
       if (currentStrength < 0.002 && targetStrength === 0) currentStrength = 0;
-      if (currentStrength <= 0.001) return false;
+      if (currentStrength <= 0.001) {
+        if (outTex && ++idleFrames > 180) disposeTargets();
+        return false;
+      }
+      idleFrames = 0;
+      ensureTargets();
+      if (!group || !outTex) return false;
 
       const modeNum = manualMode !== null ? manualMode : (spyglass ? 1 : 0);
       lastMode = modeNum;

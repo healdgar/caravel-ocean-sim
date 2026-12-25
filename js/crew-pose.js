@@ -105,6 +105,76 @@ function poseBootFlat(a,side,normal){
   const toe=poseNodeIndex(a,'ball_'+side);if(toe>=0)a.pose[toe].r.set(a.rest[toe].r);
   if(a.updateBranch)a.updateBranch(f.node);else a.update();
 }
+// Universal hand grip basis for a seated rower, paddler, or helmsman in actor-local space.
+// Across every crew GLB: hand_l/r local +Y is distal (wrist -> knuckles), +Z is radial (pinky -> thumb),
+// and +X (left) / -X (right) is palmar inward.
+export function seatedGripFrame(gripPoint,shaftDir,shoulder,side){
+  const sgn=side==='l'?1:-1;
+  const approach=poseUnit(poseSub(gripPoint,shoulder));
+  let X,Y,Z;
+  if(Math.abs(shaftDir[1])<0.65){
+    // Horizontal / gently sloped oar, tiller, or seated thighs: overhand grip (knuckles on top, palms down into shaft, thumbs inward).
+    Z=shaftDir.map(v=>v*-sgn);
+    const wantY=[approach[0],approach[1]+0.25,approach[2]];
+    const d=poseDot(wantY,Z),yProj=wantY.map((v,k)=>v-Z[k]*d);
+    Y=Math.hypot(...yProj)>1e-4?poseUnit(yProj):[0,0,1];
+    X=poseUnit(poseCross(Y,Z));
+  }else{
+    // Near-vertical paddle shaft: each hand's thumb points toward the opposite hand along the shaft
+    // (lower hand thumb up, upper hand thumb down), with palms pressing cleanly into the shaft from the approach side.
+    Z=shaftDir.map(v=>v*-sgn);
+    const d=poseDot(approach,Z),pProj=approach.map((v,k)=>v-Z[k]*d);
+    const palmIn=Math.hypot(...pProj)>1e-4?poseUnit(pProj):[0,0,1];
+    X=palmIn.map(v=>v*sgn);
+    Y=poseUnit(poseCross(Z,X));
+  }
+  return {X,Y,Z,palmIn:X.map(v=>v*sgn)};
+}
+// Place the wrist joint slightly behind and above the wooden shaft centerline so the palm and curled fingers
+// wrap snugly around the oar/paddle loom instead of impaling the wrist bone onto the wood.
+// When gripScale === 0 (e.g. pre-offset tiller wrist targets), returns gripPoint directly.
+export function seatedWristGoal(gripPoint,shaftDir,shoulder,side,gripScale=1){
+  if(!(gripScale>0))return gripPoint.slice();
+  const {Y,palmIn}=seatedGripFrame(gripPoint,shaftDir,shoulder,side);
+  return [
+    gripPoint[0]-(Y[0]*0.068+palmIn[0]*0.028)*gripScale,
+    gripPoint[1]-(Y[1]*0.068+palmIn[1]*0.028)*gripScale,
+    gripPoint[2]-(Y[2]*0.068+palmIn[2]*0.028)*gripScale,
+  ];
+}
+function poseWorldTwist(a,node,worldAxis,angle){
+  if(node<0||Math.abs(angle)<1e-5)return;
+  const ax=poseUnit(worldAxis),h=angle*0.5,delta=[ax[0]*Math.sin(h),ax[1]*Math.sin(h),ax[2]*Math.sin(h),Math.cos(h)];
+  const parent=a.parent[node],pq=parent<0?[0,0,0,1]:poseRotation(a.world[parent]),inv=[-pq[0],-pq[1],-pq[2],pq[3]];
+  const p=new Float32Array(4),loc=new Float32Array(4);
+  gltfQuatMultiply(p,inv,delta);gltfQuatMultiply(loc,p,pq);gltfQuatMultiply(p,loc,a.pose[node].r);a.pose[node].r.set(p);
+  if(a.updateBranch)a.updateBranch(node);else a.update();
+}
+// Pronate the forearm smoothly and align the palm squarely over the oar/paddle shaft.
+export function orientSeatedGripHand(a,side,gripPoint,shaftDir,shoulder){
+  const loNode=poseNodeIndex(a,'lowerarm_'+side),hdNode=poseNodeIndex(a,'hand_'+side);
+  if(loNode<0||hdNode<0)return;
+  const tw1=poseNodeIndex(a,'lowerarm_twist_01_'+side),tw2=poseNodeIndex(a,'lowerarm_twist_02_'+side);
+  if(tw1>=0)a.pose[tw1].r.set(a.rest[tw1].r);
+  if(tw2>=0)a.pose[tw2].r.set(a.rest[tw2].r);
+  if(a.updateBranch)a.updateBranch(loNode);else a.update();
+  const {X,Y,Z}=seatedGripFrame(gripPoint,shaftDir,shoulder,side);
+  const faAxis=poseUnit(poseSub(posePosition(a.world[hdNode]),posePosition(a.world[loNode])));
+  const loM=a.world[loNode],curZ=[loM[8],loM[9],loM[10]];
+  const d0=poseDot(curZ,faAxis),d1=poseDot(Z,faAxis);
+  const a0=curZ.map((v,k)=>v-faAxis[k]*d0),a1=Z.map((v,k)=>v-faAxis[k]*d1);
+  if(Math.hypot(...a0)>1e-4&&Math.hypot(...a1)>1e-4){
+    const u0=poseUnit(a0),u1=poseUnit(a1);
+    const tw=Math.max(-1.55,Math.min(1.55,Math.atan2(poseDot(poseCross(u0,u1),faAxis),poseDot(u0,u1))));
+    poseWorldTwist(a,tw2,faAxis,tw*0.42);
+    poseWorldTwist(a,tw1,faAxis,tw*0.78);
+  }
+  const desQ=poseRotation(new Float32Array([X[0],X[1],X[2],0,Y[0],Y[1],Y[2],0,Z[0],Z[1],Z[2],0,0,0,0,1]));
+  const nQ=Math.hypot(...desQ)||1,desUnit=desQ.map(v=>v/nQ);
+  const parent=a.parent[hdNode],pq=parent<0?[0,0,0,1]:poseRotation(a.world[parent]),inv=[-pq[0],-pq[1],-pq[2],pq[3]];
+  gltfQuatMultiply(a.pose[hdNode].r,inv,desUnit);
+  if(a.updateBranch)a.updateBranch(hdNode);else a.update();
+}
 // Seat and feet are the surfaces a seated body rests on, never the standing actor
 // root. The pelvis rides above the bench by the thigh under it and each ankle above
 // the floor by the boot, both measured from this body's own skin, so all three rowed
@@ -114,27 +184,32 @@ export function poseSeatedCrew(a,s,targets=s.seatedPose){
   const pelvis=poseNodeIndex(a,'pelvis');if(pelvis<0)throw Error('Seated crew requires a pelvis joint');
   poseNeutralSeatedBody(a);
   const lean=targets.body?.lean??0;
+  // Rowing/paddling/steering-oar targets lie directly on the wooden shaft centerline (targets.shaftA present),
+  // whereas cockpit tiller & passenger targets already carry wrist offsets.
+  const gripScale=targets.shaftA?1:0;
   if(a.record){
     // The seat, the hands and the ankles, each in his own frame. His wetness is still sampled about the seat, as
     // his last step left it: where his spine and head have got to is not known here.
     const hips=actorLocal(targets.seat,s),hands=[0,1].map(i=>actorLocal(targets.hands[i],s));hips[1]+=a.seatContact.pelvisAboveSeat;
     const feet=['l','r'].map((side,i)=>{const foot=actorLocal(targets.feet[i],s);foot[1]+=a.footContacts[side].ankleAboveSole;return foot;});
-    a.put(CREW_SOLVE_OP.seated,lean,hips[0],hips[1],hips[2],0,0,0,...hands[0],0,...hands[1],0,...feet[0],0,...feet[1],0);
+    a.put(CREW_SOLVE_OP.seated,lean,hips[0],hips[1],hips[2],gripScale,0,0,...hands[0],0,...hands[1],0,...feet[0],0,...feet[1],0);
     s.grips={foot_l:feet[0],hand_l:hands[0],foot_r:feet[1],hand_r:hands[1]};
     return true;
   }
   turnBone(a,pelvis,[0,1,0],[0,Math.cos(lean),Math.sin(lean)]);
   const hips=actorLocal(targets.seat,s);hips[1]+=a.seatContact?.pelvisAboveSeat??0;
   poseMoveBone(a,pelvis,hips);
+  const localHands=[0,1].map(i=>actorLocal(targets.hands[i],s));
+  const handSpan=poseSub(localHands[0],localHands[1]),shaftDir=Math.hypot(...handSpan)>0.04?poseUnit(handSpan):[1,0,0];
   // The low grip at the bottom of a paddle stroke is out of an arm's reach from a
   // sitting shoulder. Bow from the hips over it, as a paddler does, rather than
   // leave the hand short of the shaft or lengthen a bone.
   let excess=0,worstHand=null;
   for(const [i,side]of ['l','r'].entries()){
-    const hand=actorLocal(targets.hands[i],s);
-    const shoulder=posePosition(a.world[poseNodeIndex(a,'upperarm_'+side)]),elbow=posePosition(a.world[poseNodeIndex(a,'lowerarm_'+side)]),wrist=posePosition(a.world[poseNodeIndex(a,'hand_'+side)]),ray=poseSub(hand,shoulder);
+    const shoulder=posePosition(a.world[poseNodeIndex(a,'upperarm_'+side)]),elbow=posePosition(a.world[poseNodeIndex(a,'lowerarm_'+side)]),wrist=posePosition(a.world[poseNodeIndex(a,'hand_'+side)]);
+    const goal=seatedWristGoal(localHands[i],shaftDir,shoulder,side,gripScale),ray=poseSub(goal,shoulder);
     const over=Math.hypot(...ray)-Math.hypot(...poseSub(elbow,shoulder))-Math.hypot(...poseSub(wrist,elbow))+.02;
-    if(over>excess){excess=over;worstHand=hand;}
+    if(over>excess){excess=over;worstHand=goal;}
   }
   if(worstHand){
     const chest=posePosition(a.world[poseNodeIndex(a,'spine_03')]);
@@ -149,13 +224,14 @@ export function poseSeatedCrew(a,s,targets=s.seatedPose){
       const node=poseNodeIndex(a,name);if(node>=0){const bend=angle*weight;turnBone(a,node,[0,1,0],[sway[0]*Math.sin(bend),Math.cos(bend),sway[1]*Math.sin(bend)]);}
     }
     for(const [i,side]of ['l','r'].entries()){
-      const hand=actorLocal(targets.hands[i],s),clav=poseNodeIndex(a,'clavicle_'+side),up=poseNodeIndex(a,'upperarm_'+side),el=poseNodeIndex(a,'lowerarm_'+side),wr=poseNodeIndex(a,'hand_'+side);
+      const clav=poseNodeIndex(a,'clavicle_'+side),up=poseNodeIndex(a,'upperarm_'+side),el=poseNodeIndex(a,'lowerarm_'+side),wr=poseNodeIndex(a,'hand_'+side);
       if(clav<0||up<0||el<0||wr<0)continue;
       const clP=posePosition(a.world[clav]),shP=posePosition(a.world[up]),elP=posePosition(a.world[el]),wrP=posePosition(a.world[wr]);
+      const goal=seatedWristGoal(localHands[i],shaftDir,shP,side,gripScale);
       const armReach=Math.hypot(...poseSub(elP,shP))+Math.hypot(...poseSub(wrP,elP))-.01;
-      const short=Math.hypot(...poseSub(hand,shP))-armReach;
+      const short=Math.hypot(...poseSub(goal,shP))-armReach;
       if(short>0){
-        const cur=poseUnit(poseSub(shP,clP)),aim=poseUnit(poseSub(hand,clP)),w=Math.min(.72,short/.11);
+        const cur=poseUnit(poseSub(shP,clP)),aim=poseUnit(poseSub(goal,clP)),w=Math.min(.72,short/.11);
         turnBone(a,clav,cur,[cur[0]*(1-w)+aim[0]*w,cur[1]*(1-w)+aim[1]*w,cur[2]*(1-w)+aim[2]*w]);
       }
     }
@@ -163,7 +239,7 @@ export function poseSeatedCrew(a,s,targets=s.seatedPose){
   const grips={},contact=a.seatContact;
   for(const [i,side]of ['l','r'].entries()){
     // The knee stays over the line from hip to foot, a little out, not splayed through a narrow hull's side.
-    const sign=side==='l'?1:-1,f=a.footContacts?.[side],foot=actorLocal(targets.feet[i],s),hand=actorLocal(targets.hands[i],s),leg=['thigh_'+side,'calf_'+side,'foot_'+side],pole=[(posePosition(a.world[poseNodeIndex(a,leg[0])])[0]+foot[0])*.5+sign*.04,.18,.8];
+    const sign=side==='l'?1:-1,f=a.footContacts?.[side],foot=actorLocal(targets.feet[i],s),hand=localHands[i],leg=['thigh_'+side,'calf_'+side,'foot_'+side],pole=[(posePosition(a.world[poseNodeIndex(a,leg[0])])[0]+foot[0])*.5+sign*.04,.18,.8];
     if(f)foot[1]+=f.ankleAboveSole;
     solveCrewLimb(a,leg,foot,pole);
     if(f&&contact){
@@ -174,8 +250,13 @@ export function poseSeatedCrew(a,s,targets=s.seatedPose){
       if(raise>.002){foot[1]+=raise;solveCrewLimb(a,leg,foot,pole);}
       poseBootFlat(a,side,[0,Math.cos(lean*.5),-Math.sin(lean*.5)]);
     }
-    solveCrewLimb(a,['upperarm_'+side,'lowerarm_'+side,'hand_'+side],hand,[sign*.6,.6,.15]);
-    grips['foot_'+side]=foot;grips['hand_'+side]=hand;
+    const sh=posePosition(a.world[poseNodeIndex(a,'upperarm_'+side)]);
+    const wristGoal=seatedWristGoal(hand,shaftDir,sh,side,gripScale);
+    const verticalShaft=Math.abs(shaftDir[1])>=0.65;
+    const armPole=verticalShaft?[sh[0]+sign*0.36,sh[1]-0.45,sh[2]-0.22]:[sh[0]+sign*0.90,sh[1]-0.28,sh[2]-0.18];
+    solveCrewLimb(a,['upperarm_'+side,'lowerarm_'+side,'hand_'+side],wristGoal,armPole);
+    orientSeatedGripHand(a,side,hand,shaftDir,sh);
+    grips['foot_'+side]=foot;grips['hand_'+side]=wristGoal;
   }
   s.grips=grips;
   const point=name=>{const index=poseNodeIndex(a,name);if(index<0)throw Error('Seated crew requires '+name);return poseHullPoint(posePosition(a.world[index]),s);};

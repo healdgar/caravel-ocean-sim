@@ -7,7 +7,7 @@
 // befallen people lives on the GPU, for the last few towns visited, and the fallen lie a day by the game's calendar.
 // It is not saved: after a reload the ruins are still there, and the people are all back on their feet.
 import { requestOnce } from './gpu-program-cache.js';
-import { colonialGroomMask, reconcileColonialGroomAndComp, indigenousArchetypeForCulture, CREW_ACTOR_FLOATS } from './crew.js';
+import { colonialGroomMask, egyptianGroomCompMask, reconcileColonialGroomAndComp, indigenousArchetypeForCulture, CREW_ACTOR_FLOATS } from './crew.js';
 import { packCrewFaceW, townComponentMaskForLook } from './crew-components.js';
 import { DRESS_MASK_SCALE, indigenousDress, portFolkCulture } from './indigenous-dress.js';
 import { bakeTownClips } from './town-clips.js';
@@ -110,30 +110,225 @@ const TOWN_PEOPLE_AFRICAN = Object.freeze([
   { skin: [98, 60, 42], hair: [18, 15, 14], face: [1.04, 1.02, -.002, .96] },
 ]);
 
-export function africanDescentShareForPort(port) {
-  const key = String(port?.regionId ?? port?.id ?? port?.name ?? '').toLowerCase();
-  if (/cabo-verde|cape-verde|santiago|elmina|mina|guinea|senegal|goree|luanda|sao-tome|benin|accra|dakar|kongo|angola/.test(key)) return 0.75;
-  if (/havana|habana|santo-domingo|cartagena|port-royal|jamaica|barbados|bahia|salvador|pernambuco|recife|veracruz|caribbean|saba|curacao|antilles|martinique|guadeloupe|nevis|antigua|hispaniola|puerto-rico|trinidad/.test(key)) return 0.28;
-  if (/lisbon|lisboa|tagus|setubal|lagos|faro|seville|sevilla|cadiz|sanlucar|madeira|funchal|azores|canary|canaries|tenerife|las-palmas/.test(key)) return 0.10;
-  if (/porto|vigo|coruna|bilbao|bordeaux|nantes|la-rochelle|brest|london|bristol|plymouth|antwerp|amsterdam|rotterdam|hamburg|danzig|venice|genoa|naples|palermo|marseille/.test(key)) return 0.03;
-  const lat = Number(port?.lat), lon = Number(port?.lon);
-  if (Number.isFinite(lat) && Number.isFinite(lon)) {
-    if (lat >= -22 && lat <= 22 && lon >= -26 && lon <= 16) return 0.75;
-    if ((lat >= 8 && lat <= 26 && lon >= -88 && lon <= -58) || (lat >= -26 && lat <= 6 && lon >= -52 && lon <= -33)) return 0.28;
-    if (lat >= 27 && lat <= 41 && lon >= -32 && lon <= -5) return 0.10;
+const TOWN_PEOPLE_INDIGENOUS_COLONIAL = Object.freeze([
+  { skin: [168, 104, 68], hair: [16, 13, 12], face: [1.04, 1.02, .004, .94] },
+  { skin: [156, 94, 60], hair: [15, 12, 11], face: [1.05, 1.01, .003, .92] },
+  { skin: [178, 114, 76], hair: [18, 14, 12], face: [1.03, 1.00, .005, .95] },
+  { skin: [148, 88, 56], hair: [16, 13, 12], face: [1.04, 1.01, .003, .93] },
+]);
+// Authentic 1550s regional appearance pools (Mediterranean/Ottoman/Maghreb/Arabian, South Asian, East Asian).
+const TOWN_PEOPLE_MED_ORIENTAL = Object.freeze([
+  { skin: [194, 144, 106], hair: [20, 16, 14], face: [1.02, 1.00, .003, .98] },
+  { skin: [176, 126, 90],  hair: [18, 14, 13], face: [1.03, 1.01, .004, .96] },
+  { skin: [160, 110, 76],  hair: [16, 13, 12], face: [1.04, 1.00, .002, .95] },
+  { skin: [186, 136, 98],  hair: [22, 18, 15], face: [1.01, 1.02, .003, .99] },
+]);
+const TOWN_PEOPLE_EGYPTIAN = Object.freeze([
+  { skin: [176, 118, 82], hair: [14, 12, 11], face: [1.02, 1.00, .003, .98] },
+  { skin: [162, 106, 72], hair: [12, 11, 10], face: [1.03, 1.01, .004, .97] },
+  { skin: [186, 128, 90], hair: [15, 13, 12], face: [1.01, 1.00, .002, .99] },
+  { skin: [144, 92, 62],  hair: [12, 11, 10], face: [1.04, 1.01, .003, .96] },
+  { skin: [112, 70, 48],  hair: [12, 11, 10], face: [1.05, 1.02, .002, .96] },
+  { skin: [168, 112, 78], hair: [14, 12, 11], face: [1.02, 1.01, .003, .98] },
+]);
+const TOWN_PEOPLE_SOUTH_ASIAN = Object.freeze([
+  { skin: [132, 82, 54], hair: [14, 12, 11], face: [1.03, 1.02, .003, .96] },
+  { skin: [116, 70, 46], hair: [14, 11, 10], face: [1.04, 1.02, .002, .95] },
+  { skin: [146, 94, 62], hair: [16, 13, 12], face: [1.02, 1.01, .004, .97] },
+  { skin: [104, 62, 40], hair: [14, 12, 11], face: [1.04, 1.03, .002, .94] },
+]);
+const TOWN_PEOPLE_EAST_ASIAN = Object.freeze([
+  { skin: [212, 172, 134], hair: [15, 13, 12], face: [1.05, .98, .005, .94] },
+  { skin: [200, 158, 120], hair: [14, 12, 11], face: [1.06, .97, .004, .93] },
+  { skin: [188, 146, 108], hair: [16, 14, 13], face: [1.04, .99, .005, .95] },
+  { skin: [220, 180, 144], hair: [15, 13, 12], face: [1.05, .98, .004, .95] },
+]);
+
+// Authentic 1550s regional dyed cloth & vestment palettes (linear RGB, used for non-European global maritime cities).
+const TOWN_REGIONAL_ATTIRE = Object.freeze({
+  ottoman: Object.freeze({
+    weave: 1,
+    shirts: [[.54,.08,.07],[.08,.26,.16],[.12,.22,.38],[.64,.58,.46],[.52,.36,.10],[.28,.08,.18],[.60,.54,.42],[.14,.30,.32]],
+    lowers: [[.09,.12,.19],[.16,.07,.09],[.10,.14,.11],[.14,.11,.08],[.22,.16,.09],[.07,.07,.10]],
+    clergy: [{ shirt: [.64,.60,.52], lower: [.14,.24,.16] }, { shirt: [.08,.24,.14], lower: [.07,.12,.09] }, { shirt: [.10,.14,.28], lower: [.08,.10,.18] }],
+    noble:  [{ shirt: [.46,.05,.06], lower: [.16,.05,.06] }, { shirt: [.08,.28,.16], lower: [.06,.14,.09] }, { shirt: [.48,.34,.08], lower: [.18,.12,.05] }],
+  }),
+  maghreb: Object.freeze({
+    weave: 1,
+    shirts: [[.68,.63,.52],[.12,.24,.42],[.56,.40,.14],[.48,.12,.10],[.58,.52,.40],[.18,.28,.22],[.46,.32,.18],[.62,.58,.50]],
+    lowers: [[.14,.18,.28],[.22,.16,.11],[.12,.10,.08],[.30,.24,.17],[.16,.11,.08],[.08,.11,.18]],
+    clergy: [{ shirt: [.70,.66,.58], lower: [.56,.52,.44] }, { shirt: [.12,.22,.38], lower: [.10,.14,.22] }, { shirt: [.16,.28,.18], lower: [.12,.18,.12] }],
+    noble:  [{ shirt: [.12,.26,.46], lower: [.58,.52,.42] }, { shirt: [.50,.10,.10], lower: [.22,.14,.08] }, { shirt: [.54,.38,.10], lower: [.14,.16,.24] }],
+  }),
+  hormuz: Object.freeze({
+    weave: 1,
+    shirts: [[.66,.60,.48],[.54,.36,.11],[.14,.28,.36],[.46,.10,.09],[.60,.54,.40],[.10,.26,.18],[.44,.22,.10],[.64,.58,.46]],
+    lowers: [[.14,.16,.24],[.20,.14,.09],[.10,.14,.14],[.28,.22,.15],[.14,.08,.07],[.08,.10,.14]],
+    clergy: [{ shirt: [.68,.64,.56], lower: [.52,.48,.40] }, { shirt: [.09,.24,.15], lower: [.08,.14,.10] }, { shirt: [.14,.16,.24], lower: [.10,.11,.16] }],
+    noble:  [{ shirt: [.52,.36,.08], lower: [.16,.06,.07] }, { shirt: [.10,.28,.34], lower: [.48,.42,.32] }, { shirt: [.44,.07,.10], lower: [.18,.12,.06] }],
+  }),
+  swahili: Object.freeze({
+    weave: 2,
+    shirts: [[.72,.68,.60],[.66,.62,.54],[.54,.14,.10],[.12,.24,.40],[.56,.38,.12],[.70,.66,.58],[.42,.18,.10],[.16,.30,.24]],
+    lowers: [[.14,.22,.34],[.44,.12,.09],[.46,.32,.12],[.18,.14,.10],[.12,.24,.18],[.28,.14,.09]],
+    clergy: [{ shirt: [.74,.70,.64], lower: [.62,.58,.50] }, { shirt: [.68,.64,.56], lower: [.14,.22,.32] }, { shirt: [.66,.62,.52], lower: [.22,.16,.10] }],
+    noble:  [{ shirt: [.74,.70,.62], lower: [.46,.10,.08] }, { shirt: [.14,.26,.42], lower: [.52,.36,.10] }, { shirt: [.52,.12,.10], lower: [.64,.58,.48] }],
+  }),
+  'west-african': Object.freeze({
+    weave: 2,
+    shirts: [[.12,.22,.38],[.66,.60,.48],[.54,.36,.12],[.46,.14,.09],[.60,.52,.38],[.16,.28,.34],[.48,.26,.11],[.70,.64,.54]],
+    lowers: [[.10,.16,.28],[.36,.24,.10],[.40,.12,.08],[.18,.13,.09],[.14,.22,.18],[.24,.18,.12]],
+    clergy: [{ shirt: [.70,.66,.58], lower: [.14,.22,.34] }, { shirt: [.12,.24,.40], lower: [.60,.54,.44] }, { shirt: [.58,.50,.36], lower: [.20,.14,.09] }],
+    noble:  [{ shirt: [.10,.22,.44], lower: [.52,.36,.10] }, { shirt: [.54,.36,.10], lower: [.14,.20,.32] }, { shirt: [.48,.10,.09], lower: [.56,.44,.22] }],
+  }),
+  indian: Object.freeze({
+    weave: 3,
+    shirts: [[.68,.44,.08],[.58,.12,.09],[.70,.66,.58],[.10,.30,.34],[.56,.26,.09],[.14,.22,.40],[.66,.56,.36],[.46,.10,.22]],
+    lowers: [[.64,.60,.50],[.50,.10,.08],[.52,.34,.09],[.12,.22,.32],[.42,.18,.10],[.14,.26,.22]],
+    clergy: [{ shirt: [.66,.34,.06], lower: [.58,.28,.05] }, { shirt: [.72,.68,.60], lower: [.64,.60,.52] }, { shirt: [.54,.12,.08], lower: [.62,.56,.46] }],
+    noble:  [{ shirt: [.62,.40,.07], lower: [.48,.08,.09] }, { shirt: [.54,.08,.12], lower: [.58,.42,.10] }, { shirt: [.08,.30,.36], lower: [.56,.40,.10] }],
+  }),
+  malay: Object.freeze({
+    weave: 3,
+    shirts: [[.12,.24,.38],[.50,.12,.10],[.54,.34,.10],[.10,.28,.20],[.64,.58,.46],[.38,.16,.10],[.16,.30,.34],[.46,.12,.20]],
+    lowers: [[.40,.14,.10],[.14,.24,.32],[.44,.28,.10],[.16,.24,.16],[.32,.14,.12],[.12,.16,.24]],
+    clergy: [{ shirt: [.68,.64,.56], lower: [.14,.24,.18] }, { shirt: [.12,.26,.22], lower: [.46,.32,.12] }, { shirt: [.64,.58,.48], lower: [.14,.18,.28] }],
+    noble:  [{ shirt: [.56,.38,.08], lower: [.46,.08,.09] }, { shirt: [.09,.28,.22], lower: [.52,.36,.10] }, { shirt: [.48,.09,.12], lower: [.12,.22,.36] }],
+  }),
+  'east-asian': Object.freeze({
+    weave: 4,
+    shirts: [[.12,.20,.34],[.22,.32,.28],[.16,.17,.20],[.46,.20,.11],[.58,.54,.44],[.14,.24,.38],[.32,.26,.20],[.42,.12,.10]],
+    lowers: [[.08,.11,.18],[.12,.12,.14],[.18,.14,.11],[.10,.16,.16],[.24,.16,.10],[.09,.12,.20]],
+    clergy: [{ shirt: [.18,.17,.16], lower: [.11,.11,.12] }, { shirt: [.44,.32,.14], lower: [.20,.16,.10] }, { shirt: [.58,.54,.46], lower: [.14,.16,.20] }],
+    noble:  [{ shirt: [.48,.10,.09], lower: [.10,.14,.24] }, { shirt: [.50,.38,.10], lower: [.12,.16,.26] }, { shirt: [.12,.24,.38], lower: [.36,.28,.12] }],
+  }),
+  venetian: Object.freeze({
+    weave: 5,
+    shirts: [[.44,.07,.07],[.46,.32,.10],[.10,.18,.34],[.09,.24,.22],[.06,.06,.07],[.56,.48,.36],[.30,.08,.18],[.14,.24,.16]],
+    lowers: [[.07,.07,.09],[.16,.06,.06],[.09,.12,.20],[.18,.13,.08],[.08,.12,.12],[.14,.08,.10]],
+    clergy: [{ shirt: [.05,.05,.06], lower: [.04,.04,.05] }, { shirt: [.36,.06,.07], lower: [.18,.04,.05] }, { shirt: [.08,.10,.16], lower: [.05,.06,.10] }],
+    noble:  [{ shirt: [.46,.05,.06], lower: [.09,.04,.05] }, { shirt: [.09,.16,.36], lower: [.06,.08,.16] }, { shirt: [.44,.30,.08], lower: [.14,.09,.05] }],
+  }),
+  'ancient-egypt': Object.freeze({
+    weave: 0,
+    // Old Kingdom Egyptian sun-bleached white & natural flax linen kalasiris & shendyt kilts (real sculpted usekh collar carries turquoise/lapis/gold).
+    shirts: [[.85,.82,.75],[.81,.77,.68],[.77,.72,.61],[.88,.85,.79],[.74,.68,.57],[.83,.79,.71],[.79,.74,.65],[.71,.64,.52]],
+    lowers: [[.85,.82,.75],[.81,.77,.68],[.77,.72,.61],[.88,.85,.79],[.75,.69,.58],[.83,.79,.71]],
+    clergy: [{ shirt: [.90,.88,.82], lower: [.88,.86,.80] }, { shirt: [.86,.83,.76], lower: [.84,.81,.74] }, { shirt: [.88,.85,.78], lower: [.86,.83,.76] }],
+    noble:  [{ shirt: [.90,.87,.80], lower: [.88,.85,.78] }, { shirt: [.86,.83,.75], lower: [.84,.80,.72] }, { shirt: [.88,.85,.77], lower: [.86,.82,.74] }],
+  }),
+});
+
+export function regionalCultureForPort(port) {
+  if (!port) return 'european';
+  const crown = String(port?.crown ?? '').toLowerCase();
+  const idKey = String(port?.regionId ?? port?.id ?? '').toLowerCase();
+  if (crown === 'egypt' || idKey === 'giza-nile') return 'ancient-egypt';
+  const yr = Number(port?.year ?? port?.era);
+  const latPre = Number(port?.latitude ?? port?.lat), lonPre = Number(port?.longitude ?? port?.lon);
+  if (Number.isFinite(yr) && yr < 0 && Number.isFinite(latPre) && Number.isFinite(lonPre) && latPre >= 22 && latPre <= 32 && lonPre >= 25 && lonPre <= 35) {
+    return 'ancient-egypt';
   }
+  if (crown === 'venice') return 'venetian';
+  if (crown === 'barbary') return 'maghreb';
+  if (crown === 'swahili') return 'swahili';
+  const lat = Number(port?.latitude ?? port?.lat), lon = Number(port?.longitude ?? port?.lon);
+  // Primary geographic coordinate classification (works uniformly for every historical and procedural coast worldwide)
+  if (Number.isFinite(lat) && Number.isFinite(lon)) {
+    if (lon >= 105 && lat >= 16) return 'east-asian';
+    if (lon >= 92 && lon < 130 && lat >= -12 && lat < 16) return 'malay';
+    if (lon >= 66 && lon < 92 && lat >= 4 && lat <= 28) return 'indian';
+    if (lon >= 42 && lon < 66 && lat >= 10 && lat <= 32) return 'hormuz';
+    if (lon >= 25 && lon < 42 && lat >= 34 && lat <= 44) return 'ottoman';
+    if (lon >= -10 && lon < 36 && lat >= 24 && lat <= 37.5 && !(lat > 35.8 && lon < -2)) return 'maghreb';
+    if (lon >= 34 && lon < 52 && lat >= -20 && lat <= 12) return 'swahili';
+    if (lon >= -26 && lon < 18 && lat >= -16 && lat <= 18) return 'west-african';
+    if (lon >= 11 && lon <= 19 && lat >= 42 && lat <= 46) return 'venetian';
+    if (crown === 'ottoman') return 'ottoman';
+    return 'european';
+  }
+  // Fallback for coordinate-less test or name-only descriptors
+  const key = String(port?.regionId ?? port?.id ?? port?.name ?? '').toLowerCase();
+  if (crown === 'ottoman' || /istanbul|constantinople|galata|izmir|smyrna|lepanto|rhodes|cyprus|beirut/.test(key)) return 'ottoman';
+  if (/algiers|tunis|alexandria|tangier|ceuta|oran|fez|salé|sale|tripoli|cairo|maghreb|barbary/.test(key)) return 'maghreb';
+  if (/hormuz|muscat|aden|jeddah|basra|bandar/.test(key)) return 'hormuz';
+  if (/kilwa|mombasa|sofala|malindi|zanzibar|mozambique|mogadishu/.test(key)) return 'swahili';
+  if (/elmina|goree|dakar|luanda|benin|guinea|accra|sao-tome|ribeira-grande|cabo-verde|cape-verde/.test(key)) return 'west-african';
+  if (/goa|calicut|cochin|kochi|diu|surat|cambay|khambhat|bombay|madras|ceylon|colombo/.test(key)) return 'indian';
+  if (/malacca|melaka|aceh|banten|batavia|ternate|tidore|manila|spices/.test(key)) return 'malay';
+  if (/nagasaki|hirado|macau|macao|canton|guangzhou|ningbo|quanzhou|fuzhou|sakai|kyoto|edo/.test(key)) return 'east-asian';
+  if (/venice|venezia|ragusa|dubrovnik|candia/.test(key)) return 'venetian';
+  return 'european';
+}
+
+export function regionalWeaveCodeForCulture(culture) {
+  return TOWN_REGIONAL_ATTIRE[culture]?.weave ?? 0;
+}
+
+export function africanDescentShareForPort(port) {
+  const lat = Number(port?.latitude ?? port?.lat), lon = Number(port?.longitude ?? port?.lon);
+  if (Number.isFinite(lat) && Number.isFinite(lon)) {
+    // Sub-Saharan Africa, Cape Verde, Guinea & Swahili Coast
+    if (lat >= -22 && lat <= 22 && lon >= -26 && lon <= 50) return 0.75;
+    // Caribbean, Tierra Firme & Atlantic Brazil plantation/maritime circuits
+    if ((lat >= 8 && lat <= 26 && lon >= -98 && lon <= -58) || (lat >= -26 && lat <= 6 && lon >= -52 && lon <= -33)) return 0.28;
+    // Pacific Spanish Americas (Peru, Panama Pacific, Acapulco)
+    if (lat >= -20 && lat <= 20 && lon >= -106 && lon < -70) return 0.18;
+    // North Africa, Red Sea, Persian Gulf & Malabar maritime trade ports
+    if (lat >= 8 && lat <= 37.5 && lon >= -8 && lon <= 82 && !(lat >= 36 && lon <= 26)) return 0.14;
+    // Southern Iberia & Atlantic Islands (Lisbon, Seville, Cádiz, Madeira, Azores, Canaries)
+    if (lat >= 27 && lat <= 40.2 && lon >= -32 && lon <= -4.5) return 0.10;
+    // Northern Europe, Northern Med, Levant & East/SE Asia
+    if (lat >= 40.2 || lon > 82) return 0.03;
+    return 0.08;
+  }
+  const key = String(port?.regionId ?? port?.id ?? port?.name ?? '').toLowerCase();
+  if (/ribeira-grande|cabo-verde|cape-verde|elmina|goree|luanda|kilwa|mombasa|zanzibar/.test(key)) return 0.75;
+  if (/havana|santo-domingo|cartagena|bahia|salvador|olinda|rio-de-janeiro|veracruz|campeche|san-juan|caribbean|saba/.test(key)) return 0.28;
+  if (/callao|lima|acapulco/.test(key)) return 0.18;
+  if (/algiers|tunis|alexandria|hormuz|goa|calicut/.test(key)) return 0.14;
+  if (/lisbon|seville|cadiz|funchal|angra|las-palmas|tenerife/.test(key)) return 0.10;
+  if (/porto|bordeaux|london|bristol|plymouth|antwerp|amsterdam|venice|istanbul|malacca|macau|nagasaki|manila/.test(key)) return 0.03;
   return 0.08;
 }
 
-export function northernDescentShareForPort(port) {
+// Historical Indigenous & mestizo presence inside colonial New World ports (where portFolkCulture returns null
+// because a colonial town stands on the ground, yet native townsfolk, artisans and traders remained a large part
+// of the living street crowd — especially in Peru, New Spain, Tierra Firme and Brazil).
+export function colonialIndigenousShareForPort(port) {
+  if (!port || port.hasColonialPort === false) return 0;
+  const lat = Number(port?.latitude ?? port?.lat), lon = Number(port?.longitude ?? port?.lon);
+  if (Number.isFinite(lat) && Number.isFinite(lon)) {
+    if (lon > -33 || lon < -135 || lat < -45 || lat > 58) return 0;
+    // Mainland Spanish Americas (New Spain, Tierra Firme, Isthmus, Peru)
+    if ((lat >= -20 && lat <= 22 && lon >= -106 && lon <= -64) && !(lat >= 17 && lon >= -85 && lon <= -64)) return 0.42;
+    // Portuguese Brazil
+    if (lat >= -26 && lat <= 4 && lon >= -52 && lon <= -33) return 0.30;
+    // Greater/Lesser Antilles & Florida
+    if (lat >= 10 && lat <= 31 && lon >= -86 && lon <= -58) return 0.18;
+    // North American colonial coast
+    if (lat > 31) return 0.14;
+    return port?.hasIndigenousSettlement ? 0.24 : 0.18;
+  }
+  if (port?.hasIndigenousSettlement && port?.hasColonialPort) return 0.24;
   const key = String(port?.regionId ?? port?.id ?? port?.name ?? '').toLowerCase();
-  if (/pemaquid|maine|plymouth|london|bristol|scotland|edinburgh|glasgow|dublin|ireland|england|antwerp|amsterdam|rotterdam|hamburg|danzig|baltic|norway|sweden|denmark|flanders|normandy|brest/.test(key)) return 0.80;
-  if (/lisbon|lisboa|tagus|seville|sevilla|cadiz|porto|vigo|bordeaux|nantes|la-rochelle|venice|genoa|marseille/.test(key)) return 0.06;
-  const lat = Number(port?.lat), lon = Number(port?.lon);
+  if (/callao|lima|veracruz|campeche|acapulco|panama|cartagena/.test(key)) return 0.42;
+  if (/salvador|bahia|olinda|rio-de-janeiro/.test(key)) return 0.30;
+  if (/santo-domingo|havana|san-juan|st-augustine/.test(key)) return 0.18;
+  if (/jamestown|plymouth|boston|quebec|new-amsterdam/.test(key)) return 0.14;
+  return 0;
+}
+
+export function northernDescentShareForPort(port) {
+  const lat = Number(port?.latitude ?? port?.lat), lon = Number(port?.longitude ?? port?.lon);
   if (Number.isFinite(lat) && Number.isFinite(lon)) {
     if (lat >= 43 && lon >= -76 && lon <= 32) return 0.78;
     if (lat >= 36 && lat < 43 && lon >= -12 && lon <= 20) return 0.06;
+    return 0.04;
   }
+  const key = String(port?.regionId ?? port?.id ?? port?.name ?? '').toLowerCase();
+  if (/pemaquid|maine|plymouth|london|bristol|scotland|ireland|england|antwerp|amsterdam|hamburg|danzig|baltic|norway|sweden|denmark/.test(key)) return 0.80;
+  if (/lisbon|seville|cadiz|porto|bordeaux|venice|genoa|marseille/.test(key)) return 0.06;
   return 0.04;
 }
 
@@ -150,11 +345,14 @@ export function buildTownGenomesData(streets, people, { indigenous = false, folk
   const count = Math.max(1, people | 0);
   const out = new Uint32Array(count * HUMAN_GENOME_WORDS);
   const africanShare = indigenous ? 0 : africanDescentShareForPort(port);
+  const colonialIndigenousShare = indigenous ? 0 : colonialIndigenousShareForPort(port);
+  const colonialCultureId = port?.indigenousSettlement?.cultureId ?? null;
   const northernShare = indigenous ? 0 : northernDescentShareForPort(port);
+  const regionalCulture = indigenous ? 'european' : regionalCultureForPort(port);
   const worldSeed = townWorldSeedForPort(port);
   const souls = streets?.souls;
   const pedigreeMap = Array.isArray(souls) && souls.length
-    ? resolvePedigreeGenomes(souls, { worldSeed, indigenous, cultureId: folkCulture, africanShare, northernShare })
+    ? resolvePedigreeGenomes(souls, { worldSeed, indigenous, cultureId: folkCulture, africanShare, northernShare, regionalCulture })
     : null;
   const walkerFloats = streets?.walkers;
   const walkerWords = walkerFloats?.length
@@ -168,7 +366,17 @@ export function buildTownGenomesData(streets, people, { indigenous = false, folk
       const sexXY = soul ? (soul.sex !== 'f' && soul.sex !== 'female') : ((flags & 1) === 0);
       const pid = (soul && Number.isInteger(soul.id)) ? soul.id : (i + 1);
       const fam = (soul && Number.isInteger(soul.familyId)) ? soul.familyId : -1;
-      const pool = foundingPoolForPerson({ personId: pid, familyId: fam, indigenous, cultureId: folkCulture, africanShare, northernShare });
+      const indRoll = colonialIndigenousShare > 0 ? (((pid * 2654435761) >>> 0) / 4294967296) : 1;
+      const useColonialIndigenous = !indigenous && colonialIndigenousShare > 0 && indRoll < colonialIndigenousShare;
+      const pool = foundingPoolForPerson({
+        personId: pid,
+        familyId: fam,
+        indigenous: indigenous || useColonialIndigenous,
+        cultureId: indigenous ? folkCulture : (useColonialIndigenous ? colonialCultureId : null),
+        africanShare: useColonialIndigenous ? 0 : africanShare,
+        northernShare: useColonialIndigenous ? 0 : northernShare,
+        regionalCulture: useColonialIndigenous ? 'european' : regionalCulture,
+      });
       genome = sampleFounderHumanGenome(pool, worldSeed, { sexXY, personId: pid });
     }
     if (soul) {
@@ -201,10 +409,17 @@ export function buildTownGenomesData(streets, people, { indigenous = false, folk
 export function resolveTownLookSlot(soul, seed = 0, { indigenous = false } = {}) {
   const s = Math.abs(seed | 0);
   if (indigenous) {
-    const isChief = Boolean(soul && (soul.monarch || soul.royal || soul.notable || (soul.socialTier ?? 0) >= 5));
+    const voc = String(soul?.vocation ?? soul?.role ?? '').toLowerCase();
+    const isChief = Boolean(
+      soul && (soul.monarch || soul.royal || soul.notable || (soul.socialTier ?? 0) >= 5 || /cacique|sachem|miko|chief|morubixaba|tlahtoani/.test(voc))
+    );
     if (isChief) return (s % Math.max(1, Math.floor(TOWNSFOLK_LOOKS / ELITE_LOOK_EVERY))) * ELITE_LOOK_EVERY;
-    const raw = s % TOWNSFOLK_LOOKS;
-    return (raw % ELITE_LOOK_EVERY) === 0 ? ((raw + 1) % TOWNSFOLK_LOOKS) : raw;
+    if (soul && (soul.sick || (Number.isFinite(soul.hunger) && soul.hunger > 0.65))) return 44 + (s & 3);
+    if (/priest|monk|friar|bishop|scholar|shaman|paje|behique|powwaw|healer/.test(voc)) {
+      return [8, 24, 40][s % 3];
+    }
+    const raw = s % 44;
+    return (raw % ELITE_LOOK_EVERY) === 0 || raw === 8 || raw === 24 || raw === 40 ? ((raw + 1) % 44) : raw;
   }
   if (!soul) return s % 16;
   const hair = Number.isInteger(soul.hair) ? (soul.hair & 3) : (s & 3);
@@ -233,14 +448,35 @@ export function resolveTownLookSlot(soul, seed = 0, { indigenous = false } = {})
 export function townLooks(random, indigenous, cultureId, port = null) {
   const data = new Float32Array(MODELS * TOWNSFOLK_LOOKS * 20);
   const africanShare = indigenous ? 0 : africanDescentShareForPort(port);
+  const colonialIndigenousShare = indigenous ? 0 : colonialIndigenousShareForPort(port);
+  const regionalCulture = indigenous ? 'european' : regionalCultureForPort(port);
+  const regionalAttire = TOWN_REGIONAL_ATTIRE[regionalCulture] ?? null;
+  const regionalWeave = regionalAttire?.weave ?? 0;
   const africanCount = Math.max(0, Math.min(TOWNSFOLK_LOOKS, Math.round(TOWNSFOLK_LOOKS * africanShare)));
+  const colonialIndigenousCount = Math.max(
+    0,
+    Math.min(TOWNSFOLK_LOOKS - africanCount, Math.round(TOWNSFOLK_LOOKS * colonialIndigenousShare))
+  );
+  const colonialNativeCulture = port?.indigenousSettlement?.cultureId ?? 'taino-greater-antilles';
   for (let model = 0; model < MODELS; model++) for (let i = 0; i < TOWNSFOLK_LOOKS; i++) {
     const at = (model * TOWNSFOLK_LOOKS + i) * 20;
     if (indigenous) {
-      const person = indigenousDress(cultureId, model ? 'female' : 'male', i, { elite: i % ELITE_LOOK_EVERY === 0 });
-      data.set(person.shirt, at);
-      data.set(person.trousers, at + 4);
-      data.set(person.skin, at + 8);
+      const isEliteSlot = i % ELITE_LOOK_EVERY === 0;
+      const isCeremonialSlot = i === 8 || i === 24 || i === 40;
+      const isWanSlot = i >= 44;
+      const person = indigenousDress(cultureId, model ? 'female' : 'male', i, { elite: isEliteSlot || isCeremonialSlot });
+      let shirt = person.shirt;
+      let trousers = person.trousers;
+      let skin = person.skin;
+      if (isWanSlot) {
+        shirt = [shirt[0] * 0.72 + 0.08, shirt[1] * 0.72 + 0.07, shirt[2] * 0.72 + 0.06];
+        trousers = [trousers[0] * 0.74 + 0.05, trousers[1] * 0.74 + 0.05, trousers[2] * 0.74 + 0.04];
+        const luma = skin[0] * 0.299 + skin[1] * 0.587 + skin[2] * 0.114;
+        skin = [skin[0] * 0.78 + luma * 0.16, skin[1] * 0.80 + luma * 0.16, skin[2] * 0.82 + luma * 0.14];
+      }
+      data.set(shirt, at);
+      data.set(trousers, at + 4);
+      data.set(skin, at + 8);
       data[at + 11] = model;
       data.set(person.hair, at + 12);
       data[at + 15] = person.mask / DRESS_MASK_SCALE;
@@ -250,44 +486,85 @@ export function townLooks(random, indigenous, cultureId, port = null) {
     const pick = (list) => list[Math.floor(random() * list.length) % list.length];
     // Deterministic evenly-spaced demographic slots across 0..47 so census share matches the port's historical records.
     const isAfricanSlot = africanCount > 0 && (((i * africanCount) % TOWNSFOLK_LOOKS) < africanCount);
-    const person = isAfricanSlot ? TOWN_PEOPLE_AFRICAN[i % TOWN_PEOPLE_AFRICAN.length] : pick(TOWN_PEOPLE_EUROPEAN);
-    let shirt = pick(TOWN_SHIRTS);
-    let lower = pick(TOWN_LOWER);
+    const isColonialIndigenousSlot = !isAfricanSlot && colonialIndigenousCount > 0
+      && ((((i + 5) * colonialIndigenousCount) % TOWNSFOLK_LOOKS) < colonialIndigenousCount);
+    const isAncientEgypt = regionalCulture === 'ancient-egypt';
+    const regionalPeoplePool = isAncientEgypt
+      ? TOWN_PEOPLE_EGYPTIAN
+      : (regionalCulture === 'ottoman' || regionalCulture === 'maghreb' || regionalCulture === 'hormuz' || regionalCulture === 'swahili')
+        ? TOWN_PEOPLE_MED_ORIENTAL
+        : regionalCulture === 'indian'
+          ? TOWN_PEOPLE_SOUTH_ASIAN
+          : (regionalCulture === 'east-asian' || regionalCulture === 'malay')
+            ? ((regionalCulture === 'malay' && (i & 1)) ? TOWN_PEOPLE_SOUTH_ASIAN : TOWN_PEOPLE_EAST_ASIAN)
+            : TOWN_PEOPLE_EUROPEAN;
+    const isRegionalLocal = !isAfricanSlot && !isColonialIndigenousSlot && regionalPeoplePool !== TOWN_PEOPLE_EUROPEAN && (isAncientEgypt || (i % 12 !== 11));
+    const person = isAfricanSlot
+      ? TOWN_PEOPLE_AFRICAN[i % TOWN_PEOPLE_AFRICAN.length]
+      : isColonialIndigenousSlot
+        ? TOWN_PEOPLE_INDIGENOUS_COLONIAL[i % TOWN_PEOPLE_INDIGENOUS_COLONIAL.length]
+        : isRegionalLocal
+          ? regionalPeoplePool[i % regionalPeoplePool.length]
+          : pick(TOWN_PEOPLE_EUROPEAN);
+    let shirt = pick(regionalAttire ? regionalAttire.shirts : TOWN_SHIRTS);
+    let lower = pick(regionalAttire ? regionalAttire.lowers : TOWN_LOWER);
+    if (isColonialIndigenousSlot && i < 24) {
+      const nativePalette = indigenousDress(colonialNativeCulture, model ? 'female' : 'male', i, { elite: false });
+      shirt = nativePalette.shirt;
+      lower = nativePalette.trousers;
+    }
     let skinLin = linearRGB(person.skin);
-    let hairRgb = isAfricanSlot ? person.hair : TOWN_HAIR_BY_CODE[i & 3];
+    let hairRgb = (isAfricanSlot || isColonialIndigenousSlot || isRegionalLocal) ? person.hair : TOWN_HAIR_BY_CODE[i & 3];
     let isElite = false;
     let isTonsure = false;
     if (i >= 16 && i < 24) {
-      // Destitute / villein poor: coarse undyed homespun.
-      shirt = TOWN_POOR_SHIRTS[i % TOWN_POOR_SHIRTS.length];
-      lower = TOWN_POOR_LOWER[i % TOWN_POOR_LOWER.length];
+      // Destitute / villein poor: coarse undyed homespun (or raw unbleached flax linen in Old Kingdom Egypt).
+      shirt = isAncientEgypt ? [.72, .66, .55] : TOWN_POOR_SHIRTS[i % TOWN_POOR_SHIRTS.length];
+      lower = isAncientEgypt ? [.70, .64, .53] : TOWN_POOR_LOWER[i % TOWN_POOR_LOWER.length];
     } else if (i >= 24 && i < 30) {
-      // Monastic, clerical & academic vestments.
-      const cl = TOWN_CLERGY_PALETTE[i - 24];
-      shirt = cl.shirt;
-      lower = cl.lower;
-      isElite = cl.elite;
-      isTonsure = cl.tonsure && model === 0;
+      // Monastic, clerical, ulema & scholarly vestments.
+      if (regionalAttire?.clergy?.length) {
+        const cl = regionalAttire.clergy[(i - 24) % regionalAttire.clergy.length];
+        shirt = cl.shirt;
+        lower = cl.lower;
+        isElite = i === 28;
+        isTonsure = false;
+      } else {
+        const cl = TOWN_CLERGY_PALETTE[i - 24];
+        shirt = cl.shirt;
+        lower = cl.lower;
+        isElite = cl.elite;
+        isTonsure = cl.tonsure && model === 0;
+      }
     } else if (i >= 30 && i < 36) {
-      // Burghers, magistrates & nobles (house-hue broadcloth/velvet + elite attire).
-      const nb = TOWN_NOBLE_PALETTE[i - 30];
+      // Burghers, magistrates, effendis, merchants & nobles (regional brocade or European house-hue livery).
+      const nb = regionalAttire?.noble?.length
+        ? regionalAttire.noble[(i - 30) % regionalAttire.noble.length]
+        : TOWN_NOBLE_PALETTE[i - 30];
       shirt = nb.shirt;
       lower = nb.lower;
       isElite = true;
     } else if (i >= 36 && i < 40) {
       // Royalty & sovereign court brocade.
-      const ry = TOWN_ROYAL_PALETTE[i - 36];
+      const ry = regionalAttire?.noble?.length
+        ? regionalAttire.noble[(i - 36) % regionalAttire.noble.length]
+        : TOWN_ROYAL_PALETTE[i - 36];
       shirt = ry.shirt;
       lower = ry.lower;
       isElite = true;
     } else if (i >= 40 && i < 44) {
-      // Widows & widowers: solemn black/charcoal 1550s Iberian mourning cloth (`luto`).
-      shirt = [.044, .042, .045];
-      lower = [.034, .033, .036];
+      // Widows & widowers: mourning cloth (white/ivory in Ancient Egypt, East Asia & India; black `luto` in Europe/Venice).
+      if (isAncientEgypt || regionalCulture === 'east-asian' || regionalCulture === 'indian') {
+        shirt = [.76, .73, .66];
+        lower = [.72, .68, .60];
+      } else {
+        shirt = [.044, .042, .045];
+        lower = [.034, .033, .036];
+      }
     } else if (i >= 44) {
       // Sick / famished citizens: visibly wan, desaturated complexion & threadbare worn cloth.
-      shirt = [.34, .32, .27];
-      lower = [.09, .085, .078];
+      shirt = isAncientEgypt ? [.66, .61, .51] : [.34, .32, .27];
+      lower = isAncientEgypt ? [.62, .57, .48] : [.09, .085, .078];
       if (!isAfricanSlot) {
         const luma = skinLin[0] * 0.299 + skinLin[1] * 0.587 + skinLin[2] * 0.114;
         skinLin = [
@@ -299,13 +576,14 @@ export function townLooks(random, indigenous, cultureId, port = null) {
     }
     data.set(shirt, at);
     data.set(lower, at + 4);
+    data[at + 7] = (i >= 16 && i < 24) || i >= 44 ? 0 : regionalWeave;
     data.set(skinLin, at + 8);
     data[at + 11] = model;
     data.set(linearRGB(hairRgb), at + 12);
-    const fullComp = townComponentMaskForLook(model, i, null, isElite);
     const sex = model ? 'female' : 'male';
-    const rawGroom = isTonsure ? 0 : colonialGroomMask(sex, i);
-    const { dress, compMask } = reconcileColonialGroomAndComp(rawGroom, fullComp, sex, { seed: i });
+    const { dress, compMask } = isAncientEgypt
+      ? { dress: 0, compMask: egyptianGroomCompMask(sex, i) }
+      : reconcileColonialGroomAndComp(isTonsure ? 0 : colonialGroomMask(sex, i), townComponentMaskForLook(model, i, null, isElite), sex, { seed: i });
     data[at + 15] = dress / DRESS_MASK_SCALE;
     data.set(person.face, at + 16);
     data[at + 19] = packCrewFaceW(person.face[3], compMask, false);
@@ -427,7 +705,11 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
   // Each culture's pair of continuum bodies, fetched once. A town of it is not drawn until its pair has come, and is
   // laid then. A pair that is not baked is an error that names its files, and that town's people are not drawn.
   const pairs = new Map([['', { bodies: colonial, error: null }]]);
-  const cultureOf = (port) => { const people = portFolkCulture(port); return people == null ? null : indigenousArchetypeForCulture(people); };
+  const cultureOf = (port) => {
+    if (regionalCultureForPort(port) === 'ancient-egypt') return 'egyptian';
+    const people = portFolkCulture(port);
+    return people == null ? null : indigenousArchetypeForCulture(people);
+  };
   const pairFor = (culture) => {
     const key = culture ?? '';
     if (!pairs.has(key)) {
@@ -558,7 +840,7 @@ export async function createTownsfolk({ device, frameUBO, transView, skyView, sa
     }
     const people = Math.max(1, keepPrefix, Math.round(streets.people * (isMobile ? MOBILE_SHARE : 1)));
     worldBodies.setWalkerCount(people);
-    const mountSeeds = assignStreetMountsToWalkers(streets, { indigenous, maxPeople: people });
+    const mountSeeds = assignStreetMountsToWalkers(streets, { indigenous: indigenous || regionalCultureForPort(port) === 'ancient-egypt', maxPeople: people });
     port.streetMounts = mountSeeds;
     // How many wear each body, decoupled from the fixed visible-and-shadow posed pool so 100,000+ residents simulate
     // cleanly on the GPU in ~40 MB VRAM while keeping <= 4,096 simultaneously posed & shadowed bodies (2,048/body).

@@ -490,11 +490,9 @@ export function expandShipPartGroups(modelId, groups, vertices, indices) {
     return expanded;
   }
 
-  if (modelId === 'pinta' || modelId === 'santa-maria' || modelId === 'flying-cloud' || modelId === 'gipsy-moth-iv') {
-    const ctx =
-      modelId === 'pinta' || modelId === 'santa-maria'
-        ? additionalRigContext(modelId)
-        : laterSailRigContext(modelId);
+  const isAdditional = modelId === 'pinta' || modelId === 'santa-maria' || modelId === 'arab-dhow' || modelId === 'ottoman-xebec' || modelId === 'asian-junk';
+  if (isAdditional || modelId === 'flying-cloud' || modelId === 'gipsy-moth-iv') {
+    const ctx = isAdditional ? additionalRigContext(modelId) : laterSailRigContext(modelId);
     const surfById = new Map(ctx.surfaces.map((s) => [s.id, s]));
     const mastIdOfLine = (line) => {
       const surf = surfById.get(line.surface ?? line.a?.surface ?? line.b?.surface);
@@ -805,6 +803,9 @@ const MODEL_DEFAULT_MASTS = Object.freeze({
   nina: Object.freeze(['fore', 'main', 'mizzen']),
   pinta: Object.freeze(['fore', 'main', 'mizzen']),
   'santa-maria': Object.freeze(['fore', 'main', 'mizzen']),
+  'arab-dhow': Object.freeze(['fore', 'main']),
+  'ottoman-xebec': Object.freeze(['fore', 'main', 'mizzen']),
+  'asian-junk': Object.freeze(['fore', 'main', 'mizzen']),
   'flying-cloud': Object.freeze(['fore', 'main', 'mizzen']),
   victory: Object.freeze(['fore', 'main', 'mizzen']),
   'gipsy-moth-iv': Object.freeze(['main', 'mizzen']),
@@ -817,6 +818,9 @@ const MODEL_DECK_REF_Y = Object.freeze({
   nina: 0.82,
   pinta: 0.55,
   'santa-maria': 0.62,
+  'arab-dhow': 0.62,
+  'ottoman-xebec': 0.50,
+  'asian-junk': 0.62,
   'flying-cloud': 0.55,
   victory: 1.58,
   'gipsy-moth-iv': 0.55,
@@ -943,7 +947,7 @@ export function computeArchetypeScaleSpec(boatOrSpec = {}) {
         }
       }
     }
-  } else if (modelId === 'nina' || modelId === 'pinta' || modelId === 'santa-maria') {
+  } else if (modelId === 'nina' || modelId === 'pinta' || modelId === 'santa-maria' || modelId === 'arab-dhow' || modelId === 'ottoman-xebec' || modelId === 'asian-junk') {
     defaultGunCount = 4;
     activeBatteryDecks.push('weather');
     const keepPerSide = lengthScale < 0.65 ? 1 : 2;

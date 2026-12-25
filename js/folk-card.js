@@ -156,7 +156,12 @@ export function createFolkCard({ person, whereabouts = () => '', documentRef = d
     // Someone the model cannot answer for here (the mate, far from the port they were born in) can still be spoken to.
     try { answer = await person(soul.id); } catch (error) { if (mine === asked) { said.textContent = 'They have nothing to say just now.'; more(null, null); } return; }
     if (mine !== asked) return;
-    if (!answer?.card) { said.textContent = 'No one here knows them.'; more(null, answer); return; }
+    if (!answer?.card) {
+      const localLine = soul?.name ? folkSpeech(soul, null, doing) : '';
+      said.textContent = localLine ? '“' + localLine + '”' : 'They keep their own counsel.';
+      more(null, answer);
+      return;
+    }
     const card = folkCardFacts(answer.card);
     said.textContent = '“' + folkSpeech(soul, card, doing) + '”';
     const PRIMARY_FACTS = new Set(['Home', 'Living', 'Household of']);

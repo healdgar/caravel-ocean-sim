@@ -1019,13 +1019,13 @@ fn forestContinuumShade(v:ContinuumVarying,front:bool)->vec4f{
    colour=continuumLeafInSeason(colour,v.crown);
    let nDotL=dot(n,F.sunDir.xyz);
    let viewDirLeaf=normalize(toEye);
-   let fwdSSS=pow(max(dot(-viewDirLeaf,F.sunDir.xyz),0.0),3.0)*0.48*(0.35+0.65*exposure);
+   let fwdSSS=pow(max(dot(-viewDirLeaf,F.sunDir.xyz),0.0),2.6)*0.60*(0.38+0.62*exposure);
    let backlit=(max(-nDotL,0.)+fwdSSS)*material.optics.z;
    colour=forestLeafBacklit(colour,backlit,exposure);
    diffuse=(max(nDotL,0.)+backlit)*(.22+.78*exposure*exposure)*(.35+.65*canopy);
    ambient=(.12+exposure*.56+abs(n.y)*.09)*canopy;
-   roughness=clamp(rawRough,0.24,0.92);
-   wet=clamp((1.0-roughness)*0.42*(0.35+0.65*exposure),0.0,0.36);
+   roughness=clamp(rawRough,0.22,0.92);
+   wet=clamp((1.0-roughness)*0.48*(0.38+0.62*exposure),0.0,0.42);
   }
  }
  let isLeaf=(v.coverage.x!=CONTINUUM_CLUSTER_ENTRY)||((v.layer>>16u)!=0u);

@@ -1,5 +1,5 @@
 import { OceanAstronomyEngine } from './vendor/astronomy-engine.js';
-import { getOceanStars, POLARIS_TUPLE } from './star-catalog.js';
+import { getOceanStars, POLARIS_TUPLE, ACRUX_TUPLE, CANOPUS_TUPLE } from './star-catalog.js';
 
 const ASTRO_RAD=Math.PI/180,ASTRO_AU_KM=149597870.7,ASTRO_J2000=Date.UTC(2000,0,1,12),ASTRO_YEAR_MS=365.25*86400000;
 // Night adaptation: the working light that makes a full Moon read about a twentieth of day,
@@ -85,6 +85,34 @@ const POLARIS_STAR=POLARIS_TUPLE;
 export function horizonDipDegrees(eyeHeightMetres=1.7){
   return (1.76/60)*Math.sqrt(Math.max(0,Number(eyeHeightMetres)||0));
 }
+function southernStarSight(starTuple,state,t,A,years,m,lstHours,dip){
+  const eqj=astroUnit([starTuple[2]+starTuple[5]*years,starTuple[3]+starTuple[6]*years,starTuple[4]+starTuple[7]*years]);
+  const dir=[m[0]*eqj[0]+m[4]*eqj[1]+m[8]*eqj[2],m[1]*eqj[0]+m[5]*eqj[1]+m[9]*eqj[2],m[2]*eqj[0]+m[6]*eqj[1]+m[10]*eqj[2]];
+  const geoAlt=Math.asin(astroClamp(dir[1],-1,1))/ASTRO_RAD;
+  const az=((Math.atan2(dir[0],-dir[2])/ASTRO_RAD)%360+360)%360;
+  const eqd=A.RotateVector(A.Rotation_EQJ_EQD(t),new A.Vector(eqj[0],eqj[1],eqj[2],A.MakeTime(t)));
+  const dec=Math.asin(astroClamp(eqd.z/Math.hypot(eqd.x,eqd.y,eqd.z),-1,1))/ASTRO_RAD;
+  const raHours=((Math.atan2(eqd.y,eqd.x)*12/Math.PI)+24)%24;
+  const haRad=(lstHours-raHours)*15*ASTRO_RAD;
+  // Southern Hemisphere latitude from lower/upper meridian or hour-angle star sight (Regimento do Cruzeiro do Sul):
+  // south polar distance p = 90 + dec (since dec < 0); at culmination south of observer, lat ≈ dec + (90 - alt) or -(alt - p*cos(HA)).
+  const southPolarDistance=90+dec;
+  const guardCorrection=-southPolarDistance*Math.cos(haRad);
+  const zenithDistance=90-geoAlt;
+  const meridianLatitude=state.observer.latitude<=dec?dec-zenithDistance:dec+zenithDistance;
+  return {
+    name:starTuple[1],
+    visible:geoAlt>0&&state.starVisibility>0.05,
+    geometricAltitude:geoAlt,
+    sextantAltitude:geoAlt+dip,
+    azimuth:az,
+    declination:dec,
+    polarDistanceDegrees:southPolarDistance,
+    guardCorrectionDegrees:guardCorrection,
+    meridianLatitude,
+    estimatedLatitude:-(geoAlt+guardCorrection),
+  };
+}
 export function celestialNavigationSight(state,{eyeHeight=state?.observer?.height??1.7}={}){
   if(!state?.date||!state?.observer||!state?.sun)throw new Error('Celestial navigation sight requires an astronomy state');
   const A=OceanAstronomyEngine,t=new Date(state.date),o=new A.Observer(state.observer.latitude,state.observer.longitude,Math.max(0,eyeHeight));
@@ -104,10 +132,27 @@ export function celestialNavigationSight(state,{eyeHeight=state?.observer?.heigh
   const sunEq=A.Equator('Sun',t,o,true,true);
   const sunHaHours=((lstHours-sunEq.ra+36)%24)-12;
   const localSolarHours=((12+sunHaHours)%24+24)%24;
-  const utcHours=t.getUTCHours()+t.getUTCMinutes()/60+t.getUTCSeconds()/3600+t.getUTCMilliseconds()/3600000;
-  const estimatedLongitude=(((localSolarHours-utcHours)*15+540)%360)-180;
+  const utcHoursExact=t.getUTCHours()+t.getUTCMinutes()/60+t.getUTCSeconds()/3600+t.getUTCMilliseconds()/3600000;
+  const estimatedLongitude=(((localSolarHours-utcHoursExact)*15+540)%360)-180;
   const zenithDistance=90-state.sun.geometricAltitude;
-  const meridianLatitude=state.observer.latitude>=sunEq.dec?sunEq.dec+zenithDistance:sunEq.dec-zenithDistance;
+  let meridianLatitude=state.observer.latitude>=sunEq.dec?sunEq.dec+zenithDistance:sunEq.dec-zenithDistance;
+  // Exact ex-meridian spherical reduction (sin h = sin φ sin δ + cos φ cos δ cos H) so forenoon/afternoon sights
+  // within the noon-sight window yield true latitude instead of biasing by the hour-angle zenith drop.
+  if(Math.abs(sunHaHours)<=3.5){
+    const decRad=sunEq.dec*ASTRO_RAD,haRad=sunHaHours*15*ASTRO_RAD,altRad=state.sun.geometricAltitude*ASTRO_RAD;
+    const A=Math.sin(decRad),B=Math.cos(decRad)*Math.cos(haRad),R=Math.hypot(A,B);
+    if(R>1e-6){
+      const theta=Math.atan2(B,A),asinVal=Math.asin(astroClamp(Math.sin(altRad)/R,-1,1));
+      const wrap=deg=>((deg+180)%360+360)%360-180;
+      const cands=[wrap((asinVal-theta)/ASTRO_RAD),wrap((Math.PI-asinVal-theta)/ASTRO_RAD)].filter(d=>Math.abs(d)<=90);
+      if(cands.length){
+        cands.sort((a,b)=>Math.abs(a-state.observer.latitude)-Math.abs(b-state.observer.latitude));
+        meridianLatitude=cands[0];
+      }
+    }
+  }
+  const crux=southernStarSight(ACRUX_TUPLE,state,t,A,years,m,lstHours,dip);
+  const canopus=southernStarSight(CANOPUS_TUPLE,state,t,A,years,m,lstHours,dip);
   return {
     eyeHeightMetres:Math.max(0,eyeHeight),
     horizonDipDegrees:dip,
@@ -122,6 +167,8 @@ export function celestialNavigationSight(state,{eyeHeight=state?.observer?.heigh
       altitudeLatitude:polarisGeoAlt,
       estimatedLatitude:polarisGeoAlt+guardCorrection,
     },
+    crux,
+    canopus,
     solar:{
       visible:state.sun.altitude>0,
       altitude:state.sun.altitude,

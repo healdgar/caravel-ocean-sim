@@ -6,27 +6,27 @@
  "model": "oseberg",
  "label": "Oseberg-based vessel · c. 850",
  "source": {
-  "vertices": 73848,
-  "indices": 176124,
+  "vertices": 74494,
+  "indices": 177660,
   "shards": 103,
-  "key": "3b5c672f6e75fbdf04bd638de4c410b7e9ae9140bf076f882f51c8af0272fa63",
+  "key": "622005140d030270d58a06d6c8f257670d90f588f4c87ffc2a61b7094d00f6a2",
   "surface": {
-   "area": 193.32913814547712,
+   "area": 193.8627158532291,
    "centroid": [
-    -0.0001756936748020961,
-    0.7810171468598912,
-    0.25069270917085945
+    -0.0001752095312232306,
+    0.7792406035828556,
+    0.25831400960631823
    ],
    "materials": {
-    "0": 21.99355291519109,
-    "1": 74.47832103472354,
+    "0": 21.993412890639828,
+    "1": 74.92650416065013,
     "2": 1.8315729181405638,
     "3": 0.7306629921222463,
     "9": 27.87907033821594,
     "10": 2.7612888639196624,
     "12": 1.7490573441170056,
-    "15": 46.54539333298769,
-    "16": 9.190325959627025,
+    "15": 46.54488693092681,
+    "16": 9.276366968067236,
     "17": 0.2905522598233671,
     "19": 0.5796995181342764,
     "25": 0.02070976418349203,
@@ -47,12 +47,12 @@
   "rode": 110
  },
  "clusters": {
-  "count": 1625,
-  "triangles": 94841,
+  "count": 1632,
+  "triangles": 95199,
   "levels": 11,
   "roots": 700,
-  "groups": 512,
-  "parts": 431,
+  "groups": 519,
+  "parts": 432,
   "rootError": 9.6051,
   "rootTriangles": 26860
  },
@@ -63,14 +63,14 @@
     "kind": "rigid",
     "close": 0.31,
     "grid": [
-     152,
+     153,
      162,
      336
     ],
     "count": 1,
     "dropped": 0,
-    "genus": 59,
-    "surfaceTriangles": 607120
+    "genus": 53,
+    "surfaceTriangles": 603256
    },
    {
     "kind": "canvas",
@@ -87,33 +87,33 @@
    }
   ],
   "baseTriangles": 8000,
-  "baseVertices": 3890,
-  "baseError": 0.1988,
-  "baseGeometric": 0.1217,
-  "steps": 3861,
+  "baseVertices": 3902,
+  "baseError": 0.1979,
+  "baseGeometric": 0.1492,
+  "steps": 3872,
   "coreTriangles": 4,
-  "depth": 11,
+  "depth": 10,
   "errorRange": [
-   0.1988,
-   10.6647
+   0.1979,
+   12.8727
   ],
   "inflateMax": 0.8752,
-  "euler": -110,
+  "euler": -98,
   "farFirst": 0
  },
  "splat": {
   "centre": [
-   0.007,
-   4.8657,
-   2.7623
+   0.0132,
+   4.8658,
+   2.7613
   ],
-  "ry": 5.8499,
-  "rxSide": 3.6624,
-  "rxEnd": 4.705,
+  "ry": 5.8498,
+  "rxSide": 3.6707,
+  "rxEnd": 4.7227,
   "colour": [
-   0.40104,
-   0.30595,
-   0.22883
+   0.39955,
+   0.30459,
+   0.22744
   ]
  },
  "bound": {
@@ -127,21 +127,21 @@
  "poses": 7,
  "files": {
   "body.bin": {
-   "bytes": 3488320,
-   "sha256": "8d3e835af446358ccffd2e138a7638d89b738e22454d4939922ec74cf75215eb",
+   "bytes": 3509320,
+   "sha256": "5f2cee3f98e68dbb1d70e708e6731f370f32c94a4e28adccf69e77648769471a",
    "gzip": {
     "file": "body.bin.gz",
-    "bytes": 1253904,
-    "sha256": "b70c20f1599e23ac82825b65af7b1f62cf6682fbeae68afb2511f5fb4a6454ef"
+    "bytes": 1258930,
+    "sha256": "d5f30aa08e3eb6d8012c118800155c3590fa7c6fdd9a6122ba0dfb06c42803d4"
    }
   },
   "corners.bin": {
-   "bytes": 704496,
-   "sha256": "8a8021cf1348b2beed8fc025a0a3f4dc048e543f28c8b323e694759930ff97ad",
+   "bytes": 710640,
+   "sha256": "4bb76afec67c4324902e3df42220a2c66bef386cb2507f43cf1a109b114f2bcd",
    "gzip": {
     "file": "corners.bin.gz",
-    "bytes": 203373,
-    "sha256": "303b7d956903e4966ca36fde40fdc33eb34cfe49b5f5b215ddf7028ca5d787ae"
+    "bytes": 204819,
+    "sha256": "f451e31a29ff4fd006239cadb5697b73187e516a73ed732852d3d7536ff189a3"
    }
   }
  }

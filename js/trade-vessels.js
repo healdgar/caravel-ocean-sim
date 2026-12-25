@@ -15,6 +15,7 @@ import { CREW_JOINT_COUNT } from './crew-skeleton.js';
 import { terrainSurfaceSample } from './terrain-model.js';
 import { createShipAssetCache } from './ship-mesh.js';
 import { getShipModel } from './ship-models.js';
+import { createAdditionalAssetPose } from './additional-ships.js';
 import { rowingDesign, rowingDeck, rowingHullDeck, rowingHullWidth } from './models/rowing.js';
 import { boatHydrodynamics } from './boat.js';
 import { createWaterOptics } from './water-optics.js';
@@ -22,6 +23,7 @@ import { computeArchetypeScaleSpec } from './ship-part-taxonomy.js';
 import { createPartAssemblyCatalog, bakeVesselImpactMarks } from './part-assembly.js';
 import { prepareShipFracture, requestShipFracturePipeline, shipFractureAssets, shipFractureGPU, releaseShipFractureAssets } from './ship-fracture.js';
 import { createShipCollider } from './ship-collider.js';
+import { sceneMaritimeProfile } from './scene-grammar.js';
 import { createVesselDamageState, stepVesselDamage } from './gunnery-control.js';
 import { HULL_DAMAGE_UNIFORM_BYTES, writeHullFloodUniform, writeHullCraters } from './hull-flood.js';
 import { addHullHole, stepHullHoles } from './hull-holes.js';
@@ -34,7 +36,7 @@ import {
 } from './crew-continuum-draw.js';
 import { CREW_CONTINUUM_LOOK_WORDS, CREW_CONTINUUM_ORDER_IMPORTANT, CREW_CONTINUUM_PLACED_WGSL, CREW_CONTINUUM_PLACED_WORDS } from './wgsl/crew-continuum.js';
 import { bakeTownClips, bakeWorkStationClip } from './town-clips.js';
-import { poseSeatedCrew, solveCrewLimb, turnBone } from './crew-pose.js';
+import { poseSeatedCrew, solveCrewLimb, turnBone, seatedWristGoal, orientSeatedGripHand } from './crew-pose.js';
 import { poseCrewFingers } from './crew-physics.js';
 import { sharedNeuralPbrBank } from './neural-pbr.js';
 import { withNeuralPbrTradeVessels } from './wgsl/neural-pbr.js';
@@ -51,7 +53,7 @@ import { requestContinuumCardRenderer, createContinuumCardSceneBindings, bakeCon
 
 export const TRADE_VESSEL_VERTEX_FLOATS = 9; // pos(3), norm(3), material(1), uv(2)
 export const TRADE_VESSEL_INSTANCE_FLOATS = 12; // posYaw(4), attitudeScaleArch(4), animSink(4)
-export const TRADE_VESSEL_ARCHETYPES = 7; // 0: cog sail, 1: cog moored, 2: carrack sail, 3: carrack moored, 4: river barge, 5: lateen caravel, 6: harbor barque
+export const TRADE_VESSEL_ARCHETYPES = 10; // 0: cog sail, 1: cog moored, 2: carrack sail, 3: carrack moored, 4: river barge, 5: lateen caravel, 6: harbor barque, 7: arab dhow, 8: ottoman xebec, 9: asian junk
 export const MAX_TRADE_VESSELS = 84;
 export const MAX_DECK_STATIONS_PER_VESSEL = 10;
 // The fastest one hull is set apart from those overlapping her: a hull's sideways drift in metres per second, so that
@@ -913,6 +915,9 @@ const ARCHETYPE_SPECS = Object.freeze([
   Object.freeze({ index: 4, label: 'River Trade Barge', modelId: 'lusoria', length: 13.0, beam: 3.0, furlSails: true, unmasted: true, addCargo: true }),
   Object.freeze({ index: 5, label: 'Lateen Caravel', modelId: 'nina', length: 16.2, beam: 4.9, furlSails: false, unmasted: false, addCargo: false }),
   Object.freeze({ index: 6, label: 'Harbor Barque', modelId: 'nina', length: 10.6, beam: 3.3, furlSails: false, unmasted: false, addCargo: false }),
+  Object.freeze({ index: 7, label: 'Arab Baghlah Dhow', modelId: 'arab-dhow', length: 19.5, beam: 5.4, furlSails: false, unmasted: false, addCargo: false, regionalStyle: 'dhow' }),
+  Object.freeze({ index: 8, label: 'Ottoman Barbary Xebec', modelId: 'ottoman-xebec', length: 22.0, beam: 5.2, furlSails: false, unmasted: false, addCargo: false, regionalStyle: 'xebec' }),
+  Object.freeze({ index: 9, label: 'East Asian Batten Junk', modelId: 'asian-junk', length: 24.0, beam: 7.0, furlSails: false, unmasted: false, addCargo: false, regionalStyle: 'junk' }),
 ]);
 
 function effectiveTaxonomyLength(spec, model) {
@@ -995,6 +1000,24 @@ const STATIC_TRADE_ARCHETYPE_META = Object.freeze({
     mkStaticDeckStation("captain", "captain", "helm", -0.20167, 2.14667, 3.40083, 3.00159),
     mkStaticDeckStation("merchant", "merchant", "merchant", -0.50417, 0.65758, -1.10417, 2.35),
     mkStaticDeckStation("crew:0", "crew", "idle", -0.23833, 0.78617, -3.63933, 3.06159),
+  ]) }),
+  7: Object.freeze({ maxAirDraftMetres: 17.2283, deckStations: Object.freeze([
+    mkStaticDeckStation("captain", "captain", "brace", 0.63, 2.05253, 5.44375, 2.82),
+    mkStaticDeckStation("crew:0", "pilot", "helm", -0.42, 2.14693, 6.90625, 3.02159),
+    mkStaticDeckStation("merchant", "merchant", "merchant", 1.32, 1.03493, -1.86875, 2.35),
+    mkStaticDeckStation("crew:1", "crew", "idle", 0.585, 1.34715, -7.15, 3.06159),
+  ]) }),
+  8: Object.freeze({ maxAirDraftMetres: 19.251, deckStations: Object.freeze([
+    mkStaticDeckStation("captain", "captain", "brace", 0.60667, 1.94794, 6.14167, 2.82),
+    mkStaticDeckStation("crew:0", "pilot", "helm", -0.40444, 2.04876, 7.79167, 3.02159),
+    mkStaticDeckStation("merchant", "merchant", "merchant", 1.27111, 0.93635, -2.10833, 2.35),
+    mkStaticDeckStation("crew:1", "crew", "idle", 0.56333, 1.20923, -8.06667, 3.06159),
+  ]) }),
+  9: Object.freeze({ maxAirDraftMetres: 22.4021, deckStations: Object.freeze([
+    mkStaticDeckStation("captain", "captain", "brace", 0.81667, 2.72081, 6.7, 2.82),
+    mkStaticDeckStation("crew:0", "pilot", "helm", -0.54444, 4.16959, 8.5, 3.02159),
+    mkStaticDeckStation("merchant", "merchant", "merchant", 1.71111, 1.28922, -2.3, 2.35),
+    mkStaticDeckStation("crew:1", "crew", "idle", 0.75833, 1.55982, -8.8, 3.06159),
   ]) }),
 });
 const STATIC_BARGE_INBOARD_TIPS = Object.freeze({
@@ -2219,11 +2242,17 @@ function poseArchetypeSailsAndRig(warpedVerts, strippedInds, strippedGroups, spe
   if (spec.modelId === 'pinta' || spec.modelId === 'santa-maria') {
     lateenConfigs.push({ yardId: 'yard.mizzen-lateen', code: 3, mastId: 'mizzen', belly: 0.54, xOff: 0.40 });
   } else if (spec.modelId === 'nina') {
-    if (spec.index === 5) {
+    if (spec.index === 5 || spec.index === 8) {
       lateenConfigs.push(
-        { yardId: 'yard.fore', code: 4, mastId: 'fore', belly: 0.82, xOff: 0.42 },
-        { yardId: 'yard.main', code: 8, mastId: 'main', belly: 0.68, xOff: 0.40 },
-        { yardId: 'yard.mizzen', code: 12, mastId: 'mizzen', belly: 0.50, xOff: 0.38 },
+        { yardId: 'yard.fore', code: 4, mastId: 'fore', belly: spec.index === 8 ? 0.88 : 0.82, xOff: 0.42 },
+        { yardId: 'yard.main', code: 8, mastId: 'main', belly: spec.index === 8 ? 0.74 : 0.68, xOff: 0.40 },
+        { yardId: 'yard.mizzen', code: 12, mastId: 'mizzen', belly: spec.index === 8 ? 0.56 : 0.50, xOff: 0.38 },
+      );
+    } else if (spec.index === 7) {
+      // Two-masted Arab/Swahili baghlah dhow: towering fore-main settee + aft mizzen lateen.
+      lateenConfigs.push(
+        { yardId: 'yard.fore', code: 4, mastId: 'fore', belly: 0.90, xOff: 0.44 },
+        { yardId: 'yard.main', code: 8, mastId: 'main', belly: 0.72, xOff: 0.40 },
       );
     } else if (spec.index === 6) {
       lateenConfigs.push({ yardId: 'yard.main', code: 8, mastId: 'main', belly: 0.70, xOff: 0.40 });
@@ -2384,19 +2413,31 @@ function measureArchetypeSailBrailSpecs(verts) {
     if (!rec) {
       rec = {
         isLateen: kind === 13,
+        minX: Infinity, maxX: -Infinity,
         minY: Infinity, maxY: -Infinity,
+        minZ: Infinity, maxZ: -Infinity,
         yardYSum: 0, yardZSum: 0, yardN: 0,
         peakSum: [0, 0, 0], peakN: 0,
         tackSum: [0, 0, 0], tackN: 0,
+        lugPeakSum: [0, 0, 0], lugPeakN: 0,
+        lugTackSum: [0, 0, 0], lugTackN: 0,
       };
       byCode.set(code, rec);
     }
     const x = verts[o], y = verts[o + 1], z = verts[o + 2];
     const u = verts[o + 7], v = verts[o + 8];
+    if (x < rec.minX) rec.minX = x;
+    if (x > rec.maxX) rec.maxX = x;
     if (y < rec.minY) rec.minY = y;
     if (y > rec.maxY) rec.maxY = y;
+    if (z < rec.minZ) rec.minZ = z;
+    if (z > rec.maxZ) rec.maxZ = z;
     if (kind === 9) {
-      if (v <= 0.025) { rec.yardYSum += y; rec.yardZSum += z; rec.yardN++; }
+      if (v <= 0.025) {
+        rec.yardYSum += y; rec.yardZSum += z; rec.yardN++;
+        if (u >= 0.94) { rec.lugPeakSum[0] += x; rec.lugPeakSum[1] += y; rec.lugPeakSum[2] += z; rec.lugPeakN++; }
+        if (u <= 0.06) { rec.lugTackSum[0] += x; rec.lugTackSum[1] += y; rec.lugTackSum[2] += z; rec.lugTackN++; }
+      }
     } else {
       if (u <= 0.03 && v <= 0.03) { rec.peakSum[0] += x; rec.peakSum[1] += y; rec.peakSum[2] += z; rec.peakN++; }
       if (u >= 0.97 && v <= 0.03) { rec.tackSum[0] += x; rec.tackSum[1] += y; rec.tackSum[2] += z; rec.tackN++; }
@@ -2404,10 +2445,17 @@ function measureArchetypeSailBrailSpecs(verts) {
   }
   const out = {};
   for (const [code, r] of byCode.entries()) {
+    const isForeAftLug = !r.isLateen && (r.maxZ - r.minZ) > (r.maxX - r.minX) * 1.15 && r.lugPeakN > 0 && r.lugTackN > 0;
     if (r.isLateen) {
       const peak = r.peakN ? r.peakSum.map((s) => s / r.peakN) : [0.35, r.maxY, 3.0];
       const tack = r.tackN ? r.tackSum.map((s) => s / r.tackN) : [0.45, r.minY, -1.0];
       out[code] = Object.freeze({ isLateen: true, peak: Object.freeze(peak), tack: Object.freeze(tack) });
+    } else if (isForeAftLug) {
+      // Fore-and-aft balanced Chinese junk lugsail: u=0 is throat (tack end of yard), u=1 is aft peak;
+      // pass tack as a (u=0) and peak as b (u=1) so shipDrapedBrail mix(a, b, u) tracks the oblique yard 1:1.
+      const throat = r.lugTackSum.map((s) => s / r.lugTackN);
+      const peak = r.lugPeakSum.map((s) => s / r.lugPeakN);
+      out[code] = Object.freeze({ isLateen: true, peak: Object.freeze(throat), tack: Object.freeze(peak) });
     } else {
       const yardY = r.yardN ? r.yardYSum / r.yardN : r.maxY;
       const yardZ = r.yardN ? r.yardZSum / r.yardN : 0;
@@ -2426,7 +2474,19 @@ function buildArchetypeData(index) {
   const scaleSpec = computeArchetypeScaleSpec({ modelId: spec.modelId, length: taxLength, beam: spec.beam });
   const designScale0 = archetypeDesignScale(spec, model);
 
-  let vertsArr = Array.from(base.vertices);
+  let sourceVerts = base.vertices;
+  if (!spec.furlSails && !spec.unmasted && (spec.modelId === 'asian-junk' || spec.modelId === 'arab-dhow' || spec.modelId === 'ottoman-xebec')) {
+    const posed = new Float32Array(base.vertices);
+    const poseFn = createAdditionalAssetPose(base);
+    const isJunk = spec.modelId === 'asian-junk';
+    const boatPose = isJunk
+      ? { sailState: { windForward: 2.0, windSide: 4.8, set: [1, 1, 1], rig: [{ fill: 0.94, yaw: 0.34 }, { fill: 0.98, yaw: 0.42 }, { fill: 0.92, yaw: 0.28 }] }, rudder: 0, hatchesClosed: 1 }
+      : { sailState: { windForward: 2.0, windSide: 4.6, tack: -1, set: [1, 1, 1], rig: [{ fill: 0.94, deployed: 1, side: 1, opening: 0.36 }, { fill: 0.94, deployed: 1, side: 1, opening: 0.34 }, { fill: 0.92, deployed: 1, side: 1, opening: 0.32 }] }, rudder: 0, hatchesClosed: 1 };
+    poseFn(boatPose, 0, 5.2, posed);
+    sourceVerts = posed;
+  }
+
+  let vertsArr = Array.from(sourceVerts);
   let indsArr = Array.from(base.indices);
   let groupsArr = base.groups.map((g) => ({ ...g }));
 
@@ -3103,6 +3163,668 @@ function getParsedReachChains(effectiveReaches, ox, oz, offX, offZ, seaLevel, re
   };
   parsedReachChainsCache.set(effectiveReaches, cached);
   return cached;
+}
+
+// Selects authentic regional maritime traffic family via the unified Scene & Biome Grammar
+// ('ancient-nile', 'indigenous', 'desolate', 'asia', 'indian', 'med', 'atlantic').
+export function regionalVesselStyleFor(region = null, port = null) {
+  return sceneMaritimeProfile(region, port).vesselRealm;
+}
+
+// Regional 1550 vessel naming catalogs for ocean merchantmen, roadstead traffic, harbor shuttles, ferries, and
+// river/creek craft. Prevents anachronistic Dutch/Flemish/French partner-port ships (e.g. `Sint Nicolaas` of Antwerp)
+// and Lisbon-specific Tagus craft (`Barca do Tejo`, `São Pedro de Alfama`, `Bom Jesus do Tejo`) from leaking into
+// Persian Gulf, Indian Ocean, East Asian, Maghrebi, Swahili, West African, Caribbean, or non-Lisbon harbors.
+const TRADE_VESSEL_DUTCH_FRENCH_NAMES_RE = /^(?:de\s+gulden\s+leeuw|sint\s+joris|de\s+vliegende\s+zwaan|vrouwe\s+van\s+antwerpen|de\s+witte\s+valk|sint\s+nicolaas|la\s+belle\s+marie|saint-michel\s+de\s+gironde|le\s+faucon\s+blanc|notre-dame\s+de\s+bordeaux|l[’']?[eé]toile\s+d[’']?aquitaine|saint-jacques)\b/i;
+const TRADE_VESSEL_VENETIAN_NAMES_RE = /^(?:san\s+marco|santa\s+maria\s+della\s+salute|leone\s+d[’']?oro|san\s+giorgio\s+maggiore|la\s+serenissima|stella\s+maris)\b/i;
+const TRADE_VESSEL_TAGUS_LOCAL_RE = /^(?:nossa\s+senhora\s+da\s+guia|s[aã]o\s+pedro\s+de\s+alfama|bom\s+jesus\s+do\s+tejo|flor\s+da\s+ribeira|santa\s+maria\s+de\s+bel[eé]m|s[aã]o\s+rafael|barca\s+do\s+tejo)\b/i;
+const TRADE_VESSEL_GENERIC_LOCAL_RE = /^(?:barca\s+de\s+pesca|barca\s+do\s+rio|barca\s+de\s+passagem|barca\s+de\s+pasaje|barca\s+di\s+passo|veerschuit|f[aä]hre|bac\s+\d+|ferry\s+\d+|barca\s+.+\s*#\d+)\b/i;
+const TRADE_VESSEL_PORTUGUESE_PARTNER_RE = /^(?:s[aã]o\s+jo[aã]o\s+baptista|nossa\s+senhora\s+da\s+gra[cç]a|flor\s+do\s+douro|s[aã]o\s+pedro\s+de\s+miragaia|bom\s+jesus|santa\s+catarina|s[aã]o\s+crist[oó]v[aã]o|nossa\s+senhora\s+da\s+luz)\b/i;
+const TRADE_VESSEL_SPANISH_PARTNER_RE = /^(?:nuestra\s+se[nñ]ora\s+de\s+regla|san\s+crist[oó]bal|santa\s+mar[ií]a\s+del\s+guadalquivir|san\s+telmo|la\s+concepci[oó]n|esp[ií]ritu\s+santo)\b/i;
+const TRADE_VESSEL_EURO_PARTNER_PORTS_RE = /(?:^|[^a-z])(?:antwerp|bruges|l[uü]beck|hamburg|danzig|bergen|bordeaux|bristol|la\s+rochelle|nantes|rouen|london|venice|venezia|genoa|genova|ragusa|naples|porto|set[uú]bal|la\s+coru[nñ]a|viana|sevilla|seville|c[aá]diz|sanl[uú]car|palos|huelva|lisboa|lisbon|ribatejo)(?:$|[^a-z])/i;
+const TRADE_VESSEL_SPANISH_HOME_PORTS_RE = /(?:^|[^a-z])(?:sevilla|seville|c[aá]diz|sanl[uú]car|palos|huelva|la\s+habana|havana|santo\s+domingo|san\s+juan|cartagena|veracruz|campeche|panam[aá]|nombre\s+de\s+dios|acapulco|callao|lima|santa\s+marta|cuman[aá]|coro|trujillo)(?:$|[^a-z])/i;
+const TRADE_VESSEL_PORTUGUESE_HOME_PORTS_RE = /(?:^|[^a-z])(?:lisboa|lisbon|porto|set[uú]bal|funchal|angra|ribeira\s+grande|s[aã]o\s+salvador|salvador|bahia|olinda|recife|s[aã]o\s+vicente|goa|malaca|malacca|macau)(?:$|[^a-z])/i;
+
+const TRADE_VESSEL_REGIONAL_FLEETS = Object.freeze({
+  'ancient-egypt': Object.freeze({
+    mode: 'full',
+    defaultHomePort: 'Men-nefer (Memphis)',
+    defaultCrown: 'egypt',
+    ocean: Object.freeze([
+      Object.freeze({ name: 'Barque of Ra', homePort: 'Men-nefer', crown: 'egypt', kind: 'royal barque' }),
+      Object.freeze({ name: 'Nefer-Kemet', homePort: 'Giza Harbor', crown: 'egypt', kind: 'Nile felucca' }),
+      Object.freeze({ name: 'Star of Heliopolis', homePort: 'Iunu (Heliopolis)', crown: 'egypt', kind: 'cedar barque' }),
+      Object.freeze({ name: 'Hapi’s Bounty', homePort: 'Tura Quarries', crown: 'egypt', kind: 'limestone lighter' }),
+      Object.freeze({ name: 'Cedar of Byblos', homePort: 'Men-nefer', crown: 'egypt', kind: 'Nile felucca' }),
+      Object.freeze({ name: 'Ibis of Saqqara', homePort: 'Saqqara', crown: 'egypt', kind: 'river barque' }),
+    ]),
+    shuttle: Object.freeze([
+      Object.freeze({ name: 'Tura Limestone Lighter', homePort: 'Tura', crown: 'egypt', kind: 'oared barge' }),
+      Object.freeze({ name: 'Nile Felucca of Giza', homePort: 'Giza Royal Harbor', crown: 'egypt', kind: 'felucca' }),
+      Object.freeze({ name: 'Papyrus Barque of Kemet', homePort: 'Men-nefer', crown: 'egypt', kind: 'oared barque' }),
+      Object.freeze({ name: 'Scribe’s Skiff of Iunu', homePort: 'Heliopolis', crown: 'egypt', kind: 'felucca' }),
+      Object.freeze({ name: 'Granary Lighter of Memphis', homePort: 'Men-nefer', crown: 'egypt', kind: 'oared barge' }),
+      Object.freeze({ name: 'Wind of the Delta', homePort: 'Giza Royal Harbor', crown: 'egypt', kind: 'felucca' }),
+    ]),
+    riverPrefix: 'Nile Barque of Giza',
+    ferryPrefix: 'Kemet Ferry',
+  }),
+  hormuz: Object.freeze({
+    mode: 'full',
+    defaultHomePort: 'Hormuz',
+    defaultCrown: 'oman',
+    ocean: Object.freeze([
+      Object.freeze({ name: 'Fath al-Bahr', homePort: 'Muscat', crown: 'oman', kind: 'baghlah dhow' }),
+      Object.freeze({ name: 'Al-Mansur', homePort: 'Basra', crown: 'oman', kind: 'baghlah dhow' }),
+      Object.freeze({ name: 'Qamar al-Khalij', homePort: 'Bahrain', crown: 'oman', kind: 'baghlah dhow' }),
+      Object.freeze({ name: 'Nossa Senhora da Índia', homePort: 'Goa', crown: 'portugal', kind: 'carrack' }),
+      Object.freeze({ name: 'Nur al-Hurmuz', homePort: 'Qishm', crown: 'oman', kind: 'baghlah dhow' }),
+      Object.freeze({ name: 'Bahr al-Fars', homePort: 'Bandar Kong', crown: 'oman', kind: 'baghlah dhow' }),
+      Object.freeze({ name: 'São Tiago de Ormuz', homePort: 'Diu', crown: 'portugal', kind: 'caravel' }),
+      Object.freeze({ name: 'Al-Razzaq', homePort: 'Suhar', crown: 'oman', kind: 'baghlah dhow' }),
+      Object.freeze({ name: 'Shams al-Bahr', homePort: 'Aden', crown: 'oman', kind: 'baghlah dhow' }),
+      Object.freeze({ name: 'Flor da Carreira', homePort: 'Cochin', crown: 'portugal', kind: 'carrack' }),
+    ]),
+    shuttle: Object.freeze([
+      Object.freeze({ name: 'Sambuk Jarun', homePort: 'Hormuz', crown: 'oman', kind: 'sambuk' }),
+      Object.freeze({ name: 'Jalbut al-Lulu', homePort: 'Bahrain', crown: 'oman', kind: 'jalbut' }),
+      Object.freeze({ name: 'Zaruk al-Qishm', homePort: 'Qishm', crown: 'oman', kind: 'zaruk' }),
+      Object.freeze({ name: 'Battil al-Khalij', homePort: 'Hormuz', crown: 'oman', kind: 'battil' }),
+      Object.freeze({ name: 'Badan of Muscat', homePort: 'Muscat', crown: 'oman', kind: 'badan' }),
+      Object.freeze({ name: 'Mushuwah of Jarun', homePort: 'Hormuz', crown: 'oman', kind: 'sambuk' }),
+    ]),
+    riverPrefix: 'Jalbut of Jarun',
+    ferryPrefix: 'Abrat al-Mina',
+  }),
+  algiers: Object.freeze({
+    mode: 'full',
+    defaultHomePort: 'Al-Jaza’ir',
+    defaultCrown: 'barbary',
+    ocean: Object.freeze([
+      Object.freeze({ name: 'Al-Mansur al-Bahri', homePort: 'Al-Jaza’ir', crown: 'barbary', kind: 'xebec' }),
+      Object.freeze({ name: 'Qamar al-Maghrib', homePort: 'Tunis', crown: 'barbary', kind: 'xebec' }),
+      Object.freeze({ name: 'Bahr al-Gharb', homePort: 'Oran', crown: 'barbary', kind: 'fusta' }),
+      Object.freeze({ name: 'Al-Ghazi', homePort: 'Tripoli', crown: 'ottoman', kind: 'xebec' }),
+      Object.freeze({ name: 'Hilal al-Jaza’ir', homePort: 'Béjaïa', crown: 'barbary', kind: 'galiot' }),
+      Object.freeze({ name: 'Najm al-Bahr', homePort: 'Tétouan', crown: 'barbary', kind: 'xebec' }),
+      Object.freeze({ name: 'Fath al-Islam', homePort: 'Alexandria', crown: 'ottoman', kind: 'xebec' }),
+      Object.freeze({ name: 'Reis Murad’s Xebec', homePort: 'Al-Jaza’ir', crown: 'barbary', kind: 'xebec' }),
+    ]),
+    shuttle: Object.freeze([
+      Object.freeze({ name: 'Fusta of Bab el-Bahr', homePort: 'Al-Jaza’ir', crown: 'barbary', kind: 'fusta' }),
+      Object.freeze({ name: 'Sandali al-Mina', homePort: 'Al-Jaza’ir', crown: 'barbary', kind: 'sandali' }),
+      Object.freeze({ name: 'Galiot al-Qasbah', homePort: 'Al-Jaza’ir', crown: 'barbary', kind: 'galiot' }),
+      Object.freeze({ name: 'Qarib al-Jaza’ir', homePort: 'Al-Jaza’ir', crown: 'barbary', kind: 'felucca' }),
+      Object.freeze({ name: 'Felucca of the Mole', homePort: 'Al-Jaza’ir', crown: 'barbary', kind: 'felucca' }),
+      Object.freeze({ name: 'Sandal of the Regency', homePort: 'Al-Jaza’ir', crown: 'barbary', kind: 'sandali' }),
+    ]),
+    riverPrefix: 'Qarib al-Wadi',
+    ferryPrefix: 'Ma’addiyya al-Mina',
+  }),
+  alexandria: Object.freeze({
+    mode: 'full',
+    defaultHomePort: 'Alexandria',
+    defaultCrown: 'ottoman',
+    ocean: Object.freeze([
+      Object.freeze({ name: 'Al-Qahira', homePort: 'Alexandria', crown: 'ottoman', kind: 'xebec' }),
+      Object.freeze({ name: 'Nahr al-Nil', homePort: 'Rosetta', crown: 'ottoman', kind: 'djerm' }),
+      Object.freeze({ name: 'Mir’at al-Bahr', homePort: 'Damietta', crown: 'ottoman', kind: 'xebec' }),
+      Object.freeze({ name: 'Karamürsel al-Sharq', homePort: 'Konstantiniyye', crown: 'ottoman', kind: 'karamürsel' }),
+      Object.freeze({ name: 'Bahr al-Rum', homePort: 'Rhodes', crown: 'ottoman', kind: 'xebec' }),
+      Object.freeze({ name: 'San Marco di Levante', homePort: 'Venice', crown: 'venice', kind: 'merchant galley' }),
+      Object.freeze({ name: 'Al-Mubarak', homePort: 'Beirut', crown: 'ottoman', kind: 'xebec' }),
+      Object.freeze({ name: 'Qamar al-Iskandariyya', homePort: 'Alexandria', crown: 'ottoman', kind: 'xebec' }),
+    ]),
+    shuttle: Object.freeze([
+      Object.freeze({ name: 'Djerm of Pharos', homePort: 'Alexandria', crown: 'ottoman', kind: 'djerm' }),
+      Object.freeze({ name: 'Felucca al-Sharqiya', homePort: 'Alexandria', crown: 'ottoman', kind: 'felucca' }),
+      Object.freeze({ name: 'Qarib of Qaitbay', homePort: 'Alexandria', crown: 'ottoman', kind: 'felucca' }),
+      Object.freeze({ name: 'Ma’ash of Rosetta', homePort: 'Rosetta', crown: 'ottoman', kind: 'djerm' }),
+      Object.freeze({ name: 'Sandal of Eastern Harbour', homePort: 'Alexandria', crown: 'ottoman', kind: 'sandal' }),
+      Object.freeze({ name: 'Gaiassa of the Delta', homePort: 'Damietta', crown: 'ottoman', kind: 'gaiassa' }),
+    ]),
+    riverPrefix: 'Nile Djerm',
+    ferryPrefix: 'Ma’addiyya of Pharos',
+  }),
+  istanbul: Object.freeze({
+    mode: 'full',
+    defaultHomePort: 'Konstantiniyye',
+    defaultCrown: 'ottoman',
+    ocean: Object.freeze([
+      Object.freeze({ name: 'Hilal-ı Bahri', homePort: 'Konstantiniyye', crown: 'ottoman', kind: 'kadırga' }),
+      Object.freeze({ name: 'Kızıl Elma', homePort: 'Gelibolu', crown: 'ottoman', kind: 'xebec' }),
+      Object.freeze({ name: 'Fethiye', homePort: 'İzmir', crown: 'ottoman', kind: 'karamürsel' }),
+      Object.freeze({ name: 'Süleymaniye', homePort: 'Konstantiniyye', crown: 'ottoman', kind: 'mavna' }),
+      Object.freeze({ name: 'Bahr-ı Sefid', homePort: 'Rodos', crown: 'ottoman', kind: 'xebec' }),
+      Object.freeze({ name: 'Derya Kaptanı', homePort: 'Selanik', crown: 'ottoman', kind: 'karamürsel' }),
+      Object.freeze({ name: 'Yıldız-ı Marmara', homePort: 'Bursa', crown: 'ottoman', kind: 'çektirme' }),
+      Object.freeze({ name: 'Galea di Galata', homePort: 'Venice', crown: 'venice', kind: 'merchant galley' }),
+    ]),
+    shuttle: Object.freeze([
+      Object.freeze({ name: 'Karamürsel of Eminönü', homePort: 'Konstantiniyye', crown: 'ottoman', kind: 'karamürsel' }),
+      Object.freeze({ name: 'Mavna of the Golden Horn', homePort: 'Konstantiniyye', crown: 'ottoman', kind: 'mavna' }),
+      Object.freeze({ name: 'Çektirme of Galata', homePort: 'Galata', crown: 'ottoman', kind: 'çektirme' }),
+      Object.freeze({ name: 'Pereme of Üsküdar', homePort: 'Üsküdar', crown: 'ottoman', kind: 'pereme' }),
+      Object.freeze({ name: 'Kaik of Sarayburnu', homePort: 'Konstantiniyye', crown: 'ottoman', kind: 'kaik' }),
+      Object.freeze({ name: 'Şayka of the Bosphorus', homePort: 'Konstantiniyye', crown: 'ottoman', kind: 'şayka' }),
+    ]),
+    riverPrefix: 'Golden Horn Pereme',
+    ferryPrefix: 'Pereme Ferry',
+  }),
+  swahili: Object.freeze({
+    mode: 'full',
+    defaultHomePort: 'Kilwa',
+    defaultCrown: 'swahili',
+    ocean: Object.freeze([
+      Object.freeze({ name: 'Mtepe wa Kilwa', homePort: 'Kilwa', crown: 'swahili', kind: 'mtepe dhow' }),
+      Object.freeze({ name: 'Nyota ya Bahari', homePort: 'Mombasa', crown: 'swahili', kind: 'baghlah dhow' }),
+      Object.freeze({ name: 'Jahazi la Mvita', homePort: 'Malindi', crown: 'swahili', kind: 'jahazi dhow' }),
+      Object.freeze({ name: 'Suhar al-Hind', homePort: 'Muscat', crown: 'oman', kind: 'baghlah dhow' }),
+      Object.freeze({ name: 'Simba wa Pwani', homePort: 'Zanzibar', crown: 'swahili', kind: 'jahazi dhow' }),
+      Object.freeze({ name: 'Al-Bahr al-Zanj', homePort: 'Mogadishu', crown: 'swahili', kind: 'baghlah dhow' }),
+      Object.freeze({ name: 'Dhahabu ya Sofala', homePort: 'Sofala', crown: 'swahili', kind: 'mtepe dhow' }),
+      Object.freeze({ name: 'São Lourenço da Costa', homePort: 'Moçambique', crown: 'portugal', kind: 'caravel' }),
+    ]),
+    shuttle: Object.freeze([
+      Object.freeze({ name: 'Mashua ya Kisiwani', homePort: 'Kilwa', crown: 'swahili', kind: 'mashua' }),
+      Object.freeze({ name: 'Dau la Mvita', homePort: 'Mombasa', crown: 'swahili', kind: 'dhow' }),
+      Object.freeze({ name: 'Ngalawa of the Reef', homePort: 'Kilwa', crown: 'swahili', kind: 'ngalawa' }),
+      Object.freeze({ name: 'Jahazi ya Nyali', homePort: 'Mombasa', crown: 'swahili', kind: 'jahazi' }),
+      Object.freeze({ name: 'Mtepe Mdogo', homePort: 'Malindi', crown: 'swahili', kind: 'mtepe' }),
+      Object.freeze({ name: 'Dau la Bandari', homePort: 'Zanzibar', crown: 'swahili', kind: 'dhow' }),
+    ]),
+    riverPrefix: 'Swahili Mashua',
+    ferryPrefix: 'Dau la Kivuko',
+  }),
+  calicut: Object.freeze({
+    mode: 'full',
+    defaultHomePort: 'Calicut',
+    defaultCrown: 'malabar',
+    ocean: Object.freeze([
+      Object.freeze({ name: 'Samudri of Kozhikode', homePort: 'Calicut', crown: 'malabar', kind: 'uru dhow' }),
+      Object.freeze({ name: 'Kunjali’s Paroe', homePort: 'Ponnani', crown: 'malabar', kind: 'paroe' }),
+      Object.freeze({ name: 'Ganj-i-Sawai', homePort: 'Surat', crown: 'gujarat', kind: 'kotia' }),
+      Object.freeze({ name: 'Uru of Beypore', homePort: 'Calicut', crown: 'malabar', kind: 'uru dhow' }),
+      Object.freeze({ name: 'Surya of Diu', homePort: 'Diu', crown: 'gujarat', kind: 'kotia' }),
+      Object.freeze({ name: 'Al-Malabari', homePort: 'Cannanore', crown: 'malabar', kind: 'baghlah dhow' }),
+      Object.freeze({ name: 'Kotia of Cambay', homePort: 'Cambay', crown: 'gujarat', kind: 'kotia' }),
+      Object.freeze({ name: 'Vayu-Putra', homePort: 'Cochin', crown: 'malabar', kind: 'pattamar' }),
+    ]),
+    shuttle: Object.freeze([
+      Object.freeze({ name: 'Pattamar of Kozhikode', homePort: 'Calicut', crown: 'malabar', kind: 'pattamar' }),
+      Object.freeze({ name: 'Odam of Beypore', homePort: 'Calicut', crown: 'malabar', kind: 'odam' }),
+      Object.freeze({ name: 'Paroe of Kuttichira', homePort: 'Calicut', crown: 'malabar', kind: 'paroe' }),
+      Object.freeze({ name: 'Thoni of Malabar', homePort: 'Calicut', crown: 'malabar', kind: 'thoni' }),
+      Object.freeze({ name: 'Machwa of the Spice Quay', homePort: 'Calicut', crown: 'malabar', kind: 'machwa' }),
+      Object.freeze({ name: 'Kettuvallam of Kallayi', homePort: 'Calicut', crown: 'malabar', kind: 'kettuvallam' }),
+    ]),
+    riverPrefix: 'Malabar Kettuvallam',
+    ferryPrefix: 'Malabar Thoni',
+  }),
+  goa: Object.freeze({
+    mode: 'full',
+    defaultHomePort: 'Goa',
+    defaultCrown: 'portugal',
+    ocean: Object.freeze([
+      Object.freeze({ name: 'Nossa Senhora da Índia', homePort: 'Goa', crown: 'portugal', kind: 'carrack' }),
+      Object.freeze({ name: 'Flor de la Mar', homePort: 'Goa', crown: 'portugal', kind: 'carrack' }),
+      Object.freeze({ name: 'São Bento da Carreira', homePort: 'Cochin', crown: 'portugal', kind: 'carrack' }),
+      Object.freeze({ name: 'Kotia of Cambay', homePort: 'Cambay', crown: 'gujarat', kind: 'kotia' }),
+      Object.freeze({ name: 'Pattamar of Konkan', homePort: 'Chaul', crown: 'gujarat', kind: 'pattamar' }),
+      Object.freeze({ name: 'Al-Hurmuzi', homePort: 'Hormuz', crown: 'oman', kind: 'baghlah dhow' }),
+      Object.freeze({ name: 'Espírito Santo de Goa', homePort: 'Diu', crown: 'portugal', kind: 'caravel' }),
+      Object.freeze({ name: 'Saraswati of Mangalore', homePort: 'Mangalore', crown: 'malabar', kind: 'pattamar' }),
+    ]),
+    shuttle: Object.freeze([
+      Object.freeze({ name: 'Pattamar of Pangim', homePort: 'Goa', crown: 'portugal', kind: 'pattamar' }),
+      Object.freeze({ name: 'Machwa of the Mandovi', homePort: 'Goa', crown: 'portugal', kind: 'machwa' }),
+      Object.freeze({ name: 'Manchua da Ribeira', homePort: 'Goa', crown: 'portugal', kind: 'manchua' }),
+      Object.freeze({ name: 'Toninha de Goa', homePort: 'Goa', crown: 'portugal', kind: 'toninha' }),
+      Object.freeze({ name: 'Galveta do Mandovi', homePort: 'Goa', crown: 'portugal', kind: 'galveta' }),
+      Object.freeze({ name: 'Padau of Bardez', homePort: 'Goa', crown: 'gujarat', kind: 'padau' }),
+    ]),
+    riverPrefix: 'Mandovi Machwa',
+    ferryPrefix: 'Mandovi Toninha',
+  }),
+  malacca: Object.freeze({
+    mode: 'full',
+    defaultHomePort: 'Malacca',
+    defaultCrown: 'portugal',
+    ocean: Object.freeze([
+      Object.freeze({ name: 'Laksamana Jong', homePort: 'Melaka', crown: 'aceh', kind: 'jong' }),
+      Object.freeze({ name: 'Bintang Melaka', homePort: 'Melaka', crown: 'aceh', kind: 'jong' }),
+      Object.freeze({ name: 'Nanyang Fu-Chuan', homePort: 'Quanzhou', crown: 'ming', kind: 'junk' }),
+      Object.freeze({ name: 'Nossa Senhora de Malaca', homePort: 'Goa', crown: 'portugal', kind: 'carrack' }),
+      Object.freeze({ name: 'Jong Demak', homePort: 'Banten', crown: 'aceh', kind: 'jong' }),
+      Object.freeze({ name: 'Perahu Banda', homePort: 'Ternate', crown: 'aceh', kind: 'perahu' }),
+      Object.freeze({ name: 'Kling Merchantman', homePort: 'Nagapattinam', crown: 'gujarat', kind: 'kotia' }),
+      Object.freeze({ name: 'São Paulo das Molucas', homePort: 'Malacca', crown: 'portugal', kind: 'caravel' }),
+    ]),
+    shuttle: Object.freeze([
+      Object.freeze({ name: 'Lancaran of Upeh', homePort: 'Melaka', crown: 'aceh', kind: 'lancaran' }),
+      Object.freeze({ name: 'Penjajap of the Strait', homePort: 'Melaka', crown: 'aceh', kind: 'penjajap' }),
+      Object.freeze({ name: 'Perahu Melaka', homePort: 'Melaka', crown: 'aceh', kind: 'perahu' }),
+      Object.freeze({ name: 'Kakap of the River Mouth', homePort: 'Melaka', crown: 'aceh', kind: 'kakap' }),
+      Object.freeze({ name: 'Sampan Panjang', homePort: 'Melaka', crown: 'ming', kind: 'sampan' }),
+      Object.freeze({ name: 'Koleh of Bandar Melaka', homePort: 'Melaka', crown: 'aceh', kind: 'koleh' }),
+    ]),
+    riverPrefix: 'Perahu Sungai',
+    ferryPrefix: 'Perahu Tambang',
+  }),
+  macau: Object.freeze({
+    mode: 'full',
+    defaultHomePort: 'Macau',
+    defaultCrown: 'ming',
+    ocean: Object.freeze([
+      Object.freeze({ name: 'Hai Long of Quanzhou', homePort: 'Quanzhou', crown: 'ming', kind: 'fuchuan junk' }),
+      Object.freeze({ name: 'Nau do Trato de Macau', homePort: 'Macau', crown: 'portugal', kind: 'carrack' }),
+      Object.freeze({ name: 'Fuchuan of Zhangzhou', homePort: 'Zhangzhou', crown: 'ming', kind: 'fuchuan junk' }),
+      Object.freeze({ name: 'Nan Hai Bao-Chuan', homePort: 'Canton', crown: 'ming', kind: 'junk' }),
+      Object.freeze({ name: 'Santa Cruz de Macau', homePort: 'Malacca', crown: 'portugal', kind: 'carrack' }),
+      Object.freeze({ name: 'Jin Feng (Golden Phoenix)', homePort: 'Fuzhou', crown: 'ming', kind: 'junk' }),
+      Object.freeze({ name: 'Shun Feng (Fair Wind)', homePort: 'Ningbo', crown: 'ming', kind: 'junk' }),
+      Object.freeze({ name: 'Nossa Senhora da Madre de Deus', homePort: 'Goa', crown: 'portugal', kind: 'carrack' }),
+    ]),
+    shuttle: Object.freeze([
+      Object.freeze({ name: 'Lorcha of Porto Interior', homePort: 'Macau', crown: 'portugal', kind: 'lorcha' }),
+      Object.freeze({ name: 'Guangdong Sampan', homePort: 'Canton', crown: 'ming', kind: 'sampan' }),
+      Object.freeze({ name: 'Tanka Boat of Nam Van', homePort: 'Macau', crown: 'ming', kind: 'sampan' }),
+      Object.freeze({ name: 'Jongko of the Pearl River', homePort: 'Macau', crown: 'ming', kind: 'junk' }),
+      Object.freeze({ name: 'Fujian Coastal Junk', homePort: 'Quanzhou', crown: 'ming', kind: 'junk' }),
+      Object.freeze({ name: 'Barca da Praia Grande', homePort: 'Macau', crown: 'portugal', kind: 'barque' }),
+    ]),
+    riverPrefix: 'Pearl River Sampan',
+    ferryPrefix: 'A-Ma Crossing Sampan',
+  }),
+  nagasaki: Object.freeze({
+    mode: 'full',
+    defaultHomePort: 'Nagasaki',
+    defaultCrown: 'japan',
+    ocean: Object.freeze([
+      Object.freeze({ name: 'Kyūshū Maru', homePort: 'Hakata', crown: 'japan', kind: 'bezaisen' }),
+      Object.freeze({ name: 'Ōmura Maru', homePort: 'Nagasaki', crown: 'japan', kind: 'sengokubune' }),
+      Object.freeze({ name: 'Tōsen of Ningbo', homePort: 'Ningbo', crown: 'ming', kind: 'fuchuan junk' }),
+      Object.freeze({ name: 'Nau do Trato (Kurofune)', homePort: 'Macau', crown: 'portugal', kind: 'carrack' }),
+      Object.freeze({ name: 'Sakai Shōsen', homePort: 'Sakai', crown: 'japan', kind: 'bezaisen' }),
+      Object.freeze({ name: 'Hirado-Maru', homePort: 'Hirado', crown: 'japan', kind: 'sekibune' }),
+      Object.freeze({ name: 'Ryūkyū-Sen', homePort: 'Naha', crown: 'ming', kind: 'junk' }),
+      Object.freeze({ name: 'Bungo Maru', homePort: 'Funai', crown: 'japan', kind: 'sengokubune' }),
+    ]),
+    shuttle: Object.freeze([
+      Object.freeze({ name: 'Kobaya of Nagasaki Bay', homePort: 'Nagasaki', crown: 'japan', kind: 'kobaya' }),
+      Object.freeze({ name: 'Wasen of Ōmura', homePort: 'Nagasaki', crown: 'japan', kind: 'wasen' }),
+      Object.freeze({ name: 'Tenmasen Lighter', homePort: 'Nagasaki', crown: 'japan', kind: 'tenmasen' }),
+      Object.freeze({ name: 'Higaki-Kaisen of Kyushu', homePort: 'Hakata', crown: 'japan', kind: 'kaisen' }),
+      Object.freeze({ name: 'Isabune of the Cove', homePort: 'Nagasaki', crown: 'japan', kind: 'wasen' }),
+      Object.freeze({ name: 'Sekibune of Hirado', homePort: 'Hirado', crown: 'japan', kind: 'sekibune' }),
+    ]),
+    riverPrefix: 'Kawase-Bune',
+    ferryPrefix: 'Watashi-Bune',
+  }),
+  'west-africa': Object.freeze({
+    mode: 'full',
+    defaultHomePort: 'São Jorge da Mina',
+    defaultCrown: 'portugal',
+    ocean: Object.freeze([
+      Object.freeze({ name: 'Caravela da Mina', homePort: 'São Jorge da Mina', crown: 'portugal', kind: 'caravel' }),
+      Object.freeze({ name: 'São Jorge da Guiné', homePort: 'Ribeira Grande', crown: 'portugal', kind: 'caravel' }),
+      Object.freeze({ name: 'Santa Maria de Cabo Verde', homePort: 'Ribeira Grande', crown: 'portugal', kind: 'carrack' }),
+      Object.freeze({ name: 'Nossa Senhora da Conceição da Mina', homePort: 'Lisboa', crown: 'portugal', kind: 'carrack' }),
+      Object.freeze({ name: 'Cayor Trading Pirogue', homePort: 'Gorée', crown: 'portugal', kind: 'pirogue' }),
+      Object.freeze({ name: 'Fante Asafo Canoe', homePort: 'Edina', crown: 'portugal', kind: 'surf canoe' }),
+    ]),
+    shuttle: Object.freeze([
+      Object.freeze({ name: 'Edina Surf-Canoe', homePort: 'Elmina', crown: 'portugal', kind: 'surf canoe' }),
+      Object.freeze({ name: 'Lebou Fishing Pirogue', homePort: 'Gorée', crown: 'portugal', kind: 'pirogue' }),
+      Object.freeze({ name: 'Benya Lagoon Canoe', homePort: 'Elmina', crown: 'portugal', kind: 'canoe' }),
+      Object.freeze({ name: 'Cap-Vert Pirogue', homePort: 'Gorée', crown: 'portugal', kind: 'pirogue' }),
+      Object.freeze({ name: 'Lancha da Mina', homePort: 'Elmina', crown: 'portugal', kind: 'barque' }),
+      Object.freeze({ name: 'Barca de Cabo Verde', homePort: 'Ribeira Grande', crown: 'portugal', kind: 'barque' }),
+    ]),
+    riverPrefix: 'Coastal Pirogue',
+    ferryPrefix: 'Harbour Pirogue',
+  }),
+  caribbean: Object.freeze({
+    mode: 'spanish-indies',
+    defaultHomePort: 'La Habana',
+    defaultCrown: 'spain',
+    ocean: Object.freeze([
+      Object.freeze({ name: 'Nuestra Señora de la Concepción', homePort: 'Sevilla', crown: 'spain', kind: 'carrack' }),
+      Object.freeze({ name: 'San Cristóbal de Indias', homePort: 'La Habana', crown: 'spain', kind: 'carrack' }),
+      Object.freeze({ name: 'Santa María del Caribe', homePort: 'Santo Domingo', crown: 'spain', kind: 'caravel' }),
+      Object.freeze({ name: 'San Telmo de la Flota', homePort: 'Cádiz', crown: 'spain', kind: 'carrack' }),
+      Object.freeze({ name: 'Santiago de Cartagena', homePort: 'Cartagena', crown: 'spain', kind: 'carrack' }),
+      Object.freeze({ name: 'Nuestra Señora del Rosario', homePort: 'Veracruz', crown: 'spain', kind: 'carrack' }),
+      Object.freeze({ name: 'San Pedro del Callao', homePort: 'El Callao', crown: 'spain', kind: 'carrack' }),
+      Object.freeze({ name: 'La Magdalena de Indias', homePort: 'Sanlúcar', crown: 'spain', kind: 'caravel' }),
+    ]),
+    shuttle: Object.freeze([
+      Object.freeze({ name: 'Patache del Puerto', homePort: 'La Habana', crown: 'spain', kind: 'patache' }),
+      Object.freeze({ name: 'Zabra de Barlovento', homePort: 'Santo Domingo', crown: 'spain', kind: 'zabra' }),
+      Object.freeze({ name: 'Bergantín de la Costa', homePort: 'Cartagena', crown: 'spain', kind: 'bergantín' }),
+      Object.freeze({ name: 'Piragua de Carga', homePort: 'La Habana', crown: 'spain', kind: 'piragua' }),
+      Object.freeze({ name: 'Chalupa del Muelle', homePort: 'Veracruz', crown: 'spain', kind: 'chalupa' }),
+      Object.freeze({ name: 'Barca Costera de Indias', homePort: 'San Juan', crown: 'spain', kind: 'barque' }),
+    ]),
+    riverPrefix: 'Piragua del Río',
+    ferryPrefix: 'Chalupa de Pasaje',
+  }),
+  brazil: Object.freeze({
+    mode: 'brazil',
+    defaultHomePort: 'São Salvador',
+    defaultCrown: 'portugal',
+    ocean: Object.freeze([
+      Object.freeze({ name: 'Nossa Senhora da Bahia', homePort: 'São Salvador', crown: 'portugal', kind: 'carrack' }),
+      Object.freeze({ name: 'São Salvador do Brasil', homePort: 'Lisboa', crown: 'portugal', kind: 'carrack' }),
+      Object.freeze({ name: 'Flor de Pernambuco', homePort: 'Olinda', crown: 'portugal', kind: 'caravel' }),
+      Object.freeze({ name: 'Santa Cruz de Vera Cruz', homePort: 'Funchal', crown: 'portugal', kind: 'carrack' }),
+      Object.freeze({ name: 'São Vicente do Mar', homePort: 'São Vicente', crown: 'portugal', kind: 'caravel' }),
+      Object.freeze({ name: 'Bom Jesus do Açúcar', homePort: 'Porto', crown: 'portugal', kind: 'carrack' }),
+    ]),
+    shuttle: Object.freeze([
+      Object.freeze({ name: 'Saveiro da Baía', homePort: 'São Salvador', crown: 'portugal', kind: 'saveiro' }),
+      Object.freeze({ name: 'Caravelão do Açúcar', homePort: 'Olinda', crown: 'portugal', kind: 'caravelão' }),
+      Object.freeze({ name: 'Jangada de Olinda', homePort: 'Olinda', crown: 'portugal', kind: 'jangada' }),
+      Object.freeze({ name: 'Lancha do Trapiche', homePort: 'São Salvador', crown: 'portugal', kind: 'barque' }),
+      Object.freeze({ name: 'Barcaça do Engenho', homePort: 'São Vicente', crown: 'portugal', kind: 'barcaça' }),
+      Object.freeze({ name: 'Canoa da Barra', homePort: 'São Salvador', crown: 'portugal', kind: 'canoa' }),
+    ]),
+    riverPrefix: 'Saveiro do Rio',
+    ferryPrefix: 'Saveiro de Passagem',
+  }),
+  'north-america': Object.freeze({
+    mode: 'full',
+    defaultHomePort: 'Harbour',
+    defaultCrown: 'england',
+    ocean: Object.freeze([
+      Object.freeze({ name: 'Coastal Kanawa', homePort: 'Bay Shore', crown: 'england', kind: 'pinnace' }),
+      Object.freeze({ name: 'Harbour Shallop', homePort: 'Bay Shore', crown: 'england', kind: 'shallop' }),
+      Object.freeze({ name: 'Discovery Pinnace', homePort: 'Jamestown', crown: 'england', kind: 'pinnace' }),
+      Object.freeze({ name: 'Coastwise Ketch', homePort: 'Boston', crown: 'england', kind: 'ketch' }),
+    ]),
+    shuttle: Object.freeze([
+      Object.freeze({ name: 'Harbour Shallop', homePort: 'Bay Shore', crown: 'england', kind: 'shallop' }),
+      Object.freeze({ name: 'Coastal Dugout', homePort: 'Bay Shore', crown: 'england', kind: 'canoe' }),
+      Object.freeze({ name: 'Estuary Pinnace', homePort: 'Bay Shore', crown: 'england', kind: 'pinnace' }),
+      Object.freeze({ name: 'Bay Workboat', homePort: 'Bay Shore', crown: 'england', kind: 'barque' }),
+    ]),
+    riverPrefix: 'River Shallop',
+    ferryPrefix: 'Harbour Ferry',
+  }),
+  // European local-craft profiles (leave European ocean merchantmen untouched; only replace Tagus-specific leaks).
+  lisbon: Object.freeze({
+    mode: 'europe',
+    defaultHomePort: 'Lisboa',
+    defaultCrown: 'portugal',
+    riverPrefix: 'Barca do Tejo',
+    ferryPrefix: 'Barca de Passagem',
+  }),
+  porto: Object.freeze({
+    mode: 'europe',
+    defaultHomePort: 'Porto',
+    defaultCrown: 'portugal',
+    shuttle: Object.freeze([
+      Object.freeze({ name: 'Barco Rabelo da Ribeira', homePort: 'Porto', crown: 'portugal', kind: 'barque' }),
+      Object.freeze({ name: 'Caravela do Douro', homePort: 'Porto', crown: 'portugal', kind: 'caravel' }),
+      Object.freeze({ name: 'Nossa Senhora da Foz', homePort: 'Porto', crown: 'portugal', kind: 'barque' }),
+      Object.freeze({ name: 'São Pedro de Miragaia', homePort: 'Porto', crown: 'portugal', kind: 'caravel' }),
+    ]),
+    riverPrefix: 'Barco Rabelo',
+    ferryPrefix: 'Barca de Passagem',
+  }),
+  seville: Object.freeze({
+    mode: 'europe',
+    defaultHomePort: 'Sevilla',
+    defaultCrown: 'spain',
+    shuttle: Object.freeze([
+      Object.freeze({ name: 'Barca del Arenal', homePort: 'Sevilla', crown: 'spain', kind: 'barque' }),
+      Object.freeze({ name: 'Chalupa del Guadalquivir', homePort: 'Sevilla', crown: 'spain', kind: 'chalupa' }),
+      Object.freeze({ name: 'Carabela de Triana', homePort: 'Sevilla', crown: 'spain', kind: 'caravel' }),
+      Object.freeze({ name: 'Patache de Sanlúcar', homePort: 'Sanlúcar', crown: 'spain', kind: 'patache' }),
+    ]),
+    riverPrefix: 'Barca del Guadalquivir',
+    ferryPrefix: 'Barca de Pasaje',
+  }),
+  'iberia-spain': Object.freeze({
+    mode: 'europe',
+    defaultHomePort: 'Cádiz',
+    defaultCrown: 'spain',
+    shuttle: Object.freeze([
+      Object.freeze({ name: 'Barca de la Bahía', homePort: 'Cádiz', crown: 'spain', kind: 'barque' }),
+      Object.freeze({ name: 'Chalupa Costera', homePort: 'Cádiz', crown: 'spain', kind: 'chalupa' }),
+      Object.freeze({ name: 'Carabela Andaluza', homePort: 'Sanlúcar', crown: 'spain', kind: 'caravel' }),
+      Object.freeze({ name: 'Patache de la Barra', homePort: 'Huelva', crown: 'spain', kind: 'patache' }),
+    ]),
+    riverPrefix: 'Barca de Ribera',
+    ferryPrefix: 'Barca de Pasaje',
+  }),
+  'iberia-portugal': Object.freeze({
+    mode: 'europe',
+    defaultHomePort: 'Setúbal',
+    defaultCrown: 'portugal',
+    shuttle: Object.freeze([
+      Object.freeze({ name: 'Barca Costeira', homePort: 'Setúbal', crown: 'portugal', kind: 'barque' }),
+      Object.freeze({ name: 'Caravela das Ilhas', homePort: 'Funchal', crown: 'portugal', kind: 'caravel' }),
+      Object.freeze({ name: 'Galeão do Sado', homePort: 'Setúbal', crown: 'portugal', kind: 'barque' }),
+      Object.freeze({ name: 'Lancha do Porto', homePort: 'Angra', crown: 'portugal', kind: 'barque' }),
+    ]),
+    riverPrefix: 'Barca do Rio',
+    ferryPrefix: 'Barca de Passagem',
+  }),
+  venice: Object.freeze({
+    mode: 'europe',
+    defaultHomePort: 'Venezia',
+    defaultCrown: 'venice',
+    shuttle: Object.freeze([
+      Object.freeze({ name: 'Bragozzo di San Marco', homePort: 'Venezia', crown: 'venice', kind: 'bragozzo' }),
+      Object.freeze({ name: 'Peota della Laguna', homePort: 'Venezia', crown: 'venice', kind: 'peota' }),
+      Object.freeze({ name: 'Trabaccolo Veneto', homePort: 'Venezia', crown: 'venice', kind: 'trabaccolo' }),
+      Object.freeze({ name: 'Marciliana di Malamocco', homePort: 'Venezia', crown: 'venice', kind: 'marciliana' }),
+    ]),
+    riverPrefix: 'Burchio della Laguna',
+    ferryPrefix: 'Traghetto di San Marco',
+  }),
+});
+
+export function regionalVesselNamingProfileFor(region = null, port = null) {
+  if (regionalVesselStyleFor(region, port) === 'ancient-nile') return 'ancient-egypt';
+  const key = [port?.id, port?.regionId, region?.id, region?.name, port?.name]
+    .filter(Boolean)
+    .map((v) => String(v))
+    .join(' ')
+    .toLowerCase();
+  if (/hormuz|ormuz|jarun|muscat|aden|jeddah|basra|bandar/.test(key)) return 'hormuz';
+  if (/algiers|al-jaza|tunis|oran|tangier|ceuta|sal[eé]|tripoli|maghreb|barbary/.test(key)) return 'algiers';
+  if (/alexandria|iskandariyya|cairo|rosetta|damietta|beirut/.test(key)) return 'alexandria';
+  if (/istanbul|konstantiniyye|constantinople|galata|izmir|smyrna|rhodes/.test(key)) return 'istanbul';
+  if (/kilwa|mombasa|mvita|sofala|malindi|zanzibar|mogadishu/.test(key)) return 'swahili';
+  if (/calicut|kozhikode|cochin|kochi|diu|surat|cambay|khambhat|malabar/.test(key)) return 'calicut';
+  if (/(?:^|[^a-z])goa(?:$|[^a-z])|pangim|panaji|velha goa/.test(key)) return 'goa';
+  if (/malacca|melaka|malaca|aceh|banten|batavia|ternate|tidore|manila/.test(key)) return 'malacca';
+  if (/macau|macao|canton|guangzhou|quanzhou|ningbo|fuzhou/.test(key)) return 'macau';
+  if (/nagasaki|hirado|sakai|hakata|kyushu|kyoto|edo/.test(key)) return 'nagasaki';
+  if (/gor[eé]e|ilha de palma|elmina|s[aã]o jorge da mina|edina|ribeira-grande|ribeira grande|cabo-verde|cape-verde|dakar|guinea|luanda/.test(key)) return 'west-africa';
+  if (/salvador|bahia|olinda|recife|s[aã]o-vicente|sao-vicente|s[aã]o vicente|rio-de-janeiro|rio de janeiro/.test(key)) return 'brazil';
+  if (/havana|habana|santo-domingo|santo domingo|san-juan|san juan|cartagena|veracruz|buitr[oó]n|campeche|nombre-de-dios|nombre de dios|panama|acapulco|santa-marta|santa marta|cuman[aá]|coro|santiago-de-cuba|santiago de cuba|trujillo|callao|lima|portobelo|(?:^|[^a-z])saba(?:$|[^a-z])/.test(key)) return 'caribbean';
+  if (/jamestown|boston|plymouth-colony|new-amsterdam|philadelphia|quebec|bermuda|charleston|st-augustine/.test(key)) return 'north-america';
+  if (/lisbon|lisboa|tagus|tejo/.test(key)) return 'lisbon';
+  if (/porto|douro/.test(key)) return 'porto';
+  if (/seville|sevilla|guadalquivir/.test(key)) return 'seville';
+  if (/venice|venezia/.test(key)) return 'venice';
+  if (/c[aá]diz|sanl[uú]car|huelva|palos|coru[nñ]a|las-palmas|tenerife/.test(key)) return 'iberia-spain';
+  if (/set[uú]bal|funchal|angra/.test(key)) return 'iberia-portugal';
+  const lat = Number(region?.latitude ?? port?.latitude ?? port?.lat);
+  const lon = Number(region?.longitude ?? port?.longitude ?? port?.lon);
+  if (Number.isFinite(lat) && Number.isFinite(lon)) {
+    if (lon >= 123 && lat >= 26 && lat <= 45) return 'nagasaki';
+    if (lon >= 106 && lon < 123 && lat >= 16 && lat <= 32) return 'macau';
+    if (lon >= 92 && lon < 130 && lat >= -12 && lat < 17) return 'malacca';
+    if (lon >= 66 && lon < 92 && lat >= 4 && lat <= 28) return 'calicut';
+    if (lon >= 42 && lon < 66 && lat >= 10 && lat <= 32) return 'hormuz';
+    if (lon >= 25 && lon < 42 && lat >= 36 && lat <= 44) return 'istanbul';
+    if (lon >= 24 && lon < 37 && lat >= 28 && lat < 36) return 'alexandria';
+    if (lon >= -10 && lon < 24 && lat >= 24 && lat <= 35.5) return 'algiers';
+    if (lon >= 34 && lon < 52 && lat >= -20 && lat <= 12) return 'swahili';
+    if (lon >= -25 && lon < 16 && lat >= -16 && lat <= 18) return 'west-africa';
+    if (lon >= -52 && lon <= -33 && lat >= -26 && lat <= 6) return 'brazil';
+    if (lon >= -106 && lon <= -58 && lat >= -20 && lat <= 26) return 'caribbean';
+    if (lon >= -85 && lon <= -55 && lat > 26 && lat <= 52) return 'north-america';
+  }
+  return null;
+}
+
+export function localizeTradeVesselIdentity(
+  { shipName = '', homePort = '', from = '', to = '', kind = '' } = {},
+  { role = 'ocean', region = null, port = null, seed = 0, number = 1, archIdx = 0, usedNames = null } = {},
+) {
+  const profileKey = regionalVesselNamingProfileFor(region, port);
+  const fleet = profileKey ? TRADE_VESSEL_REGIONAL_FLEETS[profileKey] : null;
+  const rawName = String(shipName || '').trim();
+  const rawHome = String(homePort || '').trim();
+  const rawFrom = String(from || '').trim();
+  const rawTo = String(to || '').trim();
+  const rawKind = String(kind || '').trim();
+
+  const claimUnique = (baseName) => {
+    if (!usedNames || !baseName) return baseName;
+    if (!usedNames.has(baseName)) { usedNames.add(baseName); return baseName; }
+    const romans = ['II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'];
+    for (const r of romans) {
+      const cand = `${baseName} ${r}`;
+      if (!usedNames.has(cand)) { usedNames.add(cand); return cand; }
+    }
+    let n = 2;
+    while (usedNames.has(`${baseName} #${n}`)) n++;
+    const cand = `${baseName} #${n}`;
+    usedNames.add(cand);
+    return cand;
+  };
+
+  // Riverboats: `Barca do Tejo` belongs ONLY to Lisbon/Tagus; elsewhere use regional river craft (or `River Barge`).
+  if (role === 'river') {
+    const isTagusLeak = !rawName || /^barca\s+do\s+tejo\b/i.test(rawName);
+    const isForeignRiverLeak = isTagusLeak
+      || (fleet && fleet.mode !== 'europe' && (TRADE_VESSEL_GENERIC_LOCAL_RE.test(rawName) || TRADE_VESSEL_TAGUS_LOCAL_RE.test(rawName) || TRADE_VESSEL_DUTCH_FRENCH_NAMES_RE.test(rawName) || TRADE_VESSEL_VENETIAN_NAMES_RE.test(rawName) || TRADE_VESSEL_PORTUGUESE_PARTNER_RE.test(rawName) || TRADE_VESSEL_SPANISH_PARTNER_RE.test(rawName)));
+    if (profileKey === 'lisbon') {
+      return { shipName: rawName || `Barca do Tejo ${number}`, homePort: rawHome || 'Lisboa', from: rawFrom, to: rawTo, kind: rawKind || 'river barge', crown: null };
+    }
+    if (!fleet) {
+      return { shipName: isTagusLeak ? `River Barge ${number}` : rawName, homePort: rawHome, from: rawFrom, to: rawTo, kind: rawKind || 'river barge', crown: null };
+    }
+    if (isForeignRiverLeak) {
+      const prefix = profileKey === 'caribbean' && /callao|lima/i.test(`${port?.id ?? ''} ${region?.id ?? ''} ${region?.name ?? ''}`)
+        ? 'Balsa del Callao'
+        : (fleet.riverPrefix || 'River Barge');
+      const localHome = rawHome && !TRADE_VESSEL_EURO_PARTNER_PORTS_RE.test(rawHome) ? rawHome : fleet.defaultHomePort;
+      return {
+        shipName: claimUnique(`${prefix} ${number}`),
+        homePort: fleet.mode === 'europe' ? (rawHome || fleet.defaultHomePort) : localHome,
+        from: rawFrom && fleet.mode !== 'europe' && TRADE_VESSEL_EURO_PARTNER_PORTS_RE.test(rawFrom) ? localHome : rawFrom,
+        to: rawTo && fleet.mode !== 'europe' && TRADE_VESSEL_EURO_PARTNER_PORTS_RE.test(rawTo) ? localHome : rawTo,
+        kind: rawKind || 'river barge',
+        crown: fleet.mode === 'europe' ? null : fleet.defaultCrown,
+      };
+    }
+    return { shipName: rawName, homePort: rawHome, from: rawFrom, to: rawTo, kind: rawKind || 'river barge', crown: null };
+  }
+
+  // No regional profile (unspecified/synthetic test regions) or Lisbon: preserve board names untouched.
+  if (!fleet || profileKey === 'lisbon') {
+    return { shipName: rawName, homePort: rawHome, from: rawFrom, to: rawTo, kind: rawKind, crown: null };
+  }
+
+  // European non-Lisbon ports: preserve ocean ships & ferries; only swap Lisbon-specific Tagus/Alfama/Belém shuttles.
+  if (fleet.mode === 'europe') {
+    if (role === 'shuttle' && fleet.shuttle?.length && (!rawName || TRADE_VESSEL_TAGUS_LOCAL_RE.test(rawName))) {
+      const idx = hashU32(seed | 0, 131) % fleet.shuttle.length;
+      const pick = fleet.shuttle[idx];
+      return {
+        shipName: claimUnique(pick.name),
+        homePort: rawHome && !/lisbo|porto|tejo|alfama|bel[eé]m/i.test(rawHome) ? rawHome : pick.homePort,
+        from: rawFrom,
+        to: rawTo,
+        kind: pick.kind || rawKind,
+        crown: pick.crown || null,
+      };
+    }
+    return { shipName: rawName, homePort: rawHome, from: rawFrom, to: rawTo, kind: rawKind, crown: null };
+  }
+
+  // Ferries in non-European harbors: localize leaked European ferry labels (`Barca di Passo`, `Barca de Passagem`, etc.).
+  if (role === 'ferry') {
+    const needsLocal = !rawName || TRADE_VESSEL_GENERIC_LOCAL_RE.test(rawName) || TRADE_VESSEL_TAGUS_LOCAL_RE.test(rawName);
+    if (!needsLocal) {
+      return { shipName: rawName, homePort: rawHome, from: rawFrom, to: rawTo, kind: rawKind || 'ferry', crown: fleet.defaultCrown };
+    }
+    const localHome = rawHome && !TRADE_VESSEL_EURO_PARTNER_PORTS_RE.test(rawHome) ? rawHome : fleet.defaultHomePort;
+    return {
+      shipName: claimUnique(`${fleet.ferryPrefix || 'Harbour Ferry'} ${number}`),
+      homePort: localHome,
+      from: rawFrom && TRADE_VESSEL_EURO_PARTNER_PORTS_RE.test(rawFrom) ? localHome : rawFrom,
+      to: rawTo && TRADE_VESSEL_EURO_PARTNER_PORTS_RE.test(rawTo) ? localHome : rawTo,
+      kind: rawKind || 'ferry',
+      crown: fleet.defaultCrown,
+    };
+  }
+
+  // Determine whether this ocean/roadstead/shuttle/caravan vessel carries an anachronistic European name or home port.
+  const isSpanishIndies = fleet.mode === 'spanish-indies';
+  const isBrazil = fleet.mode === 'brazil';
+  const isForeignLeak = (() => {
+    if (!rawName) return true;
+    if (TRADE_VESSEL_DUTCH_FRENCH_NAMES_RE.test(rawName) || TRADE_VESSEL_TAGUS_LOCAL_RE.test(rawName) || TRADE_VESSEL_GENERIC_LOCAL_RE.test(rawName)) {
+      return true;
+    }
+    if (TRADE_VESSEL_VENETIAN_NAMES_RE.test(rawName)) return true;
+    if (isSpanishIndies) {
+      if (TRADE_VESSEL_PORTUGUESE_PARTNER_RE.test(rawName)) return true;
+      if (rawHome && TRADE_VESSEL_EURO_PARTNER_PORTS_RE.test(rawHome) && !TRADE_VESSEL_SPANISH_HOME_PORTS_RE.test(rawHome)) return true;
+      return false;
+    }
+    if (isBrazil) {
+      if (TRADE_VESSEL_SPANISH_PARTNER_RE.test(rawName) || /douro|miragaia|tejo/i.test(rawName)) return true;
+      if (rawHome && TRADE_VESSEL_EURO_PARTNER_PORTS_RE.test(rawHome) && !TRADE_VESSEL_PORTUGUESE_HOME_PORTS_RE.test(rawHome)) return true;
+      return false;
+    }
+    // Full non-European realm (Hormuz, Algiers, Alexandria, Istanbul, Kilwa, Mombasa, Calicut, Goa, Malacca, Macau, Nagasaki, West Africa, North America):
+    if (TRADE_VESSEL_PORTUGUESE_PARTNER_RE.test(rawName) || TRADE_VESSEL_SPANISH_PARTNER_RE.test(rawName)) return true;
+    if (rawHome && TRADE_VESSEL_EURO_PARTNER_PORTS_RE.test(rawHome)) return true;
+    return false;
+  })();
+
+  if (!isForeignLeak) {
+    return { shipName: rawName, homePort: rawHome, from: rawFrom, to: rawTo, kind: rawKind, crown: null };
+  }
+
+  const pool = (role === 'shuttle' && fleet.shuttle?.length) ? fleet.shuttle : fleet.ocean;
+  if (!pool || !pool.length) {
+    return { shipName: rawName, homePort: rawHome, from: rawFrom, to: rawTo, kind: rawKind, crown: fleet.defaultCrown };
+  }
+  const baseIdx = hashU32(seed | 0, role === 'shuttle' ? 197 : 151) % pool.length;
+  let chosen = pool[baseIdx];
+  if (usedNames) {
+    for (let step = 0; step < pool.length; step++) {
+      const cand = pool[(baseIdx + step) % pool.length];
+      if (!usedNames.has(cand.name)) { chosen = cand; break; }
+    }
+  }
+  const outName = claimUnique(chosen.name);
+  const outHome = chosen.homePort || fleet.defaultHomePort;
+  const fixPortEndpoint = (ep) => {
+    if (!ep) return '';
+    if (isSpanishIndies && TRADE_VESSEL_SPANISH_HOME_PORTS_RE.test(ep)) return ep;
+    if (isBrazil && TRADE_VESSEL_PORTUGUESE_HOME_PORTS_RE.test(ep)) return ep;
+    return TRADE_VESSEL_EURO_PARTNER_PORTS_RE.test(ep) ? outHome : ep;
+  };
+  const outKind = chosen.kind || (archIdx === 7 ? 'baghlah dhow' : archIdx === 8 ? 'xebec' : archIdx === 9 ? 'junk' : rawKind);
+  return {
+    shipName: outName,
+    homePort: outHome,
+    from: fixPortEndpoint(rawFrom),
+    to: fixPortEndpoint(rawTo),
+    kind: outKind,
+    crown: chosen.crown || fleet.defaultCrown,
+  };
 }
 
 /**
@@ -4127,11 +4849,22 @@ export function buildTradeVesselRoutes(
     }
   }
 
+  const regionalRealm = regionalVesselStyleFor(region, port);
+  const usedVesselNames = new Set();
+  const pickRegionalSeaArch = (baseArch, seedNum, docked = false) => {
+    if (regionalRealm === 'ancient-nile') return (seedNum % 2) === 0 ? 4 : 7;
+    if (docked) return baseArch;
+    if (regionalRealm === 'asia') return (seedNum % 5) < 3 ? 9 : baseArch;
+    if (regionalRealm === 'indian') return (seedNum % 5) < 3 ? 7 : baseArch;
+    if (regionalRealm === 'med') return (seedNum % 2) === 0 ? 8 : baseArch;
+    return baseArch;
+  };
   for (const sh of snapshot?.ships ?? []) {
     if (routes.length >= MAX_TRADE_VESSELS) break;
     const carrack = sh.kind === 'carrack' || sh.kind === 'hulk';
     const scale = sh.kind === 'carrack' ? 1.08 : sh.kind === 'hulk' ? 0.98 : sh.kind === 'great cog' ? 0.96 : 0.88;
-    const archIdx = sh.phase === 'dock' ? (carrack ? 3 : 1) : (carrack ? 2 : 0);
+    const baseArch = sh.phase === 'dock' ? (carrack ? 3 : 1) : (carrack ? 2 : 0);
+    const archIdx = pickRegionalSeaArch(baseArch, Math.abs(sh.id | 0), sh.phase === 'dock');
     const reqAir = archAirDraft(archIdx, scale);
     const reqHalfBeam = archHalfBeam(archIdx, scale);
     const reqLength = (ARCHETYPE_SPECS[archIdx]?.length ?? 18) * scale;
@@ -4162,13 +4895,18 @@ export function buildTradeVesselRoutes(
       for (const reg of sharedHarborBerths) shipBerths.push({ ...reg });
     }
     const portBerths = shipBerths;
+    const shipIdent = localizeTradeVesselIdentity(
+      { shipName: sh.shipName || '', homePort: sh.homePort || sh.from || '', from: sh.from || '', to: sh.to || '', kind: sh.kind || 'cog' },
+      { role: 'ocean', region, port, seed: (sh.id | 0) + 17, archIdx, usedNames: usedVesselNames },
+    );
     const shipMeta = {
-      shipName: sh.shipName || '',
-      homePort: sh.homePort || sh.from || '',
-      from: sh.from || '',
-      to: sh.to || '',
+      shipName: shipIdent.shipName,
+      homePort: shipIdent.homePort,
+      from: shipIdent.from,
+      to: shipIdent.to,
       place: shPlace,
-      kind: sh.kind || 'cog',
+      kind: shipIdent.kind || sh.kind || 'cog',
+      ...(shipIdent.crown ? { crown: shipIdent.crown } : {}),
       tonnage: sh.tonnage || 0,
       cargo: sh.cargo ? { ...sh.cargo } : {},
       load: sh.load ? { ...sh.load } : {},
@@ -4267,7 +5005,7 @@ export function buildTradeVesselRoutes(
     || (dockBerth && Number.isFinite(berthX) && Number.isFinite(berthZ) ? { x: berthX, z: berthZ, kind: 'town', harbor: true } : null);
   if (primary && routes.length < MAX_TRADE_VESSELS) {
     const hx = primary.x, hz = primary.z;
-    {
+    if (regionalRealm !== 'ancient-nile' && regionalRealm !== 'indigenous' && regionalRealm !== 'desolate') {
       let addedAnchor = 0;
       const anchorSpots = [];
       for (let dist = 190; dist <= 640 && addedAnchor < 4 && routes.length < MAX_TRADE_VESSELS; dist += 90) {
@@ -4275,8 +5013,9 @@ export function buildTradeVesselRoutes(
           const ang = (a / 16) * Math.PI * 2 + dist * 0.017;
           const ax = hx + Math.cos(ang) * dist;
           const az = hz + Math.sin(ang) * dist;
-          const arch = (addedAnchor % 2 === 0) ? 3 : 1;
-          const archScale = arch === 3 ? 1.04 : 0.94;
+          const baseRoadArch = (addedAnchor % 2 === 0) ? 3 : 1;
+          const arch = pickRegionalSeaArch(baseRoadArch, addedAnchor + 1, false);
+          const archScale = arch === 3 ? 1.04 : arch >= 7 ? 0.96 : 0.94;
           if (!isSafeWater(ax, az, -3.0, 22)) continue;
           if (blockedByLowBridge(ax, az, ax, az, seaLevel, archAirDraft(arch, archScale), archHalfBeam(arch, archScale), normBridges)) continue;
           if (dockBerth && Number.isFinite(berthX) && Number.isFinite(berthZ) && Math.hypot(berthX - ax, berthZ - az) < 85) continue;
@@ -4286,6 +5025,10 @@ export function buildTradeVesselRoutes(
           occupiedBerths.push({ x: ax, z: az });
           const slotId = `roadstead:${addedAnchor}`;
           const hf = harborBySlot.get(slotId);
+          const roadIdent = localizeTradeVesselIdentity(
+            { shipName: hf?.shipName || '', homePort: hf?.homePort || '', kind: arch === 3 ? 'carrack' : 'great cog' },
+            { role: 'ocean', region, port, seed: addedAnchor + 311, archIdx: arch, usedNames: usedVesselNames },
+          );
           routes.push({
             id: slotId, mode: 'sea', phase: 'dock',
             archetype: arch, scale: archScale,
@@ -4293,9 +5036,10 @@ export function buildTradeVesselRoutes(
             berth: { x: ax, y: seaLevel, z: az, rot: ang + Math.PI * 0.5 + (addedAnchor * 0.35) },
             pts: null, totalLen: 0,
             phaseOffset: ((hashU32(addedAnchor + 11, 71) % 1000) / 1000),
-            shipName: hf?.shipName || '',
-            homePort: hf?.homePort || '',
-            kind: arch === 3 ? 'carrack' : 'great cog',
+            shipName: roadIdent.shipName,
+            homePort: roadIdent.homePort,
+            kind: roadIdent.kind || (arch === 3 ? 'carrack' : 'great cog'),
+            ...(roadIdent.crown ? { crown: roadIdent.crown } : {}),
             captain: hf?.captain ?? null,
             merchant: hf?.merchant ?? null,
             crew: Array.isArray(hf?.crew) ? hf.crew : [],
@@ -4307,8 +5051,36 @@ export function buildTradeVesselRoutes(
     }
 
     const harborShuttleCount = routes.filter((r) => r.id.startsWith('harbor:')).length;
-    if (harborShuttleCount < 4 && routes.length < MAX_TRADE_VESSELS) {
+    if (regionalRealm !== 'indigenous' && regionalRealm !== 'desolate' && harborShuttleCount < 4 && routes.length < MAX_TRADE_VESSELS) {
       const candidateTracks = [];
+      if (regionalRealm === 'ancient-nile' && region) {
+        // Synthesize calm north-south Nile fairway lanes (staggered laterally across the broad channel)
+        // for Old Kingdom oared barques (arch 4) and lateen Nile feluccas (arch 7).
+        const sRad = ((region.shoreBearing ?? 270) * Math.PI) / 180;
+        const inX = Math.sin(sRad), inZ = -Math.cos(sRad);
+        const alX = Math.cos(sRad), alZ = Math.sin(sRad);
+        const lanes = [
+          { off: -92, a0: -1750, a1: 1750, dir: 1 },
+          { off: 78, a0: 1750, a1: -1750, dir: -1 },
+          { off: -28, a0: -1600, a1: 1650, dir: 1 },
+          { off: 112, a0: 1400, a1: -1550, dir: -1 },
+          { off: -125, a0: -1450, a1: 1550, dir: 1 },
+          { off: 34, a0: 1550, a1: -1650, dir: -1 },
+        ];
+        for (const lane of lanes) {
+          const pts = [];
+          const steps = 14;
+          for (let s = 0; s <= steps; s++) {
+            const along = lane.a0 + (lane.a1 - lane.a0) * (s / steps);
+            const cIn = -120 + 180 * Math.sin(along / 1280) + 65 * Math.cos(along / 640);
+            const inland = cIn + lane.off;
+            const wx = (region.x ?? 0) + alX * along + inX * inland;
+            const wz = (region.z ?? 0) + alZ * along + inZ * inland;
+            if (isSafeWater(wx, wz, -2.0, 14)) pts.push({ x: wx, z: wz });
+          }
+          if (pts.length >= 4) candidateTracks.push(pts);
+        }
+      }
       for (let i = 0; i < seaHarbors.length; i++) {
         for (let j = i + 1; j < seaHarbors.length; j++) {
           const a = findNearestSafeWater(seaHarbors[i].x, seaHarbors[i].z, -2.0, 70, 520, 14);
@@ -4348,10 +5120,12 @@ export function buildTradeVesselRoutes(
       }
 
       let addedShuttles = 0;
-      for (let ti = 0; ti < candidateTracks.length && addedShuttles < 5 && routes.length < MAX_TRADE_VESSELS; ti++) {
+      const maxShuttles = regionalRealm === 'ancient-nile' ? 6 : 5;
+      for (let ti = 0; ti < candidateTracks.length && addedShuttles < maxShuttles && routes.length < MAX_TRADE_VESSELS; ti++) {
         const raw = candidateTracks[ti];
-        const arch = (ti % 2 === 0) ? 6 : 5;
-        const archScale = arch === 5 ? 0.96 : 1.0;
+        const baseShuttleArch = (ti % 2 === 0) ? 6 : 5;
+        const arch = pickRegionalSeaArch(baseShuttleArch, ti + 1, false);
+        const archScale = arch === 4 ? 1.04 : arch === 5 ? 0.96 : arch >= 7 ? 0.86 : 1.0;
         const reqAir = archAirDraft(arch, archScale);
         const reqHalfBeam = archHalfBeam(arch, archScale);
         let acc = 0;
@@ -4368,15 +5142,20 @@ export function buildTradeVesselRoutes(
         if (bridgeBlocked || acc < 120) continue;
         const slotId = `harbor:${ti}`;
         const hf = harborBySlot.get(slotId) || harborBySlot.get(`harbor:${ti % 6}`);
+        const shuttleIdent = localizeTradeVesselIdentity(
+          { shipName: hf?.shipName || '', homePort: hf?.homePort || '', kind: arch === 6 ? 'barque' : 'caravel' },
+          { role: 'shuttle', region, port, seed: ti + 503, archIdx: arch, usedNames: usedVesselNames },
+        );
         routes.push({
           id: slotId, mode: 'sea', phase: 'shuttle',
           archetype: arch, scale: archScale,
           depart: 0, arrive: 1, berth: null,
           pts: linePts, totalLen: acc,
           phaseOffset: ((hashU32(ti + 5, 97) % 1000) / 1000),
-          shipName: hf?.shipName || '',
-          homePort: hf?.homePort || '',
-          kind: arch === 6 ? 'barque' : 'caravel',
+          shipName: shuttleIdent.shipName,
+          homePort: shuttleIdent.homePort,
+          kind: shuttleIdent.kind || (arch === 6 ? 'barque' : 'caravel'),
+          ...(shuttleIdent.crown ? { crown: shuttleIdent.crown } : {}),
           captain: hf?.captain ?? null,
           merchant: hf?.merchant ?? null,
           crew: Array.isArray(hf?.crew) ? hf.crew : [],
@@ -4397,16 +5176,21 @@ export function buildTradeVesselRoutes(
     const rawPoly = buildPolylineRoute(parseFlatPairs(f.points), { x: ox, z: oz }, () => seaLevel);
     const poly = rawPoly ? clampSeaPolyToSafeWater(rawPoly, -1.8, 10, archAirDraft(arch, archScale), archHalfBeam(arch, archScale)) : null;
     if (!poly || !(poly.totalLen >= 120)) { unroutedFerries.push(f.id); continue; }
+    const ferryIdent = localizeTradeVesselIdentity(
+      { shipName: f.shipName || '', homePort: f.homePort || '', from: f.from || '', to: f.to || '', kind: 'ferry' },
+      { role: 'ferry', region, port, seed: (f.id | 0) + 701, number: f.id ?? (routes.length + 1), archIdx: arch, usedNames: usedVesselNames },
+    );
     routes.push({
       id: `ferry:${f.id}`, ferryId: f.id, caravanKey: f.key ?? null, mode: 'sea', phase: 'shuttle',
       archetype: arch, scale: archScale,
       depart: f.depart ?? 0, arrive: Math.max((f.depart ?? 0) + 0.25, f.arrive ?? 1),
       berth: null,
-      shipName: f.shipName || '',
-      homePort: f.homePort || '',
-      from: f.from || '',
-      to: f.to || '',
-      kind: 'ferry',
+      shipName: ferryIdent.shipName,
+      homePort: ferryIdent.homePort,
+      from: ferryIdent.from,
+      to: ferryIdent.to,
+      kind: ferryIdent.kind || 'ferry',
+      ...(ferryIdent.crown ? { crown: ferryIdent.crown } : {}),
       cargo: f.cargo && typeof f.cargo === 'object' ? { ...f.cargo } : (f.good ? { [f.good]: f.qty || 1 } : {}),
       captain: f.pilot ?? null,
       merchant: null,
@@ -4512,15 +5296,36 @@ export function buildTradeVesselRoutes(
       const caravanKeys = Array.isArray(c.caravanKeys) && c.caravanKeys.length > 0
         ? c.caravanKeys.slice()
         : (c.key != null ? [c.key] : []);
+      const caravanIdent = localizeTradeVesselIdentity(
+        {
+          shipName: c.shipName || '',
+          homePort: c.homePort || '',
+          from: c.from || '',
+          to: c.to || '',
+          kind: isRiver ? 'river barge' : seaArchetype === 5 ? 'caravel' : seaArchetype === 2 ? 'carrack' : 'cog',
+        },
+        {
+          role: isRiver ? 'river' : 'ocean',
+          region,
+          port,
+          seed: stableKeyHash,
+          number: (convoySlot >= 0 ? convoySlot : 0) + 1,
+          archIdx,
+          usedNames: usedVesselNames,
+        },
+      );
       routes.push({
         id: `caravan:${c.key ?? c.index}`, caravanKey: c.key ?? null, caravanKeys, mode: c.mode, phase: 'caravan',
         archetype: archIdx,
         scale,
         depart: c.depart ?? 0, arrive: Math.max((c.depart ?? 0) + 0.1, c.arrive ?? 1),
         berth: null,
-        shipName: c.shipName || '',
-        homePort: c.homePort || '',
-        kind: isRiver ? 'river barge' : seaArchetype === 5 ? 'caravel' : seaArchetype === 2 ? 'carrack' : 'cog',
+        shipName: caravanIdent.shipName,
+        homePort: caravanIdent.homePort,
+        ...(caravanIdent.from ? { from: caravanIdent.from } : {}),
+        ...(caravanIdent.to ? { to: caravanIdent.to } : {}),
+        kind: caravanIdent.kind || (isRiver ? 'river barge' : seaArchetype === 5 ? 'caravel' : seaArchetype === 2 ? 'carrack' : 'cog'),
+        ...(caravanIdent.crown ? { crown: caravanIdent.crown } : {}),
         cargo: cargoObj,
         captain: c.captain ?? null,
         merchant: c.merchant ?? null,
@@ -4567,6 +5372,11 @@ export function buildTradeVesselRoutes(
     const rbCargo = rb.cargo && typeof rb.cargo === 'object'
       ? { ...rb.cargo }
       : (rb.good ? { [rb.good]: rb.qty || 2 } : {});
+    const rbNumber = rb.id ?? (ri + 1);
+    const riverIdent = localizeTradeVesselIdentity(
+      { shipName: rb.shipName || '', homePort: rb.homePort || '', from: rb.from || '', to: rb.to || '', kind: 'river barge' },
+      { role: 'river', region, port, seed: (rb.id ?? ri) + 907, number: rbNumber, archIdx: 4, usedNames: usedVesselNames },
+    );
     routes.push({
       id: `riverBoat:${rb.id ?? ri}`,
       riverBoatId: rb.id ?? ri,
@@ -4578,11 +5388,12 @@ export function buildTradeVesselRoutes(
       depart: rb.depart ?? 0,
       arrive: Math.max((rb.depart ?? 0) + 0.25, rb.arrive ?? 1),
       berth: null,
-      shipName: rb.shipName || `Barca do Tejo ${rb.id ?? (ri + 1)}`,
-      homePort: rb.homePort || '',
-      from: rb.from || '',
-      to: rb.to || '',
-      kind: 'river barge',
+      shipName: riverIdent.shipName,
+      homePort: riverIdent.homePort,
+      from: riverIdent.from,
+      to: riverIdent.to,
+      kind: riverIdent.kind || 'river barge',
+      ...(riverIdent.crown ? { crown: riverIdent.crown } : {}),
       cargo: rbCargo,
       captain: rb.captain ?? null,
       merchant: rb.merchant ?? null,
@@ -4616,11 +5427,11 @@ export function buildTradeVesselRoutes(
 }
 
 // The code of the colours a trade vessel wears (js/ship-colors.js SHIP_COLORS): quarantine jack if quarantined,
-// war expedition banner if sailing on an expedition, else her home port's crown's, else `localCrown`'s.
+// war expedition banner if sailing on an expedition, else her regional or home port's crown's, else `localCrown`'s.
 export function tradeVesselColoursCode(route, localCrown = null) {
   if (route?.quarantined) return VESSEL_COLOURS_QUARANTINE;
   if (route?.expedition) return VESSEL_COLOURS_EXPEDITION;
-  const crown = portCrownByName(route?.homePort) ?? portCrownByName(route?.from) ?? localCrown;
+  const crown = route?.crown ?? portCrownByName(route?.homePort) ?? portCrownByName(route?.from) ?? localCrown;
   return (crownShipColors(crown) ?? getShipColorsInfo(DEFAULT_SHIP_COLORS)).code;
 }
 
@@ -4776,6 +5587,12 @@ export const TRADE_VESSEL_HANDLING = Object.freeze([
   Object.freeze({ hullMax: 5.05, betaDeg: 47, maxTurnRate: 0.095, tauYaw: 2.4, rudderRate: 0.85, tauAccel: 10.0, tauDecel: 7.5, heelCoeff: 0.095, leewayCoeff: 0.78, lateen: true }),
   // 6: Harbor Barque (10.6 x 3.3 m, nimble single-mast lateen)
   Object.freeze({ hullMax: 3.85, betaDeg: 45, maxTurnRate: 0.120, tauYaw: 1.7, rudderRate: 0.95, tauAccel: 7.0, tauDecel: 5.5, heelCoeff: 0.105, leewayCoeff: 0.72, lateen: true }),
+  // 7: Arab / Swahili Baghlah Dhow (17.5 x 5.0 m, fast twin-settee monsoon reacher)
+  Object.freeze({ hullMax: 5.20, betaDeg: 44, maxTurnRate: 0.092, tauYaw: 2.3, rudderRate: 0.86, tauAccel: 9.5, tauDecel: 7.0, heelCoeff: 0.092, leewayCoeff: 0.75, lateen: true }),
+  // 8: Ottoman / Barbary Xebec-Fusta (19.4 x 4.6 m, swift narrow 3-mast lateen cruiser)
+  Object.freeze({ hullMax: 5.45, betaDeg: 43, maxTurnRate: 0.098, tauYaw: 2.1, rudderRate: 0.90, tauAccel: 9.0, tauDecel: 6.8, heelCoeff: 0.088, leewayCoeff: 0.70, lateen: true }),
+  // 9: East Asian / Malay Batten-Sail Junk (22.0 x 6.4 m, weatherly 3-mast balanced-lug rig)
+  Object.freeze({ hullMax: 4.85, betaDeg: 52, maxTurnRate: 0.068, tauYaw: 3.4, rudderRate: 0.76, tauAccel: 14.5, tauDecel: 9.5, heelCoeff: 0.078, leewayCoeff: 0.92, lateen: false }),
 ]);
 
 /**
@@ -6480,6 +7297,20 @@ const STATIC_SAIL_BRAIL_SPECS = Object.freeze({
   6: {
     8: { isLateen: true, peak: [0.3334, 6.0781, 3.0697], tack: [0.4639, 1.5398, -2.1525] },
   },
+  7: {
+    1: { isLateen: true, peak: [0.0000, 10.2000, 2.1500], tack: [0.0000, 2.4500, -5.5500] },
+    2: { isLateen: true, peak: [0.0000, 7.8500, 5.4500], tack: [0.0000, 2.3500, 0.1500] },
+  },
+  8: {
+    1: { isLateen: true, peak: [0.0000, 8.1000, -0.3500], tack: [0.0000, 2.0500, -6.9500] },
+    2: { isLateen: true, peak: [0.0000, 10.0000, 3.4500], tack: [0.0000, 2.3500, -3.6500] },
+    3: { isLateen: true, peak: [0.0000, 7.0500, 5.8500], tack: [0.0000, 2.1500, 1.6500] },
+  },
+  9: {
+    1: { isLateen: false, yardY: 7.5000, yardZ: -3.6500, footY: 1.9500 },
+    2: { isLateen: false, yardY: 10.2000, yardZ: -0.1200, footY: 2.2500 },
+    3: { isLateen: false, yardY: 7.1000, yardZ: 3.7000, footY: 2.3500 },
+  },
 });
 
 function buildSailBrailWGSL() {
@@ -6688,10 +7519,10 @@ fn tradeVesselContinuumVarying(s: ContinuumSurface, v: ptr<function, ContinuumVa
   let slack = select(0.0, (bitcast<f32>(continuumStepWord(s.model, held, 1u)) + bitcast<f32>(continuumStepWord(s.model, held, 2u))) * continuumScale(s.record), continuumShadowShare(s.instance) > 0u);
   (*v).state = vec3f(s.wear, material, slack);
   let identity = u32(max(bitcast<f32>(s.record.spare.x), 0.0));
-  // Archetype (bits 0..7), flag colours code (bits 8..11 from identity bits 12..15), baseline sea-wear nibble (bits 12..15 from identity bits 8..11).
+  // Archetype (bits 0..7), 6-bit flag colours code (bits 8..13 from identity bits 10..15), baseline sea-wear nibble (bits 14..17 from identity bits 6..9).
   (*v).ids = vec4u(
     u32(max(0.0, floor(material))),
-    min(s.model, ${TRADE_VESSEL_ARCHETYPES - 1}u) | (((identity >> 12u) & 15u) << 8u) | (((identity >> 8u) & 15u) << 12u),
+    min(s.model, ${TRADE_VESSEL_ARCHETYPES - 1}u) | (((identity >> 10u) & 63u) << 8u) | (((identity >> 6u) & 15u) << 14u),
     identity >> 16u,
     bitcast<u32>(max(s.record.place.w, 0.25))
   );
@@ -7024,14 +7855,31 @@ fn tvShadeFragment(in: ContinuumVarying, front: bool) -> vec4f {
     let twistTilt = sin(layPhase) * 0.24 * layFade;
     n = normalize(nBase + continuumQuat(tvTurn, vec3f(0.0, twistTilt, twistTilt * 0.5)));
   } else if (m == 9u || m == 13u) {
-    // Woven flax/hemp Baltic canvas with 10-panel seams, reef bands, belly highlights & micro-relief
+    // Woven flax/hemp Baltic canvas with stitched 10-panel seams, per-panel aging, bolt-rope hem shadow,
+    // reef bands, subtle corner tabling & analytic wind-belly cloth pillowing;
+    // East Asian Ming junk (aIdx == 9u) carries sun-tanned ochre-tanbark woven bamboo-matting sails.
     isSail = true;
-    let warpWeft = 0.95 + 0.05 * gnoise(in.uv * vec2f(95.0, 82.0)) * (1.0 - smoothstep(0.004, 0.022, weaveAA));
-    let seamLine = 1.0 - smoothstep(0.008, 0.026 + clothAA, clothSeam);
-    let tint = select(vec3f(0.64, 0.59, 0.49), vec3f(0.58, 0.52, 0.41), m == 13u && p.y < 1.3);
-    albedo = tint * warpWeft * (1.0 - seamLine * 0.14 - reefBand * 0.10) * clamp(1.10 - (sailDepth - 1.0) * 0.16, 0.74, 1.08);
-    rough = mix(0.93, 0.86, max(seamLine, reefBand));
-    n = normalize(nBase - clamp(canvasGrad, vec3f(-0.24), vec3f(0.24)));
+    let warpWeft = 0.94 + 0.055 * gnoise(in.uv * vec2f(95.0, 82.0)) * (1.0 - smoothstep(0.004, 0.022, weaveAA));
+    let agedCloth = 0.93 + 0.055 * gnoise(in.uv * vec2f(18.0, 14.0));
+    let panelTone = 0.97 + 0.055 * fract(sin(floor(in.uv.x * 10.0) * 91.7) * 43758.5);
+    let seamLine = 1.0 - smoothstep(0.006, 0.022 + clothAA, clothSeam);
+    let sqEdge = min(min(in.uv.x, 1.0 - in.uv.x), min(in.uv.y, 1.0 - in.uv.y));
+    let triEdge = min(min(in.uv.x, in.uv.y), (1.0 - in.uv.x - in.uv.y) * 0.70710678);
+    let hemLine = 1.0 - smoothstep(0.008, 0.024 + max(uvFw.x, uvFw.y), select(sqEdge, triEdge, m == 13u));
+    let cornerD = min(min(length(in.uv), length(in.uv - vec2f(1.0, 0.0))), min(length(in.uv - vec2f(0.0, 1.0)), length(in.uv - vec2f(1.0, 1.0))));
+    let cornerTab = 1.0 - smoothstep(0.05, 0.09, cornerD);
+    // Subtle vertical & horizontal belly curvature shading so trade square sails never read as flat paper boards
+    let bellyGrad = 0.92 + 0.11 * sin(clamp(in.uv.y, 0.0, 1.0) * 3.14159265) * (0.65 + 0.35 * sin(clamp(in.uv.x, 0.0, 1.0) * 3.14159265));
+    let isJunk = aIdx == 9u;
+    let battenShade = select(1.0, 1.0 - 0.15 * (1.0 - smoothstep(0.0, 0.08, abs(fract(in.uv.y * 6.0) - 0.5))), isJunk);
+    let baseTint = select(vec3f(0.54, 0.49, 0.40), vec3f(0.51, 0.45, 0.36), m == 13u && p.y < 1.3);
+    let tint = select(baseTint, vec3f(0.54, 0.39, 0.22), isJunk);
+    albedo = tint * agedCloth * panelTone * warpWeft * battenShade * bellyGrad * (1.0 - seamLine * 0.18 - hemLine * 0.12 - reefBand * 0.12 - cornerTab * 0.08) * clamp(1.06 - (sailDepth - 1.0) * 0.18, 0.72, 1.04);
+    rough = mix(0.93, 0.85, max(max(seamLine, reefBand), hemLine));
+    let clothTan = normalize(cross(vec3f(0.0, 1.0, 0.0), nBase) + vec3f(0.001, 0.0, 0.0));
+    let bellyPitch = cos(clamp(in.uv.y, 0.0, 1.0) * 3.14159265) * 0.12;
+    let clothUp = normalize(cross(nBase, clothTan));
+    n = normalize(nBase - clamp(canvasGrad, vec3f(-0.28), vec3f(0.28)) + clothUp * bellyPitch);
   } else if (m == 11u) {
     // Recessed crown-glass cabin mullions & glowing stern poop lanterns matching Niña (caravel.js:520)
     let mxEdge = min(fract(p.x * 11.0), 1.0 - fract(p.x * 11.0));
@@ -7047,9 +7895,9 @@ fn tvShadeFragment(in: ContinuumVarying, front: bool) -> vec4f {
       emitGlow = vec3f(1.35, 0.72, 0.22) * (0.28 + 0.95 * dusk);
     }
   } else if (m == 20u) {
-    albedo = vec3f(0.020, 0.018, 0.015) * mix(0.90, 1.05, relief);
-    rough = 0.86;
-    n = normalize(nBase - clamp(woodGrad * 0.75, vec3f(-0.25), vec3f(0.25)));
+    albedo = vec3f(0.020, 0.019, 0.017) * mix(0.86, 1.08, relief) * (1.0 - max(seam, buttSeam * 0.8) * 0.52);
+    rough = clamp(0.52 + (0.22 - relief) * 0.18 + max(seam, buttSeam * 0.8) * 0.30, 0.40, 0.88);
+    n = normalize(nBase - clamp(woodGrad * 0.85, vec3f(-0.25), vec3f(0.25)));
   } else if (m == 21u || m == 25u) {
     albedo = vec3f(0.48, 0.28, 0.065);
     rough = select(0.84, 0.42, m == 25u);
@@ -7074,11 +7922,11 @@ fn tvShadeFragment(in: ContinuumVarying, front: bool) -> vec4f {
   } else if (m == 29u || m == 30u) {
     // Her colours: the bunting of her ensign (29) and masthead pennant (30), woven in her crown's or quarantine/expedition pattern.
     isBunting = true;
-    albedo = vesselColoursPattern(clamp(in.uv.x, 0.0, 1.0), clamp(in.uv.y, 0.0, 1.0), i32((in.ids.y >> 8u) & 15u), m == 30u, 1.0 - smoothstep(0.35, 1.2, weaveAA * 120.0), uvFw);
+    albedo = vesselColoursPattern(clamp(in.uv.x, 0.0, 1.0), clamp(in.uv.y, 0.0, 1.0), i32((in.ids.y >> 8u) & 63u), m == 30u, 1.0 - smoothstep(0.35, 1.2, weaveAA * 120.0), uvFw);
     rough = 0.86;
   }
   // Baseline sea-voyage weathering from sim hull condition & voyage length (salt-bleached planking, algae line, salt-stained canvas).
-  let seaWear = f32((in.ids.y >> 12u) & 15u) / 15.0;
+  let seaWear = f32((in.ids.y >> 14u) & 15u) / 15.0;
   if (seaWear > 0.04) {
     if (isWoodMat(m)) {
       let algaeMask = smoothstep(0.65, -0.15, tvMetres.y - draftRatio * 0.4) * seaWear;
@@ -7970,7 +8818,7 @@ export function bakeDeckCrewClips(a) {
       const strokeFwd = -Math.sin(ang);
       const recovDip = Math.max(0, -Math.cos(ang));
       const lean = 0.13 + 0.21 * strokeFwd;
-      const seatZ = 0.10 + 0.145 * strokeFwd;
+      const seatZ = 0.08 + 0.145 * strokeFwd;
       const seatX = side * 0.04 * Math.max(0, strokeFwd);
       a.sample('Idle', 0);
       poseSeatedCrew(a, dummySeated, {
@@ -7979,9 +8827,17 @@ export function bakeDeckCrewClips(a) {
         hands: [[seatX + 0.16, seatY + 0.48, seatZ + 0.18], [seatX - 0.16, seatY + 0.48, seatZ + 0.18]],
         body: { lean },
       });
-      solveCrewLimb(a, ['upperarm_l', 'lowerarm_l', 'hand_l'], hands[0], [0.46, seatY + 0.30, -0.34]);
-      solveCrewLimb(a, ['upperarm_r', 'lowerarm_r', 'hand_r'], hands[1], [-0.46, seatY + 0.30, -0.34]);
-      poseCrewFingers(a, dummySeated, 0.92, 0.92);
+      const bSpan = [hands[0][0] - hands[1][0], hands[0][1] - hands[1][1], hands[0][2] - hands[1][2]];
+      const bSpanLen = Math.hypot(bSpan[0], bSpan[1], bSpan[2]);
+      const bShaftDir = bSpanLen > 0.04 ? [bSpan[0] / bSpanLen, bSpan[1] / bSpanLen, bSpan[2] / bSpanLen] : [1, 0, 0];
+      for (const [hi, hSide, hSgn] of [[0, 'l', 1], [1, 'r', -1]]) {
+        const shN = a.nodeIndex('upperarm_' + hSide);
+        const shP = shN >= 0 ? Array.from(a.world[shN].subarray(12, 15)) : [hSgn * 0.18, seatY + 0.65, seatZ];
+        const wGoal = seatedWristGoal(hands[hi], bShaftDir, shP, hSide);
+        solveCrewLimb(a, ['upperarm_' + hSide, 'lowerarm_' + hSide, 'hand_' + hSide], wGoal, [shP[0] + hSgn * 0.85, shP[1] - 0.28, shP[2] - 0.18]);
+        orientSeatedGripHand(a, hSide, hands[hi], bShaftDir, shP);
+      }
+      poseCrewFingers(a, dummySeated, 1.85, 1.85);
       a.update();
       palettes.set(a.palette, (layout[clipSlot] + f) * DECK_CREW_JOINT_FLOATS);
     }
@@ -10754,7 +11610,7 @@ export async function createTradeVessels({
       const furl = fixedFurledOrBarge ? 0 : Math.max(0, Math.min(1, 1 - effSailSet));
       v.boat.sailFore = fixedFurledOrBarge ? 0 : effSailSet;
       v.boat.sailMain = fixedFurledOrBarge ? 0 : effSailSet;
-      v.boat.sailMizzen = (fixedFurledOrBarge || v.archIndex === 6) ? 0 : effSailSet;
+      v.boat.sailMizzen = (fixedFurledOrBarge || v.archIndex === 6 || v.archIndex === 7) ? 0 : effSailSet;
 
       const motion = (dmg.sunk || v.boat.aground) ? 0 : ai.motion * Math.max(0.15, dmg.hits > 0 ? (dmg.rigIntegrity ?? 1) : 1);
       const phaseAnim = ai.phaseRad + elapsedSec * 1.35;
@@ -10847,9 +11703,9 @@ export async function createTradeVessels({
           pose: drawnDamaged ? headersAt + wreck.slot * SHIP_RIDER_HEADER : v.archIndex * drapedRows,
           seed: v.identity,
           reach: drawnDamaged ? typeRadius[v.archIndex] * v.scaleMul + 20 : 0,
-          // Her identity word: hash low byte (bits 0..7), baseline sea-wear nibble (bits 8..11),
-          // flag colours code (bits 12..15), and damaged slot (bits 16..23).
-          identity: (v.identity & 255) + wearNibble * 256 + (baseColours & 15) * 4096 + (drawnDamaged ? (wreck.slot + 1) * 65536 : 0), phase: phaseAnim, motion, furl,
+          // Her identity word: hash low 6 bits (bits 0..5), baseline sea-wear nibble (bits 6..9),
+          // 6-bit flag colours code (bits 10..15), and damaged slot (bits 16..23).
+          identity: (v.identity & 63) + wearNibble * 64 + (baseColours & 63) * 1024 + (drawnDamaged ? (wreck.slot + 1) * 65536 : 0), phase: phaseAnim, motion, furl,
         });
         totalIntact++;
       }

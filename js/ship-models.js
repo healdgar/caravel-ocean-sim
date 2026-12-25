@@ -133,8 +133,9 @@ function shipAdditionalDefinition(id){
   for(const side of [-1,1])for(const [key,p]of Object.entries(context.anchorCathead(side)))add(`anchor.${side<0?'port':'starboard'}.${key}`,p);
   for(const [index,m]of context.masts.entries()){
     add('mast.'+m.id,m.foot,'frame');add('mast.'+m.id+'.head',m.head);
-    const shrouds=context.supports.filter(s=>s.mast===index&&s.side===-1&&s.kind==='shroud'),lo=Math.max(...shrouds.map(s=>s.a[1]))+.12;
-    const rungs=Math.max(1,Math.floor((shrouds[0].b[1]-.2-lo)*d.frame.verticalScale/.32));
+    const shrouds=context.supports.filter(s=>s.mast===index&&s.side===-1&&s.kind==='shroud');
+    const lo=shrouds.length?Math.max(...shrouds.map(s=>s.a[1]))+.12:m.foot[1]+.12;
+    const rungs=shrouds.length?Math.max(1,Math.floor((shrouds[0].b[1]-.2-lo)*d.frame.verticalScale/.32)):0;
     add('mast.'+m.id+'.runner',[0,lo,m.z],'attachment',{type:'surface-runner',mast:index,rungs});
     const fall=context.lines.find(line=>line.kind==='working-fall'&&line.mast===index);
     if(!fall||!Array.isArray(fall.b))throw Error('Missing '+id+' physical working fall for '+m.id);
@@ -147,7 +148,7 @@ function shipAdditionalDefinition(id){
     const yard='yard.'+s.name,sail='sail.'+s.name;
     add(yard,s.pivot,'part',{type:'surface-yard',surface:s.id,point:[...s.pivot]});
     add(sail,s.pivot,'part',{type:'surface-cloth',surface:s.id,u:s.corners.length===3?1/3:.5,v:s.corners.length===3?1/3:.5});
-    const clews=s.corners.length===3?[['clew',0,1]]:[['clew.port',0,1],['clew.starboard',1,1]];
+    const clews=s.kind==='square'?[['clew.port',0,1],['clew.starboard',1,1]]:s.kind==='gaff'?[['clew',1,1]]:[['clew',0,1]];
     const clewNodes=clews.map(([name,u,v])=>{const n=sail+'.'+name;add(n,s.corners.length===3?s.corners[2]:s.corners[u?2:3],'attachment',{type:'surface-cloth',surface:s.id,u,v});return n;});
     for(const [i,end]of ['peak','tack'].entries())add(yard+'.'+end,s.corners[i],'attachment',{type:'surface-yard',surface:s.id,point:[...s.corners[i]]});
     return {id:s.name,surfaceId:s.id,mast:d.masts[s.mast].id,kind:s.kind,controlGroup:s.controlGroup,yardNode:yard,sailNode:sail,clewNodes};
@@ -173,6 +174,9 @@ export const SHIP_MODELS=deepFreeze({
   },
   pinta:shipAdditionalDefinition('pinta'),
   'santa-maria':shipAdditionalDefinition('santa-maria'),
+  'arab-dhow':shipAdditionalDefinition('arab-dhow'),
+  'ottoman-xebec':shipAdditionalDefinition('ottoman-xebec'),
+  'asian-junk':shipAdditionalDefinition('asian-junk'),
   ...Object.fromEntries(['oseberg','lusoria','taino-canoe','flying-cloud','gipsy-moth-iv'].map(id=>[id,createProceduralShipDefinition(id,{status:'ready'})])),
 });
 

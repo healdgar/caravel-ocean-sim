@@ -50,11 +50,19 @@ fn snowOn(n:vec3f,world:vec3f,foot:f32,sky:f32,trodden:f32,stand:f32,catches:f32
     let towards=wind.xy/max(length(wind.xy),1e-4);
     let lee=dot(n.xz,towards)*clamp(wind.z/12.0,0.0,1.0);
     let drift=rainNoise(world.xz*0.11,29u)*0.6+mix(0.5,rainNoise(world.xz*0.37,31u),1.0-smoothstep(0.45,1.6,foot))*0.4;
-    let depth=snowDepthAt(world.y)*snowAboveSea(world.y)*smoothstep(0.5,0.82,n.y)*open*max(0.0,1.0+1.6*lee+0.9*(drift-0.5))*(1.0-0.75*packed);
+    let sastrugi=rainNoise(vec2f(dot(world.xz,towards)*0.08,dot(world.xz,vec2f(-towards.y,towards.x))*0.32),37u);
+    let cragRib=rainNoise(world.xz*0.022+vec2f(world.y*0.036,-world.y*0.028),43u);
+    let gullyTrap=rainNoise(world.xz*0.058+vec2f(-world.y*0.024,world.y*0.019),47u);
+    let windScour=max(0.0,-lee)*0.19;
+    let leeTrap=max(0.0,lee)*0.13;
+    let slopeHold=smoothstep(0.71,0.92,n.y+(drift-0.5)*0.17+(sastrugi-0.5)*0.08+(cragRib-0.5)*0.22+(gullyTrap-0.5)*0.12-windScour+leeTrap);
+    let depth=snowDepthAt(world.y)*snowAboveSea(world.y)*slopeHold*open*max(0.0,1.0+1.6*lee+0.9*(drift-0.5))*(1.0-0.75*packed);
     if(depth<=0.0){return out;}
     let tufts=mix(0.5,rainNoise(world.xz*3.1,37u)*0.7+rainNoise(world.xz*9.0,41u)*0.3,1.0-smoothstep(0.08,0.6,foot));
     out.depth=depth;
-    out.cover=smoothstep(0.004+0.05*tufts,0.03+0.09*tufts,depth);
+    // Physical repose-angle shedding & wind scouring: rock crags steeper than ~34° and windward ridges shear bare dark
+    // basalt/granite ribs straight through deep alpine/subpolar snowpacks, leaving wind-sculpted drifts in leeward gullies.
+    out.cover=smoothstep(0.004+0.05*tufts,0.03+0.09*tufts,depth)*slopeHold;
   } else {
     let ground=snowGroundDepth(world-vec3f(0.0,stand,0.0))*open;
     let buried=select(0.0,1.0-smoothstep(0.8*ground,ground,stand),ground>0.003);
@@ -63,11 +71,10 @@ fn snowOn(n:vec3f,world:vec3f,foot:f32,sky:f32,trodden:f32,stand:f32,catches:f32
     out.cover=max(buried,held*smoothstep(0.004,0.03,snowDepthAt(world.y)));
     if(out.cover<=0.0){return out;}
   }
-  // New snow white with a breath of blue, old snow greying; wet where the pack holds water or the air there thaws it;
-  // a trodden way grey slush in a thaw, packed and dull in a frost.
+  // New snow white with cool sky-blue crystalline scatter, old snow greying; wet where the pack holds water or thaws.
   let thaw=smoothstep(-0.5,1.5,airHere);
   let wet=clamp(max(state.y,0.6*thaw),0.0,1.0);
-  let snow=mix(vec3f(0.6,0.6,0.59),vec3f(0.86,0.89,0.93),clamp(state.x,0.0,1.0))*(1.0-0.3*wet);
+  let snow=mix(vec3f(0.62,0.65,0.69),vec3f(0.88,0.92,0.97),clamp(state.x,0.0,1.0))*(1.0-0.28*wet);
   out.albedo=mix(snow,vec3f(0.3,0.285,0.26),packed*mix(0.35,0.8,thaw));
   out.roughness=mix(0.74,0.4,max(wet,0.5*packed));
   out.wet=wet*out.cover;

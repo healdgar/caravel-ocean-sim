@@ -40,24 +40,24 @@
   },
   "files": {
     "vertices.bin": {
-      "bytes": 7213024,
-      "sha256": "3eef38430baa0b67b5b8a6751763edb194f912d322f9f217bd2932b2774fc978",
+      "bytes": 58924712,
+      "sha256": "fe9397aa2199baacf87d5fa35b4855abd80316416726bbc4b0fc108a4b7c1ffe",
       "gzip": {
         "file": "vertices.bin.gz",
-        "bytes": 2573375,
-        "sha256": "b0a350ca7e983d307f636ddb245129bce591585890e8fd2f8e7d80d3a9795de0"
+        "bytes": 24857428,
+        "sha256": "a51b78be76bc2dfe0eae7b17710b8c7a8b5d2a324c1ea80a8685852d6a1d8c3d"
       },
-      "vertexCount": 128804
+      "vertexCount": 1052227
     },
     "indices.bin": {
-      "bytes": 1574628,
-      "sha256": "f9d8a656fb342889ab56d61137c24fbc7e8deece0e477caf9daa455429b351f1",
+      "bytes": 13743720,
+      "sha256": "0fc81ab1139ef854dfef5a1ed10817df397f4a5794c581bbb2cfc632ccd1d212",
       "gzip": {
         "file": "indices.bin.gz",
-        "bytes": 377717,
-        "sha256": "ba806c5d9ea7b0de53fd598576e04c0f70133a540b5f07708776094aa574d27a"
+        "bytes": 3430749,
+        "sha256": "dedb881755d51ad3daefa096f0f471a8277b38f1f110a7e36e1411f860ea6910"
       },
-      "indexCount": 393657
+      "indexCount": 3435930
     },
     "roots.bin": {
       "bytes": 1344,
@@ -444,37 +444,37 @@
     {
       "id": 2,
       "species": "ceiba",
-      "age": 24,
-      "heightMetres": 17.76736831665039,
-      "crownRadiusMetres": 11.599381008625958,
+      "age": 60,
+      "heightMetres": 20.3948,
+      "crownRadiusMetres": 10.9015,
       "low": [
-        -23.698659896850586,
-        -0.9950469732284546,
-        -25.594480514526367
+        -11.6162,
+        -0.45,
+        -11.2456
       ],
       "high": [
-        25.642499923706055,
-        17.76736831665039,
-        22.201820373535156
+        10.8121,
+        20.3948,
+        13.7086
       ],
       "centre": [
-        0.9719200134277344,
-        8.386160671710968,
-        -1.6963300704956055
+        -0.402,
+        9.9724,
+        1.2315
       ],
-      "radius": 35.605704102466866,
+      "radius": 19.751,
       "firstRoot": 22,
       "rootCount": 2,
       "wood": {
         "firstIndex": 87132,
-        "indexCount": 177459
+        "indexCount": 2343828
       },
       "leaf": {
-        "firstIndex": 264591,
-        "indexCount": 52800
+        "firstIndex": 2430960,
+        "indexCount": 928704
       },
       "far": {
-        "firstIndex": 317391,
+        "firstIndex": 3359664,
         "indexCount": 132
       },
       "nativeMaterials": [
@@ -623,8 +623,19 @@
       ],
       "geometryErrorSupported": false,
       "unverifiedGeometryErrorMetres": 11.7473,
-      "crownRadius": 11.599381008625958,
-      "basalRadius": 0.44
+      "crownRadius": 10.9015,
+      "basalRadius": 0.6411,
+      "dbhCentimetres": 82.01,
+      "stature": "full-grown",
+      "bake": {
+        "script": "scripts/bake-forest-ceiba.py",
+        "forestmodeler": "f822a2390ce866efdcf380a6f5001274a4a54ae5",
+        "seed": 0,
+        "age": 60,
+        "resolution": 1.0,
+        "latitudeDegrees": 19.0,
+        "growth": "competitive tropical emergent stand (SiteShadowGrid + SiteSoilField) + whole hero wood + shoot_meshes + native_tree_render.blade_meshes"
+      }
     },
     {
       "id": 3,
@@ -651,15 +662,15 @@
       "firstRoot": 24,
       "rootCount": 4,
       "wood": {
-        "firstIndex": 317523,
+        "firstIndex": 3359796,
         "indexCount": 29202
       },
       "leaf": {
-        "firstIndex": 346725,
+        "firstIndex": 3388998,
         "indexCount": 46800
       },
       "far": {
-        "firstIndex": 393525,
+        "firstIndex": 3435798,
         "indexCount": 132
       },
       "nativeMaterials": [

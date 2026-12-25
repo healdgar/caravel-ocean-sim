@@ -29,7 +29,8 @@ test('additional meshes have finite unit-normal independent hulls, complete deck
     for(let i=0;i<a.raw.length;i+=9)additionalMeshTestNear(Math.hypot(a.raw[i+3],a.raw[i+4],a.raw[i+5]),1,1e-6);
     for(const id of ['hull.planking','hull.keel','hull.frames','hull.sternpost','hull.wales.port','hull.wales.starboard',
       'hull.closure.stern','stern.windows','bulwark.port','bulwark.starboard','helm.tiller','helm.rudder','hatch.main','hatch.coaming',
-      'mast.fore','mast.main','mast.mizzen','rig.standing','rig.running','anchor.port','anchor.starboard','bow.bowsprit'])assert.ok(names.has(id),d.id+' '+id);
+      ...d.masts.map(m=>'mast.'+m.id),'rig.standing','rig.running','anchor.port','anchor.starboard',
+      ...(d.bowsprit?['bow.bowsprit']:['bow.structure'])])assert.ok(names.has(id),d.id+' '+id);
     for(const deck of d.deckZones){assert.ok(names.has('deck.'+deck.id+'.planks'));if(deck.id!=='main')assert.ok(names.has('deck.bulkhead.'+deck.id));}
     assert.equal(names.has('lookout.fore'),Boolean(d.lookout));
     for(const group of a.groups){assert.equal(group.firstVertex%3,0);assert.equal(group.vertexCount%3,0);assert.ok(group.firstVertex+group.vertexCount<=a.raw.length/9);}

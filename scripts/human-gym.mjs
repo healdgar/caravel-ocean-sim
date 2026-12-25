@@ -6,9 +6,10 @@ import { requestBipedPhysicsDevice } from '../js/biped-physics-gpu.js';
 import { buildHumanBody } from '../js/human-body.js';
 import { calibrateHumanBody } from '../js/human-body-sim.js';
 import { createMuscleTeacher } from '../js/human-muscle-teacher.js';
-import { humanPolicySpec, HUMAN_NUM_TASKS as DEV_NUM_TASKS, HUMAN_TASK_NAMES as DEV_TASK_NAMES } from '../js/human-policy.js';
+import { humanPolicySpec, expandHumanPolicyObs, HUMAN_NUM_TASKS as DEV_NUM_TASKS, HUMAN_TASK_NAMES as DEV_TASK_NAMES } from '../js/human-policy.js';
+import { humanGymLayout, HUMAN_GYM_MODES } from '../js/wgsl/human-gym.js';
 import { createHumanGymGpu } from '../js/human-gym-gpu.js';
-import { packHumanPoseLibrary } from '../js/human-pose-library.js';
+import { packHumanPoseLibrary, packHumanGetupLibrary } from '../js/human-pose-library.js';
 
 function makeRng(seed) {
   let a = seed >>> 0;
@@ -37,22 +38,32 @@ export async function runHumanGym(cfg) {
   const spec = humanPolicySpec(model, { directMuscle: !!cfg.directMuscle });
   // Human pose library (scripts/build-human-pose-library.mjs), with how many later poses each clip still holds.
   let poses = null, poseLib = null;
-  if (cfg.taskWeights[DEV_TASK_NAMES.indexOf('pose')] > 0) {
+  const isStandupMocap = (cfg.taskMode ?? 0) === HUMAN_GYM_MODES.standup_mocap;
+  if (cfg.taskWeights[DEV_TASK_NAMES.indexOf('pose')] > 0 || isStandupMocap) {
     const meta = await (await fetch('/assets/mocap/human-pose-library.json')).json();
     const raw = new Float32Array(await (await fetch('/assets/mocap/human-pose-library.bin')).arrayBuffer());
-    poseLib = packHumanPoseLibrary(meta, raw, spec.NJ, { subjects: cfg.poseSubjects }); poses = poseLib.data;
+    poseLib = isStandupMocap
+      ? packHumanGetupLibrary(meta, raw, model, { coreOnly: !!cfg.getupCore, floorOnly: !!cfg.getupFloor, hkOnly: !!cfg.getupHk, riseOnly: !!cfg.getupRise, tripodOnly: !!cfg.getupTripod, tripodFloorOnly: !!cfg.getupTripodFloor, trials: cfg.getupTrials ?? null })
+      : packHumanPoseLibrary(meta, raw, spec.NJ, { subjects: cfg.poseSubjects });
+    poses = poseLib.data;
   }
   let kinRefs = null;
   if (cfg.kinRefWeight > 0) {
     kinRefs = await (await fetch('/assets/crew/human-body/kinematic-refs.json')).json();
   }
-  const gym = createHumanGymGpu(device, model, spec, { count: N, horizon: T, minibatch: B, solverPasses: cfg.solverPasses, poses, kinRefs, kinRefWeight: cfg.kinRefWeight ?? 0 });
+  let garmentOutfits = null;
+  try {
+    const padsRes = await fetch('/assets/crew/human-body/garment-pads.json');
+    if (padsRes.ok) garmentOutfits = (await padsRes.json())?.outfits ?? null;
+  } catch { /* fallback to bare */ }
+  const gym = createHumanGymGpu(device, model, spec, { count: N, horizon: T, minibatch: B, solverPasses: cfg.solverPasses, poses, kinRefs, kinRefWeight: cfg.kinRefWeight ?? 0, metabScale: cfg.metabScale ?? 1.0, garmentOutfits });
   const G = gym.layout, E = { STAT_FIELDS: gym.episode.STAT_FIELDS, STAT_STRIDE: gym.episode.STAT_STRIDE, OBSSTAT_STRIDE: gym.obsStatStride };
   const OBS = spec.OBS, H1 = spec.H1, H2 = spec.H2, ACT = spec.ACT, DEV_OBS_GOAL = spec.OBS_STATE;
   const DEV_OFF_MEAN = spec.P_MEAN, DEV_OFF_INVSTD = spec.P_INVSTD, DEV_OFF_W1 = spec.P_W1, DEV_OFF_W2 = spec.P_W2, DEV_OFF_W3 = spec.P_W3;
   const DEV_OBS_MIRROR_IDX = spec.obsMirror, DEV_OBS_MIRROR_SIGN = spec.obsSign;
   gym.hyper.lrA = cfg.lr; gym.hyper.lrC = Math.max(3 * cfg.lr, 5e-4);
   gym.hyper.entCoef = cfg.entCoef; gym.hyper.maxLs = Math.log(cfg.maxStd);
+  if (cfg.gamma > 0 && cfg.gamma < 1) gym.hyper.gamma = cfg.gamma;
   const rng = makeRng(cfg.seed);
 
   const P = new Float32Array(G.P_TOTAL);
@@ -60,8 +71,33 @@ export async function runHumanGym(cfg) {
   let obsCount = 1, updBase = 0, badCritic = 0;
   const levels = new Float64Array(DEV_NUM_TASKS);
   if (cfg.resume) {
-    P.set(unb64(cfg.resume.params));
-    obsMean.set(cfg.resume.obsMean); obsVar.set(cfg.resume.obsVar); obsCount = cfg.resume.obsCount;
+    const rawP = unb64(cfg.resume.params);
+    if (rawP.length === G.P_TOTAL) {
+      P.set(rawP);
+      obsMean.set(cfg.resume.obsMean); obsVar.set(cfg.resume.obsVar);
+    } else {
+      const candidates = [
+        humanPolicySpec(model, { directMuscle: !!cfg.directMuscle, withSensors: true, withMorph: false }),
+        humanPolicySpec(model, { directMuscle: !!cfg.directMuscle, withSensors: false, withMorph: false }),
+      ];
+      let matched = null;
+      for (const oldSpec of candidates) {
+        const oldG = humanGymLayout(model, oldSpec);
+        if (rawP.length === oldG.P_TOTAL) { matched = { oldSpec, oldG }; break; }
+      }
+      if (!matched) throw new Error(`checkpoint params length ${rawP.length} != ${G.P_TOTAL} (or pre-morph/pre-sensor layouts)`);
+      const { oldSpec, oldG } = matched;
+      console.log(`expanding checkpoint OBS ${oldSpec.OBS} -> ${OBS} (lossless zero-padding for Sensory/Morphology Bus)`);
+      P.set(expandHumanPolicyObs(rawP.subarray(0, oldSpec.WEIGHTS), oldSpec, spec), 0);
+      P.set(rawP.subarray(oldG.P_LOGSTD, oldG.P_LOGSTD + ACT), G.P_LOGSTD);
+      for (let j = 0; j < H1; j++) {
+        P.set(rawP.subarray(oldG.P_VW1 + j * oldSpec.OBS, oldG.P_VW1 + (j + 1) * oldSpec.OBS), G.P_VW1 + j * OBS);
+      }
+      P.set(rawP.subarray(oldG.P_VB1), G.P_VB1);
+      obsMean.set(cfg.resume.obsMean.slice(0, Math.min(OBS, cfg.resume.obsMean.length)));
+      obsVar.set(cfg.resume.obsVar.slice(0, Math.min(OBS, cfg.resume.obsVar.length)));
+    }
+    obsCount = cfg.resume.obsCount;
     levels.set(cfg.resume.levels); updBase = cfg.resume.updates;
     // Carry on at the step size the run had settled to (a restart at the default was three times larger and shook
     // loose what had been learned: standing fell from 55% to 0% across one restart), halved while the optimiser's
@@ -98,9 +134,19 @@ export async function runHumanGym(cfg) {
   const poseCeiling = (level) => (level >= 0.5 ? Infinity : 0.30 + 1.6 * level);
   const pushLevels = () => {
     for (let k = 0; k < DEV_NUM_TASKS; k++) gym.task.levels[k] = levels[k];
-    if (poseLib) { const c = poseCeiling(levels[DEV_TASK_NAMES.indexOf('pose')]), h = poseLib.heights; let lo = 0, hi = h.length; while (lo < hi) { const m = (lo + hi) >> 1; if (h[m] <= c) lo = m + 1; else hi = m; } gym.task.poseLimit = Math.max(Math.min(64, h.length), lo); }
+    if (poseLib) {
+      if (isStandupMocap) {
+        gym.task.poseLimit = poseLib.nStarts;
+      } else {
+        const c = poseCeiling(levels[DEV_TASK_NAMES.indexOf('pose')]), h = poseLib.heights;
+        let lo = 0, hi = h.length;
+        while (lo < hi) { const m = (lo + hi) >> 1; if (h[m] <= c) lo = m + 1; else hi = m; }
+        gym.task.poseLimit = Math.max(Math.min(64, h.length), lo);
+      }
+    }
   };
   gym.task.taskMode = cfg.taskMode ?? 0;
+  gym.task.morphFrac = cfg.morphDr ? (cfg.morphRamp <= 0 ? 1 : Math.max(0, Math.min(1, cfg.morphStart ?? 0))) : 0;
   pushLevels();
   gym.setSeed((cfg.seed * 2654435761) >>> 0);
   gym.restartAll();
@@ -113,20 +159,28 @@ export async function runHumanGym(cfg) {
   for (let i = 0; i < T * N; i++) perm[i] = i;
   const acc = new Float64Array(DEV_NUM_TASKS * E.STAT_FIELDS);
   const succEma = new Float64Array(DEV_NUM_TASKS).fill(-1);
+  const lastLevelUpd = new Int32Array(DEV_NUM_TASKS).fill(-999);
   const bSum = new Float64Array(DEV_OBS_GOAL), bSq = new Float64Array(DEV_OBS_GOAL);
   const norm = new Float32Array(OBS * 2);
   const t0 = performance.now();
   let lastKl = 0, steps = 0, rollMs = 0, learnMs = 0, advStd = 0;
   for (let upd = 1; upd <= cfg.updates; upd++) {
+    if (cfg.morphDr) {
+      const mStart = Math.max(0, Math.min(1, cfg.morphStart ?? 0));
+      const ramp = cfg.morphRamp ?? 150;
+      gym.task.morphFrac = ramp <= 0 ? 1 : Math.min(1, mStart + (1 - mStart) * ((upd - 1) / ramp));
+    }
     const tr = performance.now();
     gym.setSeed((cfg.seed * 2654435761 + (updBase + upd) * 40503) >>> 0);
     const sum = await gym.rollout(cfg.evalOnly ? 2 : 0);
     steps += T * N; advStd = sum.advStd;
     for (let i = 0; i < N; i++) { const o = i * E.STAT_STRIDE; for (let k = 0; k < DEV_NUM_TASKS * E.STAT_FIELDS; k++) acc[k] += sum.stats[o + k]; }
     // Running observation normaliser (body state only; goal, speed and task inputs stay raw), kept left/right symmetric.
-    // Freeze once 5M samples are accumulated so a hard curriculum step or brief dip can never poison input scaling into a death spiral.
+    // Freeze during --eval and once 5M samples (or a BC-distilled normalizer) are locked so a hard curriculum step
+    // or brief dip can never poison input scaling into a death spiral.
     let normDirty = false;
-    if (obsCount < 5e6) {
+    const normFrozen = cfg.evalOnly || obsCount >= 5e6 || (cfg.resume && obsCount >= 1e6);
+    if (!normFrozen) {
       bSum.fill(0); bSq.fill(0);
       for (let i = 0; i < gym.statN; i++) { const o = i * E.OBSSTAT_STRIDE; for (let k = 0; k < DEV_OBS_GOAL; k++) { bSum[k] += sum.obsStat[o + k]; bSq[k] += sum.obsStat[o + DEV_OBS_GOAL + k]; } }
       const nB = gym.statN * T, tot = obsCount + nB, oc = obsCount;
@@ -180,11 +234,21 @@ export async function runHumanGym(cfg) {
         const o = k * E.STAT_FIELDS, n = acc[o];
         if (n < 1) continue;
         const s = acc[o + 1] / n;
-        succEma[k] = succEma[k] < 0 ? s : 0.5 * succEma[k] + 0.5 * s;
-        // Curriculum: a task's difficulty rises while it keeps succeeding.
-        if (upd < 30) { /* the first episodes after a start are cut to random lengths: they say nothing */ }
-        else if (succEma[k] > 0.7) levels[k] = Math.min(1, levels[k] + 0.04);
-        else if (succEma[k] < 0.25) levels[k] = Math.max(DEV_TASK_NAMES[k] === 'pose' ? (cfg.levelMin ?? 0) : 0, levels[k] - 0.02);   // the floor is the pose task's (it keeps chains on)
+        const meanLen = acc[o + 4] / n;
+        const cool = Math.max(cfg.reportEvery, Math.ceil(meanLen / Math.max(1, T)) + cfg.reportEvery);
+        // After a level change, wait one full episode flush before seeding fresh EMA so stale old-level episodes never double-advance the curriculum.
+        if (upd - lastLevelUpd[k] >= Math.ceil(meanLen / Math.max(1, T))) {
+          succEma[k] = succEma[k] < 0 ? s : 0.5 * succEma[k] + 0.5 * s;
+        }
+        const warmupUpd = cfg.resume ? 12 : 30;
+        if (upd < warmupUpd || upd - lastLevelUpd[k] < cool || succEma[k] < 0) { /* wait for fresh episodes at current level */ }
+        else if (s > 0.72 && succEma[k] > 0.72) {
+          levels[k] = Math.min(1, levels[k] + (s > 0.88 && succEma[k] > 0.85 ? 0.05 : 0.04));
+          succEma[k] = -1; lastLevelUpd[k] = upd;
+        } else if (s < 0.36 && succEma[k] < 0.38) {
+          levels[k] = Math.max(DEV_TASK_NAMES[k] === 'pose' ? (cfg.levelMin ?? 0) : 0, levels[k] - 0.02);
+          succEma[k] = -1; lastLevelUpd[k] = upd;
+        }
         tasks[DEV_TASK_NAMES[k]] = { n, success: s, metric: acc[o + 2] / n, ret: acc[o + 3] / n, len: acc[o + 4] / n, fell: acc[o + 5] / n, level: levels[k] };
       }
       acc.fill(0);
@@ -195,7 +259,7 @@ export async function runHumanGym(cfg) {
     if (report) {
       let ls = 0; for (let k = 0; k < ACT; k++) ls += P[G.P_LOGSTD + k];
       const el = (performance.now() - t0) / 1000;
-      await window.devReport({ upd: updBase + upd, of: updBase + cfg.updates, sec: el, stepsPerSec: steps / el, kl: lastKl, lr: gym.hyper.lrA, std: Math.exp(ls / ACT), advStd, rollMs: rollMs / upd, learnMs: learnMs / upd, tasks, gpuErrors: gpuErrors.splice(0) });
+      await window.devReport({ upd: updBase + upd, of: updBase + cfg.updates, sec: el, stepsPerSec: steps / el, kl: lastKl, lr: gym.hyper.lrA, std: Math.exp(ls / ACT), advStd, rollMs: rollMs / upd, learnMs: learnMs / upd, morphFrac: gym.task.morphFrac, tasks, gpuErrors: gpuErrors.splice(0) });
     }
     if (save) await window.devCheckpoint({ params: b64(P), obsMean: Array.from(obsMean), obsVar: Array.from(obsVar), obsCount, levels: Array.from(levels), updates: updBase + upd, lr: gym.hyper.lrA });
   }

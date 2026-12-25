@@ -106,6 +106,11 @@ export function julianDateParts(ms) {
 const CLIMATE_SPANISH_MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 export function formatJulianDate(ms) {
   const j = julianDateParts(ms);
+  if (j.year <= 0) {
+    const bce = Math.max(1, Math.abs(j.year));
+    const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    return `${j.day} ${months[j.month - 1]}, ${bce} BCE`;
+  }
   return `${j.day} de ${CLIMATE_SPANISH_MONTHS[j.month - 1]} de ${j.year}`;
 }
 /** Approximate local apparent solar time (hours 0..24) at longitude, incl. equation of time. */
@@ -174,13 +179,16 @@ export function prevailingWind(lat, lon, ms) {
     add(doldrums, climateWrap360(90 + wander), 1.6);
   }
 
-  // Indian Ocean monsoon overrides the trades between 40°E–100°E, 10°S–25°N.
-  const monsoonBox = climateSmooth(35, 45, lon) * (1 - climateSmooth(98, 108, lon)) * climateSmooth(-12, -6, lat) * (1 - climateSmooth(24, 30, lat));
+  // Indian Ocean, Malacca Strait, South China Sea & East Asian monsoon (40°E–140°E, 10°S–36°N).
+  const monsoonBox = climateSmooth(35, 45, lon) * (1 - climateSmooth(135, 146, lon)) * climateSmooth(-12, -6, lat) * (1 - climateSmooth(32, 40, lat));
   if (monsoonBox > 1e-4) {
     const doy = dayOfYear(ms);
-    const sw = climateSmooth(140, 165, doy) * (1 - climateSmooth(260, 285, doy)); // SW monsoon Jun–Sep
-    const ne = 1 - climateSmooth(75, 100, doy) + climateSmooth(320, 345, doy); // NE monsoon Dec–Mar
-    const vSw = windVector(225, 9.5), vNe = windVector(45, 6.5);
+    const sw = climateSmooth(140, 165, doy) * (1 - climateSmooth(260, 285, doy)); // SW / SE summer monsoon Jun–Sep
+    const ne = 1 - climateSmooth(75, 100, doy) + climateSmooth(320, 345, doy); // NE / NNW winter monsoon Dec–Mar
+    const eastAsia = climateSmooth(104, 118, lon);
+    const swDir = 225 - eastAsia * 40; // SW in Indian Ocean/Malacca, S–SSE in South China Sea / Japan
+    const neDir = 45 - eastAsia * 20;  // NE in Indian Ocean/Malacca, NNE–N in East China Sea
+    const vSw = windVector(swDir, 9.5 - eastAsia * 1.4), vNe = windVector(neDir, 6.8 + eastAsia * 1.0);
     const me = vSw.east * sw + vNe.east * climateClamp(ne, 0, 1);
     const mn = vSw.north * sw + vNe.north * climateClamp(ne, 0, 1);
     const k = monsoonBox * climateClamp(sw + ne, 0, 1);
@@ -189,6 +197,32 @@ export function prevailingWind(lat, lon, ms) {
     n = n * (1 - k) + mn * k;
   } else if (w > 0) {
     e /= w; n /= w;
+  }
+
+  // West African Harmattan (5°N–22°N, 20°W–5°E): dry NE trade wind off the Sahara Nov–Mar.
+  const harmattanBox =
+    climateSmooth(4, 8, lat) * (1 - climateSmooth(20, 24, lat)) *
+    climateSmooth(-22, -17, lon) * (1 - climateSmooth(4, 9, lon));
+  if (harmattanBox > 1e-4) {
+    const doy = dayOfYear(ms);
+    const winterDry = climateClamp(1 - climateSmooth(75, 105, doy) + climateSmooth(310, 335, doy), 0, 1);
+    const k = harmattanBox * winterDry * 0.72;
+    const vHarm = windVector(52, 7.6);
+    e = e * (1 - k) + vHarm.east * k;
+    n = n * (1 - k) + vHarm.north * k;
+  }
+
+  // Mediterranean seasonal winds: summer NW Mistral / N–NW Etesian (Meltemi) over 33°N–45°N, 2°E–30°E.
+  const medBox =
+    climateSmooth(32, 35, lat) * (1 - climateSmooth(43.5, 46, lat)) *
+    climateSmooth(1, 5, lon) * (1 - climateSmooth(28, 33, lon));
+  if (medBox > 1e-4) {
+    const doy = dayOfYear(ms);
+    const summer = climateSmooth(135, 165, doy) * (1 - climateSmooth(255, 285, doy));
+    const k = medBox * (0.28 + 0.44 * summer);
+    const vMed = windVector(332, 6.4 + 2.0 * summer);
+    e = e * (1 - k) + vMed.east * k;
+    n = n * (1 - k) + vMed.north * k;
   }
 
   // Portuguese Nortada & Iberian-Canary eastern-boundary wind (27°N–41.5°N, 18°W–5°W):

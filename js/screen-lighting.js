@@ -59,6 +59,7 @@ export async function createScreenLighting({ device, shader, frameUBO, format = 
   const blurVData = new Int32Array(4);
 
   let width = 0, height = 0, halfW = 0, halfH = 0;
+  let lastDepthView = null;
   let aoRaw = null, aoTmp = null, aoBlur = null;
   let aoRawView = null, aoTmpView = null, aoBlurView = null;
   let aoGroup = null, blurHGroup = null, blurVGroup = null, applyGroup = null;
@@ -72,71 +73,84 @@ export async function createScreenLighting({ device, shader, frameUBO, format = 
     aoGroup = blurHGroup = blurVGroup = applyGroup = null;
   };
 
+  const ensureTargets = () => {
+    if (destroyed || !enabled || !width || !height || !lastDepthView || aoGroup) return;
+    halfW = Math.max(1, (width + 1) >> 1);
+    halfH = Math.max(1, (height + 1) >> 1);
+    const usage = T.TEXTURE_BINDING | T.STORAGE_BINDING;
+    aoRaw = device.createTexture({ label: 'screen lighting AO raw', size: [halfW, halfH], format: 'rgba16float', usage });
+    aoTmp = device.createTexture({ label: 'screen lighting AO tmp', size: [halfW, halfH], format: 'rgba16float', usage });
+    aoBlur = device.createTexture({ label: 'screen lighting AO blur', size: [halfW, halfH], format: 'rgba16float', usage });
+    aoRawView = aoRaw.createView();
+    aoTmpView = aoTmp.createView();
+    aoBlurView = aoBlur.createView();
+
+    blurHData[0] = halfW; blurHData[1] = halfH; blurHData[2] = 1; blurHData[3] = 0;
+    blurVData[0] = halfW; blurVData[1] = halfH; blurVData[2] = 0; blurVData[3] = 1;
+    device.queue.writeBuffer(blurHBuf, 0, blurHData);
+    device.queue.writeBuffer(blurVBuf, 0, blurVData);
+
+    aoGroup = device.createBindGroup({
+      label: 'screen lighting AO',
+      layout: aoPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: frameUBO } },
+        { binding: 1, resource: { buffer: paramsBuf } },
+        { binding: 2, resource: lastDepthView },
+        { binding: 3, resource: aoRawView },
+      ],
+    });
+    blurHGroup = device.createBindGroup({
+      label: 'screen lighting blur H',
+      layout: blurPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: blurHBuf } },
+        { binding: 1, resource: aoRawView },
+        { binding: 2, resource: aoTmpView },
+      ],
+    });
+    blurVGroup = device.createBindGroup({
+      label: 'screen lighting blur V',
+      layout: blurPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: blurVBuf } },
+        { binding: 1, resource: aoTmpView },
+        { binding: 2, resource: aoBlurView },
+      ],
+    });
+    applyGroup = device.createBindGroup({
+      label: 'screen lighting apply',
+      layout: applyPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: frameUBO } },
+        { binding: 1, resource: { buffer: paramsBuf } },
+        { binding: 2, resource: lastDepthView },
+        { binding: 3, resource: aoBlurView },
+      ],
+    });
+  };
+
   return {
     get enabled() { return enabled; },
-    set enabled(v) { enabled = Boolean(v); },
+    set enabled(v) {
+      const next = Boolean(v);
+      if (next === enabled) return;
+      enabled = next;
+      if (!enabled) disposeTargets();
+      else ensureTargets();
+    },
     get aoView() { return aoBlurView; },
     get halfSize() { return [halfW, halfH]; },
     resize({ width: w, height: h, depthView }) {
       if (destroyed || !w || !h || !depthView) return;
       disposeTargets();
-      width = w; height = h;
-      halfW = Math.max(1, (w + 1) >> 1);
-      halfH = Math.max(1, (h + 1) >> 1);
-      const usage = T.TEXTURE_BINDING | T.STORAGE_BINDING;
-      aoRaw = device.createTexture({ label: 'screen lighting AO raw', size: [halfW, halfH], format: 'rgba16float', usage });
-      aoTmp = device.createTexture({ label: 'screen lighting AO tmp', size: [halfW, halfH], format: 'rgba16float', usage });
-      aoBlur = device.createTexture({ label: 'screen lighting AO blur', size: [halfW, halfH], format: 'rgba16float', usage });
-      aoRawView = aoRaw.createView();
-      aoTmpView = aoTmp.createView();
-      aoBlurView = aoBlur.createView();
-
-      blurHData[0] = halfW; blurHData[1] = halfH; blurHData[2] = 1; blurHData[3] = 0;
-      blurVData[0] = halfW; blurVData[1] = halfH; blurVData[2] = 0; blurVData[3] = 1;
-      device.queue.writeBuffer(blurHBuf, 0, blurHData);
-      device.queue.writeBuffer(blurVBuf, 0, blurVData);
-
-      aoGroup = device.createBindGroup({
-        label: 'screen lighting AO',
-        layout: aoPipe.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: { buffer: frameUBO } },
-          { binding: 1, resource: { buffer: paramsBuf } },
-          { binding: 2, resource: depthView },
-          { binding: 3, resource: aoRawView },
-        ],
-      });
-      blurHGroup = device.createBindGroup({
-        label: 'screen lighting blur H',
-        layout: blurPipe.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: { buffer: blurHBuf } },
-          { binding: 1, resource: aoRawView },
-          { binding: 2, resource: aoTmpView },
-        ],
-      });
-      blurVGroup = device.createBindGroup({
-        label: 'screen lighting blur V',
-        layout: blurPipe.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: { buffer: blurVBuf } },
-          { binding: 1, resource: aoTmpView },
-          { binding: 2, resource: aoBlurView },
-        ],
-      });
-      applyGroup = device.createBindGroup({
-        label: 'screen lighting apply',
-        layout: applyPipe.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: { buffer: frameUBO } },
-          { binding: 1, resource: { buffer: paramsBuf } },
-          { binding: 2, resource: depthView },
-          { binding: 3, resource: aoBlurView },
-        ],
-      });
+      width = w; height = h; lastDepthView = depthView;
+      if (enabled) ensureTargets();
     },
     encode(encoder, { active = true, aoStrength = 1.0, contactStrength = 1.0, skyVisStrength = 1.0, hdrView, profiler } = {}) {
-      if (destroyed || !enabled || !active || !aoGroup || !applyGroup || !hdrView) return false;
+      if (destroyed || !enabled || !active || !hdrView) return false;
+      ensureTargets();
+      if (!aoGroup || !applyGroup) return false;
       paramsData[0] = width; paramsData[1] = height; paramsData[2] = halfW; paramsData[3] = halfH;
       paramsData[4] = aoStrength; paramsData[5] = contactStrength; paramsData[6] = skyVisStrength; paramsData[7] = 1.0;
       device.queue.writeBuffer(paramsBuf, 0, paramsData);

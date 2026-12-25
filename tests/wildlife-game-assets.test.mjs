@@ -151,12 +151,12 @@ function analyzeManifold(mesh) {
   };
 }
 
-test('wildlife game binary pack decodes all 4 physical closed-manifold species with real metric bounds & outward normals', () => {
+test('wildlife game binary pack decodes all 7 physical closed-manifold species with real metric bounds & outward normals', () => {
   const packPath = path.join(ROOT, WILDLIFE_GAME_PACK_ASSET);
   assert.ok(fs.existsSync(packPath), `Missing baked pack ${WILDLIFE_GAME_PACK_ASSET}`);
 
   const meshes = getWildlifeGameMeshes({ reload: true });
-  assert.equal(meshes.length, 4);
+  assert.equal(meshes.length, 7);
   assert.deepEqual(meshes.map((m) => m.name), [...WILDLIFE_GAME_NAMES]);
 
   for (const mesh of meshes) {
@@ -230,6 +230,18 @@ test('wildlife game binary pack decodes all 4 physical closed-manifold species w
       assert.ok(Math.abs(minY) < 0.01, `rabbit paws should sit at Y=0 (got minY=${minY})`);
       assert.ok(spanY >= 0.30 && spanY <= 0.38, `rabbit metric height out of range: ${spanY}`);
       assert.ok(spanZ >= 0.24 && spanZ <= 0.56, `rabbit metric length out of range: ${spanZ}`);
+    } else if (mesh.name === 'camel') {
+      assert.ok(Math.abs(minY) < 0.01, `camel pads should sit at Y=0 (got minY=${minY})`);
+      assert.ok(spanY >= 2.02 && spanY <= 2.22, `camel metric height out of range: ${spanY}`);
+      assert.ok(spanZ >= 1.90 && spanZ <= 3.10, `camel metric length out of range: ${spanZ}`);
+    } else if (mesh.name === 'parrot') {
+      assert.ok(spanX >= 0.88 && spanX <= 1.00, `parrot wingspan out of range: ${spanX}`);
+      assert.ok(spanZ >= 0.38 && spanZ <= 0.88, `parrot length out of range: ${spanZ}`);
+      assert.ok(spanY >= 0.06 && spanY <= 0.36, `parrot height out of range: ${spanY}`);
+    } else if (mesh.name === 'pelican') {
+      assert.ok(spanX >= 1.98 && spanX <= 2.18, `pelican wingspan out of range: ${spanX}`);
+      assert.ok(spanZ >= 0.80 && spanZ <= 1.65, `pelican length out of range: ${spanZ}`);
+      assert.ok(spanY >= 0.12 && spanY <= 0.56, `pelican height out of range: ${spanY}`);
     } else if (mesh.name === 'pigeon' || mesh.name === 'gull') {
       if (mesh.name === 'pigeon') {
         assert.ok(spanX >= 0.62 && spanX <= 0.70, `pigeon wingspan out of range: ${spanX}`);
@@ -312,11 +324,11 @@ test('deer & rabbit quadruped rigs and pigeon & gull 7-joint bird wing rigs cove
   }
 });
 
-test('all 4 species have valid 1024x1024 Nano Banana 3 de-lit albedo JPEGs and RGBA normal+roughness WebPs', () => {
-  assert.equal(WILDLIFE_GAME_ALBEDO_ASSETS.length, 4);
-  assert.equal(WILDLIFE_GAME_DETAIL_ASSETS.length, 4);
+test('all 7 species have valid 1024x1024 Nano Banana 3 de-lit albedo JPEGs and RGBA normal+roughness WebPs', () => {
+  assert.equal(WILDLIFE_GAME_ALBEDO_ASSETS.length, 7);
+  assert.equal(WILDLIFE_GAME_DETAIL_ASSETS.length, 7);
 
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 7; i++) {
     const albPath = path.join(ROOT, WILDLIFE_GAME_ALBEDO_ASSETS[i]);
     const detPath = path.join(ROOT, WILDLIFE_GAME_DETAIL_ASSETS[i]);
     assert.ok(fs.existsSync(albPath), `Missing albedo texture ${WILDLIFE_GAME_ALBEDO_ASSETS[i]}`);
@@ -432,13 +444,13 @@ test('dovecote buildings anchor dedicated pigeon flocks and live board.wildlife 
   assert.equal(depleted.birdSeeds.length, 0);
 });
 
-test('animal continuum manifest & herds CPU evaluators support all 14 types including deer, rabbit, pigeon, and gull', () => {
+test('animal continuum manifest & herds CPU evaluators support all 18 types including deer, rabbit, pigeon, gull, camel, parrot, and pelican', () => {
   const manifestPath = path.join(ROOT, 'assets/animal-continuum/manifest.json');
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   validateAnimalContinuumManifest(manifest);
-  assert.equal(ANIMAL_CONTINUUM_TYPES.length, 14);
-  assert.equal(LIVESTOCK_TEXTURE_ASSETS.length, 8);
-  assert.equal(LIVESTOCK_DETAIL_ASSETS.length, 8);
+  assert.equal(ANIMAL_CONTINUUM_TYPES.length, 18);
+  assert.equal(LIVESTOCK_TEXTURE_ASSETS.length, 13);
+  assert.equal(LIVESTOCK_DETAIL_ASSETS.length, 13);
   assert.deepEqual(
     manifest.types.slice(10).map((t) => [t.id, t.name, t.family, t.rig.joints]),
     [
@@ -446,6 +458,10 @@ test('animal continuum manifest & herds CPU evaluators support all 14 types incl
       [11, 'rabbit', 'livestock', 13],
       [12, 'pigeon', 'bird', 7],
       [13, 'gull', 'bird', 7],
+      [14, 'wooden plow', 'vehicle', 32],
+      [15, 'camel', 'livestock', 13],
+      [16, 'parrot', 'bird', 7],
+      [17, 'pelican', 'bird', 7],
     ],
   );
 

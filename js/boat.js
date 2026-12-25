@@ -269,13 +269,15 @@ function additionalBoatHydrodynamics(length,beam,provisionDays,cargoTonnes,id){
     +crewMass*((length*.25)**2+(crewKG-centreOfGravity)**2)+(loadMass-crewMass)*((length*.18)**2+(storesKG-centreOfGravity)**2));
   const pitchStiffness=mass*9.81*Math.max(.1,loaded.centreOfBuoyancy+loaded.longitudinalMoment/volume-centreOfGravity);
   const pitchDamping=2*.70*Math.sqrt(pitchInertia*pitchStiffness),addedMass=mass*.08;
+  const slenderness=length/Math.max(0.5,beam);
+  const hullDragCoeff=seated?Math.max(0.0042,Math.min(0.0082,0.028/Math.max(3,slenderness))):0.012;
   const result={modelCode:hydroModelCode(id),length,beam,provisionDays,cargoTonnes,datumDraft,draft,sinkage,freeboard,volume,mass,addedMass,
     fixedMass,loadMass,crewMass,waterMass,foodMass,storesMass,cargoMass,overloadKg:Math.max(0,mass-maximumMass),waterplaneArea,centreOfGravity,
-    heaveOmega:Math.sqrt(SEAWATER_DENSITY*9.81*waterplaneArea/(mass+addedMass)),drag:.5*SEAWATER_DENSITY*.012*.85*length*(beam+2*draft),
+    heaveOmega:Math.sqrt(SEAWATER_DENSITY*9.81*waterplaneArea/(mass+addedMass)),drag:.5*SEAWATER_DENSITY*hullDragCoeff*.85*length*(beam+2*draft),
     metacentricHeight,rollInertia,rollStiffness,rollDamping,pitchInertia,pitchStiffness,pitchDamping};
-  // Preserve the original four models' exact scalar object contract. Rich
-  // provenance/placement diagnostics belong only to the new authored vessels.
-  if(d.modelCode>=4)Object.assign(result,{ballastMass,ballastKG,
+  // Preserve the original four models' (and additional-family hulls') exact scalar object contract. Rich
+  // provenance/placement diagnostics belong to rowing (4..6) and later-sail (7..8) vessels.
+  if(d.modelCode>=4&&d.modelCode<=8)Object.assign(result,{ballastMass,ballastKG,
     referenceDisplacementKg:M.referenceDisplacementKg??null,referenceMassDifferenceKg:Number.isFinite(M.referenceDisplacementKg)?mass-M.referenceDisplacementKg:null,
     fixedKG,structureKG,crewKG,storesKG,rawGM,stabilityClamped:rawGM<.1,
     structureCGBasis:seated?'authored uniform wood shell/floor/bench/keel/mast volume':ballastMass?'authored hull and explicit lead ballast':'authored target GM',
@@ -694,7 +696,7 @@ export function sternEnsignDesignStation(boat = {}) {
   }
   const z = Math.max(hullEndZ + 0.08, aftSailZ + 0.22);
   const sternDeckZ = hullEndZ - 0.05;
-  const railLift = modelId === 'gipsy-moth-iv' ? 0.14 : (modelId === 'santa-maria' || modelId === 'pinta' ? 0.38 : 0.45);
+  const railLift = modelId === 'gipsy-moth-iv' ? 0.14 : (modelId === 'santa-maria' || modelId === 'pinta' || modelId === 'arab-dhow' || modelId === 'ottoman-xebec' || modelId === 'asian-junk' ? 0.38 : 0.45);
   const y = modelDeck(boat, sternDeckZ) + railLift;
   const outlickerSpan = Math.max(0.42, z - hullEndZ + 0.32);
   const showEnsign = modelId === 'taino-canoe' ? 0 : 1;
@@ -773,8 +775,17 @@ export function stepDeckWalk(boat,forwardInput,strafeInput,viewYaw,dt){
 // The sailing model retains its tack near a dead run/calm; a critically damped crossing avoids a camera teleport.
 export function stepBoatView(boat,dt){
   const moored = (boat.mooringRestraint ?? 0) > 0.08;
-  const side = moored && boat.mooringSide ? (boat.mooringSide === 'port' ? -1 : 1) : (boat.sailState?.tack ?? 1);
-  boat.eyeSide??=side;
+  // Stand opposite where the physical canvas actually hangs (canvasTack), even when a lateen yard
+  // has not yet been transferred across the mast on a bad tack or in irons.
+  const sailClearSide = Math.abs(boat.sailState?.canvasTack ?? 0) > 0.25
+    ? Math.sign(boat.sailState.canvasTack)
+    : (boat.sailState?.tack ?? 1);
+  const side = moored && boat.mooringSide ? (boat.mooringSide === 'port' ? -1 : 1) : sailClearSide;
+  if (boat.eyeSide === undefined || (!boat._eyeSideSynced && (boat.sailState || moored))) {
+    boat.eyeSide = side;
+    boat.eyeSideVelocity = 0;
+    if (boat.sailState || moored) boat._eyeSideSynced = true;
+  }
   const targetMoorBlend = moored ? 1 : 0;
   if (boat.mooringCameraBlend === undefined) boat.mooringCameraBlend = targetMoorBlend;
   else if (dt > 0) boat.mooringCameraBlend += (targetMoorBlend - boat.mooringCameraBlend) * (1 - Math.exp(-dt * 2.4));
