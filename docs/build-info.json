@@ -1,8 +1,8 @@
 {
-  "version": "1.0.1466",
-  "build": 1466,
-  "commit": "bf4541ab",
+  "version": "1.0.1467",
+  "build": 1467,
+  "commit": "6526f1f1",
   "branch": "musculoskeletal-gym",
-  "dirty": true,
-  "builtAt": "2026-12-25T23:03:23.084Z"
+  "dirty": false,
+  "builtAt": "2026-12-25T23:05:52.086Z"
 }
